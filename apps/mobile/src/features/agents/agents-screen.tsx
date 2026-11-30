@@ -14,6 +14,7 @@ import { enter, exit, layout } from '@/lib/motion';
 import { alpha, radius, useTheme } from '@/lib/theme';
 import { Button, Card, Divider, Press, T, tap, toneColor } from '@/ui/core';
 import { EmptyState, Notice, Roll, Skeleton } from '@/ui/feedback';
+import { FinishedArt, SubagentsArt } from '@/features/agents/agent-art';
 import { Segmented } from '@/ui/form';
 import { SwipePages } from '@/ui/pages';
 import { Screen, TAB_BAR_HEIGHT } from '@/ui/screen';
@@ -197,6 +198,7 @@ export function AgentsScreen() {
         <View testID="no-agents">
           <EmptyState
             icon={Bot}
+            art={<SubagentsArt width={280} />}
             title="Nothing running"
             body={
               finished.length
@@ -225,6 +227,7 @@ export function AgentsScreen() {
         <View testID="no-finished-agents">
           <EmptyState
             icon={Bot}
+            art={<FinishedArt width={280} />}
             title="Nothing finished today"
             body="Agents that finish stay here for a day."
           />

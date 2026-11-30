@@ -470,13 +470,25 @@ function SoundEffectListener() {
       }
     };
 
+    // A slider ticks from the moment it is grabbed (the ticks follow the drag).
     const onPointerDown = (event: PointerEvent) => {
       if (event.button !== 0 || !(event.target instanceof Element)) return;
 
       if (event.target.closest('[inert]')) return;
       const cue = soundFor(event.target);
-      if (!cue) return;
-      if (cue.sound === 'tick') grab = { x: event.clientX, y: event.clientY, dragged: false };
+      if (cue?.sound !== 'tick') return;
+      grab = { x: event.clientX, y: event.clientY, dragged: false };
+      play(patch, cue);
+    };
+
+    // Everything else sounds only on a real click or tap: a finger that touches and then scrolls
+    // (or a press dragged off the button) makes no click, so no sound. A click made with the
+    // keyboard (detail 0) already sounded on its keydown.
+    const onClick = (event: MouseEvent) => {
+      if (event.detail === 0 || !(event.target instanceof Element)) return;
+      if (event.target.closest('[inert]')) return;
+      const cue = soundFor(event.target);
+      if (!cue || cue.sound === 'tick') return;
       play(patch, cue);
     };
 
@@ -564,6 +576,7 @@ function SoundEffectListener() {
     });
 
     document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('click', onClick, true);
     document.addEventListener('pointermove', onPointerMove, true);
     document.addEventListener('pointerup', onPointerUp, true);
     document.addEventListener('pointercancel', onPointerUp, true);
@@ -574,6 +587,7 @@ function SoundEffectListener() {
       observer.disconnect();
       stopTicking();
       document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('click', onClick, true);
       document.removeEventListener('pointermove', onPointerMove, true);
       document.removeEventListener('pointerup', onPointerUp, true);
       document.removeEventListener('pointercancel', onPointerUp, true);

@@ -2,7 +2,8 @@
 
 import type { ApprovalDto } from '@pocket-agent/protocol';
 import { Bot, ChevronDown, Plus } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { FinishedArt, SubagentsArt } from '@/components/agents/agent-art';
 import { AgentMap } from '@/components/agents/agent-map';
 import { ConnectedAgents } from '@/components/agents/connected-agents';
 import { NewSessionDialog } from '@/components/agents/new-session-dialog';
@@ -38,17 +39,22 @@ function Empty({
   title,
   body,
   action,
+  art,
 }: {
   testId: string;
   title: string;
   body: string;
   action?: () => void;
+  /** A drawing in place of the icon (as in the app). */
+  art?: ReactNode;
 }) {
   return (
     <div data-testid={testId} className="flex flex-col items-center gap-2 px-6 py-12 text-center">
-      <span className="grid size-12 place-items-center rounded-2xl bg-muted text-muted-foreground">
-        <Bot className="size-6" aria-hidden />
-      </span>
+      {art ?? (
+        <span className="grid size-12 place-items-center rounded-2xl bg-muted text-muted-foreground">
+          <Bot className="size-6" aria-hidden />
+        </span>
+      )}
       <p className="mt-1 font-semibold">{title}</p>
       <p className="max-w-sm text-sm text-pretty text-muted-foreground">{body}</p>
       {action && (
@@ -183,6 +189,7 @@ export function AgentsPage() {
             {!loading && !running.length && (
               <Empty
                 testId="no-agents"
+                art={<SubagentsArt />}
                 title="Nothing running"
                 body={
                   finished.length
@@ -203,6 +210,7 @@ export function AgentsPage() {
             {!loading && !finished.length && (
               <Empty
                 testId="no-finished-agents"
+                art={<FinishedArt />}
                 title="Nothing finished today"
                 body="Agents that finish stay here for a day."
               />

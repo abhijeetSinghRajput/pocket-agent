@@ -73,3 +73,42 @@ test('pressing D toggles the theme, but not while typing', async ({ page }) => {
   await page.keyboard.press('d');
   await expect(html).not.toHaveClass(/dark/);
 });
+
+test('a sound plays on a real tap, not when a touch turns into a scroll', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'touch only');
+  // Counts the sounds started (the interface sounds are Web Audio).
+  await page.addInitScript(() => {
+    const w = window as unknown as { __sounds: number };
+    w.__sounds = 0;
+    const start = AudioScheduledSourceNode.prototype.start;
+    AudioScheduledSourceNode.prototype.start = function (...args: Parameters<typeof start>) {
+      w.__sounds++;
+      return start.apply(this, args);
+    };
+  });
+  await page.goto('/chat');
+  const sounds = () => page.evaluate(() => (window as unknown as { __sounds: number }).__sounds);
+  const tab = page.getByRole('tab', { name: 'Archived' });
+  await expect(tab).toBeVisible();
+
+  // Whatever plays while the page settles (the sound engine warming up) is not counted.
+  await page.waitForTimeout(500);
+  const before = await sounds();
+
+  // A finger lands on the tab and the page scrolls instead: the browser cancels it, no click.
+  const box = (await tab.boundingBox())!;
+  await tab.dispatchEvent('pointerdown', {
+    pointerType: 'touch',
+    isPrimary: true,
+    button: 0,
+    clientX: box.x + box.width / 2,
+    clientY: box.y + box.height / 2,
+  });
+  await tab.dispatchEvent('pointercancel', { pointerType: 'touch', isPrimary: true });
+  await page.waitForTimeout(300);
+  expect(await sounds()).toBe(before);
+
+  // A real tap: a sound.
+  await tab.tap();
+  await expect.poll(sounds).toBeGreaterThan(before);
+});

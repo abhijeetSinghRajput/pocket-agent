@@ -180,8 +180,11 @@ export function EmptyState({
   action,
   onAction,
   children,
+  art,
 }: {
   icon: LucideIcon;
+  /** A drawing in place of the icon (a screen's own empty state). */
+  art?: ReactNode;
   title: string;
   body?: string;
   action?: string;
@@ -193,8 +196,8 @@ export function EmptyState({
       entering={enter.rise()}
       style={{ alignItems: 'center', paddingHorizontal: 32, paddingVertical: 48, gap: 6 }}
     >
-      <IconTile icon={icon} size={56} tone="muted" />
-      <T variant="subheading" center style={{ marginTop: 10 }}>
+      {art ?? <IconTile icon={icon} size={56} tone="muted" />}
+      <T variant="subheading" center style={{ marginTop: art ? 4 : 10 }}>
         {title}
       </T>
       {body && (

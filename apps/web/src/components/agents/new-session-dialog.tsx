@@ -193,9 +193,12 @@ const rise = (index: number) => ({ animationDelay: `${Math.min(index, 10) * 40}m
 export function NewSessionDialog({
   open,
   onOpenChange,
+  start,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
+  /** Open inside this folder (a workspace picked on the Chats page) instead of at the top. */
+  start?: Place | undefined;
 }) {
   const { state, refresh } = useDevices();
   const sessions = useAllSessions().state.data;
@@ -208,17 +211,17 @@ export function NewSessionDialog({
   const seen = useRef(new Map<string, FolderListResponse>());
   const here = trail.at(-1);
 
-  // Opening: the PCs as they are now, from the top.
+  // Opening: the PCs as they are now, from the top (or inside the folder it was opened on).
   useEffect(() => {
     if (!open) return;
     const t = setTimeout(() => {
-      setTrail([]);
+      setTrail(start ? [start] : []);
       setAdding(null);
       seen.current.clear();
       void refresh();
     }, 0);
     return () => clearTimeout(t);
-  }, [open, refresh]);
+  }, [open, refresh, start]);
 
   // Opening a folder: ask the PC what is inside it.
   useEffect(() => {
@@ -445,7 +448,7 @@ export function NewSessionDialog({
 }
 
 /** One folder, like a file browser's row: click to open it. */
-function FolderRow({
+export function FolderRow({
   folder,
   index,
   onClick,

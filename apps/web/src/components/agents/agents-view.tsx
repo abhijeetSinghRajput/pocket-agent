@@ -7,6 +7,7 @@ import Link from 'next/link';
 import { useCallback, useMemo, useState } from 'react';
 import { ArchiveArt } from '@/components/agents/archive-art';
 import { NewSessionDialog } from '@/components/agents/new-session-dialog';
+import { Workspaces } from '@/components/agents/workspaces';
 import { SessionAvatar, SessionKindBadge, SessionStatusBadge } from '@/components/agents/session-badges';
 import { Button } from '@/components/ui/button';
 import { Segmented } from '@/components/ui/segmented';
@@ -17,6 +18,7 @@ import { chatList, type ChatScope } from '@/lib/chat';
 import { chatListTime } from '@/lib/format';
 import { useLiveRefresh } from '@/lib/live';
 import { useApprovals } from '@/lib/use-approvals';
+import { useDevices } from '@/lib/use-workers';
 import { usePoll } from '@/lib/use-poll';
 import { cn } from '@/lib/utils';
 
@@ -111,6 +113,8 @@ export function AgentsView({ activeId = null }: { activeId?: string | null }) {
   const from = scope === 'archived' ? 'all' : scope;
   const [creating, setCreating] = useState(false);
   const [query, setQuery] = useState('');
+  // A paired PC (not revoked): then an empty Active page offers its workspaces.
+  const hasDevices = (useDevices().state.data ?? []).some((d) => d.status !== 'Revoked');
   const fetcher = useCallback(
     (signal: AbortSignal) =>
       apiRequest(`/sessions?scope=${from}`, SessionListResponse, { signal }).then((r) => r.sessions),
@@ -228,26 +232,44 @@ export function AgentsView({ activeId = null }: { activeId?: string | null }) {
             </p>
           </div>
         )}
-        {state.status === 'ready' && !listed && scope !== 'archived' && (
-          <section className="stagger mx-2.5 mt-2 flex flex-col gap-3" data-testid="no-sessions">
+        {state.status === 'ready' && !listed && scope === 'active' && hasDevices && (
+          // Nothing running, as in the app: the PCs and their workspaces, to start a chat in one.
+          <section className="stagger mx-2.5 mt-2 flex flex-col gap-4">
             <div className="px-1">
-              <h2 className="text-base font-semibold">
-                {scope === 'active' ? 'No active chats' : 'No chats yet'}
-              </h2>
+              <h2 className="text-base font-semibold">No active chats</h2>
               <p className="text-sm text-muted-foreground">
-                Claude Code sessions on your PC show up here.{' '}
-                <Link href="/devices" className="font-medium text-primary underline-offset-4 hover:underline">
-                  Pair a PC
-                </Link>{' '}
-                first.
+                Pick a workspace to start one. Claude Code starts there on your PC.
               </p>
             </div>
-            <p className="px-1 text-sm font-medium">To see sessions you start in your editor, run once:</p>
-            <TerminalGuide
-              steps={[{ command: 'pocket-agent hooks install', output: 'Installed Pocket Agent hooks' }]}
-            />
+            <Workspaces />
           </section>
         )}
+        {state.status === 'ready' &&
+          !listed &&
+          scope !== 'archived' &&
+          !(scope === 'active' && hasDevices) && (
+            <section className="stagger mx-2.5 mt-2 flex flex-col gap-3" data-testid="no-sessions">
+              <div className="px-1">
+                <h2 className="text-base font-semibold">
+                  {scope === 'active' ? 'No active chats' : 'No chats yet'}
+                </h2>
+                <p className="text-sm text-muted-foreground">
+                  Claude Code sessions on your PC show up here.{' '}
+                  <Link
+                    href="/devices"
+                    className="font-medium text-primary underline-offset-4 hover:underline"
+                  >
+                    Pair a PC
+                  </Link>{' '}
+                  first.
+                </p>
+              </div>
+              <p className="px-1 text-sm font-medium">To see sessions you start in your editor, run once:</p>
+              <TerminalGuide
+                steps={[{ command: 'pocket-agent hooks install', output: 'Installed Pocket Agent hooks' }]}
+              />
+            </section>
+          )}
         {state.status === 'ready' && listed > 0 && !sessions.length && (
           <p className="px-4 py-10 text-center text-sm text-muted-foreground">
             No sessions match “{query.trim()}”.

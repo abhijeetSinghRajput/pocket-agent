@@ -17,7 +17,7 @@ import {
   MonitorOff,
   UserRound,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { AgentLogo, agentBackdrop, agentInk } from '@/components/agents/agent-logos';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -160,6 +160,7 @@ function MissingRow({
           className="flex min-w-0 flex-1 items-center gap-3 opacity-50"
         >
           <span
+            data-mark-big={a.provider}
             className="agent-ink grid size-10 shrink-0 place-items-center rounded-full"
             style={{ ...agentInk(a.provider), backgroundColor: agentBackdrop(a.provider) }}
           >
@@ -207,6 +208,7 @@ function AgentRow({ agent: a }: { agent: PcAgent }) {
         {/* An agent you can't chat with right now is muted; its pill and fix stay readable. */}
         <div className={cn('flex min-w-0 flex-1 items-center gap-3', a.state !== 'ready' && 'opacity-50')}>
           <span
+            data-mark-big={a.provider}
             className="agent-ink grid size-10 shrink-0 place-items-center rounded-full"
             style={{ ...agentInk(a.provider), backgroundColor: agentBackdrop(a.provider) }}
           >
@@ -291,17 +293,99 @@ function PcCard({ device: d, startOpen }: { device: DeviceDto; startOpen: boolea
   const [asking, setAsking] = useState<ProviderId | null>(null);
   const installs = useInstalls();
   const [open, setOpen] = useState(startOpen);
+  // The marks' morph: each small mark flies and grows into its agent's mark in the list when the
+  // card opens, and back when it closes. Copies fly (outside the card, never clipped) while the
+  // real marks they land on stay hidden.
+  const card = useRef<HTMLElement>(null);
+  const flight = useRef<{ from: Map<string, { box: DOMRect; opacity: number }>; to: 'big' | 'small' } | null>(
+    null,
+  );
+  const marks = (kind: 'big' | 'small') =>
+    [...(card.current?.querySelectorAll<HTMLElement>(`[data-mark-${kind}]`) ?? [])].map((el) => ({
+      el,
+      key: el.dataset[kind === 'big' ? 'markBig' : 'markSmall']!,
+    }));
+  /** How see-through a mark looks where it sits (its own and its parents' opacity). */
+  const opacityOf = (el: HTMLElement) => {
+    let o = 1;
+    for (let n: HTMLElement | null = el; n && n !== card.current; n = n.parentElement)
+      o *= Number(getComputedStyle(n).opacity);
+    return o;
+  };
+  const toggle = () => {
+    if (card.current && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const kind = open ? 'big' : 'small';
+      flight.current = {
+        from: new Map(
+          marks(kind).map(({ el, key }) => [
+            key,
+            { box: el.getBoundingClientRect(), opacity: opacityOf(el) },
+          ]),
+        ),
+        to: open ? 'small' : 'big',
+      };
+    }
+    setOpen((o) => !o);
+  };
+  useLayoutEffect(() => {
+    const f = flight.current;
+    flight.current = null;
+    if (!f) return;
+    for (const { el, key } of marks(f.to)) {
+      const from = f.from.get(key);
+      const to = el.getBoundingClientRect();
+      if (!from || !to.width) continue;
+      const fade = opacityOf(el);
+      const copy = el.cloneNode(true) as HTMLElement;
+      copy.removeAttribute(`data-mark-${f.to}`);
+      Object.assign(copy.style, {
+        position: 'fixed',
+        left: `${to.left}px`,
+        top: `${to.top}px`,
+        width: `${to.width}px`,
+        height: `${to.height}px`,
+        margin: '0',
+        zIndex: '60',
+        pointerEvents: 'none',
+        transformOrigin: 'top left',
+      });
+      document.body.appendChild(copy);
+      el.style.visibility = 'hidden';
+      const s = from.box.width / to.width;
+      const run = copy.animate(
+        [
+          {
+            transform: `translate(${from.box.left - to.left}px, ${from.box.top - to.top}px) scale(${s})`,
+            opacity: from.opacity,
+          },
+          { transform: 'none', opacity: fade },
+        ],
+        { duration: 360, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+      );
+      const land = () => {
+        copy.remove();
+        el.style.visibility = '';
+      };
+      run.onfinish = land;
+      run.oncancel = land;
+    }
+  }, [open]);
   const seen = d.lastHeartbeatAt ? `last seen ${timeAgo(d.lastHeartbeatAt)}` : 'never connected';
   const status = online ? `Online · ${ready} of ${all.length} ready` : `Offline · ${seen}`;
   const panel = `pc-${d.id}-agents`;
   return (
-    <section className="overflow-hidden rounded-2xl bg-card" aria-label={d.name} data-testid={`pc-${d.id}`}>
+    <section
+      ref={card}
+      className="overflow-hidden rounded-2xl bg-card"
+      aria-label={d.name}
+      data-testid={`pc-${d.id}`}
+    >
       <button
         type="button"
         aria-expanded={open}
         aria-controls={panel}
         data-testid="pc-card-toggle"
-        onClick={() => setOpen((o) => !o)}
+        onClick={toggle}
         className="flex w-full flex-col gap-3 px-4 py-3.5 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset"
       >
         <span className="flex w-full items-center gap-3">
@@ -328,20 +412,23 @@ function PcCard({ device: d, startOpen }: { device: DeviceDto; startOpen: boolea
           />
         </span>
         {/* Every agent at a glance: the ones it can chat with now in colour, the rest muted. */}
-        <span className="ml-[52px] flex flex-wrap gap-2" aria-hidden>
-          {all.map((a) => (
-            <span
-              key={a.provider}
-              className={cn(
-                'agent-ink grid size-[30px] place-items-center rounded-full transition-opacity',
-                !(a.state === 'ready' && online) && 'opacity-30',
-              )}
-              style={{ ...agentInk(a.provider), backgroundColor: agentBackdrop(a.provider) }}
-            >
-              <AgentLogo provider={a.provider} className="size-[17px]" />
-            </span>
-          ))}
-        </span>
+        {!open && (
+          <span className="ml-[52px] flex flex-wrap gap-2" aria-hidden>
+            {all.map((a) => (
+              <span
+                key={a.provider}
+                data-mark-small={a.provider}
+                className={cn(
+                  'agent-ink grid size-[30px] place-items-center rounded-full transition-opacity',
+                  !(a.state === 'ready' && online) && 'opacity-30',
+                )}
+                style={{ ...agentInk(a.provider), backgroundColor: agentBackdrop(a.provider) }}
+              >
+                <AgentLogo provider={a.provider} className="size-[17px]" />
+              </span>
+            ))}
+          </span>
+        )}
       </button>
       {/* Slides open and closed (its height eases between none and all of it). */}
       <div

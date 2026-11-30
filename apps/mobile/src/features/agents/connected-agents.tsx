@@ -7,9 +7,24 @@ import {
   type ProviderId,
 } from '@pocket-agent/protocol';
 import { ChevronDown, Download, ExternalLink, Laptop, MonitorOff, UserRound } from 'lucide-react-native';
-import { useEffect, useState } from 'react';
-import { Linking, View } from 'react-native';
-import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ComponentRef,
+  type ReactNode,
+} from 'react';
+import { Linking, View, type StyleProp, type ViewStyle } from 'react-native';
+import Animated, {
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
+  type SharedValue,
+} from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 import { useInstalls } from '@/features/agents/installs';
 import { AgentLogo, agentBackdrop } from '@/features/sessions/badges';
 import { dur, ease, enter, exit, layout } from '@/lib/motion';
@@ -26,6 +41,77 @@ import { Sheet } from '@/ui/sheet';
 const TONE: Partial<Record<PcAgent['state'], Tone>> = { 'signed-out': 'warning', update: 'warning' };
 // Ready ones first, then the ones a sign-in or update away.
 const ORDER: Record<PcAgent['state'], number> = { ready: 0, 'signed-out': 1, update: 2, missing: 3 };
+
+/**
+ * The icons' morph when a PC card opens or closes: each small mark in the closed card flies and
+ * grows into its agent's mark in the list (and back when it closes). Every mark registers its spot;
+ * the card measures them, hides the real ones and flies copies between the two, then shows them.
+ */
+type Spot = 'small' | 'big';
+type NativeView = ComponentRef<typeof View>;
+const MorphContext = createContext<{
+  register: (spot: Spot, provider: ProviderId, view: NativeView | null) => void;
+  hidden: ReadonlySet<string>;
+} | null>(null);
+
+/** An agent's mark spot (a round backdrop with its logo), as the morph knows it. */
+function MorphSpot({
+  provider,
+  spot,
+  style,
+  children,
+}: {
+  provider: ProviderId;
+  spot: Spot;
+  style: StyleProp<ViewStyle>;
+  children: ReactNode;
+}) {
+  const morph = useContext(MorphContext);
+  const hidden = morph?.hidden.has(`${spot}:${provider}`) ?? false;
+  return (
+    <View ref={(v) => morph?.register(spot, provider, v)} style={[style, hidden && { opacity: 0 }]}>
+      {children}
+    </View>
+  );
+}
+
+type Box = { x: number; y: number; w: number; h: number };
+type Flight = { provider: ProviderId; from: Box; to: Box; fromOpacity: number; toOpacity: number };
+
+/** One mark in flight: it starts where it was and lands, resized, where it goes. */
+function Flyer({ f, progress, dark }: { f: Flight; progress: SharedValue<number>; dark: boolean }) {
+  const style = useAnimatedStyle(() => {
+    const t = progress.value;
+    const s = f.from.w / f.to.w;
+    const dx = f.from.x + f.from.w / 2 - (f.to.x + f.to.w / 2);
+    const dy = f.from.y + f.from.h / 2 - (f.to.y + f.to.h / 2);
+    return {
+      opacity: f.fromOpacity + (f.toOpacity - f.fromOpacity) * t,
+      transform: [{ translateX: dx * (1 - t) }, { translateY: dy * (1 - t) }, { scale: s + (1 - s) * t }],
+    };
+  });
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[
+        {
+          position: 'absolute',
+          left: f.to.x,
+          top: f.to.y,
+          width: f.to.w,
+          height: f.to.h,
+          borderRadius: f.to.w / 2,
+          backgroundColor: agentBackdrop(f.provider, dark),
+          alignItems: 'center',
+          justifyContent: 'center',
+        },
+        style,
+      ]}
+    >
+      <AgentLogo provider={f.provider} size={Math.round(f.to.w * 0.55)} />
+    </Animated.View>
+  );
+}
 
 /** A command to run on the PC, one tap to copy. */
 function CommandBox({ command }: { command: string }) {
@@ -170,7 +256,9 @@ function MissingRow({
         accessibilityLabel={`${name}: ${installing ? 'installing' : a.detail}.`}
         style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 12, opacity: 0.5 }}
       >
-        <View
+        <MorphSpot
+          provider={a.provider}
+          spot="big"
           style={{
             width: 40,
             height: 40,
@@ -181,7 +269,7 @@ function MissingRow({
           }}
         >
           <AgentLogo provider={a.provider} size={22} />
-        </View>
+        </MorphSpot>
         <View style={{ flex: 1, minWidth: 0 }}>
           <T variant="subheading" numberOfLines={1}>
             {name}
@@ -228,7 +316,9 @@ function AgentRow({ agent: a }: { agent: PcAgent }) {
             opacity: a.state === 'ready' ? 1 : 0.5,
           }}
         >
-          <View
+          <MorphSpot
+            provider={a.provider}
+            spot="big"
             style={{
               width: 40,
               height: 40,
@@ -239,7 +329,7 @@ function AgentRow({ agent: a }: { agent: PcAgent }) {
             }}
           >
             <AgentLogo provider={a.provider} size={22} />
-          </View>
+          </MorphSpot>
           <View style={{ flex: 1, minWidth: 0 }}>
             <T variant="subheading" numberOfLines={1}>
               {name}
@@ -334,6 +424,89 @@ function PcCard({ device: d, index, startOpen }: { device: DeviceDto; index: num
   const [asking, setAsking] = useState<ProviderId | null>(null);
   const installs = useInstalls();
   const [open, setOpen] = useState(startOpen);
+  const reduceMotion = useReducedMotion();
+  // The morph: every mark's spot, which ones are hidden while copies fly, and the flights.
+  const card = useRef<NativeView>(null);
+  const spots = useRef(new Map<string, NativeView>());
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
+  const [flights, setFlights] = useState<Flight[]>([]);
+  const progress = useSharedValue(0);
+  const pending = useRef<{ from: Map<ProviderId, Box>; to: Spot } | null>(null);
+  const [morph] = useState(() => ({
+    register: (spot: Spot, provider: ProviderId, view: NativeView | null) => {
+      if (view) spots.current.set(`${spot}:${provider}`, view);
+      else spots.current.delete(`${spot}:${provider}`);
+    },
+  }));
+  const inWindow = (v: NativeView) =>
+    new Promise<Box>((res) => v.measureInWindow((x, y, w, h) => res({ x, y, w, h })));
+  /** Where each mark of one kind is, in the card. */
+  const measure = async (spot: Spot) => {
+    const out = new Map<ProviderId, Box>();
+    if (!card.current) return out;
+    const origin = await inWindow(card.current);
+    for (const a of all) {
+      const v = spots.current.get(`${spot}:${a.provider}`);
+      if (!v) continue;
+      const b = await inWindow(v);
+      if (b.w > 0) out.set(a.provider, { x: b.x - origin.x, y: b.y - origin.y, w: b.w, h: b.h });
+    }
+    return out;
+  };
+  // How see-through each mark is where it sits: muted when it can't chat now.
+  const looks = (spot: Spot, provider: ProviderId) => {
+    const a = all.find((x) => x.provider === provider)!;
+    if (spot === 'small') return a.state === 'ready' && online ? 1 : 0.32;
+    return a.state === 'ready' ? 1 : 0.5;
+  };
+  const toggle = async () => {
+    tap();
+    if (reduceMotion || flights.length) return setOpen((o) => !o);
+    const to: Spot = open ? 'small' : 'big';
+    pending.current = { from: await measure(open ? 'big' : 'small'), to };
+    // The real marks it lands on stay hidden until the copies are there.
+    setHidden(new Set(all.map((a) => `${to}:${a.provider}`)));
+    setOpen((o) => !o);
+  };
+  const landed = () => {
+    setFlights([]);
+    setHidden(new Set());
+  };
+  useEffect(() => {
+    const p = pending.current;
+    if (!p) return;
+    pending.current = null;
+    // After the newly shown marks are laid out.
+    const id = requestAnimationFrame(() => {
+      void measure(p.to).then((to) => {
+        const list = [...to].flatMap(([provider, box]): Flight[] => {
+          const from = p.from.get(provider);
+          return from
+            ? [
+                {
+                  provider,
+                  from,
+                  to: box,
+                  fromOpacity: looks(p.to === 'big' ? 'small' : 'big', provider),
+                  toOpacity: looks(p.to, provider),
+                },
+              ]
+            : [];
+        });
+        if (!list.length) return landed();
+        progress.set(0);
+        setFlights(list);
+        progress.set(
+          withTiming(1, { duration: 360, easing: ease.move }, (done) => {
+            if (done) scheduleOnRN(landed);
+          }),
+        );
+      });
+    });
+    return () => cancelAnimationFrame(id);
+    // Runs when the card opens or closes; measure/looks read the current render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
   // The chevron turns with the card as it opens and closes.
   const turn = useSharedValue(startOpen ? 1 : 0);
   useEffect(() => {
@@ -345,114 +518,121 @@ function PcCard({ device: d, index, startOpen }: { device: DeviceDto; index: num
 
   return (
     <Animated.View entering={enter.rise(index)} layout={layout} testID={`pc-${d.id}`}>
-      <Card style={{ overflow: 'hidden' }}>
-        <Press
-          accessibilityRole="button"
-          accessibilityState={{ expanded: open }}
-          accessibilityLabel={`${d.name}. ${status}. ${open ? 'Hide' : 'Show'} its agents.`}
-          testID="pc-card-toggle"
-          onPress={() => {
-            tap();
-            setOpen((o) => !o);
-          }}
-          haptic={false}
-          scale={0.99}
-          style={{ paddingHorizontal: 16, paddingTop: 14, paddingBottom: 14, gap: 12 }}
-        >
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-            <View
-              style={{
-                width: 40,
-                height: 40,
-                borderRadius: radius.md,
-                backgroundColor: c.muted,
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
+      <MorphContext.Provider value={{ ...morph, hidden }}>
+        <View ref={card} collapsable={false}>
+          <Card style={{ overflow: 'hidden' }}>
+            <Press
+              accessibilityRole="button"
+              accessibilityState={{ expanded: open }}
+              accessibilityLabel={`${d.name}. ${status}. ${open ? 'Hide' : 'Show'} its agents.`}
+              testID="pc-card-toggle"
+              onPress={() => void toggle()}
+              haptic={false}
+              scale={0.99}
+              style={{ paddingHorizontal: 16, paddingTop: 14, paddingBottom: 14, gap: 12 }}
             >
-              <Laptop size={20} color={c.mutedForeground} strokeWidth={2} />
-            </View>
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <T variant="subheading" numberOfLines={1} accessibilityRole="header">
-                {d.name}
-              </T>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
-                {online ? (
-                  <Dot color={c.success} />
-                ) : (
-                  <MonitorOff size={13} color={c.warning} strokeWidth={2.2} />
-                )}
-                <T variant="caption" tone="muted" numberOfLines={1} style={{ flexShrink: 1 }}>
-                  {status}
-                </T>
-              </View>
-            </View>
-            <Animated.View style={chevron}>
-              <ChevronDown size={20} color={c.mutedForeground} />
-            </Animated.View>
-          </View>
-          {/* Every agent at a glance: the ones it can chat with now in colour, the rest muted. */}
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginLeft: 52 }}>
-            {all.map((a) => (
-              <View
-                key={a.provider}
-                accessible={false}
-                style={{
-                  width: 30,
-                  height: 30,
-                  borderRadius: 15,
-                  backgroundColor: agentBackdrop(a.provider, dark),
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  opacity: a.state === 'ready' && online ? 1 : 0.32,
-                }}
-              >
-                <AgentLogo provider={a.provider} size={17} />
-              </View>
-            ))}
-          </View>
-        </Press>
-        {open && (
-          <Animated.View entering={enter.fade} exiting={exit.fade} layout={layout}>
-            {agents.length > 0 && <AgentList agents={agents} flat />}
-            {missing.length > 0 && (
-              <>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
                 <View
                   style={{
-                    paddingHorizontal: 16,
-                    paddingTop: 10,
-                    paddingBottom: 2,
-                    backgroundColor: alpha(c.muted, 0.35),
+                    width: 40,
+                    height: 40,
+                    borderRadius: radius.md,
+                    backgroundColor: c.muted,
+                    alignItems: 'center',
+                    justifyContent: 'center',
                   }}
                 >
-                  <LabelSeparator label="Not installed" />
+                  <Laptop size={20} color={c.mutedForeground} strokeWidth={2} />
                 </View>
-                <View style={{ backgroundColor: alpha(c.muted, 0.35) }}>
-                  <AgentList
-                    agents={missing}
-                    flat
-                    missing={{
-                      offline: !online,
-                      installing: (p) => installs.isInstalling(d.id, p),
-                      onInstall: setAsking,
-                    }}
-                  />
-                  {!online && (
-                    <T
-                      variant="caption"
-                      tone="muted"
-                      center
-                      style={{ paddingHorizontal: 16, paddingBottom: 14 }}
-                    >
-                      PC is offline. Reconnect your PC to install agents.
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <T variant="subheading" numberOfLines={1} accessibilityRole="header">
+                    {d.name}
+                  </T>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
+                    {online ? (
+                      <Dot color={c.success} />
+                    ) : (
+                      <MonitorOff size={13} color={c.warning} strokeWidth={2.2} />
+                    )}
+                    <T variant="caption" tone="muted" numberOfLines={1} style={{ flexShrink: 1 }}>
+                      {status}
                     </T>
-                  )}
+                  </View>
                 </View>
-              </>
+                <Animated.View style={chevron}>
+                  <ChevronDown size={20} color={c.mutedForeground} />
+                </Animated.View>
+              </View>
+              {/* Every agent at a glance: the ones it can chat with now in colour, the rest muted. */}
+              {!open && (
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginLeft: 52 }}>
+                  {all.map((a) => (
+                    <MorphSpot
+                      key={a.provider}
+                      provider={a.provider}
+                      spot="small"
+                      style={{
+                        width: 30,
+                        height: 30,
+                        borderRadius: 15,
+                        backgroundColor: agentBackdrop(a.provider, dark),
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        opacity: a.state === 'ready' && online ? 1 : 0.32,
+                      }}
+                    >
+                      <AgentLogo provider={a.provider} size={17} />
+                    </MorphSpot>
+                  ))}
+                </View>
+              )}
+            </Press>
+            {open && (
+              <Animated.View entering={enter.fade} exiting={exit.fade} layout={layout}>
+                {agents.length > 0 && <AgentList agents={agents} flat />}
+                {missing.length > 0 && (
+                  <>
+                    <View
+                      style={{
+                        paddingHorizontal: 16,
+                        paddingTop: 10,
+                        paddingBottom: 2,
+                        backgroundColor: alpha(c.muted, 0.35),
+                      }}
+                    >
+                      <LabelSeparator label="Not installed" />
+                    </View>
+                    <View style={{ backgroundColor: alpha(c.muted, 0.35) }}>
+                      <AgentList
+                        agents={missing}
+                        flat
+                        missing={{
+                          offline: !online,
+                          installing: (p) => installs.isInstalling(d.id, p),
+                          onInstall: setAsking,
+                        }}
+                      />
+                      {!online && (
+                        <T
+                          variant="caption"
+                          tone="muted"
+                          center
+                          style={{ paddingHorizontal: 16, paddingBottom: 14 }}
+                        >
+                          PC is offline. Reconnect your PC to install agents.
+                        </T>
+                      )}
+                    </View>
+                  </>
+                )}
+              </Animated.View>
             )}
-          </Animated.View>
-        )}
-      </Card>
+            {flights.map((f) => (
+              <Flyer key={f.provider} f={f} progress={progress} dark={dark} />
+            ))}
+          </Card>
+        </View>
+      </MorphContext.Provider>
       <InstallSheet
         provider={asking}
         device={d}

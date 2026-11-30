@@ -34,6 +34,10 @@ test('one PC opens on its agents; several are closed until one is tapped', async
   await expect(toggles.nth(1)).toHaveAttribute('aria-expanded', 'false');
   const second = page.getByRole('region', { name: 'Second PC' });
   await second.getByTestId('pc-card-toggle').click();
+  // The small marks fly into the list's marks: copies in flight now, gone once they land.
+  expect(await page.evaluate(() => document.querySelectorAll('body > .agent-ink').length)).toBeGreaterThan(0);
+  await expect.poll(() => page.evaluate(() => document.querySelectorAll('body > .agent-ink').length)).toBe(0);
+  await expect(second.locator('[data-mark-big="claude-code"]')).toHaveCSS('visibility', 'visible');
   await expect(second.getByTestId('pc-card-toggle')).toHaveAttribute('aria-expanded', 'true');
   await expect(second.getByTestId('connected-claude-code')).toBeVisible();
   await expect.poll(() => panelHeight(second)).toBeGreaterThan(40);

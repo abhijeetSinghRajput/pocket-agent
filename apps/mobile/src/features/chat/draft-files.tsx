@@ -5,11 +5,15 @@ import { ActivityIndicator, Modal, Pressable, StyleSheet, View } from 'react-nat
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fileSize, isImage, type DraftFile } from '@/features/chat/upload';
+import { API_URL, authHeaders } from '@/lib/api';
 import { dur, ease, enter, exit, layout } from '@/lib/motion';
 import { alpha, radius, useTheme } from '@/lib/theme';
 import { IconButton, Press, T } from '@/ui/core';
 
 export type { DraftFile } from '@/features/chat/upload';
+
+/** A file on this phone, or one already on the server (a sent photo put back to edit): signed in. */
+const imageSource = (uri: string) => (uri.startsWith(API_URL) ? { uri, headers: authHeaders() } : { uri });
 
 /** A picked file as a chip: its preview, name and what is happening to it; the X takes it out. */
 function DraftChip({ draft, onRemove }: { draft: DraftFile; onRemove: () => void }) {
@@ -87,7 +91,7 @@ function DraftChip({ draft, onRemove }: { draft: DraftFile; onRemove: () => void
         >
           {picture ? (
             <Image
-              source={{ uri: draft.file.uri }}
+              source={imageSource(draft.file.uri)}
               style={{ width: 44, height: 44 }}
               contentFit="cover"
               transition={dur.quick}
@@ -188,7 +192,7 @@ function ImageViewer({
       >
         <Animated.View entering={enter.pop} style={{ flex: 1 }}>
           <Image
-            source={{ uri }}
+            source={imageSource(uri)}
             style={{ flex: 1, borderRadius: radius.md }}
             contentFit="contain"
             accessibilityLabel={name}

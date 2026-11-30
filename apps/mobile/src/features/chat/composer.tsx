@@ -44,7 +44,7 @@ import { apiRequest } from '@/lib/api';
 import { useDevices } from '@/lib/data';
 import { dur, ease, enter, exit, layout } from '@/lib/motion';
 import { alpha, fonts, radius, tint, useTheme } from '@/lib/theme';
-import { getDraft, saveDraft, useDraft } from '@/lib/drafts';
+import { getDraft, saveDraft, takePutBack, useDraft, usePutBack } from '@/lib/drafts';
 import { useStored } from '@/lib/storage';
 import { Button, IconButton, Press, T, thud } from '@/ui/core';
 import { enableImagePaste, type PastedImage } from '../../../modules/image-paste';
@@ -294,6 +294,25 @@ export function Composer({
         })),
       );
   }
+  // A message taken back to edit: its files come back into the box with its text (as many as fit).
+  const back = usePutBack(session.id);
+  const restoreBack = useEffectEvent(() => {
+    const returned = takePutBack(session.id).slice(0, Math.max(0, files.room));
+    if (returned.length)
+      files.restore(
+        returned.map((f) => ({
+          key: newId(),
+          file: f.file,
+          ref: f.ref,
+          status: 'ready',
+          progress: 1,
+          uploadedAt: f.uploadedAt,
+        })),
+      );
+  });
+  useEffect(() => {
+    if (restored && back?.length) restoreBack();
+  }, [restored, back]);
   useEffect(() => {
     if (!restored) return;
     const uploaded = drafts.flatMap((d) =>

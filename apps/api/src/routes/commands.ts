@@ -3,6 +3,8 @@ import {
   attachmentLimit,
   CONFIGURE_AGENT_VERSION,
   ConfigureSessionRequest,
+  INSTALL_AGENT_VERSION,
+  InstallAgentRequest,
   isWithinFolder,
   RESUME_ANY_FOLDER_AGENT_VERSION,
   RESUME_FILES_AGENT_VERSION,
@@ -335,6 +337,38 @@ export async function commandRoutes(app: FastifyInstance, ctx: Services): Promis
    * Continue an ended session: the PC reopens the same conversation (same session id, full
    * history) as a session controlled from the app, and runs `text` as its next message.
    */
+  /**
+   * Installs a coding agent on the PC with its own installer (the PC runs it, checks the agent is
+   * there and reports it). Only an agent the PC doesn't have, on a PC that is online and new enough.
+   */
+  app.post('/devices/:id/agents/install', opts, async (req, reply) => {
+    const p = IdParam.safeParse(req.params);
+    if (!p.success) return reply.code(404).send({ error: 'not_found' });
+    const device = await ctx.prisma.device.findFirst({ where: { id: p.data.id, userId: req.user!.id } });
+    if (!device) return reply.code(404).send({ error: 'not_found' });
+    if (device.revokedAt) return bad(reply, 'device_revoked', 'This device was revoked.');
+    const body = parseBody(req, reply, InstallAgentRequest);
+    if (!body) return;
+    const name = agentProduct(body.provider);
+    if (outdated(reply, device.agentVersion, INSTALL_AGENT_VERSION, `Installing ${name} from here`, 409))
+      return;
+    const have = z
+      .array(OtherAgent)
+      .catch([])
+      .parse(device.agents ?? [])
+      .some((a) => a.provider === body.provider);
+    if (have) return bad(reply, 'already_installed', `${name} is already on this PC.`);
+    if (device.status !== 'Online')
+      return bad(reply, 'device_offline', 'Your PC is offline. Reconnect it to install agents.');
+    return issue(req, reply, {
+      deviceId: device.id,
+      session: null,
+      kind: 'agent.install',
+      provider: body.provider,
+      idempotencyKey: body.idempotencyKey,
+    });
+  });
+
   app.post('/sessions/:id/resume', opts, async (req, reply) => {
     const s = await ownedSession(req, reply);
     if (!s) return;

@@ -1,4 +1,4 @@
-import type { AgentAccount, ModelOption, OtherAgent } from '@pocket-agent/protocol';
+import type { AgentAccount, AgentUsage, ModelOption, OtherAgent } from '@pocket-agent/protocol';
 import { AppServerClient, type Transport } from './rpc.js';
 
 type Json = Record<string, unknown>;
@@ -51,12 +51,20 @@ export async function detectCodex(
       client.request<{ data?: Json[] }>('model/list', {}).catch(() => null),
     ]);
     const signedIn = !!account && account['account'] !== null && account['account'] !== undefined;
+    // Its limits, as Codex shows them in /status (only with an account that has them).
+    const limits = signedIn
+      ? await client
+          .request<Json>('account/rateLimits/read', { excludeResetCreditDetails: true })
+          .catch(() => null)
+      : null;
+    const usage = limits ? codexUsage(limits) : null;
     return {
       provider: 'codex',
       version: codexVersion(init.userAgent),
       signedIn,
       models: (models?.data ?? []).flatMap(toModelOption).slice(0, 40),
       account: signedIn ? codexAccount(account['account']) : null,
+      ...(usage ? { usage } : {}),
     };
   })().catch((err: Error) => {
     log('warn', `Codex check failed: ${err.message}`);
@@ -100,4 +108,53 @@ function toModelOption(m: Json): ModelOption[] {
       description: String(m['description'] ?? '').slice(0, 200),
     },
   ];
+}
+
+/** "Session (5hr)", "Weekly (7 day)", or the window's length, as the app names Claude's. */
+function windowLabel(mins: unknown): string {
+  if (mins === 300) return 'Session (5hr)';
+  if (mins === 10_080) return 'Weekly (7 day)';
+  if (typeof mins !== 'number' || mins <= 0) return 'Limit';
+  return mins % 1440 === 0 ? `${mins / 1440}-day limit` : `${Math.round(mins / 60)}-hour limit`;
+}
+
+/** Codex gives reset times in seconds since 1970 (milliseconds are taken as they are too). */
+function resetIso(at: unknown): string | null {
+  if (typeof at !== 'number' || !Number.isFinite(at) || at <= 0) return null;
+  return new Date(at < 1e12 ? at * 1000 : at).toISOString();
+}
+
+/**
+ * Codex's account/rateLimits/read as usage meters: its 5-hour and weekly windows, and any extra
+ * limit it meters separately (named as Codex names it). Null when it reports none.
+ */
+export function codexUsage(r: Json, now = Date.now()): AgentUsage | null {
+  const meters: AgentUsage['meters'] = [];
+  const add = (snap: unknown, name?: string) => {
+    if (!snap || typeof snap !== 'object') return;
+    const s = snap as Json;
+    for (const key of ['primary', 'secondary'] as const) {
+      const w = s[key] as Json | null | undefined;
+      if (!w || typeof w['usedPercent'] !== 'number') continue;
+      const label = name
+        ? `${name} · ${windowLabel(w['windowDurationMins'])}`
+        : windowLabel(w['windowDurationMins']);
+      if (meters.some((m) => m.label === label)) continue;
+      meters.push({
+        label: label.slice(0, 60),
+        percent: Math.max(0, Math.min(100, w['usedPercent'])),
+        resetsAt: resetIso(w['resetsAt']),
+      });
+    }
+  };
+  const main = r['rateLimits'] as Json | undefined;
+  add(main);
+  const byId = (r['rateLimitsByLimitId'] ?? {}) as Record<string, unknown>;
+  for (const [id, snap] of Object.entries(byId)) {
+    if (!snap || id === (main?.['limitId'] ?? 'codex')) continue;
+    const name = (snap as Json)['limitName'];
+    add(snap, typeof name === 'string' && name ? name : id);
+  }
+  if (!meters.length) return null;
+  return { meters: meters.slice(0, 8), stats: [], updatedAt: new Date(now).toISOString() };
 }

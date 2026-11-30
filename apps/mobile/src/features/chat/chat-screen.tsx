@@ -8,7 +8,12 @@ import {
   timeAgo,
   type ChatItem,
 } from '@pocket-agent/core';
-import { CommandResponse, type AgentSessionDto, type NotificationPage } from '@pocket-agent/protocol';
+import {
+  CommandResponse,
+  type AgentSessionDto,
+  type AttachmentRef,
+  type NotificationPage,
+} from '@pocket-agent/protocol';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import { ArrowLeft, Search } from 'lucide-react-native';
@@ -32,6 +37,7 @@ import {
 } from '@/features/chat/waiting';
 import { AgentName, ChatMessages, EditContext, RetryContext, WaitingReason } from '@/features/chat/messages';
 import { SessionInfo } from '@/features/chat/session-info';
+import { thumbUrl } from '@/features/chat/sent-attachments';
 import { SessionAvatar } from '@/features/sessions/badges';
 import { markRead, useApprovals, useCommands, useDevices, useEventFeed, useSession } from '@/lib/data';
 import { chatLink } from '@/lib/links';
@@ -40,7 +46,7 @@ import { ease, enter } from '@/lib/motion';
 import { dismissChatNotifications } from '@/lib/push';
 import { alpha, radius, useTheme } from '@/lib/theme';
 import { apiRequest } from '@/lib/api';
-import { getDraft, saveDraft } from '@/lib/drafts';
+import { getDraft, putBackFiles, saveDraft } from '@/lib/drafts';
 import { ConnectionStrip } from '@/ui/connection-strip';
 import { useToast } from '@/ui/toast';
 import { Button, buzz, IconButton, Press, T } from '@/ui/core';
@@ -386,14 +392,24 @@ export function ChatScreen({ id }: { id: string }) {
     key: string;
     text: string;
     command?: { id: string };
-    attachments?: unknown[];
+    attachments?: AttachmentRef[];
   }) => {
+    // Its text goes before anything already typed; its photos and files go back in the box too
+    // (they are still on the server, so they are sent again as they are, without uploading).
     const intoBox = () => {
       const d = getDraft(id);
       saveDraft(id, {
         ...d,
         text: d.text.trim() ? `${item.text}\n${d.text}` : item.text,
       });
+      putBackFiles(
+        id,
+        (item.attachments ?? []).map((ref) => ({
+          ref,
+          file: { uri: thumbUrl(ref.id), name: ref.name, mime: ref.mime, size: ref.size },
+          uploadedAt: Date.now(),
+        })),
+      );
     };
     if (!item.command) {
       // Never sent: just take it out of the chat.
@@ -407,11 +423,6 @@ export function ChatScreen({ id }: { id: string }) {
       intoBox();
       buzz(true);
       void commands.refresh();
-      if (item.attachments?.length)
-        toast({
-          title: 'Attach the files again',
-          body: 'Photos and files sent with it aren’t put back in the box.',
-        });
     } catch (err) {
       buzz(false);
       toast({ title: 'Couldn’t edit it', body: (err as Error).message, tone: 'danger' });

@@ -12,6 +12,8 @@ export const CommandKind = z.enum([
   'session.stop',
   // Mode or model of a running session, applied at once (PC agents from 0.1.8).
   'session.configure',
+  // Install a coding agent on the PC with its own installer (PC agents from INSTALL_AGENT_VERSION).
+  'agent.install',
 ]);
 export type CommandKind = z.infer<typeof CommandKind>;
 
@@ -29,6 +31,8 @@ export const CommandDto = z.object({
   effort: TurnEffort.nullable().optional(),
   /** Files sent with the message. */
   attachments: AttachmentRefs.default([]),
+  /** The coding agent it is for (agent.install, and session.start of an agent other than Claude). */
+  provider: ProviderId.nullable().optional(),
   status: CommandStatus,
   error: z.string().nullable(),
   createdAt: iso,
@@ -82,6 +86,25 @@ export type StartSessionRequest = z.infer<typeof StartSessionRequest>;
 /** Continue an ended session from the app: same conversation, reopened on the PC. */
 export const ResumeSessionRequest = StartSessionRequest.omit({ projectPath: true });
 export type ResumeSessionRequest = z.infer<typeof ResumeSessionRequest>;
+
+/**
+ * First Local Agent version that installs a coding agent when the app asks (each with its own
+ * installer, then checks it is there and reports it).
+ */
+export const INSTALL_AGENT_VERSION = '2.17.0';
+
+/**
+ * The agents the PC can install by itself: those with a command-line installer. Antigravity CLI
+ * comes from its download page, so the app shows how instead.
+ */
+export const INSTALLABLE_AGENTS = ['codex', 'opencode', 'copilot', 'cursor'] as const;
+export type InstallableAgent = (typeof INSTALLABLE_AGENTS)[number];
+export const isInstallable = (p: string): p is InstallableAgent =>
+  (INSTALLABLE_AGENTS as readonly string[]).includes(p);
+
+/** Install a coding agent on the PC (one of INSTALLABLE_AGENTS). */
+export const InstallAgentRequest = z.object({ provider: z.enum(INSTALLABLE_AGENTS), idempotencyKey });
+export type InstallAgentRequest = z.infer<typeof InstallAgentRequest>;
 
 /**
  * First Local Agent version that starts a chat with the coding agent asked for (and refuses one it
@@ -187,6 +210,8 @@ export const COMMAND_TTL_MS: Record<CommandKind, number> = {
   interrupt: 5 * 60 * 1000,
   'session.stop': 60 * 1000,
   'session.configure': 60 * 1000,
+  // Delivered at once (or not at all); the time is for the install itself, which downloads.
+  'agent.install': 15 * 60 * 1000,
 };
 
 /** A folder path in one form for comparing: forward slashes, no trailing slash, Windows case-folded. */

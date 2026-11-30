@@ -96,6 +96,30 @@ function subscribe(listener: () => void) {
   };
 }
 
+/**
+ * Files to put back in a chat's open message box (a sent message taken back to edit). The box
+ * reads its saved files only when it opens, so these are handed over separately.
+ */
+const putBack = new Map<string, DraftAttachment[]>();
+
+export function putBackFiles(sessionId: string, files: DraftAttachment[]): void {
+  if (!files.length) return;
+  putBack.set(sessionId, [...(putBack.get(sessionId) ?? []), ...files]);
+  emit();
+}
+
+/** The files waiting to go back in the box (taken: each is handed over once). */
+export function takePutBack(sessionId: string): DraftAttachment[] {
+  const files = putBack.get(sessionId) ?? [];
+  putBack.delete(sessionId);
+  return files;
+}
+
+/** Files waiting to go back in a chat's message box (live). */
+export function usePutBack(sessionId: string): DraftAttachment[] | undefined {
+  return useSyncExternalStore(subscribe, () => putBack.get(sessionId));
+}
+
 /** Every chat's draft (live): for the chat list. */
 export function useDrafts(): ReadonlyMap<string, Draft> {
   return useSyncExternalStore(subscribe, () => snapshot);

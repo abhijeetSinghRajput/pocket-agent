@@ -1,4 +1,4 @@
-import { pcAgents, pcHealth } from '@pocket-agent/core';
+import { installGuide, pcAgents, pcHealth } from '@pocket-agent/core';
 import { LATEST_AGENT_VERSION, pairingRequestId, type DeviceDto } from '@pocket-agent/protocol';
 import { describe, expect, it } from 'vitest';
 
@@ -108,7 +108,9 @@ describe('pcAgents', () => {
     expect(agents['codex']).toMatchObject({ state: 'ready', detail: 'Version 0.172.0 · 1 model' });
     expect(agents['cursor']).toMatchObject({ state: 'signed-out', command: 'agent login' });
     expect(agents['opencode']).toMatchObject({ state: 'missing' });
-    expect(agents['opencode']!.command).toBe('pocket-agent doctor');
+    // Just "not found": the install steps are behind its Install button, not repeated per row.
+    expect(agents['opencode']).toMatchObject({ label: 'Not found', detail: 'Not found on this PC' });
+    expect(agents['opencode']!.command).toBeUndefined();
   });
 
   it('names the account each agent is signed in with, where the PC knows it', () => {
@@ -149,5 +151,19 @@ describe('pcAgents', () => {
     );
     expect(agents['codex']).toMatchObject({ state: 'update', command: 'pocket-agent update' });
     expect(agents['claude-code']!.state).toBe('ready');
+  });
+});
+
+describe('installGuide', () => {
+  it('gives the install command for the PC’s system, then the sign-in', () => {
+    expect(installGuide('codex', 'windows')).toMatchObject({
+      command: 'npm install -g @openai/codex',
+      signIn: 'codex login',
+    });
+    expect(installGuide('cursor', 'windows').command).toContain('win32=true');
+    expect(installGuide('cursor', 'macos').command).toContain('| bash');
+    // Antigravity installs from its download page.
+    expect(installGuide('antigravity', 'linux').command).toBeUndefined();
+    expect(installGuide('antigravity', 'linux').link).toMatch(/^https:\/\//);
   });
 });

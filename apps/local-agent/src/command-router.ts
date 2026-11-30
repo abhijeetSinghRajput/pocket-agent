@@ -57,6 +57,8 @@ export class CommandRouter {
       now?: () => number;
       /** Chats the last run of this PC agent left behind, waiting for their next message. */
       handover?: Pick<Handover, 'dormantChat' | 'take'>;
+      /** Installs a coding agent (its installer, then its detection): null error when it's there. */
+      install?: (provider: ProviderId) => Promise<{ ok: true } | { ok: false; error: string }>;
     },
   ) {}
 
@@ -135,6 +137,17 @@ export class CommandRouter {
     if (expiresAt <= (this.deps.now ?? Date.now)()) return ack(p.commandId, 'Expired');
 
     const fail = (error: string) => ack(p.commandId, 'Failed', { error });
+    // Installing an agent touches no session: the PC's own installer adapter does it.
+    if (p.commandType === 'agent.install') {
+      if (!this.deps.install) return fail('not_supported');
+      ack(p.commandId, 'Executing');
+      try {
+        const r = await this.deps.install(p.provider);
+        return r.ok ? ack(p.commandId, 'Completed') : fail(r.error);
+      } catch (err) {
+        return fail(`install_failed: ${(err as Error).message}`.slice(0, 300));
+      }
+    }
     try {
       // Only models this PC's Claude Code lists itself.
       const model = 'model' in p ? p.model : undefined;

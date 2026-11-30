@@ -1,4 +1,4 @@
-import type { ModelOption, OtherAgent } from '@pocket-agent/protocol';
+import type { AgentUsage, ModelOption, OtherAgent } from '@pocket-agent/protocol';
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import os from 'node:os';
@@ -87,10 +87,38 @@ export async function detectOpencode(
   if (version.missing) return null;
   const listed = await exec(command, ['models']);
   const models = listed.ok ? parseModels(listed.stdout) : [];
+  // What it used this week, from its own records (it has no limits to report).
+  const stats = await exec(command, ['stats', '--days', '7']);
+  const usage = stats.ok ? parseStats(stats.stdout) : null;
   return {
     provider: 'opencode',
     version: /\d+\.\d+\.\d+[^\s]*/.exec(version.stdout)?.[0]?.slice(0, 40) ?? 'unknown',
     signedIn: models.length > 0,
     models,
+    ...(usage ? { usage } : {}),
   };
+}
+
+/**
+ * `opencode stats --days 7`: boxed tables of "Name   value" rows. Kept: the week's sessions,
+ * cost, and tokens in and out, as OpenCode prints them. Null when none of them is there.
+ */
+export function parseStats(out: string, now = Date.now()): AgentUsage | null {
+  const rows = new Map<string, string>();
+  for (const raw of out.split(/\r?\n/)) {
+    // The table's box-drawing edges become spaces.
+    const line = raw.replace(/[─-╿]/g, ' ').trim();
+    const m = /^(.+?)\s{2,}(\S.*)$/.exec(line);
+    if (m) rows.set(m[1]!.trim().toLowerCase(), m[2]!.trim());
+  }
+  const stats: AgentUsage['stats'] = [];
+  const add = (label: string, value: string | undefined) => {
+    if (value && value.length <= 40) stats.push({ label, value });
+  };
+  add('Cost (7 days)', rows.get('total cost'));
+  const input = rows.get('input');
+  const output = rows.get('output');
+  if (input || output) add('Tokens (7 days)', `${input ?? '0'} in · ${output ?? '0'} out`);
+  add('Sessions (7 days)', rows.get('sessions'));
+  return stats.length ? { meters: [], stats, updatedAt: new Date(now).toISOString() } : null;
 }

@@ -452,7 +452,7 @@ export function ConnectStatus({ step, mode }: { step: PairingStep; mode: Connect
         alignItems: 'center',
         gap: 12,
         paddingLeft: 16,
-        paddingRight: 8,
+        paddingRight: 12,
         height: 60,
         borderRadius: radius.xl,
         backgroundColor: c.card,
@@ -483,6 +483,7 @@ export function ConnectStatus({ step, mode }: { step: PairingStep; mode: Connect
           icon={Share2}
           variant="secondary"
           size="sm"
+          style={{ alignSelf: 'center' }}
           onPress={() => shareCommands(code)}
           testID="share-commands"
         />

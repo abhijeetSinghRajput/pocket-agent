@@ -1,6 +1,7 @@
 import { chatList, chatListTime, type ChatScope } from '@pocket-agent/core';
 import type { AgentSessionDto } from '@pocket-agent/protocol';
 import { useRouter } from 'expo-router';
+import { ArchiveArt } from '@/features/sessions/archive-art';
 import { Pin, Plus } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import { RefreshControl, View } from 'react-native';
@@ -248,9 +249,18 @@ function SessionsPage({ scope, query, width }: { scope: Scope; query: string; wi
     );
   } else if (!shown.length && scope === 'archived') {
     body = (
-      <Animated.View entering={arriving('archived-empty', 0)} style={{ paddingHorizontal: 20, gap: 2 }}>
-        <T variant="subheading">No archived chats</T>
-        <T variant="small" tone="muted">
+      <Animated.View
+        entering={arriving('archived-empty', 0)}
+        testID="no-archived"
+        style={{ paddingHorizontal: 20, paddingTop: 24, alignItems: 'center', gap: 2 }}
+      >
+        <View style={{ marginBottom: 12 }}>
+          <ArchiveArt width={260} />
+        </View>
+        <T variant="subheading" center>
+          No archived chats
+        </T>
+        <T variant="small" tone="muted" center>
           Long-press a chat to archive it. It moves here; nothing is deleted.
         </T>
       </Animated.View>

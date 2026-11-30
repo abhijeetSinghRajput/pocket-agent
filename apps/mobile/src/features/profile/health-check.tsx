@@ -1,13 +1,24 @@
 import { pcHealth, type HealthCheck } from '@pocket-agent/core';
-import { CircleAlert, CircleCheck, CircleX, Download, Info, Laptop, Smartphone } from 'lucide-react-native';
+import type { DeviceDto } from '@pocket-agent/protocol';
+import {
+  ChevronRight,
+  CircleAlert,
+  CircleCheck,
+  CircleX,
+  Download,
+  Info,
+  Laptop,
+  Smartphone,
+} from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { Linking, View } from 'react-native';
 import { useDevices } from '@/lib/data';
 import { currentPushState, enablePush, type PushState } from '@/lib/push';
 import { fonts, radius, useTheme } from '@/lib/theme';
-import { Button, buzz, Card, Divider, T, toneColor, type Tone } from '@/ui/core';
+import { Button, buzz, Card, Divider, Press, T, toneColor, type Tone } from '@/ui/core';
 import { CopyIconButton } from '@/ui/copy';
 import { Skeleton } from '@/ui/feedback';
+import { Sheet } from '@/ui/sheet';
 
 const LOOK: Record<HealthCheck['state'], { icon: typeof CircleCheck; tone: Tone }> = {
   ok: { icon: CircleCheck, tone: 'success' },
@@ -136,16 +147,86 @@ function Heading({ icon: Icon, text }: { icon: typeof Laptop; text: string }) {
   );
 }
 
+/** How many of a PC's checks need something. */
+const toFix = (checks: HealthCheck[]) =>
+  checks.filter((x) => x.state === 'warn' || x.state === 'fail').length;
+
+/** One PC's checks, each with what fixes it. */
+function PcChecks({ device: d }: { device: DeviceDto }) {
+  return (
+    <View testID="health-pc-checks">
+      {pcHealth(d).map((check) => (
+        <Row key={check.key} check={check}>
+          {check.state !== 'ok' && check.command && <Command text={check.command} />}
+          {check.state !== 'ok' && check.link && (
+            <View style={{ alignSelf: 'flex-start', marginTop: 8 }}>
+              <Button
+                label="Download"
+                icon={Download}
+                size="sm"
+                variant="outline"
+                onPress={() => void Linking.openURL(check.link!)}
+              />
+            </View>
+          )}
+        </Row>
+      ))}
+    </View>
+  );
+}
+
+/** A PC in the list: its name and how it is, in a word. Its checks open in a sheet. */
+function PcRow({ device: d, onOpen }: { device: DeviceDto; onOpen: () => void }) {
+  const { c } = useTheme();
+  const checks = pcHealth(d);
+  const n = toFix(checks);
+  const offline = d.status !== 'Online';
+  const tone: Tone = n ? 'warning' : 'success';
+  const Icon = n ? CircleAlert : CircleCheck;
+  const summary = n ? `${n} to fix` : 'All good';
+  return (
+    <Press
+      accessibilityRole="button"
+      accessibilityLabel={`${d.name}: ${summary}. Show details.`}
+      testID="health-pc"
+      onPress={onOpen}
+      scale={0.98}
+      style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10 }}
+    >
+      <Laptop size={18} color={c.mutedForeground} strokeWidth={2.2} />
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <T variant="smallMedium" numberOfLines={1}>
+          {d.name}
+        </T>
+        <T variant="caption" tone="muted" numberOfLines={1}>
+          {offline ? 'Offline' : 'Online'} · Pocket Agent {d.agentVersion}
+        </T>
+      </View>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+        <Icon size={15} color={toneColor(c, tone)} strokeWidth={2.4} />
+        <T variant="captionMedium" tone={tone}>
+          {summary}
+        </T>
+      </View>
+      <ChevronRight size={18} color={c.mutedForeground} />
+    </Press>
+  );
+}
+
 /**
  * Is everything set up: each PC online, up to date, linked to Claude Code, with phone approvals;
- * and this phone's notifications. Each line that isn't right says how to fix it.
+ * and this phone's notifications. Each PC is one line (its name and how it is); tapping it shows
+ * its checks, each with how to fix it, so many PCs still read at a glance.
  */
 export function HealthCheckCard() {
   const { state } = useDevices();
   const pcs = (state.data ?? []).filter((d) => d.status !== 'Revoked');
-  const problems = pcs
-    .flatMap((d) => pcHealth(d))
-    .filter((x) => x.state === 'warn' || x.state === 'fail').length;
+  const problems = pcs.reduce((n, d) => n + toFix(pcHealth(d)), 0);
+  const [openId, setOpenId] = useState<string | null>(null);
+  // Kept through the sheet's closing animation.
+  const [shownId, setShownId] = useState<string | null>(null);
+  if (openId && openId !== shownId) setShownId(openId);
+  const shown = pcs.find((d) => d.id === (openId ?? shownId));
   return (
     <Card style={{ padding: 16 }}>
       <View
@@ -169,28 +250,24 @@ export function HealthCheckCard() {
       {pcs.map((d, i) => (
         <View key={d.id}>
           {i > 0 && <Divider />}
-          <Heading icon={Laptop} text={d.name} />
-          {pcHealth(d).map((check) => (
-            <Row key={check.key} check={check}>
-              {check.state !== 'ok' && check.command && <Command text={check.command} />}
-              {check.state !== 'ok' && check.link && (
-                <View style={{ alignSelf: 'flex-start', marginTop: 8 }}>
-                  <Button
-                    label="Download"
-                    icon={Download}
-                    size="sm"
-                    variant="outline"
-                    onPress={() => void Linking.openURL(check.link!)}
-                  />
-                </View>
-              )}
-            </Row>
-          ))}
+          <PcRow device={d} onOpen={() => setOpenId(d.id)} />
         </View>
       ))}
       <Divider />
       <Heading icon={Smartphone} text="This phone" />
       <PhoneRow />
+      {shown && (
+        <Sheet
+          open={!!openId}
+          onClose={() => setOpenId(null)}
+          title={shown.name}
+          description={
+            toFix(pcHealth(shown)) ? `${toFix(pcHealth(shown))} to fix on this PC` : 'Everything is set up'
+          }
+        >
+          <PcChecks device={shown} />
+        </Sheet>
+      )}
     </Card>
   );
 }

@@ -5,6 +5,7 @@ import {
   providerAgentVersion,
   versionBelow,
   type DeviceDto,
+  type Platform,
 } from '@pocket-agent/protocol';
 import { timeAgo } from './format.js';
 import { agentProduct } from './providers.js';
@@ -158,9 +159,9 @@ export function pcAgents(d: DeviceDto): PcAgent[] {
         return {
           provider,
           state: 'missing',
-          label: 'Not installed',
-          detail: `${name} isn’t found on this PC. Installed it already? This shows why, on the PC:`,
-          command: 'pocket-agent doctor',
+          label: 'Not found',
+          // The list says this much; how to install it is behind the row's Install button.
+          detail: 'Not found on this PC',
         };
       if (!found.signedIn)
         return {
@@ -188,4 +189,62 @@ export function pcAgents(d: DeviceDto): PcAgent[] {
       };
     });
   return [claude, ...others];
+}
+
+/** How to put a coding agent on a PC: the install command (when it has one) and its own guide. */
+export interface InstallGuide {
+  /** Run in a terminal on the PC. Absent when the agent installs from its download page. */
+  command?: string;
+  /** The agent's own install page. */
+  link: string;
+  /** Run after installing, to sign in. */
+  signIn: string;
+}
+
+/** The install steps for an agent the PC doesn't have, for that PC's system. */
+export function installGuide(provider: ProviderId, platform: Platform): InstallGuide {
+  const signIn = signInCommand(provider);
+  switch (provider) {
+    case 'codex':
+      return {
+        command: 'npm install -g @openai/codex',
+        link: 'https://developers.openai.com/codex/cli',
+        signIn,
+      };
+    case 'opencode':
+      return { command: 'npm install -g opencode-ai', link: 'https://opencode.ai/docs', signIn };
+    case 'copilot':
+      return {
+        command: 'npm install -g @github/copilot',
+        link: 'https://github.com/features/copilot/cli',
+        signIn,
+      };
+    case 'cursor':
+      return {
+        command:
+          platform === 'windows'
+            ? "irm 'https://cursor.com/install?win32=true' | iex"
+            : 'curl https://cursor.com/install -fsS | bash',
+        link: 'https://cursor.com/cli',
+        signIn,
+      };
+    case 'claude-code':
+      return { link: 'https://claude.com/claude-code', signIn: 'claude' };
+    default:
+      return { link: 'https://antigravity.google/download', signIn };
+  }
+}
+
+/** Why installing an agent from the app didn't work, in words (the command's error code). */
+export function installErrorText(provider: ProviderId, error: string | null | undefined): string {
+  const name = agentProduct(provider);
+  const e = error ?? '';
+  if (e === 'device_offline') return 'Your PC is offline. Reconnect it to install agents.';
+  if (e === 'expired' || e === 'install_timed_out')
+    return `Installing ${name} took too long. Try again, or install it on the PC.`;
+  if (e === 'installed_but_not_found')
+    return `${name} installed, but Pocket Agent can’t find it yet. Run pocket-agent doctor on the PC.`;
+  if (e.startsWith('install_failed: '))
+    return `Couldn’t install ${name}: ${e.slice('install_failed: '.length)}`;
+  return `Couldn’t install ${name}. Try again, or install it on the PC.`;
 }

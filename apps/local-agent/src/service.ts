@@ -3,6 +3,7 @@ import path from 'node:path';
 import { ApprovalBroker } from './approvals.js';
 import { Handover } from './sessions/handover.js';
 import { CommandRouter, type FullAck } from './command-router.js';
+import { runInstaller, type InstallResult } from './installers.js';
 import { isHelperSession } from './providers/claude-code/helper-sessions.js';
 import { listFolders } from './folders.js';
 import { IngestServer } from './ingest-server.js';
@@ -25,7 +26,7 @@ import { IdleWake } from './providers/claude-code/wake.js';
 import { listModels } from './providers/claude-code/models.js';
 import { AttachmentClient, safeFileName } from './attachments.js';
 import { readSubagents } from './providers/claude-code/subagents.js';
-import type { AgentAccount, ClaudeUsage, ModelOption, OtherAgent } from '@pocket-agent/protocol';
+import type { AgentAccount, ClaudeUsage, ModelOption, OtherAgent, ProviderId } from '@pocket-agent/protocol';
 import { detectCodex } from './providers/codex/detect.js';
 import { detectAntigravity } from './providers/antigravity/detect.js';
 import { AntigravitySessions, spawnAcp } from './providers/antigravity/sessions.js';
@@ -80,6 +81,8 @@ export interface ServiceOptions {
   copilot?: (() => Transport) | false;
   /** `agent acp` (Cursor) stand-in (tests); false: don't look for Cursor CLI. */
   cursor?: (() => Transport) | false;
+  /** Runs an agent's installer (tests pass a fake). */
+  installer?: (provider: ProviderId) => Promise<InstallResult>;
 }
 
 /**
@@ -130,6 +133,8 @@ export class AgentService {
   private usage: ClaudeUsage | null = null;
   /** Other coding agents found on this PC (Codex), re-checked every few minutes. */
   private agents: OtherAgent[] = [];
+  /** Installs running now, by agent: asking again joins the one running. */
+  private readonly installing = new Map<ProviderId, Promise<InstallResult>>();
   /** The account Claude Code is signed in with on this PC (null: not known). */
   private claudeAccount: AgentAccount | null = null;
   /** Watches on Codex's and Claude's sign-in files, so a new sign-in reaches the app in seconds. */
@@ -268,6 +273,7 @@ export class AgentService {
       policy: () => this.policy,
       ack,
       log: opts.log,
+      install: (provider) => this.installAgent(provider),
     });
     this.link = new AgentLink({
       apiUrl: opts.apiUrl,
@@ -443,6 +449,31 @@ export class AgentService {
     this.agents = agents;
     this.claudeAccount = claudeAccount;
     this.link.send(this.settingsEvent());
+  }
+
+  /**
+   * Installs a coding agent the app asked for, with its own installer, then looks for it the way
+   * the app is told about agents (and tells the app). Done only when it is really found.
+   */
+  installAgent(provider: ProviderId): Promise<InstallResult> {
+    if (this.agents.some((a) => a.provider === provider)) return Promise.resolve({ ok: true });
+    const running = this.installing.get(provider);
+    if (running) return running;
+    const run = (async (): Promise<InstallResult> => {
+      this.opts.log('info', `Installing ${provider} (asked from the app)`);
+      const r = await (this.opts.installer ?? runInstaller)(provider);
+      // Whatever the installer said, look again: it may be there after all, or only partly.
+      await this.loadAgents().catch(() => undefined);
+      const found = this.agents.some((a) => a.provider === provider);
+      if (found) {
+        this.opts.log('info', `${provider} installed`);
+        return { ok: true };
+      }
+      this.opts.log('warn', `${provider} install: ${r.ok ? 'installed but not found' : r.error}`);
+      return r.ok ? { ok: false, error: 'installed_but_not_found' } : r;
+    })().finally(() => this.installing.delete(provider));
+    this.installing.set(provider, run);
+    return run;
   }
 
   /**

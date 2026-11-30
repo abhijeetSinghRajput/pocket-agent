@@ -5,6 +5,7 @@ import { MessagesSquare, Pin, Plus, Search, X } from 'lucide-react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useCallback, useMemo, useState } from 'react';
+import { ArchiveArt } from '@/components/agents/archive-art';
 import { NewSessionDialog } from '@/components/agents/new-session-dialog';
 import { SessionAvatar, SessionKindBadge, SessionStatusBadge } from '@/components/agents/session-badges';
 import { Button } from '@/components/ui/button';
@@ -207,9 +208,13 @@ export function AgentsView({ activeId = null }: { activeId?: string | null }) {
           </p>
         )}
         {state.status === 'ready' && !listed && scope === 'archived' && (
-          <p className="px-4 py-10 text-center text-sm text-muted-foreground">
-            No archived chats. Archive one from the Pocket Agent app (long-press a chat).
-          </p>
+          <div className="flex flex-col items-center px-4 py-8 text-center" data-testid="no-archived">
+            <ArchiveArt />
+            <p className="mt-3 text-sm font-medium">No archived chats</p>
+            <p className="text-sm text-muted-foreground">
+              Archive one from the Pocket Agent app (long-press a chat). Nothing is deleted.
+            </p>
+          </div>
         )}
         {state.status === 'ready' && !listed && scope !== 'archived' && (
           <section className="stagger mx-2.5 mt-2 flex flex-col gap-3" data-testid="no-sessions">

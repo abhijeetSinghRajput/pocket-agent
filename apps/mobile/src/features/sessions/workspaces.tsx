@@ -97,6 +97,10 @@ export function Workspaces() {
   const [picked, setPicked] = useState<string | null>(null);
   // The workspace open in the New chat browser, if any.
   const [browsing, setBrowsing] = useState<Place | null>(null);
+  // The device strip's width and its cards' width: it scrolls only when they don't fit.
+  const [stripWidth, setStripWidth] = useState(0);
+  const [contentWidth, setContentWidth] = useState(0);
+  const overflows = stripWidth > 0 && contentWidth > stripWidth + 1;
 
   if (state.data === null) {
     return state.error ? (
@@ -128,6 +132,11 @@ export function Workspaces() {
       </T>
       <ScrollView
         horizontal
+        // Only scrolls when the cards don't fit: otherwise a sideways swipe here goes to the pages
+        // (Active / All / Archived) like anywhere else on the screen.
+        scrollEnabled={overflows}
+        onLayout={(e) => setStripWidth(e.nativeEvent.layout.width)}
+        onContentSizeChange={(w) => setContentWidth(w)}
         showsHorizontalScrollIndicator={false}
         testID="workspace-devices"
         // Edge to edge: the strip scrolls under the screen's margins.

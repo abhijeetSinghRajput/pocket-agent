@@ -1,28 +1,58 @@
+import type { ProviderId } from '@pocket-agent/protocol';
 import type { WidgetTaskHandlerProps } from 'react-native-android-widget';
-import { cachedWidgetUsage, freshWidgetUsage, USAGE_WIDGET } from '@/widget/data';
-import { REFRESH_ACTION, usageWidget } from '@/widget/usage-widget';
+import { activityWidget } from '@/widget/activity-widget';
+import {
+  ACTIVITY_WIDGET,
+  cachedWidgetActivity,
+  cachedWidgetUsage,
+  freshWidgetActivity,
+  freshWidgetUsage,
+  setWidgetAgent,
+  USAGE_WIDGET,
+  widgetAgent,
+} from '@/widget/data';
+import { AGENT_ACTION, REFRESH_ACTION, usageWidget } from '@/widget/usage-widget';
 
 /**
- * Android asks for the widget to be drawn: when it is added, resized, every 30 minutes, and when
- * its refresh button is tapped. This
- * runs without the app's UI (headless), so it loads the session and the numbers by itself.
+ * Android asks for a widget to be drawn: when it is added, resized, every 30 minutes, and when a
+ * button on it is tapped (refresh; on the usage widget, an agent's chip). This runs without the
+ * app's UI (headless), so it loads the session and the numbers by itself.
  */
 export async function widgetTaskHandler(props: WidgetTaskHandlerProps): Promise<void> {
-  if (props.widgetInfo.widgetName !== USAGE_WIDGET) return;
-  const { height } = props.widgetInfo;
-  switch (props.widgetAction) {
-    case 'WIDGET_ADDED':
-    case 'WIDGET_UPDATE':
-    case 'WIDGET_RESIZED':
-      props.renderWidget(usageWidget(await freshWidgetUsage(), { height }));
-      break;
-    case 'WIDGET_CLICK':
-      if (props.clickAction !== REFRESH_ACTION) break;
+  const { widgetName, height } = props.widgetInfo;
+  const action = props.widgetAction;
+  const click = action === 'WIDGET_CLICK' ? (props.clickAction ?? '') : '';
+
+  if (widgetName === USAGE_WIDGET) {
+    const draw = async (fresh: boolean, refreshing = false) =>
+      props.renderWidget(
+        usageWidget(fresh ? await freshWidgetUsage() : await cachedWidgetUsage(), {
+          height,
+          refreshing,
+          selected: await widgetAgent(),
+        }),
+      );
+    if (action === 'WIDGET_ADDED' || action === 'WIDGET_UPDATE' || action === 'WIDGET_RESIZED')
+      return void (await draw(true));
+    if (click.startsWith(AGENT_ACTION)) {
+      // Another agent picked: its numbers are already saved, so it switches at once.
+      await setWidgetAgent(click.slice(AGENT_ACTION.length) as ProviderId);
+      return void (await draw(false));
+    }
+    if (click === REFRESH_ACTION) {
       // At once: the last numbers, marked as updating; then the fresh ones.
-      props.renderWidget(usageWidget(await cachedWidgetUsage(), { height, refreshing: true }));
-      props.renderWidget(usageWidget(await freshWidgetUsage(), { height }));
-      break;
-    default:
-      break;
+      await draw(false, true);
+      await draw(true);
+    }
+    return;
+  }
+
+  if (widgetName === ACTIVITY_WIDGET) {
+    if (action === 'WIDGET_ADDED' || action === 'WIDGET_UPDATE' || action === 'WIDGET_RESIZED')
+      return void props.renderWidget(activityWidget(await freshWidgetActivity(), { height }));
+    if (click === REFRESH_ACTION) {
+      props.renderWidget(activityWidget(await cachedWidgetActivity(), { height, refreshing: true }));
+      props.renderWidget(activityWidget(await freshWidgetActivity(), { height }));
+    }
   }
 }

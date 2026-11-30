@@ -32,7 +32,7 @@ interface CommandPayload {
   attachments?: AttachmentRef[];
   /** session.start: continue the command's session instead of starting a new one. */
   resume?: boolean;
-  /** session.start: the coding agent to start (absent: Claude Code). */
+  /** session.start: the coding agent to start (absent: Claude Code); agent.install: the one to install. */
   provider?: ProviderId;
 }
 
@@ -49,6 +49,7 @@ export function toCommandDto(c: Command): CommandDto {
     permissionMode: p.permissionMode ?? null,
     effort: p.effort ?? null,
     attachments: AttachmentRefs.catch([]).parse(p.attachments ?? []),
+    provider: p.provider ?? null,
     status: c.status,
     error: c.error,
     createdAt: c.createdAt.toISOString(),
@@ -125,7 +126,9 @@ export function commandFrame(c: Command, externalSessionId: string | null) {
               ...(p.permissionMode ? { permissionMode: p.permissionMode } : {}),
               ...(p.model ? { model: p.model } : {}),
             }
-          : { ...base, commandType: c.commandType as 'interrupt' | 'session.stop' };
+          : c.commandType === 'agent.install'
+            ? { ...base, commandType: 'agent.install' as const, provider: p.provider! }
+            : { ...base, commandType: c.commandType as 'interrupt' | 'session.stop' };
   return BackendToAgent.parse(
     createEvent('command.execute', payload, {
       deviceId: c.deviceId,

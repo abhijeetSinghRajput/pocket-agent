@@ -14,7 +14,7 @@ const config: ExpoConfig = {
   name: 'Pocket Agent',
   slug: 'pocket-agent',
   owner: 'pocket-agents-team',
-  version: '2.4.1',
+  version: '2.5.0',
   orientation: 'portrait',
   icon: './assets/images/icon.png',
   scheme: 'pocketagent',
@@ -25,7 +25,7 @@ const config: ExpoConfig = {
   },
   android: {
     package: 'com.mrcodium.pocketagent',
-    versionCode: 10,
+    versionCode: 11,
     // Firebase config for push (Firebase console → project settings → the Android app). Locally:
     // GOOGLE_SERVICES_JSON=./google-services.json; on EAS: a file environment variable of that name.
     ...(process.env.GOOGLE_SERVICES_JSON ? { googleServicesFile: process.env.GOOGLE_SERVICES_JSON } : {}),
@@ -91,7 +91,7 @@ const config: ExpoConfig = {
         // Photos only, never video. (The microphone is for dictation: modules/speech-input.)
       },
     ],
-    // The home-screen widget (Android): Claude usage of your PC.
+    // The home-screen widgets (Android): agent usage of your PC, and activity across agents.
     [
       'react-native-android-widget',
       {
@@ -103,8 +103,8 @@ const config: ExpoConfig = {
         widgets: [
           {
             name: 'Usage',
-            label: 'Claude usage',
-            description: 'Your Claude plan usage: the session and weekly limits of your PC.',
+            label: 'Agent usage',
+            description: 'Usage of the coding agents on your PC: Claude and Codex limits, OpenCode cost.',
             minWidth: '250dp',
             minHeight: '210dp',
             targetCellWidth: 4,
@@ -115,6 +115,18 @@ const config: ExpoConfig = {
             updatePeriodMillis: 30 * 60 * 1000,
             // What the widget picker shows: a picture of the widget.
             previewImage: './assets/images/widget-preview.png',
+          },
+          {
+            // Chats still going with any agent, and requests waiting for your OK.
+            name: 'Activity',
+            label: 'Agent activity',
+            description: 'Your chats with any agent that are working or waiting, and approvals to answer.',
+            minWidth: '250dp',
+            minHeight: '180dp',
+            targetCellWidth: 4,
+            targetCellHeight: 3,
+            resizeMode: 'horizontal|vertical',
+            updatePeriodMillis: 30 * 60 * 1000,
           },
         ],
       },

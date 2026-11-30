@@ -702,3 +702,55 @@ describe('taking a waiting message back (edit)', () => {
     expect((await withdraw(other, id)).statusCode).toBe(404);
   });
 });
+
+describe('installing an agent on the PC', () => {
+  async function pc(agentVersion: string) {
+    const s = await setup();
+    await t.ctx.prisma.device.update({ where: { id: s.deviceId }, data: { agentVersion } });
+    return s;
+  }
+  const install = (s: { deviceId: string; cookie: string }, provider: string) =>
+    post(`/devices/${s.deviceId}/agents/install`, s.cookie, { provider, idempotencyKey: randomUUID() });
+
+  it('goes to the PC naming the agent, and follows it to the end', async () => {
+    const s = await pc('2.17.0');
+    const res = await install(s, 'codex');
+    expect(res.statusCode).toBe(201);
+    const { command } = CommandResponse.parse(res.json());
+    expect(command).toMatchObject({ commandType: 'agent.install', provider: 'codex', status: 'Pending' });
+    const frame = await s.agent.next(
+      (m) =>
+        m['eventType'] === 'command.execute' &&
+        (m['payload'] as { commandType: string }).commandType === 'agent.install',
+    );
+    expect(frame['payload']).toMatchObject({ commandId: command.id, provider: 'codex' });
+    await s.agent.send(ackCmd(command.id, 'Executing'));
+    await s.agent.send(ackCmd(command.id, 'Completed'));
+    await waitFor(async () => (await dbCommand(command.id)).status === 'Completed');
+    s.agent.ws.close();
+  });
+
+  it('only agents with an installer, on a PC new enough, that doesn’t have it yet', async () => {
+    const old = await pc('2.16.0');
+    expect((await install(old, 'codex')).json().error).toBe('agent_outdated');
+    old.agent.ws.close();
+
+    const s = await pc('2.17.0');
+    expect((await install(s, 'antigravity')).statusCode).toBe(400);
+    expect((await install(s, 'claude-code')).statusCode).toBe(400);
+    await t.ctx.prisma.device.update({
+      where: { id: s.deviceId },
+      data: { agents: [{ provider: 'opencode', version: '1.0.0', signedIn: false, models: [] }] },
+    });
+    expect((await install(s, 'opencode')).json().error).toBe('already_installed');
+    expect(await t.ctx.prisma.command.count({ where: { deviceId: s.deviceId } })).toBe(0);
+    s.agent.ws.close();
+  });
+
+  it('refuses while the PC is offline', async () => {
+    const s = await pc('2.17.0');
+    await t.ctx.prisma.device.update({ where: { id: s.deviceId }, data: { status: 'Offline' } });
+    expect((await install(s, 'cursor')).json().error).toBe('device_offline');
+    s.agent.ws.close();
+  });
+});

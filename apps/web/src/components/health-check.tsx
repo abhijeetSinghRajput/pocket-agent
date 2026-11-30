@@ -1,8 +1,9 @@
 'use client';
 
 import { pcHealth, type HealthCheck } from '@pocket-agent/core';
-import { DeviceListResponse, NotificationSettingsDto } from '@pocket-agent/protocol';
+import { DeviceListResponse, NotificationSettingsDto, type DeviceDto } from '@pocket-agent/protocol';
 import {
+  ChevronRight,
   CircleAlert,
   CircleCheck,
   CircleX,
@@ -15,6 +16,7 @@ import {
 import { useCallback, useState, type ReactNode } from 'react';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { CopyButton } from '@/components/ui/copy-button';
+import { Sheet } from '@/components/ui/sheet';
 import { apiRequest } from '@/lib/api';
 import { useLiveRefresh } from '@/lib/live';
 import { enablePush, PUSH_UNSUPPORTED_TEXT, pushChanged, usePushStatus } from '@/lib/push';
@@ -132,9 +134,69 @@ function Heading({ icon: Icon, text }: { icon: LucideIcon; text: string }) {
   );
 }
 
+/** How many of a PC's checks need something. */
+const toFix = (checks: HealthCheck[]) =>
+  checks.filter((x) => x.state === 'warn' || x.state === 'fail').length;
+
+/** One PC's checks, each with what fixes it. */
+function PcChecks({ device: d }: { device: DeviceDto }) {
+  return (
+    <ul data-testid="health-pc-checks">
+      {pcHealth(d).map((check) => (
+        <Row key={check.key} check={check}>
+          {check.state !== 'ok' && check.command && <Command text={check.command} />}
+          {check.state !== 'ok' && check.link && (
+            <a
+              href={check.link}
+              target="_blank"
+              rel="noreferrer"
+              className={buttonVariants({ variant: 'outline', size: 'sm', className: 'mt-2' })}
+            >
+              <Download aria-hidden />
+              Download
+            </a>
+          )}
+        </Row>
+      ))}
+    </ul>
+  );
+}
+
+/** A PC in the list: its name and how it is, in a word. Its checks open in a sheet. */
+function PcRow({ device: d, onOpen }: { device: DeviceDto; onOpen: () => void }) {
+  const n = toFix(pcHealth(d));
+  const Icon = n ? CircleAlert : CircleCheck;
+  const summary = n ? `${n} to fix` : 'All good';
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      data-testid="health-pc"
+      aria-label={`${d.name}: ${summary}. Show details.`}
+      className="flex w-full items-center gap-3 rounded-lg py-2.5 text-left transition-transform outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 active:scale-[0.98]"
+    >
+      <Laptop className="size-[18px] shrink-0 text-muted-foreground" strokeWidth={2.2} aria-hidden />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-medium">{d.name}</span>
+        <span className="block truncate text-xs text-muted-foreground">
+          {d.status === 'Online' ? 'Online' : 'Offline'} · Pocket Agent {d.agentVersion}
+        </span>
+      </span>
+      <span
+        className={cn('flex items-center gap-1.5 text-xs font-medium', n ? 'text-warning' : 'text-success')}
+      >
+        <Icon className="size-[15px]" strokeWidth={2.4} aria-hidden />
+        {summary}
+      </span>
+      <ChevronRight className="size-[18px] shrink-0 text-muted-foreground" aria-hidden />
+    </button>
+  );
+}
+
 /**
  * Is everything set up: each PC online, up to date, linked to Claude Code, with phone approvals;
- * and this device's notifications. Each line that isn't right says how to fix it. As in the app.
+ * and this device's notifications. As in the app: each PC is one line (its name and how it is);
+ * clicking it shows its checks, each with how to fix it, so many PCs still read at a glance.
  */
 export function HealthCheckCard() {
   const fetcher = useCallback(
@@ -147,9 +209,13 @@ export function HealthCheckCard() {
     (e) => e.eventType === 'device.status.changed',
   );
   const pcs = (state.data ?? []).filter((d) => d.status !== 'Revoked');
-  const problems = pcs
-    .flatMap((d) => pcHealth(d))
-    .filter((x) => x.state === 'warn' || x.state === 'fail').length;
+  const problems = pcs.reduce((n, d) => n + toFix(pcHealth(d)), 0);
+  const [openId, setOpenId] = useState<string | null>(null);
+  // Kept through the sheet's closing animation.
+  const [shownId, setShownId] = useState<string | null>(null);
+  if (openId && openId !== shownId) setShownId(openId);
+  const shown = pcs.find((d) => d.id === (openId ?? shownId));
+  const shownToFix = shown ? toFix(pcHealth(shown)) : 0;
   return (
     <section
       className="rounded-xl bg-card p-4"
@@ -181,26 +247,8 @@ export function HealthCheckCard() {
         </p>
       )}
       {pcs.map((d, i) => (
-        <div key={d.id} className={cn(i > 0 && 'border-t pt-2')}>
-          <Heading icon={Laptop} text={d.name} />
-          <ul>
-            {pcHealth(d).map((check) => (
-              <Row key={check.key} check={check}>
-                {check.state !== 'ok' && check.command && <Command text={check.command} />}
-                {check.state !== 'ok' && check.link && (
-                  <a
-                    href={check.link}
-                    target="_blank"
-                    rel="noreferrer"
-                    className={buttonVariants({ variant: 'outline', size: 'sm', className: 'mt-2' })}
-                  >
-                    <Download aria-hidden />
-                    Download
-                  </a>
-                )}
-              </Row>
-            ))}
-          </ul>
+        <div key={d.id} className={cn(i > 0 && 'border-t')}>
+          <PcRow device={d} onOpen={() => setOpenId(d.id)} />
         </div>
       ))}
       <div className={cn(pcs.length > 0 && 'mt-2 border-t pt-2')}>
@@ -209,6 +257,17 @@ export function HealthCheckCard() {
           <ThisDeviceRow />
         </ul>
       </div>
+      {shown && (
+        <Sheet
+          open={!!openId}
+          onOpenChange={(o) => !o && setOpenId(null)}
+          title={shown.name}
+          description={shownToFix ? `${shownToFix} to fix on this PC` : 'Everything is set up'}
+          testId="health-pc-sheet"
+        >
+          <PcChecks device={shown} />
+        </Sheet>
+      )}
     </section>
   );
 }

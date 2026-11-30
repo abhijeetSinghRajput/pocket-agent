@@ -190,7 +190,12 @@ export function Segmented<V extends string>({
     0,
     options.findIndex((o) => o.value === value),
   );
-  const seg = width ? (width - 6) / options.length : 0;
+  // One inset on every side of the pill, inside the track's border; its corners follow the track's.
+  const h = large ? 52 : 40;
+  const edge = strong ? 1 : 0;
+  const inset = strong ? 4 : 3;
+  const round = large ? radius.xl : radius.lg;
+  const seg = width ? (width - 2 * edge - 2 * inset) / options.length : 0;
   const x = useSharedValue(0);
   useEffect(() => {
     x.set(withSpring(index * seg, settleSpring));
@@ -206,11 +211,11 @@ export function Segmented<V extends string>({
       style={{
         flexDirection: 'row',
         backgroundColor: strong ? c.background : c.muted,
-        borderRadius: radius.lg,
-        borderWidth: strong ? 1 : 0,
+        borderRadius: round,
+        borderWidth: edge,
         borderColor: c.border,
-        padding: strong ? 2 : 3,
-        height: large ? 52 : 40,
+        padding: inset,
+        height: h,
         opacity: disabled ? 0.5 : 1,
       }}
     >
@@ -220,11 +225,11 @@ export function Segmented<V extends string>({
             {
               // Inside the border and padding, the same gap on every side.
               position: 'absolute',
-              top: strong ? 2 : 3,
-              left: strong ? 2 : 3,
+              top: inset,
+              left: inset,
               width: seg,
-              height: (large ? 52 : 40) - (strong ? 4 : 6),
-              borderRadius: large ? radius.lg : radius.md + 1,
+              height: h - 2 * edge - 2 * inset,
+              borderRadius: round - inset,
               backgroundColor: strong ? c.primary : c.card,
               // Android draws an elevated view as a stray hard rectangle while a screen fades in or
               // out (the tab switch), so there the pill gets a hairline edge instead of elevation.

@@ -207,6 +207,30 @@ export type AgentAccount = z.infer<typeof AgentAccount>;
  * A coding agent besides Claude Code found on the PC (Codex): whether chats can be started with it
  * (installed and signed in) and the models it offers. Claude Code itself is reported by `models`.
  */
+/**
+ * How much of an agent a PC has used, as the agent itself reports it (PCs from 2.17.0): its limits
+ * as a share used (Codex's 5-hour and weekly windows), and plain figures where the agent only keeps
+ * totals (OpenCode's cost and tokens). An agent that reports nothing has no usage at all.
+ */
+export const AgentUsage = z.object({
+  meters: z
+    .array(
+      z.object({
+        label: z.string().max(60),
+        percent: z.number().min(0).max(100),
+        resetsAt: z.iso.datetime({ offset: true }).nullable(),
+      }),
+    )
+    .max(8)
+    .default([]),
+  stats: z
+    .array(z.object({ label: z.string().max(60), value: z.string().max(40) }))
+    .max(8)
+    .default([]),
+  updatedAt: z.iso.datetime({ offset: true }),
+});
+export type AgentUsage = z.infer<typeof AgentUsage>;
+
 export const OtherAgent = z.object({
   provider: ProviderId.exclude(['claude-code']),
   /** The agent's own version, e.g. "0.172.0". */
@@ -216,6 +240,8 @@ export const OtherAgent = z.object({
   models: z.array(ModelOption).max(40).default([]),
   /** The account it is signed in with, when the agent says (PCs from 2.14.0). */
   account: AgentAccount.nullable().optional(),
+  /** What the agent reports it has used (PCs from 2.17.0; absent when it reports nothing). */
+  usage: AgentUsage.nullable().optional(),
 });
 export type OtherAgent = z.infer<typeof OtherAgent>;
 
@@ -380,6 +406,13 @@ export const CommandExecute = defineEvent(
       commandType: z.literal('session.configure'),
       permissionMode: TurnMode.optional(),
       model: ModelId.optional(),
+      expiresAt,
+    }),
+    z.object({
+      commandId: z.uuid(),
+      commandType: z.literal('agent.install'),
+      /** The agent to install (PC agents from INSTALL_AGENT_VERSION; older ones never get it). */
+      provider: ProviderId,
       expiresAt,
     }),
     z.object({ commandId: z.uuid(), commandType: z.literal('interrupt'), expiresAt }),

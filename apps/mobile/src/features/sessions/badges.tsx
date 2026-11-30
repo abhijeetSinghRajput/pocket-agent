@@ -1,6 +1,6 @@
 import { hooksAreConnected } from '@pocket-agent/core';
 import type { AgentSessionDto, AgentStatus, ProviderId } from '@pocket-agent/protocol';
-import { Bot, Code, EyeOff, SquareTerminal } from 'lucide-react-native';
+import { Code, EyeOff, SquareTerminal } from 'lucide-react-native';
 import { useEffect } from 'react';
 import { Image, StyleSheet, View } from 'react-native';
 import Animated, {
@@ -14,6 +14,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { Circle, Defs, LinearGradient, Path, Stop, Svg } from 'react-native-svg';
 import { alpha, radius, useTheme, type Colors } from '@/lib/theme';
+import { AgentsIcon } from '@/ui/agents-icon';
 import { Dot, T, type Tone } from '@/ui/core';
 import { Roll } from '@/ui/feedback';
 
@@ -472,7 +473,11 @@ export function SessionKindBadge({
   const e = session.metadata?.['entrypoint'];
   const iconSize = 14;
   let icon;
-  if (session.mode === 'managed') icon = <Bot size={iconSize} color={c.primary} strokeWidth={2} />;
+  // Started from Pocket Agent: the Agents tab's own mark, in its duotone.
+  if (session.mode === 'managed')
+    icon = (
+      <AgentsIcon size={iconSize + 2} color={c.primary} fill={alpha(c.primary, 0.2)} strokeWidth={2.2} />
+    );
   else if (e === 'claude-vscode' || e === 'codex-vscode')
     icon = <VsCodeIcon size={iconSize} color={c.toolLink} />;
   else if (e === 'cli')

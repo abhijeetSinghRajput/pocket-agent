@@ -1,6 +1,7 @@
 import { hooksAreConnected } from '@pocket-agent/core';
 import type { AgentSessionDto, AgentStatus } from '@pocket-agent/protocol';
-import { Bot, Code, EyeOff, SquareTerminal } from 'lucide-react';
+import { Code, EyeOff, SquareTerminal } from 'lucide-react';
+import { AgentsIcon } from '@/components/agents-icon';
 import type { ReactNode } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { AGENT_LOGOS, AgentLogo, agentBackdrop, agentInk } from '@/components/agents/agent-logos';
@@ -138,10 +139,15 @@ function VsCodeIcon({ className }: { className?: string }) {
   );
 }
 
+const ManagedIcon = ({ className }: { className?: string }) => (
+  <AgentsIcon className={className} fill="currentColor" fillOpacity={0.2} strokeWidth={2.2} />
+);
+
 type KindIcon = { Icon: (p: { className?: string }) => ReactNode; cls: string };
 
 function kindIcon(s: Pick<AgentSessionDto, 'mode' | 'metadata'>): KindIcon {
-  if (s.mode === 'managed') return { Icon: Bot, cls: 'text-primary' };
+  // Started from Pocket Agent: the Agents tab's own mark, in its duotone.
+  if (s.mode === 'managed') return { Icon: ManagedIcon, cls: 'text-primary' };
   const e = s.metadata?.['entrypoint'];
   if (e === 'claude-vscode' || e === 'codex-vscode')
     return { Icon: VsCodeIcon, cls: 'text-[#0078d4] dark:text-[#3ea6ff]' };

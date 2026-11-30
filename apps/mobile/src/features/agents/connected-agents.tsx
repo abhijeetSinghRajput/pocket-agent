@@ -1,4 +1,4 @@
-import { agentProduct, installGuide, pcAgents, timeAgo, type PcAgent } from '@pocket-agent/core';
+import { agentProduct, deviceList, installGuide, pcAgents, timeAgo, type PcAgent } from '@pocket-agent/core';
 import {
   INSTALL_AGENT_VERSION,
   isInstallable,
@@ -6,16 +6,15 @@ import {
   type DeviceDto,
   type ProviderId,
 } from '@pocket-agent/protocol';
-import { router } from 'expo-router';
-import { ChevronRight, Download, ExternalLink, Laptop, MonitorOff, UserRound } from 'lucide-react-native';
-import { useState } from 'react';
+import { ChevronDown, Download, ExternalLink, Laptop, MonitorOff, UserRound } from 'lucide-react-native';
+import { useEffect, useState } from 'react';
 import { Linking, View } from 'react-native';
-import Animated from 'react-native-reanimated';
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useInstalls } from '@/features/agents/installs';
 import { AgentLogo, agentBackdrop } from '@/features/sessions/badges';
-import { enter, layout } from '@/lib/motion';
-import { fonts, radius, useTheme } from '@/lib/theme';
-import { Badge, Button, Card, Divider, Press, T, type Tone } from '@/ui/core';
+import { dur, ease, enter, exit, layout } from '@/lib/motion';
+import { alpha, fonts, radius, useTheme } from '@/lib/theme';
+import { Badge, Button, Card, Divider, Dot, Press, T, tap, type Tone } from '@/ui/core';
 import { CopyIconButton } from '@/ui/copy';
 import { EmptyState, Notice, Skeleton } from '@/ui/feedback';
 import { LabelSeparator } from '@/ui/separator';
@@ -138,36 +137,6 @@ function InstallSheet({
         </View>
       )}
     </Sheet>
-  );
-}
-
-/** The PC is offline: when it was last seen, and the way to its device page. Not an error. */
-function OfflineCard({ device: d }: { device: DeviceDto }) {
-  const { c } = useTheme();
-  const seen = d.lastHeartbeatAt ? `Last seen ${timeAgo(d.lastHeartbeatAt)}` : 'Never connected';
-  return (
-    <Press
-      accessibilityRole="button"
-      accessibilityLabel={`Your PC is offline. ${seen}. Open Devices.`}
-      testID="pc-offline"
-      onPress={() => router.push('/devices')}
-      scale={0.98}
-    >
-      <Card style={{ padding: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-        <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-            <MonitorOff size={20} color={c.warning} strokeWidth={2} />
-            <T variant="subheading" numberOfLines={1} style={{ flexShrink: 1 }}>
-              Your PC is offline
-            </T>
-          </View>
-          <T variant="small" tone="muted" numberOfLines={1}>
-            {seen}
-          </T>
-        </View>
-        <ChevronRight size={20} color={c.mutedForeground} />
-      </Card>
-    </Press>
   );
 }
 
@@ -320,16 +289,20 @@ function AgentRow({ agent: a }: { agent: PcAgent }) {
 function AgentList({
   agents,
   missing,
+  flat = false,
 }: {
   agents: PcAgent[];
+  /** Part of the card it sits in (the PC's open card): no card of its own. */
+  flat?: boolean;
   /** These agents aren't on the PC: each gets Install. */
   missing?: { offline: boolean; installing: (p: ProviderId) => boolean; onInstall: (p: ProviderId) => void };
 }) {
+  const Box = flat ? View : Card;
   return (
-    <Card>
+    <Box>
       {agents.map((a, i) => (
         <View key={a.provider}>
-          {i > 0 && <Divider inset={16} />}
+          {(i > 0 || flat) && <Divider inset={16} />}
           {missing ? (
             <MissingRow
               agent={a}
@@ -342,16 +315,17 @@ function AgentList({
           )}
         </View>
       ))}
-    </Card>
+    </Box>
   );
 }
 
 /**
- * One PC: its name and whether it is online, then its agents as it last reported them: the ones
- * on it, and under a separator, the ones it doesn't have.
+ * One PC as an accordion: closed, its name, whether it is online, how many agents are ready and
+ * all of their marks (the ones it can't chat with yet muted); tapped, it opens on its agents as it
+ * last reported them, and under a separator the ones it doesn't have, each with Install.
  */
-function PcCard({ device: d, index }: { device: DeviceDto; index: number }) {
-  const { c } = useTheme();
+function PcCard({ device: d, index, startOpen }: { device: DeviceDto; index: number; startOpen: boolean }) {
+  const { c, dark } = useTheme();
   const online = d.status === 'Online';
   const all = pcAgents(d);
   const agents = all.filter((a) => a.state !== 'missing').sort((x, y) => ORDER[x.state] - ORDER[y.state]);
@@ -359,52 +333,132 @@ function PcCard({ device: d, index }: { device: DeviceDto; index: number }) {
   const ready = all.filter((a) => a.state === 'ready').length;
   const [asking, setAsking] = useState<ProviderId | null>(null);
   const installs = useInstalls();
+  const [open, setOpen] = useState(startOpen);
+  // The chevron turns with the card as it opens and closes.
+  const turn = useSharedValue(startOpen ? 1 : 0);
+  useEffect(() => {
+    turn.set(withTiming(open ? 1 : 0, { duration: dur.enter, easing: ease.move }));
+  }, [open, turn]);
+  const chevron = useAnimatedStyle(() => ({ transform: [{ rotate: `${turn.value * 180}deg` }] }));
+  const seen = d.lastHeartbeatAt ? `last seen ${timeAgo(d.lastHeartbeatAt)}` : 'never connected';
+  const status = online ? `Online · ${ready} of ${all.length} ready` : `Offline · ${seen}`;
+
   return (
-    <Animated.View entering={enter.rise(index)} layout={layout} style={{ gap: 10 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 4 }}>
-        <Laptop size={16} color={c.mutedForeground} />
-        <T
-          variant="overline"
-          tone="muted"
-          numberOfLines={1}
-          style={{ flexShrink: 1 }}
-          accessibilityRole="header"
+    <Animated.View entering={enter.rise(index)} layout={layout} testID={`pc-${d.id}`}>
+      <Card style={{ overflow: 'hidden' }}>
+        <Press
+          accessibilityRole="button"
+          accessibilityState={{ expanded: open }}
+          accessibilityLabel={`${d.name}. ${status}. ${open ? 'Hide' : 'Show'} its agents.`}
+          testID="pc-card-toggle"
+          onPress={() => {
+            tap();
+            setOpen((o) => !o);
+          }}
+          haptic={false}
+          scale={0.99}
+          style={{ paddingHorizontal: 16, paddingTop: 14, paddingBottom: 14, gap: 12 }}
         >
-          {d.name.toUpperCase()}
-        </T>
-        <View style={{ flex: 1 }} />
-        <T variant="caption" tone="muted">
-          {ready} of {all.length} ready
-        </T>
-      </View>
-      {!online && <OfflineCard device={d} />}
-      {agents.length > 0 && <AgentList agents={agents} />}
-      {missing.length > 0 && (
-        <>
-          <View style={{ marginTop: 6 }}>
-            <LabelSeparator label="Not installed" />
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+            <View
+              style={{
+                width: 40,
+                height: 40,
+                borderRadius: radius.md,
+                backgroundColor: c.muted,
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Laptop size={20} color={c.mutedForeground} strokeWidth={2} />
+            </View>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <T variant="subheading" numberOfLines={1} accessibilityRole="header">
+                {d.name}
+              </T>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
+                {online ? (
+                  <Dot color={c.success} />
+                ) : (
+                  <MonitorOff size={13} color={c.warning} strokeWidth={2.2} />
+                )}
+                <T variant="caption" tone="muted" numberOfLines={1} style={{ flexShrink: 1 }}>
+                  {status}
+                </T>
+              </View>
+            </View>
+            <Animated.View style={chevron}>
+              <ChevronDown size={20} color={c.mutedForeground} />
+            </Animated.View>
           </View>
-          <AgentList
-            agents={missing}
-            missing={{
-              offline: !online,
-              installing: (p) => installs.isInstalling(d.id, p),
-              onInstall: setAsking,
-            }}
-          />
-          {!online && (
-            <T variant="caption" tone="muted" center>
-              PC is offline. Reconnect your PC to install agents.
-            </T>
-          )}
-          <InstallSheet
-            provider={asking}
-            device={d}
-            onClose={() => setAsking(null)}
-            onInstall={(p) => void installs.install(d.id, p)}
-          />
-        </>
-      )}
+          {/* Every agent at a glance: the ones it can chat with now in colour, the rest muted. */}
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginLeft: 52 }}>
+            {all.map((a) => (
+              <View
+                key={a.provider}
+                accessible={false}
+                style={{
+                  width: 30,
+                  height: 30,
+                  borderRadius: 15,
+                  backgroundColor: agentBackdrop(a.provider, dark),
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  opacity: a.state === 'ready' && online ? 1 : 0.32,
+                }}
+              >
+                <AgentLogo provider={a.provider} size={17} />
+              </View>
+            ))}
+          </View>
+        </Press>
+        {open && (
+          <Animated.View entering={enter.fade} exiting={exit.fade} layout={layout}>
+            {agents.length > 0 && <AgentList agents={agents} flat />}
+            {missing.length > 0 && (
+              <>
+                <View
+                  style={{
+                    paddingHorizontal: 16,
+                    paddingTop: 10,
+                    paddingBottom: 2,
+                    backgroundColor: alpha(c.muted, 0.35),
+                  }}
+                >
+                  <LabelSeparator label="Not installed" />
+                </View>
+                <View style={{ backgroundColor: alpha(c.muted, 0.35) }}>
+                  <AgentList
+                    agents={missing}
+                    flat
+                    missing={{
+                      offline: !online,
+                      installing: (p) => installs.isInstalling(d.id, p),
+                      onInstall: setAsking,
+                    }}
+                  />
+                  {!online && (
+                    <T
+                      variant="caption"
+                      tone="muted"
+                      center
+                      style={{ paddingHorizontal: 16, paddingBottom: 14 }}
+                    >
+                      PC is offline. Reconnect your PC to install agents.
+                    </T>
+                  )}
+                </View>
+              </>
+            )}
+          </Animated.View>
+        )}
+      </Card>
+      <InstallSheet
+        provider={asking}
+        device={d}
+        onClose={() => setAsking(null)}
+        onInstall={(p) => void installs.install(d.id, p)}
+      />
     </Animated.View>
   );
 }
@@ -423,7 +477,8 @@ export function ConnectedAgents({
   loading: boolean;
   error: string | null;
 }) {
-  const pcs = (devices ?? []).filter((d) => d.status !== 'Revoked');
+  // Revoked PCs left out; online ones first (as on Devices).
+  const pcs = deviceList(devices ?? []);
   if (loading)
     return (
       <View accessibilityState={{ busy: true }} style={{ gap: 10 }}>
@@ -443,8 +498,9 @@ export function ConnectedAgents({
           />
         </View>
       )}
+      {/* One PC: open. Several: closed, each opens on a tap (online ones first). */}
       {pcs.map((d, i) => (
-        <PcCard key={d.id} device={d} index={i} />
+        <PcCard key={d.id} device={d} index={i} startOpen={pcs.length === 1} />
       ))}
     </>
   );

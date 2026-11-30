@@ -1,6 +1,6 @@
 'use client';
 
-import { agentProduct, installGuide, pcAgents, timeAgo, type PcAgent } from '@pocket-agent/core';
+import { agentProduct, deviceList, installGuide, pcAgents, timeAgo, type PcAgent } from '@pocket-agent/core';
 import {
   INSTALL_AGENT_VERSION,
   isInstallable,
@@ -9,7 +9,7 @@ import {
   type ProviderId,
 } from '@pocket-agent/protocol';
 import {
-  ChevronRight,
+  ChevronDown,
   Download,
   ExternalLink,
   Laptop,
@@ -17,7 +17,6 @@ import {
   MonitorOff,
   UserRound,
 } from 'lucide-react';
-import Link from 'next/link';
 import { useState } from 'react';
 import { AgentLogo, agentBackdrop, agentInk } from '@/components/agents/agent-logos';
 import { Badge } from '@/components/ui/badge';
@@ -137,27 +136,6 @@ function InstallSheet({
   );
 }
 
-/** The PC is offline: when it was last seen, and the way to its device page. Not an error. */
-function OfflineCard({ device: d }: { device: DeviceDto }) {
-  const seen = d.lastHeartbeatAt ? `Last seen ${timeAgo(d.lastHeartbeatAt)}` : 'Never connected';
-  return (
-    <Link
-      href="/devices"
-      data-testid="pc-offline"
-      className="flex items-center gap-3 rounded-2xl bg-card p-4 transition-transform active:scale-[0.98]"
-    >
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <p className="flex items-center gap-2.5 text-[15px] font-semibold">
-          <MonitorOff className="size-5 shrink-0 text-warning" aria-hidden />
-          <span className="truncate">Your PC is offline</span>
-        </p>
-        <p className="truncate text-sm text-muted-foreground">{seen}</p>
-      </div>
-      <ChevronRight className="size-5 shrink-0 text-muted-foreground" aria-hidden />
-    </Link>
-  );
-}
-
 /** An agent the PC doesn't have: its mark and name, muted, and Install (Installing… while it runs). */
 function MissingRow({
   agent: a,
@@ -266,8 +244,11 @@ function AgentRow({ agent: a }: { agent: PcAgent }) {
 function AgentList({
   agents,
   missing,
+  flat = false,
 }: {
   agents: PcAgent[];
+  /** Part of the card it sits in (the PC's open card): no card of its own. */
+  flat?: boolean;
   /** These agents aren't on the PC: each gets Install. */
   missing?: {
     offline: boolean;
@@ -277,7 +258,7 @@ function AgentList({
   };
 }) {
   return (
-    <ul className="divide-y overflow-hidden rounded-2xl bg-card">
+    <ul className={cn('divide-y overflow-hidden', flat ? 'border-t' : 'rounded-2xl bg-card')}>
       {agents.map((a) =>
         missing ? (
           <MissingRow
@@ -296,8 +277,12 @@ function AgentList({
   );
 }
 
-/** One PC: its name, how many agents are ready, then its agents and, apart, the ones it doesn't have. */
-function PcCard({ device: d }: { device: DeviceDto }) {
+/**
+ * One PC as an accordion, as in the app: closed, its name, whether it is online, how many agents
+ * are ready and all of their marks (the ones it can't chat with yet muted); clicked, it slides open
+ * on its agents, and under a separator the ones it doesn't have, each with Install.
+ */
+function PcCard({ device: d, startOpen }: { device: DeviceDto; startOpen: boolean }) {
   const online = d.status === 'Online';
   const all = pcAgents(d);
   const agents = all.filter((a) => a.state !== 'missing').sort((x, y) => ORDER[x.state] - ORDER[y.state]);
@@ -305,47 +290,100 @@ function PcCard({ device: d }: { device: DeviceDto }) {
   const ready = all.filter((a) => a.state === 'ready').length;
   const [asking, setAsking] = useState<ProviderId | null>(null);
   const installs = useInstalls();
+  const [open, setOpen] = useState(startOpen);
+  const seen = d.lastHeartbeatAt ? `last seen ${timeAgo(d.lastHeartbeatAt)}` : 'never connected';
+  const status = online ? `Online · ${ready} of ${all.length} ready` : `Offline · ${seen}`;
+  const panel = `pc-${d.id}-agents`;
   return (
-    <section className="flex flex-col gap-2.5" aria-label={d.name}>
-      <div className="flex items-center gap-2 px-1">
-        <Laptop className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-        <h2 className="truncate text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-          {d.name}
-        </h2>
-        <span className="flex-1" />
-        <span className="text-xs text-muted-foreground">
-          {ready} of {all.length} ready
+    <section className="overflow-hidden rounded-2xl bg-card" aria-label={d.name} data-testid={`pc-${d.id}`}>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={panel}
+        data-testid="pc-card-toggle"
+        onClick={() => setOpen((o) => !o)}
+        className="flex w-full flex-col gap-3 px-4 py-3.5 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset"
+      >
+        <span className="flex w-full items-center gap-3">
+          <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
+            <Laptop className="size-5" aria-hidden />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[15px] font-semibold">{d.name}</span>
+            <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+              {online ? (
+                <span className="size-[7px] shrink-0 rounded-full bg-success" aria-hidden />
+              ) : (
+                <MonitorOff className="size-3.5 shrink-0 text-warning" aria-hidden />
+              )}
+              <span className="truncate">{status}</span>
+            </span>
+          </span>
+          <ChevronDown
+            className={cn(
+              'size-5 shrink-0 text-muted-foreground transition-transform duration-300 ease-(--ease-out)',
+              open && 'rotate-180',
+            )}
+            aria-hidden
+          />
         </span>
-      </div>
-      {!online && <OfflineCard device={d} />}
-      {agents.length > 0 && <AgentList agents={agents} />}
-      {missing.length > 0 && (
-        <>
-          <div className="mt-1.5">
-            <LabelSeparator label="Not installed" />
-          </div>
-          <AgentList
-            agents={missing}
-            missing={{
-              offline: !online,
-              installing: (p) => installs.isInstalling(d.id, p),
-              error: (p) => installs.error(d.id, p),
-              onInstall: setAsking,
-            }}
-          />
-          {!online && (
-            <p className="text-center text-xs text-muted-foreground">
-              PC is offline. Reconnect your PC to install agents.
-            </p>
+        {/* Every agent at a glance: the ones it can chat with now in colour, the rest muted. */}
+        <span className="ml-[52px] flex flex-wrap gap-2" aria-hidden>
+          {all.map((a) => (
+            <span
+              key={a.provider}
+              className={cn(
+                'agent-ink grid size-[30px] place-items-center rounded-full transition-opacity',
+                !(a.state === 'ready' && online) && 'opacity-30',
+              )}
+              style={{ ...agentInk(a.provider), backgroundColor: agentBackdrop(a.provider) }}
+            >
+              <AgentLogo provider={a.provider} className="size-[17px]" />
+            </span>
+          ))}
+        </span>
+      </button>
+      {/* Slides open and closed (its height eases between none and all of it). */}
+      <div
+        id={panel}
+        className={cn(
+          'grid transition-[grid-template-rows] duration-300 ease-(--ease-out)',
+          open ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]',
+        )}
+        inert={!open}
+      >
+        <div className="min-h-0 overflow-hidden">
+          {agents.length > 0 && <AgentList agents={agents} flat />}
+          {missing.length > 0 && (
+            <div className="border-t bg-muted/30">
+              <div className="px-4 pt-2.5">
+                <LabelSeparator label="Not installed" />
+              </div>
+              <AgentList
+                agents={missing}
+                flat
+                missing={{
+                  offline: !online,
+                  installing: (p) => installs.isInstalling(d.id, p),
+                  error: (p) => installs.error(d.id, p),
+                  onInstall: setAsking,
+                }}
+              />
+              {!online && (
+                <p className="px-4 pb-3.5 text-center text-xs text-muted-foreground">
+                  PC is offline. Reconnect your PC to install agents.
+                </p>
+              )}
+            </div>
           )}
-          <InstallSheet
-            provider={asking}
-            device={d}
-            onClose={() => setAsking(null)}
-            onInstall={(p) => void installs.install(d.id, p)}
-          />
-        </>
-      )}
+        </div>
+      </div>
+      <InstallSheet
+        provider={asking}
+        device={d}
+        onClose={() => setAsking(null)}
+        onInstall={(p) => void installs.install(d.id, p)}
+      />
     </section>
   );
 }
@@ -363,7 +401,8 @@ export function ConnectedAgents({
   loading: boolean;
   error: string | null;
 }) {
-  const pcs = (devices ?? []).filter((d) => d.status !== 'Revoked');
+  // Revoked PCs left out; online ones first (as on Devices).
+  const pcs = deviceList(devices ?? []);
   if (loading)
     return (
       <div aria-busy="true" className="flex flex-col gap-2.5">
@@ -387,8 +426,9 @@ export function ConnectedAgents({
           </p>
         </div>
       )}
+      {/* One PC: open. Several: closed, each opens on a click (online ones first). */}
       {pcs.map((d) => (
-        <PcCard key={d.id} device={d} />
+        <PcCard key={d.id} device={d} startOpen={pcs.length === 1} />
       ))}
     </>
   );

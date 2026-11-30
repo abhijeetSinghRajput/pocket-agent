@@ -112,6 +112,15 @@ export async function setWidgetAgent(p: ProviderId): Promise<void> {
   await AsyncStorage.setItem(AGENT_KEY, p).catch(() => undefined);
 }
 
+/** Whether the widget's agent select is open (its list showing). */
+const PICKING_KEY = 'pocket-agent.widget.picking';
+export async function widgetPicking(): Promise<boolean> {
+  return (await AsyncStorage.getItem(PICKING_KEY).catch(() => null)) === '1';
+}
+export async function setWidgetPicking(open: boolean): Promise<void> {
+  await AsyncStorage.setItem(PICKING_KEY, open ? '1' : '0').catch(() => undefined);
+}
+
 /** GET with the saved sign-in, for code running without the app's screens. */
 async function widgetGet(path: string, signal: AbortSignal): Promise<Response | 'signed-out'> {
   const token = await loadToken();

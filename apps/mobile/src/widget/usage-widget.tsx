@@ -5,6 +5,7 @@
 import { FlexWidget, SvgWidget, TextWidget, type ColorProp } from 'react-native-android-widget';
 import type { ProviderId } from '@pocket-agent/protocol';
 import type { AgentUsageView, UsageMeter, WidgetUsage } from '@/widget/data';
+import { AgentIcon } from '@/widget/icons';
 
 /**
  * The home-screen usage widget: each agent on your PC, picked with the chips at the top. Claude's
@@ -14,6 +15,8 @@ import type { AgentUsageView, UsageMeter, WidgetUsage } from '@/widget/data';
  */
 
 export interface Palette {
+  /** Which theme this is (the agents' marks have a light and a dark ink). */
+  dark: boolean;
   bg: ColorProp;
   onPrimary: ColorProp;
   fg: ColorProp;
@@ -25,6 +28,7 @@ export interface Palette {
   success: ColorProp;
 }
 export const LIGHT: Palette = {
+  dark: false,
   bg: '#ffffff',
   onPrimary: '#fcfcfc',
   fg: '#151619',
@@ -36,6 +40,7 @@ export const LIGHT: Palette = {
   success: '#1c985a',
 };
 export const DARK: Palette = {
+  dark: true,
   bg: '#202020',
   onPrimary: '#0a0a0a',
   fg: '#f2f2f2',
@@ -122,36 +127,41 @@ export function Header({
   refreshing,
   plan,
   title = 'Usage',
+  lead,
 }: {
   p: Palette;
   refreshing: boolean;
   plan?: string | null;
   title?: string;
+  /** In place of the title (the usage widget's agent picker). */
+  lead?: React.ReactNode;
 }) {
   return (
     <FlexWidget
       style={{
         width: 'match_parent',
-        height: 24,
+        height: lead ? 32 : 24,
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
       }}
     >
-      <FlexWidget style={{ flexDirection: 'row', alignItems: 'center' }}>
-        <TextWidget
-          text={title}
-          style={{ fontSize: 13, fontFamily: SEMIBOLD, color: p.primary }}
-          maxLines={1}
-        />
-        {plan ? (
+      {lead ?? (
+        <FlexWidget style={{ flexDirection: 'row', alignItems: 'center' }}>
           <TextWidget
-            text={`  ·  ${plan}`}
-            style={{ fontSize: 12, fontFamily: MEDIUM, color: p.muted }}
+            text={title}
+            style={{ fontSize: 13, fontFamily: SEMIBOLD, color: p.primary }}
             maxLines={1}
           />
-        ) : null}
-      </FlexWidget>
+          {plan ? (
+            <TextWidget
+              text={`  ·  ${plan}`}
+              style={{ fontSize: 12, fontFamily: MEDIUM, color: p.muted }}
+              maxLines={1}
+            />
+          ) : null}
+        </FlexWidget>
+      )}
       <FlexWidget
         clickAction={REFRESH_ACTION}
         accessibilityLabel={refreshing ? 'Updating' : 'Refresh'}
@@ -247,36 +257,113 @@ export function updatedText(iso: string, now: number): string {
   return `Updated ${d.toLocaleDateString(undefined, { weekday: 'short' })} ${time(d)}`;
 }
 
-/** The click action of an agent's chip: AGENT:<provider> (handled in task-handler). */
+/** The click actions of the agent picker (handled in task-handler). */
 export const AGENT_ACTION = 'AGENT:';
+export const PICK_ACTION = 'PICK';
 
-/** The agents on the PC, as chips: tap one to see its usage. */
-function Chips({ agents, selected, p }: { agents: AgentUsageView[]; selected: ProviderId; p: Palette }) {
-  if (agents.length < 2) return null;
+/** Lucide's chevron-down (or up, while the list is open). */
+const chevronSvg = (color: string, up: boolean) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="${up ? 'm18 15-6-6-6 6' : 'm6 9 6 6 6-6'}"/></svg>`;
+
+/** Lucide's check, for the agent shown. */
+const checkSvg = (color: string) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>`;
+
+/** The agent shown, as a select: its mark, its name, ▾. Tapping it opens the list. */
+function AgentSelect({
+  agent,
+  p,
+  open,
+  many,
+}: {
+  agent: AgentUsageView;
+  p: Palette;
+  open: boolean;
+  many: boolean;
+}) {
   return (
-    <FlexWidget style={{ width: 'match_parent', flexDirection: 'row', marginTop: 8 }}>
-      {agents.slice(0, 5).map((a) => {
+    <FlexWidget
+      {...(many ? { clickAction: PICK_ACTION } : {})}
+      accessibilityLabel={many ? `${agent.name} usage. Choose another agent.` : `${agent.name} usage`}
+      style={{
+        height: 32,
+        paddingLeft: 3,
+        paddingRight: many ? 8 : 12,
+        borderRadius: 16,
+        backgroundColor: p.track,
+        flexDirection: 'row',
+        alignItems: 'center',
+      }}
+    >
+      <AgentIcon provider={agent.provider} dark={p.dark} size={26} />
+      <TextWidget
+        text={agent.name}
+        style={{ fontSize: 14, fontFamily: SEMIBOLD, color: p.fg, marginLeft: 8 }}
+        maxLines={1}
+      />
+      {many ? (
+        <SvgWidget svg={chevronSvg(String(p.muted), open)} style={{ width: 16, height: 16, marginLeft: 4 }} />
+      ) : null}
+    </FlexWidget>
+  );
+}
+
+/** What an agent reports, in a few words, for its line in the list. */
+function summary(a: AgentUsageView): string {
+  const m = a.meters[0];
+  if (m) return `${m.label} · ${Math.round(m.percent)}%`;
+  const s = a.stats[0];
+  if (s) return `${s.label} · ${s.value}`;
+  return a.provider === 'claude-code' ? 'No usage yet' : 'No usage reported';
+}
+
+/** The open select: every agent on the PC, with its mark and what it reports. */
+function AgentList({
+  agents,
+  selected,
+  p,
+  room,
+}: {
+  agents: AgentUsageView[];
+  selected: ProviderId;
+  p: Palette;
+  room: number;
+}) {
+  return (
+    <FlexWidget style={{ width: 'match_parent', flexDirection: 'column', marginTop: 6 }}>
+      {agents.slice(0, room).map((a) => {
         const on = a.provider === selected;
         return (
           <FlexWidget
             key={a.provider}
             clickAction={`${AGENT_ACTION}${a.provider}`}
-            accessibilityLabel={`${a.name} usage`}
+            accessibilityLabel={`${a.name}: ${summary(a)}${on ? ', shown' : ''}`}
             style={{
-              height: 26,
-              paddingHorizontal: 10,
-              marginRight: 6,
-              borderRadius: 13,
-              justifyContent: 'center',
+              width: 'match_parent',
+              height: 40,
+              marginTop: 2,
+              paddingHorizontal: 6,
+              borderRadius: 12,
+              backgroundColor: on ? p.track : '#00000000',
+              flexDirection: 'row',
               alignItems: 'center',
-              backgroundColor: on ? p.primary : p.track,
             }}
           >
-            <TextWidget
-              text={a.name}
-              style={{ fontSize: 12, fontFamily: on ? SEMIBOLD : MEDIUM, color: on ? p.onPrimary : p.fg }}
-              maxLines={1}
-            />
+            <AgentIcon provider={a.provider} dark={p.dark} size={28} />
+            <FlexWidget style={{ flex: 1, flexDirection: 'column', marginLeft: 10 }}>
+              <TextWidget
+                text={a.name}
+                style={{ fontSize: 13, fontFamily: SEMIBOLD, color: p.fg }}
+                maxLines={1}
+              />
+              <TextWidget
+                text={summary(a)}
+                style={{ fontSize: 11, fontFamily: REGULAR, color: p.muted }}
+                maxLines={1}
+                truncate="END"
+              />
+            </FlexWidget>
+            {on ? <SvgWidget svg={checkSvg(String(p.primary))} style={{ width: 18, height: 18 }} /> : null}
           </FlexWidget>
         );
       })}
@@ -305,6 +392,7 @@ function Stat({ s, p }: { s: { label: string; value: string }; p: Palette }) {
 function Usage({
   usage,
   selected,
+  picking,
   p,
   now,
   refreshing,
@@ -312,6 +400,7 @@ function Usage({
 }: {
   usage: WidgetUsage;
   selected: ProviderId;
+  picking: boolean;
   p: Palette;
   now: number;
   refreshing: boolean;
@@ -339,9 +428,27 @@ function Usage({
   const empty = !agent.meters.length && !agent.stats.length;
   return (
     <Frame p={p}>
-      <Header p={p} refreshing={refreshing} title={`${agent.name} usage`} plan={agent.plan} />
-      <Chips agents={usage.agents} selected={agent.provider} p={p} />
-      {empty ? (
+      <Header
+        p={p}
+        refreshing={refreshing}
+        lead={<AgentSelect agent={agent} p={p} open={picking} many={usage.agents.length > 1} />}
+      />
+      {picking && usage.agents.length > 1 ? (
+        <AgentList
+          agents={usage.agents}
+          selected={agent.provider}
+          p={p}
+          room={Math.max(2, Math.floor(((height || 210) - 60) / 42))}
+        />
+      ) : null}
+      {!picking && agent.plan ? (
+        <TextWidget
+          text={agent.plan}
+          style={{ fontSize: 12, fontFamily: MEDIUM, color: p.muted, marginTop: 6 }}
+          maxLines={1}
+        />
+      ) : null}
+      {picking ? null : empty ? (
         <FlexWidget style={{ width: 'match_parent', flexDirection: 'column', marginTop: 12 }}>
           <TextWidget
             text={agent.provider === 'claude-code' ? 'No usage yet' : 'No usage reported'}
@@ -359,12 +466,12 @@ function Usage({
           />
         </FlexWidget>
       ) : null}
-      {agent.meters.slice(0, room).map((m) => (
-        <Meter key={m.label} m={m} p={p} reset={resetText(m.resetsAt, now)} />
-      ))}
-      {agent.stats.slice(0, room + 1).map((s) => (
-        <Stat key={s.label} s={s} p={p} />
-      ))}
+      {picking
+        ? null
+        : agent.meters
+            .slice(0, room)
+            .map((m) => <Meter key={m.label} m={m} p={p} reset={resetText(m.resetsAt, now)} />)}
+      {picking ? null : agent.stats.slice(0, room + 1).map((s) => <Stat key={s.label} s={s} p={p} />)}
       <FlexWidget style={{ flex: 1 }} />
       <FlexWidget
         style={{
@@ -406,9 +513,10 @@ export function usageWidget(
     now = Date.now(),
     refreshing = false,
     selected = 'claude-code',
-  }: { height?: number; now?: number; refreshing?: boolean; selected?: ProviderId } = {},
+    picking = false,
+  }: { height?: number; now?: number; refreshing?: boolean; selected?: ProviderId; picking?: boolean } = {},
 ) {
-  const props = { usage, selected, now, refreshing, height };
+  const props = { usage, selected, picking, now, refreshing, height };
   return {
     light: <Usage {...props} p={LIGHT} />,
     dark: <Usage {...props} p={DARK} />,

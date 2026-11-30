@@ -4,6 +4,7 @@
 
 import { FlexWidget, TextWidget } from 'react-native-android-widget';
 import type { ActivityChat, WidgetActivity } from '@/widget/data';
+import { AgentIcon } from '@/widget/icons';
 import {
   DARK,
   Frame,
@@ -41,22 +42,25 @@ function Row({ c, p }: { c: ActivityChat; p: Palette }) {
       accessibilityLabel={`${c.agent} in ${c.project}: ${c.text}. Opens the chat.`}
       style={{ width: 'match_parent', flexDirection: 'row', alignItems: 'center', marginTop: 10 }}
     >
-      <FlexWidget
-        style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dot(c, p), marginRight: 10 }}
-      />
-      <FlexWidget style={{ flex: 1, flexDirection: 'column' }}>
+      <AgentIcon provider={c.provider} dark={p.dark} size={30} />
+      <FlexWidget style={{ flex: 1, flexDirection: 'column', marginLeft: 10 }}>
         <TextWidget
           text={`${c.agent} · ${c.project}`}
           style={{ fontSize: 13, fontFamily: SEMIBOLD, color: p.fg }}
           maxLines={1}
           truncate="END"
         />
-        <TextWidget
-          text={c.text}
-          style={{ fontSize: 12, fontFamily: REGULAR, color: p.muted, marginTop: 1 }}
-          maxLines={1}
-          truncate="END"
-        />
+        <FlexWidget style={{ flexDirection: 'row', alignItems: 'center', marginTop: 1 }}>
+          <FlexWidget
+            style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: dot(c, p), marginRight: 6 }}
+          />
+          <TextWidget
+            text={c.text}
+            style={{ fontSize: 12, fontFamily: REGULAR, color: p.muted }}
+            maxLines={1}
+            truncate="END"
+          />
+        </FlexWidget>
       </FlexWidget>
     </FlexWidget>
   );

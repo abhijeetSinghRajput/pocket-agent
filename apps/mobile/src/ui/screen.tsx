@@ -1,3 +1,4 @@
+import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { ArrowLeft } from 'lucide-react-native';
 import { type ComponentRef, type ReactNode, type Ref } from 'react';
@@ -35,8 +36,11 @@ export function Screen({
   scrollRef,
   onScroll,
   overlay,
+  brand = false,
 }: {
   title: string;
+  /** The home tab: the app's logo and name stand in for the title (still read out as `title`). */
+  brand?: boolean;
   subtitle?: string;
   actions?: ReactNode;
   children: ReactNode;
@@ -74,9 +78,27 @@ export function Screen({
       }}
     >
       <View style={{ flex: 1, gap: 2 }}>
-        <T variant="title" accessibilityRole="header">
-          {title}
-        </T>
+        {brand ? (
+          <View
+            accessible
+            accessibilityRole="header"
+            accessibilityLabel={`Pocket Agent, ${title}`}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}
+          >
+            <Image
+              source={require('@/assets/images/logo.png')}
+              style={{ width: 36, height: 36, borderRadius: 10 }}
+              accessibilityIgnoresInvertColors
+            />
+            <T variant="title" numberOfLines={1} style={{ flexShrink: 1 }}>
+              Pocket Agent
+            </T>
+          </View>
+        ) : (
+          <T variant="title" accessibilityRole="header">
+            {title}
+          </T>
+        )}
         {subtitle && (
           <T variant="small" tone="muted">
             {subtitle}

@@ -142,14 +142,26 @@ export function AgentsView({ activeId = null }: { activeId?: string | null }) {
   const Title = activeId ? 'h2' : 'h1';
 
   return (
-    <section
-      className="flex min-h-[calc(100dvh-3.5rem)] flex-col bg-card lg:h-dvh lg:min-h-0"
-      aria-label="Sessions"
-    >
-      <div className="px-4 pt-5 pb-2 lg:pt-6">
-        <div className="flex items-center justify-between gap-3">
+    <section className="flex min-h-dvh flex-col bg-card lg:h-dvh lg:min-h-0" aria-label="Sessions">
+      <div className="px-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-2 lg:pt-6">
+        {/* Phones, as in the app: the brand and New chat, then the filter across the width. Wider
+            screens: the sidebar has the brand, so the filter and New chat share one row. */}
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-4">
           <Title className="sr-only">Chats</Title>
-          <Segmented as="tab" label="Filter" options={SCOPES} value={scope} onChange={setScope} />
+          <span className="flex items-center gap-2.5 lg:hidden" aria-hidden>
+            <Image
+              src="/icons/logo-64.png"
+              alt=""
+              width={36}
+              height={36}
+              priority
+              className="size-9 rounded-[10px]"
+            />
+            <span className="text-2xl font-semibold tracking-tight">Pocket Agent</span>
+          </span>
+          <div className="order-last w-full lg:order-none lg:w-auto">
+            <Segmented as="tab" label="Filter" options={SCOPES} value={scope} onChange={setScope} stretch />
+          </div>
           <Button size="sm" onClick={() => setCreating(true)}>
             <Plus aria-hidden /> New chat
           </Button>

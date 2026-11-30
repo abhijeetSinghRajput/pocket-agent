@@ -374,6 +374,7 @@ export function ChatsScreen() {
   return (
     <Screen
       title="Chats"
+      brand
       scroll={false}
       actions={<Button label="New chat" icon={Plus} size="sm" onPress={() => setCreating(true)} />}
     >

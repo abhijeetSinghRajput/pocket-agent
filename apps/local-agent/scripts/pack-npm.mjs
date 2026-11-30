@@ -44,17 +44,53 @@ await build({
   logLevel: 'warning',
 });
 
+/** The license shipped with the package (the same as the repository's LICENSE). */
+const MIT = `MIT License
+
+Copyright (c) 2026 Abhijeet Singh Rajput
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+`;
+
 const published = {
   name,
   version: pkg.version,
-  description: 'Pocket Agent for your PC: control your Claude Code sessions from your phone.',
+  description:
+    'Pocket Agent for your PC: chat with Claude Code, Codex, Copilot CLI, Cursor CLI, OpenCode and Antigravity CLI on your PC from your phone.',
   type: 'module',
   bin: { 'pocket-agent': 'dist/cli.js' },
-  files: ['dist', 'README.md'],
+  files: ['dist', 'README.md', 'LICENSE'],
   engines: { node: pkg.engines?.node ?? '>=24.7' },
   os: ['win32', 'darwin', 'linux'],
   dependencies: { [SDK]: pkg.dependencies[SDK] },
-  keywords: ['claude', 'claude-code', 'agent', 'remote', 'pocket-agent'],
+  keywords: [
+    'pocket-agent',
+    'claude-code',
+    'codex',
+    'copilot',
+    'cursor',
+    'opencode',
+    'antigravity',
+    'coding-agent',
+    'remote',
+    'mobile',
+  ],
   repository: {
     type: 'git',
     url: 'git+https://github.com/abhijeetSinghRajput/pocket-agent.git',
@@ -62,38 +98,63 @@ const published = {
   },
   homepage: 'https://github.com/abhijeetSinghRajput/pocket-agent#readme',
   bugs: { url: 'https://github.com/abhijeetSinghRajput/pocket-agent/issues' },
-  license: 'UNLICENSED',
+  license: 'MIT',
 };
 await writeFile(path.join(out, 'package.json'), JSON.stringify(published, null, 2) + '\n');
 await writeFile(
   path.join(out, 'README.md'),
-  `# Pocket Agent (PC agent)
+  `# Pocket Agent for your PC
 
-Connects this PC to your Pocket Agent dashboard so you can watch and control your Claude Code
-sessions from your phone.
+Chat with the coding agents on your PC from your phone: start a chat in any project, follow every
+step live, answer permission requests, send photos and files, and get a notification when an agent
+needs you. The agents run on your PC, with your files and sign-ins; the app is the remote.
+
+**Works with:** Claude Code · Codex · GitHub Copilot CLI · Cursor CLI · OpenCode · Antigravity CLI
+
+## Get started
 
 \`\`\`bash
 npm install -g ${name}
-pocket-agent connect <CODE>
+pocket-agent connect
 \`\`\`
 
-Get the code in the Pocket Agent app: **Add device**. \`connect\` pairs this PC, connects Claude
-Code, runs Pocket Agent in the background and (on Windows) at every sign-in, then checks that the
-PC is really online. It is safe to run again: finished steps are skipped.
+\`connect\` shows a QR code: scan it with the Pocket Agent app (**Devices → Add device**). Or type
+the code the app shows: \`pocket-agent connect <CODE>\`. It pairs this PC, links Claude Code, runs
+Pocket Agent in the background and (on Windows) at every sign-in, then checks the PC is really
+online. It is safe to run again: finished steps are skipped.
+
+Pocket Agent finds the agents already on your PC by itself. One missing? Install it from the app
+(**Agents → Install**): this PC runs that agent's own installer, then the agent shows up ready to
+sign in.
+
+## Commands
 
 | Command | |
 | --- | --- |
-| \`pocket-agent connect\` | Set up, or repair, the connection |
-| \`pocket-agent status\` | Is this PC online? |
-| \`pocket-agent doctor [--fix]\` | Find (and fix) what is wrong |
+| \`pocket-agent connect [code]\` | Set up, or repair, the connection |
+| \`pocket-agent status\` | Is this PC online, and what is set up |
+| \`pocket-agent doctor [--fix]\` | Find (and fix) what is wrong, agent by agent |
+| \`pocket-agent projects add <folder>\` | Allow new chats in a folder (\`list\`, \`remove\`) |
+| \`pocket-agent approvals enable\` | Answer permission requests from your phone |
+| \`pocket-agent instructions enable\` | Message chats you started yourself on the PC |
 | \`pocket-agent update\` | Update and restart |
 | \`pocket-agent disconnect\` | Disconnect this PC |
 | \`pocket-agent uninstall\` | Remove everything |
 
-Self-hosting? Add \`--api <YOUR-API-URL>\` to \`connect\`. Requires Node.js ${published.engines.node}.
+## Safe by default
 
-Remote approval and instructions to sessions you started yourself are **off by default**; turn
-them on with \`pocket-agent approvals enable\` / \`pocket-agent instructions enable\`.
+- Each agent runs with its own sign-in and its own permission rules; Pocket Agent never weakens them.
+- New chats start only in folders you allow on this PC.
+- Approving from the phone, and messages to chats you started yourself, are **off** until you turn
+  them on here.
+- The PC checks every request itself: the server can't make it do anything you haven't allowed.
+
+Requires Node.js ${published.engines.node}. Self-hosting? Add \`--api <YOUR-API-URL>\` to \`connect\`.
+
+## License
+
+MIT
 `,
 );
+await writeFile(path.join(out, 'LICENSE'), MIT);
 console.log(`Built ${name}@${pkg.version} in ${path.relative(process.cwd(), out) || '.'}`);

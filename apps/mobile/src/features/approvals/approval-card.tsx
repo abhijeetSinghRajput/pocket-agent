@@ -1,16 +1,22 @@
 import { agentName, parseQuestions, requestTarget, timeAgo, type AskedQuestion } from '@pocket-agent/core';
 import type { ApprovalDto } from '@pocket-agent/protocol';
 import { useRouter } from 'expo-router';
-import { MessageCircleQuestion, ShieldAlert } from 'lucide-react-native';
+import { ChevronLeft, ChevronRight, MessageCircleQuestion, Send, ShieldAlert } from 'lucide-react-native';
 import { useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
-import Animated, { interpolateColor, useAnimatedStyle, withTiming } from 'react-native-reanimated';
+import Animated, {
+  FadeInLeft,
+  FadeInRight,
+  interpolateColor,
+  useAnimatedStyle,
+  withTiming,
+} from 'react-native-reanimated';
 import { dur, ease, layout } from '@/lib/motion';
 import { alpha, fonts, radius, useTheme } from '@/lib/theme';
-import { Card, Press, T } from '@/ui/core';
+import { buzz, Card, Press, T } from '@/ui/core';
 import { Notice } from '@/ui/feedback';
 import { CodeBlock } from '@/ui/code-block';
-import { AnswerButtons, CountdownPill, OptionMark, PermissionDecision, SentNote } from './parts';
+import { AnswerButtons, BigButton, CountdownPill, OptionMark, PermissionDecision, SentNote } from './parts';
 import {
   answerText,
   describeRequest,
@@ -245,6 +251,27 @@ export function ApprovalCard({
   const answering = asking && questions.length > 0;
   const answers = Object.fromEntries(questions.map((q) => [q.question, answerText(q, picks[q.question])]));
   const complete = answering && questions.every((q) => answers[q.question]);
+  // Several questions: one per page, Previous / Next, Submit on the last (as in the chat's sheet).
+  const last = questions.length - 1;
+  const paged = answering && last > 0;
+  const [page, setPage] = useState(0);
+  const [dir, setDir] = useState<1 | -1>(1);
+  const go = (to: number) => {
+    const next = Math.min(last, Math.max(0, to));
+    if (next === page) return;
+    setDir(next > page ? 1 : -1);
+    setPage(next);
+  };
+  // Submit with a question still unanswered: that question is shown rather than refused.
+  const submit = () => {
+    const open = questions.findIndex((q) => !answers[q.question]);
+    if (open >= 0) {
+      buzz(false);
+      go(open);
+      return;
+    }
+    void decide('allow', { answers });
+  };
   const accent = answering ? c.primary : c.warning;
   const HeaderIcon = answering ? MessageCircleQuestion : ShieldAlert;
 
@@ -328,6 +355,40 @@ export function ApprovalCard({
             style={inSheet ? { gap: 8 } : { paddingHorizontal: 16, paddingVertical: 12, gap: 8 }}
             testID="approval-questions"
           >
+            {paged && (
+              <View
+                accessibilityLabel={`Question ${page + 1} of ${questions.length}`}
+                testID="question-progress"
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}
+              >
+                {questions.map((q, i) => (
+                  <Press
+                    key={q.question}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Question ${i + 1}`}
+                    onPress={() => go(i)}
+                    scale={1}
+                    style={{ flex: 1, paddingVertical: 6 }}
+                  >
+                    <View
+                      style={{
+                        height: 4,
+                        borderRadius: radius.full,
+                        backgroundColor:
+                          i === page
+                            ? c.primary
+                            : answers[q.question]
+                              ? alpha(c.primary, 0.45)
+                              : alpha(c.mutedForeground, 0.25),
+                      }}
+                    />
+                  </Press>
+                ))}
+                <T variant="captionMedium" tone="muted" style={{ marginLeft: 6 }}>
+                  {page + 1} of {questions.length}
+                </T>
+              </View>
+            )}
             {/* In the sheet only the options scroll; the answer buttons stay under them. */}
             <ScrollView
               scrollEnabled={inSheet}
@@ -335,12 +396,21 @@ export function ApprovalCard({
               showsVerticalScrollIndicator={false}
               keyboardShouldPersistTaps="handled"
             >
-              <QuestionForm
-                questions={questions}
-                picks={picks}
-                onPick={(q, pick) => setPicks((prev) => ({ ...prev, [q]: pick }))}
-                disabled={!!busy || !!sent || expired}
-              />
+              <Animated.View
+                key={paged ? page : 'all'}
+                entering={
+                  paged
+                    ? (dir > 0 ? FadeInRight : FadeInLeft).duration(dur.enter).easing(ease.out)
+                    : undefined
+                }
+              >
+                <QuestionForm
+                  questions={paged ? [questions[page]!] : questions}
+                  picks={picks}
+                  onPick={(q, pick) => setPicks((prev) => ({ ...prev, [q]: pick }))}
+                  disabled={!!busy || !!sent || expired}
+                />
+              </Animated.View>
             </ScrollView>
             <T variant="caption" tone="muted">
               Your answer goes straight to Claude on your PC. Not answered in time: Claude carries on without
@@ -417,6 +487,47 @@ export function ApprovalCard({
         >
           {answering && sent ? (
             <SentNote text={sentText(sent, true)} />
+          ) : paged ? (
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              {page === 0 ? (
+                <BigButton
+                  label={busy === 'deny' ? 'Skipping…' : 'Skip'}
+                  look="outline"
+                  grow={false}
+                  loading={busy === 'deny'}
+                  disabled={!!busy || expired}
+                  onPress={() => void decide('deny', { message: SKIP_MESSAGE })}
+                  testID="skip"
+                />
+              ) : (
+                <BigButton
+                  label="Previous"
+                  icon={ChevronLeft}
+                  look="outline"
+                  disabled={!!busy}
+                  onPress={() => go(page - 1)}
+                  testID="question-previous"
+                />
+              )}
+              {page < last ? (
+                <BigButton
+                  label="Next"
+                  icon={ChevronRight}
+                  disabled={!!busy || expired}
+                  onPress={() => go(page + 1)}
+                  testID="question-next"
+                />
+              ) : (
+                <BigButton
+                  label={busy === 'allow' ? 'Sending…' : 'Submit'}
+                  icon={Send}
+                  loading={busy === 'allow'}
+                  disabled={!!busy || expired}
+                  onPress={submit}
+                  testID="send-answer"
+                />
+              )}
+            </View>
           ) : answering ? (
             <AnswerButtons
               busy={busy}

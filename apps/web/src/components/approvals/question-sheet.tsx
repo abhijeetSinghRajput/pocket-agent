@@ -4,6 +4,7 @@ import { ApprovalResponse, type ApprovalDto } from '@pocket-agent/protocol';
 import { Clock, Send } from 'lucide-react';
 import { useState } from 'react';
 import { answerText, useCountdown, type Pick } from '@/components/approvals/approval-card';
+import { QuestionNav, QuestionProgress, useQuestionPages } from '@/components/approvals/question-pages';
 import { Button } from '@/components/ui/button';
 import { apiRequest } from '@/lib/api';
 import type { AskedQuestion } from '@/lib/chat';
@@ -172,6 +173,7 @@ export function QuestionSheet({
     }),
   );
   const complete = questions.every((q) => answers[q.question]);
+  const pages = useQuestionPages(questions, answers);
 
   async function decide(decision: 'allow' | 'deny') {
     setBusy(decision === 'allow' ? 'send' : 'skip');
@@ -210,8 +212,13 @@ export function QuestionSheet({
       data-testid="question-sheet"
       className="sheet-in flex max-h-[70dvh] flex-col overflow-hidden rounded-t-3xl border-t-[3px] border-primary bg-popover"
     >
+      {pages.paged && (
+        <div className="px-4 pt-3">
+          <QuestionProgress questions={questions} answers={answers} page={pages.page} onGo={pages.go} />
+        </div>
+      )}
       <div className="flex flex-col gap-6 overflow-y-auto px-4 pt-4 pb-2">
-        {questions.map((q, i) => (
+        {(pages.paged ? [questions[pages.page]!] : questions).map((q, i) => (
           <QuestionBlock
             key={q.question}
             q={q}
@@ -231,24 +238,50 @@ export function QuestionSheet({
             {error}
           </p>
         )}
-        <div className="grid grid-cols-[auto_1fr] gap-2">
-          <Button
-            variant="outline"
-            className="h-12 rounded-xl bg-transparent px-5"
-            disabled={!!busy || expired}
-            onClick={() => void decide('deny')}
-          >
-            {busy === 'skip' ? 'Skipping…' : 'Skip'}
-          </Button>
-          <Button
+        {pages.paged ? (
+          <QuestionNav
+            page={pages.page}
+            last={pages.last}
+            busy={busy}
+            disabled={expired}
             className="h-12 rounded-xl"
-            disabled={!!busy || expired || !complete}
-            onClick={() => void decide('allow')}
-          >
-            <Send aria-hidden />
-            {busy === 'send' ? 'Sending…' : complete ? 'Send answer' : 'Choose an answer'}
-          </Button>
-        </div>
+            onGo={pages.go}
+            onSubmit={() => {
+              const open = pages.open();
+              if (open >= 0) pages.go(open);
+              else void decide('allow');
+            }}
+            skip={
+              <Button
+                variant="outline"
+                className="h-12 rounded-xl bg-transparent px-5"
+                disabled={!!busy || expired}
+                onClick={() => void decide('deny')}
+              >
+                {busy === 'skip' ? 'Skipping…' : 'Skip'}
+              </Button>
+            }
+          />
+        ) : (
+          <div className="grid grid-cols-[auto_1fr] gap-2">
+            <Button
+              variant="outline"
+              className="h-12 rounded-xl bg-transparent px-5"
+              disabled={!!busy || expired}
+              onClick={() => void decide('deny')}
+            >
+              {busy === 'skip' ? 'Skipping…' : 'Skip'}
+            </Button>
+            <Button
+              className="h-12 rounded-xl"
+              disabled={!!busy || expired || !complete}
+              onClick={() => void decide('allow')}
+            >
+              <Send aria-hidden />
+              {busy === 'send' ? 'Sending…' : complete ? 'Send answer' : 'Choose an answer'}
+            </Button>
+          </div>
+        )}
       </div>
     </section>
   );

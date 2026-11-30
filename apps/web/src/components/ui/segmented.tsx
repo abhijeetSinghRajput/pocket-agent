@@ -85,6 +85,7 @@ export function Segmented<T extends string>({
   label,
   as = 'radio',
   className,
+  stretch = false,
 }: {
   options: ReadonlyArray<SegmentedOption<T>>;
   /** null while the value isn't known yet (nothing is selected). */
@@ -93,6 +94,8 @@ export function Segmented<T extends string>({
   label: string;
   as?: 'radio' | 'tab';
   className?: string;
+  /** Phones: the full width, the choices sharing it equally (as in the app); compact from lg up. */
+  stretch?: boolean;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const { rect, last, moving } = useFollow(box, '[data-selected="true"]', value);
@@ -102,7 +105,11 @@ export function Segmented<T extends string>({
       role={as === 'radio' ? 'radiogroup' : 'tablist'}
       aria-label={label}
       // The app's colours: the muted track, the choice on a card-coloured pill.
-      className={cn('relative inline-flex rounded-xl bg-muted p-1', className)}
+      className={cn(
+        'relative inline-flex rounded-xl bg-muted p-1',
+        stretch && 'flex w-full lg:inline-flex lg:w-auto',
+        className,
+      )}
     >
       <span
         aria-hidden
@@ -122,6 +129,7 @@ export function Segmented<T extends string>({
             onClick={() => onChange(v)}
             className={cn(
               'relative z-10 inline-flex h-9 items-center gap-2 rounded-lg px-3.5 text-sm font-medium outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:h-8',
+              stretch && 'flex-1 justify-center lg:flex-none',
               selected ? 'text-foreground' : 'text-foreground/60 hover:text-foreground',
             )}
           >

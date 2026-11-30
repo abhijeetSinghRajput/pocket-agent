@@ -5,6 +5,7 @@ import { HealthCheckCard } from '@/components/health-check';
 import { NotificationSettings } from '@/components/notifications/notification-settings';
 import { ProfileHeader, SignOutButton } from '@/components/profile-view';
 import { ThemeSelector } from '@/components/theme';
+import { SoundToggle } from '@/components/ui/sound';
 
 export const metadata: Metadata = { title: 'Profile' };
 
@@ -19,6 +20,10 @@ export default function ProfilePage() {
         <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-card px-4 py-3">
           <h2 className="text-sm font-medium">Theme</h2>
           <ThemeSelector />
+        </section>
+        <section className="flex items-center justify-between gap-3 rounded-xl bg-card px-4 py-2">
+          <h2 className="text-sm font-medium">Sounds</h2>
+          <SoundToggle className="size-9 rounded-lg" />
         </section>
         <section className="rounded-xl bg-card p-4" aria-labelledby="notification-settings-heading">
           <h2

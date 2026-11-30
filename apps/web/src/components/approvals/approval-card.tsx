@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { agentName, parseQuestions, requestTarget, type AskedQuestion } from '@/lib/chat';
 import { routes } from '@/lib/nav';
+import { QuestionNav, QuestionProgress, useQuestionPages } from '@/components/approvals/question-pages';
 import { Button } from '@/components/ui/button';
 import { shellTokens } from '@/components/ui/command-line';
 import { apiRequest } from '@/lib/api';
@@ -229,6 +230,7 @@ export function ApprovalCard({ approval, onDecided }: { approval: ApprovalDto; o
   const answering = asking && questions.length > 0;
   const answers = Object.fromEntries(questions.map((q) => [q.question, answerText(q, picks[q.question])]));
   const complete = answering && questions.every((q) => answers[q.question]);
+  const pages = useQuestionPages(questions, answers);
   return (
     <article
       className="flex flex-col overflow-hidden rounded-2xl bg-card"
@@ -284,8 +286,11 @@ export function ApprovalCard({ approval, onDecided }: { approval: ApprovalDto; o
 
       {answering ? (
         <div className="flex flex-col gap-2 px-4 py-3" data-testid="approval-questions">
+          {pages.paged && (
+            <QuestionProgress questions={questions} answers={answers} page={pages.page} onGo={pages.go} />
+          )}
           <QuestionForm
-            questions={questions}
+            questions={pages.paged ? [questions[pages.page]!] : questions}
             picks={picks}
             onPick={(q, pick) => setPicks((prev) => ({ ...prev, [q]: pick }))}
             disabled={!!busy || !!sent || expired}
@@ -336,6 +341,30 @@ export function ApprovalCard({ approval, onDecided }: { approval: ApprovalDto; o
                 : 'Skipped. Waiting for your PC to confirm…'
               : `${sent === 'allow' ? (forSession ? 'Allowed for this session' : 'Allowed') : 'Denied'} — waiting for your PC to confirm…`}
           </p>
+        ) : answering && pages.paged ? (
+          <QuestionNav
+            page={pages.page}
+            last={pages.last}
+            busy={busy === 'allow' ? 'send' : busy === 'deny' ? 'skip' : null}
+            disabled={expired}
+            className="h-11"
+            onGo={pages.go}
+            onSubmit={() => {
+              const open = pages.open();
+              if (open >= 0) pages.go(open);
+              else void decide('allow', { answers });
+            }}
+            skip={
+              <Button
+                variant="outline"
+                className="h-11 bg-card"
+                disabled={!!busy || expired}
+                onClick={() => void decide('deny', { message: 'The user skipped this question.' })}
+              >
+                {busy === 'deny' ? 'Skipping…' : 'Skip'}
+              </Button>
+            }
+          />
         ) : answering ? (
           <div className="grid grid-cols-[auto_1fr] gap-2">
             <Button

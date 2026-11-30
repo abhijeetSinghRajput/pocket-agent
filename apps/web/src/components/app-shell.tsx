@@ -9,8 +9,7 @@ import { usePathname } from 'next/navigation';
 import { useRef, type ComponentType, type ReactNode } from 'react';
 import { ApprovalPrompt } from '@/components/approvals/approval-prompt';
 import { PROFILE_ROUTES, ProfileLink, ProfileRow } from '@/components/user-avatar';
-import { ThemeToggle, useMounted, useSmoothTheme } from '@/components/theme';
-import { SoundToggle } from '@/components/ui/sound';
+import { useMounted, useSmoothTheme } from '@/components/theme';
 import { ThemeIcon } from '@/components/ui/theme-icon';
 import { followStyle, useFollow } from '@/components/ui/segmented';
 import { useNotifications } from '@/lib/use-notifications';
@@ -122,18 +121,6 @@ function Sidebar({ pathname, user }: { pathname: string; user: UserDto }) {
         <ProfileRow user={user} active={PROFILE_ROUTES.some((h) => isActive(pathname, h))} />
       </div>
     </aside>
-  );
-}
-
-function MobileTopBar() {
-  return (
-    <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b bg-card/90 px-4 backdrop-blur-md lg:hidden">
-      <Logo />
-      <div className="flex items-center">
-        <SoundToggle className="size-9 rounded-lg" />
-        <ThemeToggle />
-      </div>
-    </header>
   );
 }
 
@@ -256,7 +243,8 @@ export function AppShell({ children, user }: { children: ReactNode; user: UserDt
     <div className="flex min-h-dvh">
       <Sidebar pathname={pathname} user={user} />
       <div className="flex min-w-0 flex-1 flex-col">
-        {!chatOpen && <MobileTopBar />}
+        {/* Phones have no bar on top, as in the app: each screen has its own title (Chats: the brand),
+            and theme and sounds are in Profile. */}
         <main
           className={cn(
             'w-full min-w-0 flex-1',

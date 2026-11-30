@@ -45,12 +45,15 @@ test('the profile shows real backend health', async ({ page }) => {
   await expect(card.getByText('Redis')).toBeVisible();
 });
 
-test('theme toggle switches between light and dark and persists', async ({ page }) => {
+test('theme toggle switches between light and dark and persists', async ({ page, isMobile }) => {
   await page.emulateMedia({ colorScheme: 'light' });
-  await page.goto('/chat');
+  // Phones have no bar on top (as in the app): the theme is set in Profile. Wider: the sidebar.
+  await page.goto(isMobile ? '/profile' : '/chat');
   const html = page.locator('html');
   await expect(html).not.toHaveClass(/dark/);
-  await page.getByTestId('theme-toggle').filter({ visible: true }).click();
+  if (isMobile)
+    await page.getByRole('radiogroup', { name: 'Theme' }).getByRole('radio', { name: 'Dark' }).click();
+  else await page.getByTestId('theme-toggle').filter({ visible: true }).click();
   await expect(html).toHaveClass(/dark/);
   await page.reload();
   await expect(html).toHaveClass(/dark/);

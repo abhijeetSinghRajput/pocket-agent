@@ -1,4 +1,4 @@
-import { installGuide, pcAgents, pcHealth } from '@pocket-agent/core';
+import { deviceList, installGuide, pcAgents, pcHealth } from '@pocket-agent/core';
 import { LATEST_AGENT_VERSION, pairingRequestId, type DeviceDto } from '@pocket-agent/protocol';
 import { describe, expect, it } from 'vitest';
 
@@ -165,5 +165,19 @@ describe('installGuide', () => {
     // Antigravity installs from its download page.
     expect(installGuide('antigravity', 'linux').command).toBeUndefined();
     expect(installGuide('antigravity', 'linux').link).toMatch(/^https:\/\//);
+  });
+});
+
+describe('deviceList', () => {
+  it('leaves revoked PCs out, and lists online ones first, then the most recently seen', () => {
+    const at = (h: number) => new Date(Date.UTC(2026, 10, 30, h)).toISOString();
+    const list = deviceList([
+      pc({ id: 'old-offline', status: 'Offline', lastHeartbeatAt: at(1) }),
+      pc({ id: 'revoked', status: 'Revoked', lastHeartbeatAt: at(9) }),
+      pc({ id: 'online', status: 'Online', lastHeartbeatAt: at(3) }),
+      pc({ id: 'recent-offline', status: 'Offline', lastHeartbeatAt: at(5) }),
+      pc({ id: 'never', status: 'Offline', lastHeartbeatAt: null }),
+    ]);
+    expect(list.map((d) => d.id)).toEqual(['online', 'recent-offline', 'old-offline', 'never']);
   });
 });

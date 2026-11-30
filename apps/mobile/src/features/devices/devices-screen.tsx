@@ -1,4 +1,4 @@
-import { formatDate, timeAgo } from '@pocket-agent/core';
+import { deviceList, formatDate, timeAgo } from '@pocket-agent/core';
 import { type DeviceDto } from '@pocket-agent/protocol';
 import { Monitor, Plus } from 'lucide-react-native';
 import { useState } from 'react';
@@ -191,8 +191,8 @@ export function DevicesScreen() {
   const [revoking, setRevoking] = useState<DeviceDto | null>(null);
 
   const devices = state.data ?? [];
-  // Active devices first, revoked ones last.
-  const sorted = [...devices].sort((a, b) => Number(a.status === 'Revoked') - Number(b.status === 'Revoked'));
+  // Revoked PCs are gone; online ones first, then by when they were last seen.
+  const sorted = deviceList(devices);
 
   return (
     <Screen
@@ -228,7 +228,7 @@ export function DevicesScreen() {
         </Animated.View>
       )}
 
-      {state.status === 'ready' && devices.length === 0 && (
+      {state.status === 'ready' && sorted.length === 0 && (
         <EmptyState
           icon={Monitor}
           title="No devices paired"
@@ -238,7 +238,7 @@ export function DevicesScreen() {
         />
       )}
 
-      {state.status === 'ready' && devices.length > 0 && (
+      {state.status === 'ready' && sorted.length > 0 && (
         <View accessibilityLabel="Devices" style={{ gap: 12 }}>
           {sorted.map((d, i) => (
             <DeviceRow key={d.id} device={d} index={i} onRevoke={setRevoking} />

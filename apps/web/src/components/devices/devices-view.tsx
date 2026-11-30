@@ -1,5 +1,6 @@
 'use client';
 
+import { deviceList } from '@pocket-agent/core';
 import { DeviceListResponse, type DeviceDto } from '@pocket-agent/protocol';
 import { Laptop, Monitor, Plus, Server } from 'lucide-react';
 import { useCallback, useState } from 'react';
@@ -215,8 +216,8 @@ export function DevicesView() {
   const [revoking, setRevoking] = useState<DeviceDto | null>(null);
 
   const devices = state.data ?? [];
-  // Active devices first, revoked ones last.
-  const sorted = [...devices].sort((a, b) => Number(a.status === 'Revoked') - Number(b.status === 'Revoked'));
+  // Revoked PCs are gone; online ones first, then by when they were last seen.
+  const sorted = deviceList(devices);
 
   return (
     <>
@@ -259,7 +260,7 @@ export function DevicesView() {
         </p>
       )}
 
-      {state.status === 'ready' && devices.length === 0 && (
+      {state.status === 'ready' && sorted.length === 0 && (
         <section className="flex flex-col items-center rounded-xl border border-dashed px-6 py-14 text-center">
           <span className="grid size-11 place-items-center rounded-xl bg-muted text-muted-foreground">
             <Monitor className="size-5" aria-hidden />
@@ -275,7 +276,7 @@ export function DevicesView() {
         </section>
       )}
 
-      {state.status === 'ready' && devices.length > 0 && (
+      {state.status === 'ready' && sorted.length > 0 && (
         <ul className="stagger flex flex-col gap-3" aria-label="Devices">
           {sorted.map((d) => (
             <DeviceRow key={d.id} device={d} onRevoke={setRevoking} />

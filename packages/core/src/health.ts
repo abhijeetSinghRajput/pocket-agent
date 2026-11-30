@@ -248,3 +248,16 @@ export function installErrorText(provider: ProviderId, error: string | null | un
     return `Couldn’t install ${name}: ${e.slice('install_failed: '.length)}`;
   return `Couldn’t install ${name}. Try again, or install it on the PC.`;
 }
+
+/**
+ * The Devices list: revoked PCs are gone (they can never connect again), online ones come first,
+ * then the others by when they were last heard from.
+ */
+export function deviceList<D extends Pick<DeviceDto, 'status' | 'lastHeartbeatAt'>>(
+  devices: readonly D[],
+): D[] {
+  const seen = (d: D) => (d.lastHeartbeatAt ? Date.parse(d.lastHeartbeatAt) : 0);
+  return devices
+    .filter((d) => d.status !== 'Revoked')
+    .sort((a, b) => Number(b.status === 'Online') - Number(a.status === 'Online') || seen(b) - seen(a));
+}

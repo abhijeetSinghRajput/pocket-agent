@@ -59,7 +59,8 @@ test('pair a real Local Agent, watch it go online/offline, then revoke it', asyn
   // 6. Revoke from the dashboard → the live agent is cut off and exits.
   await row.getByRole('button', { name: 'Revoke' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Revoke device' }).click();
-  await expect(status).toHaveText('Revoked');
+  // A revoked PC leaves the list (it can never connect again).
+  await expect(row).toHaveCount(0);
   expect(await agent.exited).toBe(3);
   expect(agent.output()).toContain('revoked');
 

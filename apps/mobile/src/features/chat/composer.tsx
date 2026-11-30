@@ -47,7 +47,7 @@ import { alpha, fonts, radius, tint, useTheme } from '@/lib/theme';
 import { getDraft, saveDraft, takePutBack, useDraft, usePutBack } from '@/lib/drafts';
 import { useStored } from '@/lib/storage';
 import { Button, IconButton, Press, T, thud } from '@/ui/core';
-import { enableImagePaste, type PastedImage } from '../../../modules/image-paste';
+import { enableImagePaste, ensureImagePaste, type PastedImage } from '../../../modules/image-paste';
 import { Notice } from '@/ui/feedback';
 import { Sheet } from '@/ui/sheet';
 
@@ -533,7 +533,10 @@ export function Composer({
           }
           placeholderTextColor={c.mutedForeground}
           selectionColor={c.primary}
-          onFocus={() => focus.set(withTiming(1, { duration: dur.quick, easing: ease.out }))}
+          onFocus={() => {
+            focus.set(withTiming(1, { duration: dur.quick, easing: ease.out }));
+            if (canAttach) ensureImagePaste(findNodeHandle(box.current));
+          }}
           onBlur={() => focus.set(withTiming(0, { duration: dur.quick, easing: ease.out }))}
           style={{
             fontFamily: fonts.regular,

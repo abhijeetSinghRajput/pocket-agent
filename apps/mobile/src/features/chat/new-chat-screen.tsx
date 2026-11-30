@@ -41,7 +41,7 @@ import { ChatMessages } from '@/features/chat/messages';
 import { AttachMenu, ModelPicker, ModePicker } from '@/features/chat/pickers';
 import { newId } from '@/features/chat/upload';
 import { useDraftFiles } from '@/features/chat/use-draft-files';
-import { enableImagePaste, type PastedImage } from '../../../modules/image-paste';
+import { enableImagePaste, ensureImagePaste, type PastedImage } from '../../../modules/image-paste';
 import { apiRequest } from '@/lib/api';
 import { useDevices } from '@/lib/data';
 import { dur, ease, enter, exit, layout } from '@/lib/motion';
@@ -350,7 +350,10 @@ export function NewChatScreen({ deviceId, path, name }: { deviceId: string; path
                 placeholder={locked ?? (starting ? 'Starting on your PC…' : `Message ${agentName(agent)}…`)}
                 placeholderTextColor={c.mutedForeground}
                 selectionColor={c.primary}
-                onFocus={() => focus.set(withTiming(1, { duration: dur.quick, easing: ease.out }))}
+                onFocus={() => {
+                  focus.set(withTiming(1, { duration: dur.quick, easing: ease.out }));
+                  if (canAttach) ensureImagePaste(findNodeHandle(box.current));
+                }}
                 onBlur={() => focus.set(withTiming(0, { duration: dur.quick, easing: ease.out }))}
                 style={{
                   fontFamily: fonts.regular,

@@ -1,77 +1,102 @@
 'use client';
 
 import Image from 'next/image';
-import { Info, LayoutGrid, RotateCw, Trash2 } from 'lucide-react';
+import { Check, ChevronDown, RotateCw } from 'lucide-react';
+import { AgentLogo, agentBackdrop, agentInk } from '@/components/agents/agent-logos';
 import { Count, Phone, Stage, type Act } from './kit';
 import { useStageLook } from './look';
 import './home.css';
 
-// Adding the Android widget, as Android does it: a long press on Pocket Agent's app icon (top
-// right of the home screen) opens its shortcuts; Widgets opens the app's widget drawer from the
-// bottom; a tap on the widget there adds it: the drawer goes and the widget lands on the home
-// screen with a small bounce, then fills with the PC's usage. The widget itself is drawn as the app draws it
-// (apps/mobile/src/widget/usage-widget.tsx): "Claude usage" and the plan, a refresh button, one
-// meter per limit with when it resets, the PC it came from; past 75% amber, past 90% red. The loop
-// opens on the widget already in place, removes it the way a phone does (a long press on it,
-// Remove), then adds it back, so it ends on the picture it began with.
-//
+// The Android usage widget, as the app draws it (apps/mobile/src/widget/usage-widget.tsx): the
+// agent shown as a select (its mark, its name, a chevron), a refresh button, then what that agent
+// reports: Claude Code's and Codex's limits as meters with when they reset (past 75% amber, past
+// 90% red), OpenCode's week of cost and tokens; an agent that shares nothing says so. The loop
+// opens on Claude Code, taps the select, picks Codex, then OpenCode, then Claude Code again, so it
+// ends on the picture it began with.
+
+type AgentId = 'claude-code' | 'codex' | 'opencode' | 'cursor' | 'copilot' | 'antigravity';
 
 type W = {
-  press: { on: boolean; x: number; y: number };
-  shortcuts: boolean;
-  drawer: boolean;
-  placed: boolean;
-  loaded: boolean;
-  removeMenu: boolean;
+  agent: AgentId;
+  open: boolean;
+  refreshing: boolean;
 };
 
-// It starts (and ends) with the widget on the home screen, showing the PC's usage.
-const START: W = {
-  press: { on: false, x: 0, y: 0 },
-  shortcuts: false,
-  drawer: false,
-  placed: true,
-  loaded: true,
-  removeMenu: false,
-};
+const START: W = { agent: 'claude-code', open: false, refreshing: false };
 const POSTER: W = START;
 
-const USAGE = { session: 81, weekly: 34, model: 19 };
+type Meter = { label: string; value: number; reset: string };
+type AgentView = {
+  id: AgentId;
+  name: string;
+  plan?: string;
+  meters?: Meter[];
+  stats?: { label: string; value: string }[];
+};
 
-/** A long press: the finger lands, a ring spreads under it while it holds, then lets go. */
-async function longPress(a: Act<W>, target: string, x = 0.5, y = 0.5) {
-  const r = a.rect(target);
-  await a.click({ at: target, x, y });
-  await a.set({ press: { on: true, x: r.x + r.width * x, y: r.y + r.height * y } });
-  await a.wait(560);
-  await a.set((s) => ({ press: { ...s.press, on: false } }));
+// Every agent Pocket Agent runs, in the widget's order (Claude Code first, then the others found).
+const AGENTS: AgentView[] = [
+  {
+    id: 'claude-code',
+    name: 'Claude Code',
+    plan: 'Max 5x',
+    meters: [
+      { label: 'Session (5hr)', value: 81, reset: 'Resets at 11:09 PM' },
+      { label: 'Weekly (7 day)', value: 34, reset: 'Resets Fri, Nov 27 at 1:29 AM' },
+      { label: 'Opus limit', value: 19, reset: 'Resets Mon, Nov 30 at 9:00 AM' },
+    ],
+  },
+  {
+    id: 'codex',
+    name: 'Codex',
+    plan: 'ChatGPT Plus',
+    meters: [
+      { label: '5-hour', value: 46, reset: 'Resets at 10:40 PM' },
+      { label: 'Weekly', value: 92, reset: 'Resets Sat, Nov 28 at 8:15 AM' },
+    ],
+  },
+  {
+    id: 'opencode',
+    name: 'OpenCode',
+    stats: [
+      { label: 'Cost (7 days)', value: '$4.12' },
+      { label: 'Tokens (7 days)', value: '1.2M in · 310K out' },
+      { label: 'Sessions (7 days)', value: '18' },
+    ],
+  },
+  { id: 'cursor', name: 'Cursor' },
+  { id: 'copilot', name: 'GitHub Copilot' },
+  { id: 'antigravity', name: 'Antigravity' },
+];
+const byId = (id: AgentId) => AGENTS.find((a) => a.id === id)!;
+
+/** What an agent reports, in a few words, for its line in the open select. */
+function summary(a: AgentView): string {
+  const m = a.meters?.[0];
+  if (m) return `${m.label} · ${m.value}%`;
+  const s = a.stats?.[0];
+  if (s) return `${s.label} · ${s.value}`;
+  return 'No usage reported';
+}
+
+/** Opens the select, then picks an agent from it: the widget refreshes into that agent. */
+async function pick(a: Act<W>, id: AgentId) {
+  await a.click({ at: 'agent-select', x: 0.5, y: 0.5 });
+  await a.set({ open: true });
+  await a.wait(900);
+  await a.click({ at: `agent-${id}`, x: 0.4, y: 0.5 });
+  await a.set({ open: false, agent: id, refreshing: true });
+  await a.wait(450);
+  await a.set({ refreshing: false });
 }
 
 async function script(a: Act<W>) {
-  // The widget as it sits on the home screen
   await a.wait(1800);
-  // Removing it: long press on the widget, Remove
-  await longPress(a, 'widget-spot', 0.5, 0.3);
-  await a.set({ removeMenu: true });
-  await a.wait(650);
-  await a.click({ at: 'widget-remove', x: 0.6, y: 0.5 });
-  await a.set({ removeMenu: false, placed: false });
-  await a.wait(500);
-  await a.snap({ loaded: false });
-  await a.wait(700);
-  // Adding it back: long press on the app icon opens its shortcuts
-  await longPress(a, 'app-icon');
-  await a.set({ shortcuts: true });
-  await a.wait(800);
-  // Widgets: the app's widget drawer rises from the bottom
-  await a.click({ at: 'shortcut-widgets', x: 0.7, y: 0.5 });
-  await a.set({ shortcuts: false, drawer: true });
-  await a.wait(1100);
-  // A tap on the widget: the drawer goes and the widget lands on the home screen, then fills
-  await a.click({ at: 'widget-preview', x: 0.5, y: 0.5 });
-  await a.set({ drawer: false, placed: true });
-  await a.wait(500);
-  await a.set({ loaded: true });
+  await pick(a, 'codex');
+  await a.wait(2200);
+  await pick(a, 'opencode');
+  await a.wait(2200);
+  await pick(a, 'claude-code');
   await a.wait(1600);
 }
 
@@ -79,40 +104,95 @@ function tone(v: number) {
   return v >= 90 ? 'danger' : v >= 75 ? 'warning' : 'primary';
 }
 
-function Meter({ label, value, reset }: { label: string; value: number; reset: string }) {
+function MeterRow({ m, loaded }: { m: Meter; loaded: boolean }) {
+  const value = loaded ? m.value : 0;
   return (
     <div className="pa-w-meter">
       <div className="pa-w-row">
-        <span className="pa-w-label">{label}</span>
+        <span className="pa-w-label">{m.label}</span>
         <span className="pa-w-value">
           <Count value={value} format={(n) => `${Math.round(n)}%`} />
         </span>
       </div>
       <div className="pa-w-track">
-        <div className="pa-w-fill" data-tone={tone(value)} style={{ transform: `scaleX(${value / 100})` }} />
+        <div
+          className="pa-w-fill"
+          data-tone={tone(m.value)}
+          style={{ transform: `scaleX(${value / 100})` }}
+        />
       </div>
-      <div className="pa-w-reset">{reset}</div>
+      <div className="pa-w-reset">{m.reset}</div>
     </div>
   );
 }
 
-/** The widget as the app draws it. `loaded` false: just placed, still fetching from the PC. */
-function UsageWidget({ dark, loaded }: { dark: boolean; loaded: boolean }) {
-  const v = loaded ? USAGE : { session: 0, weekly: 0, model: 0 };
+/** An agent's mark on its round backdrop, as the widget draws it. */
+function Mark({ id, size }: { id: AgentId; size: number }) {
+  return (
+    <span
+      className="pa-w-mark agent-ink"
+      style={{ ...agentInk(id), backgroundColor: agentBackdrop(id), width: size, height: size }}
+    >
+      <AgentLogo provider={id} className="pa-w-mark-logo" />
+    </span>
+  );
+}
+
+/** The widget as the app draws it, showing `s.agent`; with `s.open`, the select's list instead. */
+function UsageWidget({ dark, s }: { dark: boolean; s: W }) {
+  const agent = byId(s.agent);
+  const loaded = !s.refreshing;
+  const empty = !agent.meters?.length && !agent.stats?.length;
   return (
     <div className="pa-w" data-dark={dark || undefined}>
       <div className="pa-w-head">
-        <span>
-          <span className="pa-w-title">Claude usage</span>
-          <span className="pa-w-plan"> · Max 5x</span>
+        <span className="pa-w-select" data-target="agent-select" data-open={s.open || undefined}>
+          <Mark id={agent.id} size={26} />
+          <span className="pa-w-select-name">{agent.name}</span>
+          <ChevronDown className="pa-w-chev" size={16} strokeWidth={2.4} aria-hidden />
         </span>
-        <span className="pa-w-refresh" data-spinning={!loaded || undefined}>
+        <span className="pa-w-refresh" data-spinning={s.refreshing || undefined}>
           <RotateCw size={18} strokeWidth={2.2} aria-hidden />
         </span>
       </div>
-      <Meter label="Session (5hr)" value={v.session} reset="Resets at 11:09 PM" />
-      <Meter label="Weekly (7 day)" value={v.weekly} reset="Resets Fri, Nov 27 at 1:29 AM" />
-      <Meter label="Opus limit" value={v.model} reset="Resets Mon, Nov 30 at 9:00 AM" />
+      {s.open ? (
+        <ul className="pa-w-list">
+          {AGENTS.map((a) => (
+            <li
+              key={a.id}
+              className="pa-w-item"
+              data-on={a.id === s.agent || undefined}
+              data-target={`agent-${a.id}`}
+            >
+              <Mark id={a.id} size={28} />
+              <span className="pa-w-item-text">
+                <span className="pa-w-item-name">{a.name}</span>
+                <span className="pa-w-item-sub">{summary(a)}</span>
+              </span>
+              {a.id === s.agent && <Check className="pa-w-item-check" size={18} strokeWidth={2.6} />}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <div key={agent.id} className="pa-w-body">
+          {agent.plan && <div className="pa-w-plan-line">{agent.plan}</div>}
+          {agent.meters?.map((m) => (
+            <MeterRow key={m.label} m={m} loaded={loaded} />
+          ))}
+          {agent.stats?.map((st) => (
+            <div key={st.label} className="pa-w-stat">
+              <span>{st.label}</span>
+              <span>{st.value}</span>
+            </div>
+          ))}
+          {empty && (
+            <div className="pa-w-empty">
+              <div>No usage reported</div>
+              <span>{agent.name} doesn’t share its usage with Pocket Agent.</span>
+            </div>
+          )}
+        </div>
+      )}
       <div className="pa-w-foot">
         <span>Studio-PC</span>
         <span className="pa-w-updated" data-fresh={loaded || undefined}>
@@ -134,92 +214,40 @@ export function WidgetDemo() {
       initial={START}
       poster={POSTER}
       script={script}
-      cursor={{ style: 'touch', at: { x: 300, y: 640 } }}
+      cursor={{ style: 'touch', at: { x: 220, y: 620 } }}
       className="pa-feat pa-feat--widget"
       {...look}
     >
-      {(s) => {
-        return (
-          <>
-            <Phone
-              width={344}
-              screenHeight={820}
-              frame="android"
-              dark
-              wallpaper="linear-gradient(160deg, #f2a36f 0%, #c8562a 55%, #6d2a1a 100%)"
-              className="pa-phone"
-            >
-              <div className="pa-home">
-                <div className="pa-glance">
-                  <div className="pa-glance-day">Thu, Nov 26</div>
-                  <div className="pa-glance-sub">24°C · Clear</div>
-                </div>
+      {(s) => (
+        <Phone
+          width={344}
+          screenHeight={820}
+          frame="android"
+          dark
+          wallpaper="linear-gradient(160deg, #f2a36f 0%, #c8562a 55%, #6d2a1a 100%)"
+          className="pa-phone"
+        >
+          <div className="pa-home">
+            <div className="pa-glance">
+              <div className="pa-glance-day">Thu, Nov 26</div>
+              <div className="pa-glance-sub">24°C · Clear</div>
+            </div>
 
-                {/* Pocket Agent on the home screen */}
-                <div className="pa-appicon" data-target="app-icon" data-held={s.shortcuts || undefined}>
-                  <Image src="/icons/icon-192.png" alt="" width={60} height={60} />
-                  <span>Pocket Agent</span>
-                </div>
+            {/* Pocket Agent on the home screen */}
+            <div className="pa-appicon">
+              <Image src="/icons/icon-192.png" alt="" width={60} height={60} />
+              <span>Pocket Agent</span>
+            </div>
 
-                {/* The spot the widget goes to, and the widget once it is there */}
-                <div className="pa-spot" data-target="widget-spot" style={{ top: 118, left: 20 }}>
-                  <div className="pa-spot-widget" data-placed={s.placed || undefined}>
-                    <UsageWidget dark={dark} loaded={s.loaded} />
-                  </div>
-                </div>
-
-                {/* The app icon's shortcuts, under the icon */}
-                <div className="pa-shortcuts" data-open={s.shortcuts || undefined}>
-                  <div className="pa-hmenu-row" data-target="shortcut-widgets">
-                    <LayoutGrid size={20} aria-hidden /> Widgets
-                  </div>
-                  <div className="pa-hmenu-row">
-                    <Info size={20} aria-hidden /> App info
-                  </div>
-                </div>
-
-                {/* The app's widget drawer, from the bottom */}
-                <div className="pa-drawer" data-open={s.drawer || undefined}>
-                  <span className="pa-sheet-handle" />
-                  <div className="pa-drawer-head">
-                    <Image
-                      src="/icons/icon-192.png"
-                      alt=""
-                      width={28}
-                      height={28}
-                      className="pa-sheet-icon"
-                    />
-                    <div>
-                      <div className="pa-sheet-name">Pocket Agent</div>
-                      <div className="pa-sheet-sub">Claude usage · 4 × 3 · Tap to add</div>
-                    </div>
-                  </div>
-                  {/* The preview: a tap adds it to the home screen */}
-                  <div className="pa-drawer-slot" data-target="widget-preview">
-                    <div className="pa-drawer-mini">
-                      <UsageWidget dark={dark} loaded />
-                    </div>
-                  </div>
-                </div>
-
-                {/* The widget's own long-press menu */}
-                <div className="pa-hmenu pa-hmenu--widget" data-open={s.removeMenu || undefined}>
-                  <div className="pa-hmenu-row" data-target="widget-remove">
-                    <Trash2 size={20} aria-hidden /> Remove
-                  </div>
-                </div>
+            {/* The widget in place */}
+            <div className="pa-spot" style={{ top: 118, left: 20 }}>
+              <div className="pa-spot-widget" data-placed>
+                <UsageWidget dark={dark} s={s} />
               </div>
-            </Phone>
-            {/* The finger held down (stage coordinates, over the phone) */}
-            <span
-              className="pa-press"
-              data-on={s.press.on || undefined}
-              style={{ left: s.press.x, top: s.press.y }}
-              aria-hidden
-            />
-          </>
-        );
-      }}
+            </div>
+          </div>
+        </Phone>
+      )}
     </Stage>
   );
 }

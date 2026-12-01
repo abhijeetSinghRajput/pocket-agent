@@ -791,10 +791,17 @@
 .pa-steps .pa-feat .ss-stage {
   background: transparent;
   border-radius: 0;
-  mask-image:
-    linear-gradient(to bottom, #000 calc(100% - 72px), transparent),
-    linear-gradient(to right, #000 calc(100% - 56px), transparent);
-  mask-composite: intersect;
+}
+
+/* Each card feathers only the edge its scene is cut at: the terminal runs off the right (its dark
+   edge fades there), the chat phone has no fade, the lock screen runs off the bottom (a short,
+   light fade). */
+.pa-steps .pa-feat--connect .ss-stage {
+  mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent);
+}
+
+.pa-steps .pa-feat--phone .ss-stage {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 44px), transparent);
 }
 
 /* Alive on scroll: the card rises in (staggered along the row), then the terminal or phone
@@ -1134,6 +1141,143 @@
   margin-top: 16px;
   color: var(--w-muted);
   font-size: 14px;
+}
+
+/* The agent shown, as a select: its mark on its backdrop, its name, a chevron */
+.pa-w-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 10px 0 4px;
+  border-radius: 18px;
+  background: var(--w-track);
+  font-size: 17px;
+  font-weight: 600;
+  transition: scale 160ms var(--ease-out, ease);
+}
+
+.pa-w-select[data-open] {
+  scale: 0.97;
+}
+
+.pa-w-chev {
+  color: var(--w-muted);
+  transition: rotate 220ms var(--ease-out, ease);
+}
+
+.pa-w-select[data-open] .pa-w-chev {
+  rotate: 180deg;
+}
+
+.pa-w-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  border-radius: 50%;
+}
+
+.pa-w-mark-logo {
+  width: 58%;
+  height: 58%;
+}
+
+.pa-w-body {
+  animation: pa-w-in 320ms var(--ease-out, ease) both;
+}
+
+.pa-w-plan-line {
+  margin-top: 6px;
+  color: var(--w-muted);
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.pa-w-stat {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 14px;
+  font-size: 16px;
+}
+
+.pa-w-stat > :first-child {
+  color: var(--w-muted);
+  font-weight: 500;
+}
+
+.pa-w-stat > :last-child {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pa-w-empty {
+  margin-top: 14px;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.pa-w-empty span {
+  display: block;
+  margin-top: 2px;
+  color: var(--w-muted);
+  font-size: 14px;
+  font-weight: 400;
+}
+
+/* The open select: every agent on the PC, the one shown ticked */
+.pa-w-list {
+  margin: 8px -6px 0;
+  padding: 0;
+  list-style: none;
+  animation: pa-w-in 240ms var(--ease-out, ease) both;
+}
+
+.pa-w-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 46px;
+  padding: 0 8px;
+  border-radius: 14px;
+}
+
+.pa-w-item[data-on] {
+  background: var(--w-track);
+}
+
+.pa-w-item-text {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  line-height: 1.25;
+}
+
+.pa-w-item-name {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.pa-w-item-sub {
+  overflow: hidden;
+  color: var(--w-muted);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pa-w-item-check {
+  flex: none;
+  color: var(--w-primary);
+}
+
+@keyframes pa-w-in {
+  from {
+    opacity: 0;
+    translate: 0 6px;
+  }
 }
 
 /* "Updated 1h ago" and "Updated just now" share one slot and crossfade */

@@ -1,6 +1,7 @@
-/* The FAQ as a conversation. Motion: the question settles into a sent bubble (its width eases to
-   its words where the browser can animate to fit-content, its tail corner squares off, its edge
-   turns orange) while the answer's room opens and the reply rises in from its avatar's corner. */
+/* The FAQ as a conversation. Motion: the question settles into a sent bubble on the right (its
+   width eases to its words where the browser can animate to fit-content, it fills with the accent,
+   its tail corner squares off) while the answer's room opens and the reply rises in on the left,
+   from its avatar's corner, like a message received. */
 
 .faq-chat {
   display: flex;
@@ -13,14 +14,19 @@
 }
 
 .faq-chat__q-wrap {
+  display: flex;
+  justify-content: flex-end;
   margin: 0;
   font: inherit;
 }
 
 .faq-chat__q {
-  display: block;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
   width: 100%;
-  padding: 18px 28px;
+  padding: 18px 20px 18px 28px;
   border: 1px solid transparent;
   border-radius: 999px;
   background: color-mix(in oklab, var(--primary) 9%, var(--card));
@@ -35,7 +41,36 @@
     width 520ms var(--ease-move),
     border-radius 420ms var(--ease-move),
     border-color 240ms ease,
-    background-color 240ms ease;
+    background-color 240ms ease,
+    color 240ms ease;
+}
+
+/* A + on a closed question: it can be opened. It folds away as the question becomes a message. */
+.faq-chat__plus {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: color-mix(in oklab, var(--primary) 14%, transparent);
+  color: var(--primary);
+  transition:
+    opacity 200ms ease,
+    rotate 320ms var(--ease-out),
+    width 420ms var(--ease-move),
+    margin 420ms var(--ease-move);
+}
+
+.faq-chat__q:hover .faq-chat__plus {
+  rotate: 90deg;
+}
+
+.faq-chat__item[data-open] .faq-chat__plus {
+  width: 0;
+  margin-left: -16px;
+  opacity: 0;
+  rotate: 45deg;
 }
 
 .faq-chat__q:hover {
@@ -49,9 +84,12 @@
 
 .faq-chat__item[data-open] .faq-chat__q {
   width: fit-content;
-  max-width: 100%;
+  max-width: 88%;
+  padding-right: 28px;
   border-color: var(--primary);
-  border-radius: 32px 32px 32px 6px;
+  border-radius: 32px 32px 6px 32px;
+  background: var(--primary);
+  color: var(--primary-foreground);
 }
 
 /* The answer's room opens with its height, so the questions below move with it */
@@ -73,11 +111,11 @@
 .faq-chat__reply {
   position: relative;
   display: flex;
-  justify-content: flex-end;
-  padding: 12px 64px 4px 12%;
+  justify-content: flex-start;
+  padding: 12px 12% 4px 64px;
   opacity: 0;
   transform: translateY(14px) scale(0.96);
-  transform-origin: bottom right;
+  transform-origin: bottom left;
   transition:
     opacity 260ms ease,
     transform 420ms var(--ease-out);
@@ -93,9 +131,9 @@
   margin: 0;
   padding: 22px 28px;
   border: 1px solid var(--border);
-  border-radius: 32px 32px 6px 32px;
+  border-radius: 32px 32px 32px 6px;
   background: var(--card);
-  color: var(--muted-foreground);
+  color: var(--foreground);
   font-size: 16px;
   line-height: 1.55;
   text-wrap: pretty;
@@ -103,7 +141,7 @@
 
 .faq-chat__avatar {
   position: absolute;
-  right: 0;
+  left: 0;
   bottom: 4px;
   width: 48px;
   height: 48px;
@@ -123,12 +161,16 @@
 
 @media (max-width: 640px) {
   .faq-chat__q {
-    padding: 15px 20px;
+    padding: 15px 14px 15px 20px;
     font-size: 15.5px;
   }
 
+  .faq-chat__item[data-open] .faq-chat__q {
+    padding-right: 20px;
+  }
+
   .faq-chat__reply {
-    padding: 10px 52px 4px 6%;
+    padding: 10px 6% 4px 52px;
   }
 
   .faq-chat__a {
@@ -144,6 +186,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .faq-chat__q,
+  .faq-chat__plus,
   .faq-chat__fold,
   .faq-chat__reply,
   .faq-chat__avatar {

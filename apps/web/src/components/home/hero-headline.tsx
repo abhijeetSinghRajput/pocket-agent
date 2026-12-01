@@ -1,30 +1,22 @@
 'use client';
 
-import {
-  Bell,
-  Bot,
-  BedDouble,
-  Eye,
-  FlaskConical,
-  MessageSquare,
-  MousePointerClick,
-  Smartphone,
-  Sofa,
-  SquareTerminal,
-  TrainFront,
-  Wand2,
-  type LucideIcon,
-} from 'lucide-react';
-import { useLayoutEffect, useRef, useState } from 'react';
+import type { ProviderId } from '@pocket-agent/protocol';
+import { BedDouble, Bot, Smartphone, Sofa, TrainFront, type LucideIcon } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { AgentLogo } from '@/components/agents/agent-logos';
 import './hero-headline.css';
 
-type Word = { text: string; icon: LucideIcon };
+type Word = { text: string; icon?: LucideIcon; agent?: ProviderId };
 
+/** "Run any agent", then each agent by name ("Run Codex"): `any` only goes with the word agent. */
 const WHAT: Word[] = [
-  { text: 'Claude Code', icon: SquareTerminal },
-  { text: 'your agent', icon: Bot },
-  { text: 'a refactor', icon: Wand2 },
-  { text: 'the tests', icon: FlaskConical },
+  { text: 'agent', icon: Bot },
+  { text: 'Claude Code', agent: 'claude-code' },
+  { text: 'Codex', agent: 'codex' },
+  { text: 'Cursor', agent: 'cursor' },
+  { text: 'Copilot', agent: 'copilot' },
+  { text: 'OpenCode', agent: 'opencode' },
+  { text: 'Antigravity', agent: 'antigravity' },
 ];
 const WHERE: Word[] = [
   { text: 'phone', icon: Smartphone },
@@ -32,17 +24,14 @@ const WHERE: Word[] = [
   { text: 'commute', icon: TrainFront },
   { text: 'bed', icon: BedDouble },
 ];
-/** The last line's verb changes with its word, so every combination still reads. */
-const HOW: (Word & { verb: string })[] = [
-  { verb: 'approve it with', text: 'one tap', icon: MousePointerClick },
-  { verb: 'answer it with', text: 'a reply', icon: MessageSquare },
-  { verb: 'check on it at', text: 'a glance', icon: Eye },
-  { verb: 'hear back with', text: 'a ping', icon: Bell },
-];
+
+/** How long each word stays before the next one rolls in by itself (the two words take turns). */
+const STEP_MS = 2200;
 
 /**
- * A highlighted word that swaps to the next option when tapped: the new word rises in, the old one
- * leaves upward, and the marker eases to the new width so the line around it moves with it.
+ * A highlighted word that swaps to the next option, by itself every few seconds or when tapped:
+ * the new word rises in, the old one leaves upward, and the marker eases to the new width so the
+ * line around it moves with it.
  */
 function Swap({
   words,
@@ -55,7 +44,7 @@ function Swap({
   onNext: () => void;
   label: string;
 }) {
-  const { text, icon: Icon } = words[at]!;
+  const { text, icon: Icon, agent } = words[at]!;
   const inner = useRef<HTMLSpanElement>(null);
   const [width, setWidth] = useState<number | null>(null);
   useLayoutEffect(() => {
@@ -70,7 +59,13 @@ function Swap({
       style={width ? { width } : undefined}
     >
       <span ref={inner} key={at} className="hh-swap__inner">
-        <Icon className="hh-swap__icon" aria-hidden strokeWidth={2.4} />
+        {agent ? (
+          <span className="hh-swap__mark" aria-hidden>
+            <AgentLogo provider={agent} className="hh-swap__logo" />
+          </span>
+        ) : Icon ? (
+          <Icon className="hh-swap__icon" aria-hidden strokeWidth={2.4} />
+        ) : null}
         {text}
       </span>
     </button>
@@ -80,28 +75,49 @@ function Swap({
 export function HeroHeadline() {
   const [what, setWhat] = useState(0);
   const [where, setWhere] = useState(0);
-  const [how, setHow] = useState(0);
   const [touched, setTouched] = useState(false);
+  // Bumped by a tap: the automatic turn starts over, so a word you picked stays a moment.
+  const [tapped, setTapped] = useState(0);
+  const [paused, setPaused] = useState(false);
+
+  useEffect(() => {
+    if (paused || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    let turn = 0;
+    const id = window.setInterval(() => {
+      if (document.hidden) return;
+      if (turn++ % 2 === 0) setWhat((i) => (i + 1) % WHAT.length);
+      else setWhere((i) => (i + 1) % WHERE.length);
+    }, STEP_MS);
+    return () => window.clearInterval(id);
+  }, [tapped, paused]);
+
   const next = (set: (f: (n: number) => number) => void, n: number) => () => {
     set((i) => (i + 1) % n);
     setTouched(true);
+    setTapped((t) => t + 1);
   };
   return (
     <>
-      <h1 className="hh-title">
+      {/* Hovering or focusing the headline holds the words still, so they can be read and tapped. */}
+      <h1
+        className="hh-title"
+        onPointerEnter={() => setPaused(true)}
+        onPointerLeave={() => setPaused(false)}
+        onFocus={() => setPaused(true)}
+        onBlur={() => setPaused(false)}
+      >
         <span className="hh-line">
-          Run <Swap words={WHAT} at={what} onNext={next(setWhat, WHAT.length)} label="Tap to swap" /> on your
-          PC.
+          Run{' '}
+          {what === 0 && (
+            <>
+              <span className="hh-verb">any</span>{' '}
+            </>
+          )}
+          <Swap words={WHAT} at={what} onNext={next(setWhat, WHAT.length)} label="Tap to swap" />.
         </span>
         <span className="hh-line hh-line--muted">
-          Steer it from your{' '}
-          <Swap words={WHERE} at={where} onNext={next(setWhere, WHERE.length)} label="Tap to swap" />,
-        </span>
-        <span className="hh-line hh-line--muted">
-          <span key={how} className="hh-verb">
-            {HOW[how]!.verb}
-          </span>{' '}
-          <Swap words={HOW} at={how} onNext={next(setHow, HOW.length)} label="Tap to swap" />.
+          From your{' '}
+          <Swap words={WHERE} at={where} onNext={next(setWhere, WHERE.length)} label="Tap to swap" />.
         </span>
       </h1>
       <p className="hh-hint" aria-live="polite">

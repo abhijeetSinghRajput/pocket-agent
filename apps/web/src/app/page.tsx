@@ -49,7 +49,7 @@ const STEPS = [
     demo: <SteerDemo />,
   },
   {
-    title: 'Answer when Claude asks',
+    title: 'Answer when your agent asks',
     demo: <NotifyDemo />,
   },
 ];
@@ -71,24 +71,40 @@ const BETTER = [
 
 const FAQ = [
   {
+    q: 'Which coding agents does it work with?',
+    a: 'Claude Code, Codex, Cursor, GitHub Copilot, OpenCode and Antigravity. Pocket Agent finds the ones installed on your PC by itself, and you pick one each time you start a chat.',
+  },
+  {
     q: 'Do I need to keep a terminal open on my PC?',
-    a: 'No. Pocket Agent runs in the background and starts when you sign in to your computer.',
+    a: 'No. Pocket Agent runs in the background, starts when you sign in to your computer and reconnects on its own after a restart.',
   },
   {
-    q: 'Does it work with sessions I start in VS Code or the terminal?',
-    a: 'Yes. Claude Code sessions you start on the PC show up in the app, and you can follow them and reply from your phone.',
+    q: 'Can I follow sessions I start in VS Code or the terminal?',
+    a: 'Claude Code and Codex sessions show up in full, and you can reply from your phone. Antigravity chats show whether they are working or waiting for you. Cursor, Copilot and OpenCode show the chats you start from your phone.',
   },
   {
-    q: 'Which computers are supported?',
-    a: 'Windows, macOS and Linux, with Node.js 24 or newer and Claude Code installed.',
+    q: 'What happens when the agent needs my OK?',
+    a: 'You get a notification with what it wants to run, and you allow or deny it from your phone. Your agent’s own permission rules still apply; Pocket Agent never loosens them.',
+  },
+  {
+    q: 'What if my PC goes offline or I lose signal?',
+    a: 'A message you send waits on your phone and goes by itself once the connection or the PC is back. If your PC stops answering for 2 minutes, you get a notification.',
   },
   {
     q: 'Do my files leave my computer?',
-    a: 'Your files stay on your PC, where Claude Code works on them. Pocket Agent relays the session’s messages, tool steps and approvals between your PC and your phone so you can follow along.',
+    a: 'Your code stays on your PC, where the agent works on it. Pocket Agent keeps the session’s messages, tool steps and approvals on its server for your account, so you can follow along. Photos and PDFs you send from your phone are kept for 30 days.',
   },
   {
-    q: 'Which phones does it work on?',
-    a: 'Use the Android app, or the web app on any phone. Add the web app to your Home Screen to get notifications.',
+    q: 'Who can control my PC?',
+    a: 'Only you. Your PC is paired with your account, the agent works only in the folders you allow, every action goes in an audit log, and you can remove a PC from Devices at any time.',
+  },
+  {
+    q: 'Do I need a paid plan?',
+    a: 'No paid Pocket Agent plan, and no special Claude plan: each agent uses the account it already has on your PC, Claude Code’s API keys included.',
+  },
+  {
+    q: 'Which computers and phones are supported?',
+    a: 'Windows, macOS and Linux with Node.js 24 or newer and at least one of the agents. On the phone, use the Android app, or the web app on any phone; add it to your Home Screen to get notifications.',
   },
 ];
 
@@ -194,8 +210,9 @@ export default function HomePage() {
               <HeroHeadline />
             </div>
             <p className="mx-auto mt-6 max-w-xl text-base text-pretty text-muted-foreground sm:text-[17px]">
-              Pocket Agent links your phone to Claude Code on your computer. Follow every session, answer its
-              questions and send the next task, from anywhere.
+              Pocket Agent links your phone to the coding agents on your computer: Claude Code, Codex, Cursor,
+              Copilot, OpenCode and Antigravity. Follow every session, answer their questions and send the
+              next task, from anywhere.
             </p>
             <div className="mt-8 flex justify-center">
               <div className="hh-pill">
@@ -286,8 +303,8 @@ export default function HomePage() {
                   In control, at a glance
                 </h2>
                 <p className="mt-6 max-w-2xl text-[15px] text-pretty text-muted-foreground">
-                  Pocket Agent is a remote for Claude Code, not a copy of it. Your code, your tools and your
-                  Claude account stay on your computer, and your limits sit on your home screen.
+                  Pocket Agent is a remote for your coding agents, not a copy of them. Your code, your tools
+                  and your accounts stay on your computer, and every agent’s limits sit on your home screen.
                 </p>
                 <h3 className="mt-12 text-2xl font-semibold tracking-tight text-balance">
                   What you get over Claude Code Remote Control
@@ -312,7 +329,7 @@ export default function HomePage() {
               {/* Beside the heading on wide screens; under the list on a phone */}
               <figure
                 className="mx-auto w-full max-w-95 lg:order-1"
-                aria-label="Claude usage widget on an Android home screen"
+                aria-label="Agent usage widget on an Android home screen, switching between agents"
               >
                 <WidgetDemo />
               </figure>
@@ -353,7 +370,7 @@ export default function HomePage() {
                 Before you leave your desk
               </h2>
               <p className="mt-6 max-w-sm text-[15px] text-pretty text-muted-foreground">
-                Tap a question. The answer comes back the way Claude’s do: as a message.
+                Tap a question. The answer comes back the way your agent’s do: as a message.
               </p>
             </div>
             <FaqChat items={FAQ} />
@@ -363,7 +380,7 @@ export default function HomePage() {
         <section>
           <div className="mx-auto max-w-6xl px-5 py-20 text-center sm:px-8 sm:py-28">
             <h2 className="mx-auto max-w-2xl text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
-              Let Claude keep working while you step away.
+              Let your agents keep working while you step away.
             </h2>
             <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
               <PrimaryLink href="/register">Get started free</PrimaryLink>

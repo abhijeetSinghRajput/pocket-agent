@@ -1,6 +1,7 @@
 'use client';
 
 import Image from 'next/image';
+import { Plus } from 'lucide-react';
 import { useId, useState } from 'react';
 import './faq-chat.css';
 
@@ -8,7 +9,8 @@ export type FaqItem = { q: string; a: string };
 
 /**
  * The FAQ as a conversation: each question is a message you could send; open one and it shrinks
- * to its words like a sent bubble, and the answer arrives beside it from Pocket Agent. One open at
+ * to its words like a sent bubble on the right, and the answer arrives under it, on the left, from
+ * Pocket Agent. One open at
  * a time. Every answer stays in the page (only folded), so search engines and screen readers get
  * all of it.
  */
@@ -29,7 +31,10 @@ export function FaqChat({ items }: { items: FaqItem[] }) {
                 aria-controls={`${id}-${i}`}
                 onClick={() => setOpen(on ? -1 : i)}
               >
-                {q}
+                <span>{q}</span>
+                <span className="faq-chat__plus" aria-hidden>
+                  <Plus size={16} strokeWidth={2.6} />
+                </span>
               </button>
             </h3>
             <div id={`${id}-${i}`} role="region" aria-label={q} className="faq-chat__fold">

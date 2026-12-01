@@ -1,10 +1,10 @@
-/* The hero's headline: three lines, the first in full ink and the rest a step quieter, with
-   marker-highlighted words you can tap to swap. */
+/* The hero's headline: two lines, the first in full ink and the second a step quieter, with
+   marker-highlighted words that swap by themselves and on a tap. */
 
 .hh-title {
   margin: 0 auto;
   max-width: 980px;
-  font-size: clamp(34px, 6.2vw, 68px);
+  font-size: clamp(38px, 7.4vw, 80px);
   font-weight: 650;
   letter-spacing: -0.035em;
   line-height: 1.12;
@@ -77,6 +77,24 @@
   width: 0.72em;
   height: 0.72em;
   flex: none;
+}
+
+/* An agent's own mark, on a small white tile so every logo reads on the marker */
+.hh-swap__mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 0.78em;
+  height: 0.78em;
+  margin-right: 0.06em;
+  border-radius: 0.2em;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(20, 15, 10, 0.12);
+}
+
+.hh-swap__logo {
+  width: 72%;
+  height: 72%;
 }
 
 /* The changed verb rolls in the same way, so the line reads as one sentence changing */

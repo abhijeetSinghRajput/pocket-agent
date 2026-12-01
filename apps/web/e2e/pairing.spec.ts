@@ -16,6 +16,7 @@ test('pair a real Local Agent, watch it go online/offline, then revoke it', asyn
   await page.goto('/devices');
   await expect(page.getByRole('heading', { level: 1 })).toContainText('Let’s connect your PC.');
   await page.getByTestId('onboarding-connect').click();
+  await page.getByRole('tab', { name: 'Use code' }).click();
   const code = (await page.getByTestId('pairing-code').textContent())!.trim();
   expect(code).toMatch(/^[0-9A-Z]{6}$/);
 

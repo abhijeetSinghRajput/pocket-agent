@@ -5,7 +5,7 @@ import { ArrowLeft, Download, KeyRound, LogOut, Monitor, Moon, Plus, Sun, Zap } 
 import Image from 'next/image';
 import { DropdownMenu } from 'radix-ui';
 import { useEffect, useState } from 'react';
-import { ConnectSteps } from '@/components/devices/connect-steps';
+import { ConnectStatus, ConnectSteps, type ConnectMode } from '@/components/devices/connect-steps';
 import { usePairing } from '@/components/devices/use-pairing';
 import { useSmoothTheme } from '@/components/theme';
 import { Button } from '@/components/ui/button';
@@ -15,11 +15,11 @@ import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/utils';
 
 const STEPS = [
-  { icon: Download, title: 'Install Pocket Agent', text: 'Run a single command on your Windows PC.' },
+  { icon: Download, title: 'Install Pocket Agent', text: 'Run a single command on your PC.' },
   {
     icon: KeyRound,
     title: 'Pair your device',
-    text: 'Connect it with a one-time code from this app.',
+    text: 'Scan the QR code it shows, or type a 6-character code.',
   },
   { icon: Zap, title: 'You’re ready!', text: 'Follow and steer your Claude sessions from anywhere.' },
 ];
@@ -211,6 +211,7 @@ export function Onboarding({ knownDeviceIds, onDone }: { knownDeviceIds: string[
   const user = state.status === 'authenticated' ? state.user : null;
   const firstName = user?.name.trim().split(/\s+/)[0];
   const [started, setStarted] = useState(false);
+  const [mode, setMode] = useState<ConnectMode>('scan');
   const { step, now, regenerate } = usePairing({ active: started, knownDeviceIds });
   const paired = started && step.kind === 'paired';
 
@@ -234,34 +235,17 @@ export function Onboarding({ knownDeviceIds, onDone }: { knownDeviceIds: string[
               </button>
             )}
             <h1 className="mt-3 text-2xl font-bold tracking-tight">Connect your PC</h1>
-            <p className="mt-1.5 text-[15px] text-muted-foreground">
-              Run these in PowerShell on your Windows PC. This page updates by itself.
-            </p>
-            <div className="mt-6">
+            {/* As in the app: scan the PC's QR code (the default) or use a code; the live status and
+                Share stay under the steps. */}
+            <div className="mt-6 flex flex-col gap-3">
               <ConnectSteps
                 step={step}
                 now={now}
                 regenerate={() => void regenerate()}
-                footer={
-                  <p
-                    className="flex items-center gap-3 text-sm"
-                    aria-live="polite"
-                    data-testid="onboarding-status"
-                  >
-                    <span
-                      className="size-4 shrink-0 animate-spin rounded-full border-2 border-muted border-t-primary"
-                      aria-hidden
-                    />
-                    {paired ? (
-                      <span>
-                        <span className="font-medium">{step.device.name}</span> found. Connecting…
-                      </span>
-                    ) : (
-                      <span className="text-muted-foreground">Waiting for your PC…</span>
-                    )}
-                  </p>
-                }
+                mode={mode}
+                onModeChange={setMode}
               />
+              <ConnectStatus step={step} mode={mode} />
             </div>
           </div>
         )}

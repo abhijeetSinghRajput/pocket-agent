@@ -12,6 +12,13 @@ test('an account without a PC only sees the setup screen, with one command to ru
   }
   await expect(page.getByTestId('onboarding-status')).toContainText('Not connected');
   await page.getByTestId('onboarding-connect').click();
+  // As in the app: scanning the PC's QR code comes first, with the camera a tap away.
+  await expect(page.getByRole('tab', { name: 'Scan QR' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('scan-command')).toContainText('pocket-agent connect');
+  await expect(page.getByTestId('scan-pc')).toBeVisible();
+  await expect(page.getByTestId('share-commands')).toBeVisible();
+  await page.screenshot({ path: `test-results/onboarding-scan-${test.info().project.name}.png` });
+  await page.getByRole('tab', { name: 'Use code' }).click();
   const code = (await page.getByTestId('pairing-code').textContent())!.trim();
   expect(code).toMatch(/^[0-9A-Z]{6}$/);
   await expect(page.getByTestId('pairing-command')).toContainText(`pocket-agent connect ${code}`);

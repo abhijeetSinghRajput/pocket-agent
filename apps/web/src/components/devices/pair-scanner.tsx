@@ -19,14 +19,39 @@ type DetectorClass = new (opts: { formats: string[] }) => Detector;
 const detectorClass = () =>
   (globalThis as unknown as { BarcodeDetector?: DetectorClass }).BarcodeDetector ?? null;
 
+/**
+ * A QR reader for every browser: the built-in one where there is one, else jsQR reading the video
+ * frame from a canvas (Safari on iPhone, Firefox, Chrome on Windows). jsQR loads only when needed.
+ */
+async function qrReader(): Promise<(v: HTMLVideoElement) => Promise<string | null>> {
+  const Native = detectorClass();
+  if (Native) {
+    const d = new Native({ formats: ['qr_code'] });
+    return async (v) => (await d.detect(v))[0]?.rawValue ?? null;
+  }
+  const { default: jsQR } = await import('jsqr');
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  return async (v) => {
+    if (!ctx || !v.videoWidth) return null;
+    // Scaled down: a QR code on a screen reads fine at this size, and it stays quick on a phone.
+    const scale = Math.min(1, 640 / Math.max(v.videoWidth, v.videoHeight));
+    canvas.width = Math.round(v.videoWidth * scale);
+    canvas.height = Math.round(v.videoHeight * scale);
+    ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
+    const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    return jsQR(img.data, img.width, img.height, { inversionAttempts: 'attemptBoth' })?.data ?? null;
+  };
+}
+
 const NOT_OURS = 'That isn’t a Pocket Agent code. Run `pocket-agent connect` on the PC.';
 
 type Camera = 'asking' | 'on' | 'denied' | 'none';
 
 /**
  * Pairing a PC by its QR code (`pocket-agent connect` without a code shows one): read it with the
- * camera where the browser can, or paste the link the PC prints under it; then compare the check
- * code and approve, as in the app's scanner. The PC connects by itself.
+ * camera (any browser that offers one), or paste the link the PC prints under it; then compare the
+ * check code and approve, as in the app's scanner. The PC connects by itself.
  */
 export function PairScanner({ open, onClose }: { open: boolean; onClose: () => void }) {
   useBackToClose(open, onClose);
@@ -62,21 +87,21 @@ function Scanner({ onClose }: { onClose: () => void }) {
   // The camera, while scanning: the back one, reading every few frames.
   useEffect(() => {
     if (requestId) return;
-    const Reader = detectorClass();
-    if (!Reader || !navigator.mediaDevices?.getUserMedia) {
+    // The camera needs a secure page (https) and a browser that offers it.
+    if (!navigator.mediaDevices?.getUserMedia) {
       const t = setTimeout(() => setCamera('none'), 0);
       return () => clearTimeout(t);
     }
     let stream: MediaStream | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let stopped = false;
-    const reader = new Reader({ formats: ['qr_code'] });
+    const reader = qrReader();
     const read = async () => {
       if (stopped || !video.current) return;
       try {
-        const [hit] = await reader.detect(video.current);
+        const hit = await (await reader)(video.current);
         if (hit && !stopped) {
-          const id = pairingRequestId(hit.rawValue);
+          const id = pairingRequestId(hit);
           if (id) {
             navigator.vibrate?.(15);
             setRequestId(id);
@@ -177,8 +202,8 @@ function Scanner({ onClose }: { onClose: () => void }) {
             <>
               <h2 className="text-lg font-semibold">Scan with your phone’s camera</h2>
               <p className="text-muted-foreground">
-                Point it at the QR code from `pocket-agent connect` on your PC, or paste the link the PC
-                shows under the code.
+                Point it at the QR code from `pocket-agent connect` on your PC, or paste the link the PC shows
+                under the code.
               </p>
             </>
           )}

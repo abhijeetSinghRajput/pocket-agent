@@ -1,16 +1,19 @@
 'use client';
 
 import type { ProviderId } from '@pocket-agent/protocol';
-import { Bot, type LucideIcon } from 'lucide-react';
+import type { LucideProps } from 'lucide-react';
+import type { ComponentType } from 'react';
+import { AgentsIcon } from '@/components/agents-icon';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AGENT_LOGOS, AgentLogo } from '@/components/agents/agent-logos';
 import './hero-headline.css';
 
-type Word = { text: string; icon?: LucideIcon; agent?: ProviderId };
+type Word = { text: string; icon?: ComponentType<LucideProps>; agent?: ProviderId };
 
 /** "Run any agent", then each agent by name ("Run Codex"): `any` only goes with the word agent. */
 const WHAT: Word[] = [
-  { text: 'agent', icon: Bot },
+  // The app's own Agents mark (its Agents tab), not a generic robot.
+  { text: 'agent', icon: AgentsIcon },
   { text: 'Claude', agent: 'claude-code' },
   { text: 'Codex', agent: 'codex' },
   { text: 'Cursor', agent: 'cursor' },

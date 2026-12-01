@@ -43,6 +43,26 @@ describe('AskUserQuestion summaries', () => {
     expect(summarizeToolOutput('AskUserQuestion', 'declined')).toBe('');
   });
 
+  it('sends an edit’s size in lines (as the editor shows it), never its text', () => {
+    const edit = summarizeToolInput('Edit', {
+      file_path: 'C:\\w\\app.ts',
+      old_string: 'const SECRET = 1;\nfoo();',
+      new_string: 'a\nb\nc',
+    });
+    expect(JSON.parse(edit)).toEqual({ file_path: 'C:\\w\\app.ts', lines_added: 3, lines_removed: 2 });
+    expect(edit).not.toContain('SECRET');
+    const multi = summarizeToolInput('MultiEdit', {
+      file_path: 'x.ts',
+      edits: [
+        { old_string: 'a', new_string: 'b\nc' },
+        { old_string: 'd\ne\nf', new_string: '' },
+      ],
+    });
+    expect(JSON.parse(multi)).toEqual({ file_path: 'x.ts', edits: 2, lines_added: 2, lines_removed: 4 });
+    const write = summarizeToolInput('Write', { file_path: 'n.md', content: 'one\ntwo' });
+    expect(JSON.parse(write)).toEqual({ file_path: 'n.md', characters: 7, lines_added: 2 });
+  });
+
   it('still sends only argument names for unknown tools', () => {
     expect(JSON.parse(summarizeToolInput('mcp__x__secret', { token: 'abc' }))).toEqual({
       arguments: ['token'],

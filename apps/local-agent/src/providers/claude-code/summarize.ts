@@ -10,6 +10,20 @@ const str = (v: unknown, max = 300): string | undefined =>
   typeof v === 'string' ? truncate(v, max) : undefined;
 const num = (v: unknown): number | undefined => (typeof v === 'number' ? v : undefined);
 const len = (v: unknown): number | undefined => (typeof v === 'string' ? v.length : undefined);
+/** How many lines a text has (a count only: the text itself never leaves the PC). */
+const lines = (v: unknown): number => (typeof v === 'string' && v ? v.split('\n').length : 0);
+/** An edit's size as the editor shows it: lines added, lines removed. */
+const edited = (edits: unknown[]): { lines_added: number; lines_removed: number } =>
+  edits.reduce<{ lines_added: number; lines_removed: number }>(
+    (sum, e) => {
+      const x = (e && typeof e === 'object' ? e : {}) as Json;
+      return {
+        lines_added: sum.lines_added + lines(x['new_string']),
+        lines_removed: sum.lines_removed + lines(x['old_string']),
+      };
+    },
+    { lines_added: 0, lines_removed: 0 },
+  );
 const clean = (o: Json): Json => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
 
 /** AskUserQuestion questions, bounded: at most 4 questions × 6 options, short strings. */
@@ -43,15 +57,24 @@ export function summarizeToolInput(toolName: string, raw: unknown): string {
       out = { file_path: str(i['file_path']), offset: num(i['offset']), limit: num(i['limit']) };
       break;
     case 'Write':
-      out = { file_path: str(i['file_path']), characters: len(i['content']) };
+      out = {
+        file_path: str(i['file_path']),
+        characters: len(i['content']),
+        lines_added: typeof i['content'] === 'string' ? lines(i['content']) : undefined,
+      };
       break;
     case 'Edit':
-      out = { file_path: str(i['file_path']), replace_all: i['replace_all'] === true || undefined };
+      out = {
+        file_path: str(i['file_path']),
+        replace_all: i['replace_all'] === true || undefined,
+        ...edited([i]),
+      };
       break;
     case 'MultiEdit':
       out = {
         file_path: str(i['file_path']),
         edits: Array.isArray(i['edits']) ? i['edits'].length : undefined,
+        ...(Array.isArray(i['edits']) ? edited(i['edits']) : {}),
       };
       break;
     case 'NotebookEdit':

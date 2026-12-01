@@ -143,6 +143,8 @@ export type ChatItem =
       output: string;
       /** Summarised tool input as sent by the PC (JSON). */
       input: string;
+      /** When it finished (or failed); absent while it runs. */
+      endedAt?: string;
     }
   | {
       kind: 'question';
@@ -297,11 +299,12 @@ export function buildChat(events: AgentEventDto[], commands: CommandDto[] = []):
           if (state !== 'running') {
             existing.state = state;
             existing.output = output;
+            existing.endedAt = at;
           }
           existing.target ||= toolTarget(p['input']);
           existing.input ||= str(p['input']);
         } else {
-          const item = {
+          const item: Extract<ChatItem, { kind: 'tool' }> = {
             kind: 'tool' as const,
             key: e.id,
             at,
@@ -310,6 +313,7 @@ export function buildChat(events: AgentEventDto[], commands: CommandDto[] = []):
             state,
             output,
             input: str(p['input']),
+            ...(state !== 'running' ? { endedAt: at } : {}),
           };
           tools.set(id, item);
           items.push(item);

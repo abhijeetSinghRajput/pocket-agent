@@ -40,8 +40,6 @@ type F = {
   added: boolean;
   /** The new folder in the phone's list. */
   listed: boolean;
-  /** The loop's end: both screens fade while they reset. */
-  hidden: boolean;
   /** Where the eye belongs now: that device shows in full, the other steps back. */
   focus: 'pc' | 'phone' | 'both';
   /** The camera: pushed in on this (New chat, as it is tapped), or null for the whole scene. */
@@ -55,7 +53,6 @@ const START: F = {
   ran: false,
   added: false,
   listed: false,
-  hidden: false,
   focus: 'phone',
   zoom: null,
 };
@@ -66,10 +63,12 @@ const POSTER: F = {
   ran: true,
   added: true,
   listed: true,
-  hidden: false,
   focus: 'both',
   zoom: null,
 };
+
+/** Where the finger rests when a loop starts (and ends). */
+const REST = { wide: { x: 600, y: 560 }, compact: { x: 320, y: 500 } };
 
 /** How long the camera takes to move in or back out. */
 const CAMERA = 1000;
@@ -104,12 +103,23 @@ async function script(a: Act<F>) {
   await a.set({ view: 'list' });
   await a.wait(250);
   await a.set({ listed: true });
-  await a.wait(3200);
-  await a.set({ hidden: true });
-  await a.wait(420);
-  await a.snap({ ...START, hidden: true });
-  await a.set({ hidden: false });
+  await a.wait(2600);
+  // Back the way it came, in view (no fade): the sheet closes over the chats, and the PC's terminal
+  // drops its answer and erases the command, so the next loop starts again at New chat.
+  await a.set({ sheet: false });
   await a.wait(500);
+  // Out of sight under the chats now: the sheet goes back to its first page, before the new folder.
+  await a.snap({ view: 'list', listed: false, added: false });
+  await a.set({ ran: false });
+  await a.wait(350);
+  for (let n = COMMAND.length - 2; n > 0; n -= 2) {
+    a.put({ cmd: COMMAND.slice(0, n) });
+    await a.wait(14);
+  }
+  await a.set({ cmd: '' });
+  // The finger goes back where each loop starts.
+  await a.move(REST, { duration: 600 });
+  await a.wait(300);
 }
 
 function Terminal({ s }: { s: F }) {
@@ -350,13 +360,13 @@ export function FolderDemo() {
       initial={START}
       poster={POSTER}
       script={script}
-      cursor={{ style: 'touch', at: { wide: { x: 600, y: 560 }, compact: { x: 320, y: 500 } } }}
+      cursor={{ style: 'touch', at: REST }}
       className="pa-folders"
       {...look}
     >
       {(s, _rect, layout) => (
         <Camera focus={s.zoom} max={1.9} duration={CAMERA} feather={0} className="pa-f-camera">
-          <div className="pa-f-stage" data-layout={layout} data-hidden={s.hidden || undefined}>
+          <div className="pa-f-stage" data-layout={layout}>
             <Terminal s={s} />
             <Phone
               width={layout === 'compact' ? 250 : 290}

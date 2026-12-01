@@ -1891,11 +1891,6 @@
 .pa-f-stage {
   position: absolute;
   inset: 0;
-  transition: opacity 380ms ease;
-}
-
-.pa-f-stage[data-hidden] {
-  opacity: 0;
 }
 
 .pa-f-term {

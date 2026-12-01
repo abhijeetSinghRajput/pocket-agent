@@ -7,8 +7,6 @@ import {
   daysAgo,
   isQueued,
   readAnswer,
-  SHELL_TOOLS,
-  TOOL_STATE,
   STATUS_LABEL,
   summaryParts,
   type AskedQuestion,
@@ -16,7 +14,6 @@ import {
 } from '@pocket-agent/core';
 import type { CommandStatus } from '@pocket-agent/protocol';
 import * as Clipboard from 'expo-clipboard';
-import { LinearGradient } from 'expo-linear-gradient';
 import {
   ArrowDown,
   Check,
@@ -50,7 +47,6 @@ import {
   Modal,
   Dimensions,
   Pressable,
-  ScrollView,
   StyleSheet,
   useWindowDimensions,
   type ListRenderItemInfo,
@@ -79,6 +75,7 @@ import { MatchAnchor, SearchQuery, useMark } from '@/features/chat/search-mark';
 import { Markdown } from '@/features/chat/markdown';
 import { SelectTextSheet } from '@/features/chat/select-text-sheet';
 import { SentAttachments } from '@/features/chat/sent-attachments';
+import { ToolRun, type RunStep } from '@/features/chat/tool-run';
 import { dur, ease, enter, exit, STAGGER } from '@/lib/motion';
 import { alpha, fonts, radius, useTheme, type Colors } from '@/lib/theme';
 import { CopyIconButton } from '@/ui/copy';
@@ -560,151 +557,6 @@ function AssistantMessage({ item, ...join }: { item: Of<'assistant'> } & Join) {
   );
 }
 
-const ioRow = { flexDirection: 'row', gap: 12, paddingHorizontal: 10, paddingVertical: 6 } as const;
-
-function IoLabel({ children }: { children: string }) {
-  return (
-    <T
-      variant="caption"
-      tone="muted"
-      style={{ width: 28, fontFamily: fonts.semibold, fontSize: 10.5, lineHeight: 18.5 }}
-    >
-      {children}
-    </T>
-  );
-}
-
-/**
- * A tool call as Claude Code shows it. Shell commands get an IN/OUT block (one line of command,
- * the first lines of output, tap for all); other tools a single line: the name, then the file,
- * pattern or URL it used.
- */
-function ToolStep({ item, ...join }: { item: Of<'tool'> } & Join) {
-  const { c } = useTheme();
-  const [open, setOpen] = useState(false);
-  const mark = useMark();
-  const target = item.target || '';
-  const output = item.output ?? '';
-  const shell = SHELL_TOOLS.has(item.toolName);
-  const block = shell ? !!(target || output) : !!output;
-  // Output can be tens of KB (a build log, a file read): folded, only its first lines are laid out.
-  const lines = output.split('\n', 4);
-  const long = lines.length > 3;
-  const preview = lines.slice(0, 3).join('\n').slice(0, 600);
-  const more = shell && (target.length > 48 || target.includes('\n') || long);
-  const dot = item.state === 'running' ? c.primary : item.state === 'done' ? c.success : c.destructive;
-  const outColor = item.state === 'failed' ? c.destructive : c.mutedForeground;
-  const outText = (
-    <Text selectable style={[MONO, { flex: 1, color: outColor }]} numberOfLines={open ? undefined : 3}>
-      {open ? output : preview}
-    </Text>
-  );
-  return (
-    <Step dot={dot} pulse={item.state === 'running'} {...join} testID={`tool-${item.state}`}>
-      <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8, minWidth: 0 }}>
-        <T variant="smallMedium" style={{ fontFamily: fonts.semibold, lineHeight: 22 }}>
-          {item.toolName}
-        </T>
-        <View accessibilityLabel={TOOL_STATE[item.state]} />
-        {!shell && target && (
-          <Text
-            numberOfLines={1}
-            style={{ flex: 1, fontFamily: fonts.mono, fontSize: 12.5, lineHeight: 22, color: c.toolLink }}
-          >
-            {mark(target)}
-          </Text>
-        )}
-      </View>
-      {block && (
-        // The open output scrolls on its own, so it sits outside the tap area: on Android a
-        // pressable around a ScrollView takes the touch and the output never scrolls.
-        <View style={{ marginTop: 4, borderRadius: radius.sm, backgroundColor: c.card, overflow: 'hidden' }}>
-          <Press
-            accessibilityRole="button"
-            accessibilityState={more ? { expanded: open } : undefined}
-            accessibilityLabel={more ? (open ? 'Show less' : 'Show more') : undefined}
-            disabled={!more}
-            onPress={() => setOpen(!open)}
-            scale={0.99}
-            dim={false}
-            style={{ opacity: 1 }}
-          >
-            {shell && target && (
-              <View style={{ flexDirection: 'row', gap: 12, paddingHorizontal: 10, paddingVertical: 6 }}>
-                <IoLabel>IN</IoLabel>
-                <Text
-                  selectable
-                  numberOfLines={open ? undefined : 1}
-                  style={[MONO, { flex: 1, color: c.foreground }]}
-                >
-                  {target}
-                </Text>
-              </View>
-            )}
-            {output && !open && (
-              <View
-                style={[
-                  ioRow,
-                  {
-                    borderTopWidth: shell && target ? StyleSheet.hairlineWidth : 0,
-                    borderTopColor: c.border,
-                  },
-                ]}
-              >
-                <IoLabel>OUT</IoLabel>
-                <View style={{ flex: 1 }}>
-                  {outText}
-                  {long && (
-                    // The fold fades out at its foot (tap shows all).
-                    <LinearGradient
-                      pointerEvents="none"
-                      colors={[alpha(c.card, 0), c.card]}
-                      style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 26 }}
-                    />
-                  )}
-                </View>
-              </View>
-            )}
-          </Press>
-          {output && open && (
-            <Animated.View
-              entering={enter.fade}
-              style={[
-                ioRow,
-                { borderTopWidth: shell && target ? StyleSheet.hairlineWidth : 0, borderTopColor: c.border },
-              ]}
-            >
-              <IoLabel>OUT</IoLabel>
-              <ScrollView nestedScrollEnabled style={{ flex: 1, maxHeight: 320 }}>
-                {outText}
-              </ScrollView>
-            </Animated.View>
-          )}
-          {output && open && (
-            <Press
-              accessibilityRole="button"
-              accessibilityState={{ expanded: true }}
-              onPress={() => setOpen(false)}
-              scale={0.99}
-              dim={false}
-              style={{
-                alignItems: 'center',
-                paddingVertical: 6,
-                borderTopWidth: StyleSheet.hairlineWidth,
-                borderTopColor: c.border,
-              }}
-            >
-              <T variant="caption" tone="muted">
-                Show less
-              </T>
-            </Press>
-          )}
-        </View>
-      )}
-    </Step>
-  );
-}
-
 const QUESTION_STATE = {
   running: { text: 'Waiting for your answer on the PC', tone: 'primary' },
   done: { text: 'Answered', tone: 'success' },
@@ -1170,7 +1022,33 @@ export function TypingIndicator({ kind, since }: { kind: TypingKind; since: stri
 type Row =
   | { type: 'day'; key: string; at: string }
   | { type: 'item'; key: string; item: ChatItem; joinAbove: boolean; joinBelow: boolean }
+  /** Consecutive tool calls (and the permissions they asked for), drawn as one run of steps. */
+  | { type: 'run'; key: string; steps: RunStep[]; keys: string[]; joinAbove: boolean; joinBelow: boolean }
   | { type: 'typing'; key: 'typing'; kind: TypingKind; since: string | null };
+
+/** The chat items a row shows (a search match is an item; it is found in its row). */
+const rowHas = (row: Row, key: string) => row.key === key || (row.type === 'run' && row.keys.includes(key));
+
+/**
+ * Consecutive tool calls from `i` on, as one run; a permission request joins the step that asked
+ * for it. Returns the steps and the index after the run.
+ */
+function takeRun(items: ChatItem[], i: number): { steps: RunStep[]; end: number } {
+  const steps: RunStep[] = [];
+  const day = daysAgo(items[i]!.at);
+  let j = i;
+  for (; j < items.length; j++) {
+    const it = items[j]!;
+    if (daysAgo(it.at) !== day) break;
+    if (it.kind === 'tool') steps.push({ tool: it });
+    else if (it.kind === 'permission') {
+      const asker = steps.findLast((s) => s.tool.toolName === it.toolName && !s.permission);
+      if (!asker) break;
+      asker.permission = it;
+    } else break;
+  }
+  return { steps, end: j };
+}
 
 const isStep = (i: ChatItem) =>
   i.kind === 'assistant' ||
@@ -1198,13 +1076,28 @@ function buildRows(items: ChatItem[], typing: TypingKind | null): Row[] {
       rows.push({ type: 'day', key: `day-${item.key}`, at: item.at });
       lastDay = day;
     }
-    const next = said[i + 1];
     const prev = rows[rows.length - 1];
+    const above = !newDay && !!prev && ((prev.type === 'item' && isStep(prev.item)) || prev.type === 'run');
+    if (item.kind === 'tool') {
+      const { steps, end } = takeRun(said, i);
+      const after = said[end];
+      rows.push({
+        type: 'run',
+        key: item.key,
+        steps,
+        keys: steps.flatMap((s) => [s.tool.key, ...(s.permission ? [s.permission.key] : [])]),
+        joinAbove: above,
+        joinBelow: !!after && isStep(after) && daysAgo(after.at) === day,
+      });
+      i = end - 1;
+      continue;
+    }
+    const next = said[i + 1];
     rows.push({
       type: 'item',
       key: item.key,
       item,
-      joinAbove: isStep(item) && !newDay && !!prev && prev.type === 'item' && isStep(prev.item),
+      joinAbove: isStep(item) && above,
       joinBelow: isStep(item) && !!next && isStep(next) && daysAgo(next.at) === day,
     });
   }
@@ -1233,6 +1126,8 @@ function RowContent({ row }: { row: Row }) {
       return <DaySeparator at={row.at} />;
     case 'typing':
       return <TypingIndicator kind={row.kind} since={row.since} />;
+    case 'run':
+      return <ToolRun steps={row.steps} joinAbove={row.joinAbove} joinBelow={row.joinBelow} />;
   }
   const { item, joinAbove, joinBelow } = row;
   const join = { joinAbove, joinBelow };
@@ -1242,7 +1137,8 @@ function RowContent({ row }: { row: Row }) {
     case 'assistant':
       return <AssistantMessage item={item} {...join} />;
     case 'tool':
-      return <ToolStep item={item} {...join} />;
+      // Always inside a run (see buildRows).
+      return null;
     case 'thought':
       return (
         <Step dot={alpha(c.mutedForeground, 0.3)} {...join} testID="thought">
@@ -1533,7 +1429,7 @@ export function ChatMessages({
   }, []);
   useEffect(() => {
     if (!current) return;
-    const index = rows.findIndex((r) => r.key === current);
+    const index = rows.findIndex((r) => rowHas(r, current));
     if (index >= 0) list.current?.scrollToIndex({ index, viewPosition: 0.5, animated: true });
     // The message is in view, but in a long one (or above the keyboard) the word may not be:
     // measure the word and move the chat so it sits in the middle of what is visible.
@@ -1576,14 +1472,18 @@ export function ChatMessages({
 
   const matches = search?.matches;
   const renderItem = useCallback(
-    ({ item }: ListRenderItemInfo<Row>) => (
-      <ListRow
-        row={item}
-        fresh={fresh.get(item.key)}
-        hit={item.key === current ? 'current' : matches?.has(item.key) ? 'match' : undefined}
-        {...(item.key === current ? { anchor } : {})}
-      />
-    ),
+    ({ item }: ListRenderItemInfo<Row>) => {
+      const isCurrent = current !== null && rowHas(item, current);
+      const matched = item.type === 'run' ? item.keys.some((k) => matches?.has(k)) : matches?.has(item.key);
+      return (
+        <ListRow
+          row={item}
+          fresh={fresh.get(item.key)}
+          hit={isCurrent ? 'current' : matched ? 'match' : undefined}
+          {...(isCurrent ? { anchor } : {})}
+        />
+      );
+    },
     [fresh, current, matches, anchor],
   );
 

@@ -198,6 +198,16 @@
   right: calc(50% + 46px);
 }
 
+/* Narrow phones: there isn't room left of the middle, so the note starts at the row's left edge */
+@media (max-width: 400px) {
+  .agents__note--today {
+    top: -8px;
+    right: auto;
+    left: 0;
+    font-size: 18px;
+  }
+}
+
 .agents__note--soon {
   top: 0;
   right: -2%;

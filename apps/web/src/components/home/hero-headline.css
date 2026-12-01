@@ -4,21 +4,24 @@
 .hh-title {
   margin: 0 auto;
   max-width: 980px;
-  font-size: clamp(38px, 7.4vw, 80px);
+  /* Never wraps: on a phone the size follows the screen so the widest line ("From your commute.",
+     about 9.7 times the font size) fits inside the page's side padding (20px each side). */
+  font-size: min(80px, calc((100vw - 40px) / 10.2));
   font-weight: 650;
   letter-spacing: -0.035em;
   line-height: 1.12;
   text-wrap: balance;
 }
 
+/* Each line stays one line whatever its words are swapped to */
 .hh-line {
   display: block;
+  white-space: nowrap;
 }
 
-/* Wide enough: each line stays one line whatever its words are swapped to */
-@media (min-width: 900px) {
-  .hh-line {
-    white-space: nowrap;
+@media (min-width: 640px) {
+  .hh-title {
+    font-size: min(80px, calc((100vw - 64px) / 10.2));
   }
 }
 

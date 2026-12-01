@@ -1,5 +1,6 @@
 'use client';
 
+import { SwipeTabs } from '@/components/ui/swipe-tabs';
 import type { ApprovalDto } from '@pocket-agent/protocol';
 import { Bot, ChevronDown, Plus } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -24,6 +25,7 @@ import { cn } from '@/lib/utils';
 // Finished (today's, and the decisions made).
 
 type Page = 'connected' | 'active' | 'finished';
+const PAGES: readonly Page[] = ['connected', 'active', 'finished'];
 
 /** Re-renders every `ms`, so "for 12 min" stays true while the page is open. */
 function useTick(ms: number) {
@@ -172,53 +174,56 @@ export function AgentsPage() {
         ]}
       />
 
-      <div className="flex flex-col gap-5" data-testid={`agents-${tab}`}>
-        {tab === 'connected' && (
-          <ConnectedAgents
-            devices={devices.state.data}
-            loading={devices.state.status === 'loading'}
-            error={devices.state.status === 'error' ? devices.state.error : null}
-          />
-        )}
+      {/* On a phone, swipe sideways between Connected, Sub-agents and Finished, as in the app. */}
+      <SwipeTabs tabs={PAGES} value={tab} onChange={setTab} className="min-h-[60dvh]">
+        <div className="flex flex-col gap-5" data-testid={`agents-${tab}`}>
+          {tab === 'connected' && (
+            <ConnectedAgents
+              devices={devices.state.data}
+              loading={devices.state.status === 'loading'}
+              error={devices.state.status === 'error' ? devices.state.error : null}
+            />
+          )}
 
-        {tab === 'active' && (
-          <>
-            {loadingView}
-            {errors}
-            {!loading && running.length > 0 && <AgentMap workers={running} />}
-            {!loading && !running.length && (
-              <Empty
-                testId="no-agents"
-                art={<SubagentsArt />}
-                title="Nothing running"
-                body={
-                  finished.length
-                    ? 'Sub-agents and workflows your chats start show up here while they run. The ones that finished today are under Finished.'
-                    : 'When a chat sends sub-agents or a workflow to work, they show up here while they run.'
-                }
-                action={() => setCreating(true)}
-              />
-            )}
-          </>
-        )}
+          {tab === 'active' && (
+            <>
+              {loadingView}
+              {errors}
+              {!loading && running.length > 0 && <AgentMap workers={running} />}
+              {!loading && !running.length && (
+                <Empty
+                  testId="no-agents"
+                  art={<SubagentsArt />}
+                  title="Nothing running"
+                  body={
+                    finished.length
+                      ? 'Sub-agents and workflows your chats start show up here while they run. The ones that finished today are under Finished.'
+                      : 'When a chat sends sub-agents or a workflow to work, they show up here while they run.'
+                  }
+                  action={() => setCreating(true)}
+                />
+              )}
+            </>
+          )}
 
-        {tab === 'finished' && (
-          <>
-            {loadingView}
-            {errors}
-            {!loading && finished.length > 0 && <AgentMap workers={finished} />}
-            {!loading && !finished.length && (
-              <Empty
-                testId="no-finished-agents"
-                art={<FinishedArt />}
-                title="Nothing finished today"
-                body="Agents that finish stay here for a day."
-              />
-            )}
-            {!loading && <RecentDecisions items={recent} />}
-          </>
-        )}
-      </div>
+          {tab === 'finished' && (
+            <>
+              {loadingView}
+              {errors}
+              {!loading && finished.length > 0 && <AgentMap workers={finished} />}
+              {!loading && !finished.length && (
+                <Empty
+                  testId="no-finished-agents"
+                  art={<FinishedArt />}
+                  title="Nothing finished today"
+                  body="Agents that finish stay here for a day."
+                />
+              )}
+              {!loading && <RecentDecisions items={recent} />}
+            </>
+          )}
+        </div>
+      </SwipeTabs>
       <NewSessionDialog open={creating} onOpenChange={setCreating} />
     </>
   );

@@ -1,5 +1,6 @@
 'use client';
 
+import { SwipeTabs } from '@/components/ui/swipe-tabs';
 import { SessionListResponse, type AgentSessionDto } from '@pocket-agent/protocol';
 import { MessagesSquare, Pin, Plus, Search, X } from 'lucide-react';
 import Image from 'next/image';
@@ -106,6 +107,7 @@ const SCOPES = [
   { value: 'all', label: 'All' },
   { value: 'archived', label: 'Archived' },
 ] as const;
+const SCOPE_VALUES = SCOPES.map((s) => s.value);
 
 export function AgentsView({ activeId = null }: { activeId?: string | null }) {
   const [scope, setScope] = useState<ChatScope>('active');
@@ -202,91 +204,96 @@ export function AgentsView({ activeId = null }: { activeId?: string | null }) {
       </div>
 
       <div className="min-h-0 flex-1 px-1.5 pb-4 lg:overflow-y-auto">
-        {state.status === 'loading' && (
-          <div aria-busy="true">
-            {[0, 1, 2, 3].map((i) => (
-              <div key={i} className="flex items-center gap-3 px-3 py-3">
-                <div className="size-12 animate-pulse rounded-full bg-muted" />
-                <div className="flex-1 space-y-2">
-                  <div className="h-4 w-40 animate-pulse rounded bg-muted" />
-                  <div className="h-3 w-56 max-w-full animate-pulse rounded bg-muted" />
+        {/* On a phone, swipe sideways between Active, All and Archived, as in the app. */}
+        <SwipeTabs tabs={SCOPE_VALUES} value={scope} onChange={setScope} className="min-h-[60dvh]">
+          {state.status === 'loading' && (
+            <div aria-busy="true">
+              {[0, 1, 2, 3].map((i) => (
+                <div key={i} className="flex items-center gap-3 px-3 py-3">
+                  <div className="size-12 animate-pulse rounded-full bg-muted" />
+                  <div className="flex-1 space-y-2">
+                    <div className="h-4 w-40 animate-pulse rounded bg-muted" />
+                    <div className="h-3 w-56 max-w-full animate-pulse rounded bg-muted" />
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
-        )}
-        {state.status === 'error' && (
-          <p
-            role="alert"
-            className="mx-3 rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive"
-          >
-            {state.error}
-          </p>
-        )}
-        {state.status === 'ready' && !listed && scope === 'archived' && (
-          <div className="flex flex-col items-center px-4 py-8 text-center" data-testid="no-archived">
-            <ArchiveArt />
-            <p className="mt-3 text-sm font-medium">No archived chats</p>
-            <p className="text-sm text-muted-foreground">
-              Archive one from the Pocket Agent app (long-press a chat). Nothing is deleted.
+              ))}
+            </div>
+          )}
+          {state.status === 'error' && (
+            <p
+              role="alert"
+              className="mx-3 rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive"
+            >
+              {state.error}
             </p>
-          </div>
-        )}
-        {state.status === 'ready' && !listed && scope === 'active' && hasDevices && (
-          // Nothing running, as in the app: the PCs and their workspaces, to start a chat in one.
-          <section className="stagger mx-2.5 mt-2 flex flex-col gap-4">
-            <div className="px-1">
-              <h2 className="text-base font-semibold">No active chats</h2>
+          )}
+          {state.status === 'ready' && !listed && scope === 'archived' && (
+            <div className="flex flex-col items-center px-4 py-8 text-center" data-testid="no-archived">
+              <ArchiveArt />
+              <p className="mt-3 text-sm font-medium">No archived chats</p>
               <p className="text-sm text-muted-foreground">
-                Pick a workspace to start one. Claude Code starts there on your PC.
+                Archive one from the Pocket Agent app (long-press a chat). Nothing is deleted.
               </p>
             </div>
-            <Workspaces />
-          </section>
-        )}
-        {state.status === 'ready' &&
-          !listed &&
-          scope !== 'archived' &&
-          !(scope === 'active' && hasDevices) && (
-            <section className="stagger mx-2.5 mt-2 flex flex-col gap-3" data-testid="no-sessions">
+          )}
+          {state.status === 'ready' && !listed && scope === 'active' && hasDevices && (
+            // Nothing running, as in the app: the PCs and their workspaces, to start a chat in one.
+            <section className="stagger mx-2.5 mt-2 flex flex-col gap-4">
               <div className="px-1">
-                <h2 className="text-base font-semibold">
-                  {scope === 'active' ? 'No active chats' : 'No chats yet'}
-                </h2>
+                <h2 className="text-base font-semibold">No active chats</h2>
                 <p className="text-sm text-muted-foreground">
-                  Claude Code sessions on your PC show up here.{' '}
-                  <Link
-                    href="/devices"
-                    className="font-medium text-primary underline-offset-4 hover:underline"
-                  >
-                    Pair a PC
-                  </Link>{' '}
-                  first.
+                  Pick a workspace to start one. Claude Code starts there on your PC.
                 </p>
               </div>
-              <p className="px-1 text-sm font-medium">To see sessions you start in your editor, run once:</p>
-              <TerminalGuide
-                steps={[{ command: 'pocket-agent hooks install', output: 'Installed Pocket Agent hooks' }]}
-              />
+              <Workspaces />
             </section>
           )}
-        {state.status === 'ready' && listed > 0 && !sessions.length && (
-          <p className="px-4 py-10 text-center text-sm text-muted-foreground">
-            No sessions match “{query.trim()}”.
-          </p>
-        )}
-        {sessions.length > 0 && (
-          <ul className="stagger flex flex-col" aria-label="Sessions list" data-enter-new="">
-            {sessions.map((s) => (
-              <SessionRow
-                key={s.id}
-                s={s}
-                active={s.id === activeId}
-                waiting={waitingBySession.get(s.id) ?? 0}
-              />
-            ))}
-          </ul>
-        )}
+          {state.status === 'ready' &&
+            !listed &&
+            scope !== 'archived' &&
+            !(scope === 'active' && hasDevices) && (
+              <section className="stagger mx-2.5 mt-2 flex flex-col gap-3" data-testid="no-sessions">
+                <div className="px-1">
+                  <h2 className="text-base font-semibold">
+                    {scope === 'active' ? 'No active chats' : 'No chats yet'}
+                  </h2>
+                  <p className="text-sm text-muted-foreground">
+                    Claude Code sessions on your PC show up here.{' '}
+                    <Link
+                      href="/devices"
+                      className="font-medium text-primary underline-offset-4 hover:underline"
+                    >
+                      Pair a PC
+                    </Link>{' '}
+                    first.
+                  </p>
+                </div>
+                <p className="px-1 text-sm font-medium">
+                  To see sessions you start in your editor, run once:
+                </p>
+                <TerminalGuide
+                  steps={[{ command: 'pocket-agent hooks install', output: 'Installed Pocket Agent hooks' }]}
+                />
+              </section>
+            )}
+          {state.status === 'ready' && listed > 0 && !sessions.length && (
+            <p className="px-4 py-10 text-center text-sm text-muted-foreground">
+              No sessions match “{query.trim()}”.
+            </p>
+          )}
+          {sessions.length > 0 && (
+            <ul className="stagger flex flex-col" aria-label="Sessions list" data-enter-new="">
+              {sessions.map((s) => (
+                <SessionRow
+                  key={s.id}
+                  s={s}
+                  active={s.id === activeId}
+                  waiting={waitingBySession.get(s.id) ?? 0}
+                />
+              ))}
+            </ul>
+          )}
+        </SwipeTabs>
       </div>
     </section>
   );

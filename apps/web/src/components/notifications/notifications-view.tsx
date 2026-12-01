@@ -1,5 +1,6 @@
 'use client';
 
+import { SwipeTabs } from '@/components/ui/swipe-tabs';
 import { NotificationPage, type NotificationDto } from '@pocket-agent/protocol';
 import {
   Bell,
@@ -51,6 +52,7 @@ const TILE: Record<Tone, string> = {
 };
 
 type Tab = 'unread' | 'all';
+const TAB_VALUES: readonly Tab[] = ['unread', 'all'];
 const TABS = [
   { value: 'unread', label: 'Unread' },
   { value: 'all', label: 'All' },
@@ -96,9 +98,7 @@ function Row({
   const note = pushNote(n);
   const look = LOOK[n.category] ?? DEFAULT_LOOK;
   const Icon = look.icon;
-  const title = (
-    <p className={cn('truncate text-sm', unread ? 'font-semibold' : 'font-medium')}>{n.title}</p>
-  );
+  const title = <p className={cn('truncate text-sm', unread ? 'font-semibold' : 'font-medium')}>{n.title}</p>;
   const body = (
     <div className="flex items-start gap-3.5 px-5 py-3.5">
       <span className={cn('grid size-10 shrink-0 place-items-center rounded-xl', TILE[look.tone])}>
@@ -159,7 +159,10 @@ function Row({
 
 function Empty({ tab }: { tab: Tab }) {
   return tab === 'unread' ? (
-    <section data-testid="no-unread-notifications" className="flex flex-col items-center px-6 py-14 text-center">
+    <section
+      data-testid="no-unread-notifications"
+      className="flex flex-col items-center px-6 py-14 text-center"
+    >
       <span className="grid size-12 place-items-center rounded-2xl bg-muted text-muted-foreground">
         <CheckCheck className="size-6" aria-hidden />
       </span>
@@ -269,7 +272,13 @@ export function NotificationsView() {
         title="Notifications"
         actions={
           first && first.unread > 0 && unreadCount > 0 ? (
-            <Button variant="outline" size="sm" data-testid="mark-all-read" className="content-in" onClick={() => void markAll()}>
+            <Button
+              variant="outline"
+              size="sm"
+              data-testid="mark-all-read"
+              className="content-in"
+              onClick={() => void markAll()}
+            >
               Mark all read
             </Button>
           ) : undefined
@@ -283,72 +292,75 @@ export function NotificationsView() {
         as="tab"
         className="mb-4 flex w-full sm:max-w-xs [&>button]:flex-1 [&>button]:justify-center"
       />
-      {(error || state.error) && (
-        <p
-          role="alert"
-          className="mb-4 rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive"
-        >
-          {error ?? state.error}
-        </p>
-      )}
-      {state.status === 'loading' && (
-        <div aria-busy="true">
-          {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="flex gap-3.5 px-5 py-3.5">
-              <div className="size-10 animate-pulse rounded-xl bg-muted" />
-              <div className="flex flex-1 flex-col gap-2 pt-1">
-                <div className="h-3.5 w-40 animate-pulse rounded bg-muted" />
-                <div className="h-3 w-4/5 animate-pulse rounded bg-muted" />
+      {/* On a phone, swipe sideways between Unread and All, as in the app. */}
+      <SwipeTabs tabs={TAB_VALUES} value={tab} onChange={setTab} className="min-h-[60dvh]">
+        {(error || state.error) && (
+          <p
+            role="alert"
+            className="mb-4 rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive"
+          >
+            {error ?? state.error}
+          </p>
+        )}
+        {state.status === 'loading' && (
+          <div aria-busy="true">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="flex gap-3.5 px-5 py-3.5">
+                <div className="size-10 animate-pulse rounded-xl bg-muted" />
+                <div className="flex flex-1 flex-col gap-2 pt-1">
+                  <div className="h-3.5 w-40 animate-pulse rounded bg-muted" />
+                  <div className="h-3 w-4/5 animate-pulse rounded bg-muted" />
+                </div>
               </div>
-            </div>
+            ))}
+          </div>
+        )}
+        {/* Nothing at all yet: say what will come (either tab); nothing unread: all caught up. */}
+        {state.status === 'ready' && shown.length === 0 && <Empty tab={items.length ? tab : 'all'} />}
+        <div
+          key={tab}
+          className="stagger -mx-4 flex flex-col sm:mx-0"
+          aria-label={tab === 'unread' ? 'Unread notifications' : 'All notifications'}
+          data-testid={`notifications-${tab}`}
+        >
+          {shown.map((section, i) => (
+            <section key={section.label} aria-label={section.label} data-testid="notification-section">
+              <h2
+                className={cn(
+                  'px-5 pb-1.5 text-xs font-semibold tracking-wider text-muted-foreground uppercase',
+                  i ? 'pt-[18px]' : 'pt-1',
+                )}
+              >
+                {section.label}
+              </h2>
+              <ul className="sm:overflow-hidden sm:rounded-xl">
+                {section.items.map((n, j) => (
+                  <Row
+                    key={n.id}
+                    n={n}
+                    unread={!n.readAt && !readNow.has(n.id)}
+                    divider={j > 0}
+                    onOpen={open}
+                  />
+                ))}
+              </ul>
+            </section>
           ))}
         </div>
-      )}
-      {/* Nothing at all yet: say what will come (either tab); nothing unread: all caught up. */}
-      {state.status === 'ready' && shown.length === 0 && <Empty tab={items.length ? tab : 'all'} />}
-      <div
-        key={tab}
-        className="stagger -mx-4 flex flex-col sm:mx-0"
-        aria-label={tab === 'unread' ? 'Unread notifications' : 'All notifications'}
-        data-testid={`notifications-${tab}`}
-      >
-        {shown.map((section, i) => (
-          <section key={section.label} aria-label={section.label} data-testid="notification-section">
-            <h2
-              className={cn(
-                'px-5 pb-1.5 text-xs font-semibold tracking-wider text-muted-foreground uppercase',
-                i ? 'pt-[18px]' : 'pt-1',
-              )}
+        {canMore && (
+          <div className="mt-3 flex justify-center">
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={loadingMore}
+              data-testid="show-more"
+              onClick={() => void showMore()}
             >
-              {section.label}
-            </h2>
-            <ul className="sm:overflow-hidden sm:rounded-xl">
-              {section.items.map((n, j) => (
-                <Row
-                  key={n.id}
-                  n={n}
-                  unread={!n.readAt && !readNow.has(n.id)}
-                  divider={j > 0}
-                  onOpen={open}
-                />
-              ))}
-            </ul>
-          </section>
-        ))}
-      </div>
-      {canMore && (
-        <div className="mt-3 flex justify-center">
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={loadingMore}
-            data-testid="show-more"
-            onClick={() => void showMore()}
-          >
-            <ChevronDown aria-hidden /> {loadingMore ? 'Loading…' : 'Show more'}
-          </Button>
-        </div>
-      )}
+              <ChevronDown aria-hidden /> {loadingMore ? 'Loading…' : 'Show more'}
+            </Button>
+          </div>
+        )}
+      </SwipeTabs>
     </>
   );
 }

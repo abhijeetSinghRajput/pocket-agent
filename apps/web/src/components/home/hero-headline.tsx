@@ -3,7 +3,7 @@
 import type { ProviderId } from '@pocket-agent/protocol';
 import { Bot, type LucideIcon } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { AgentLogo } from '@/components/agents/agent-logos';
+import { AGENT_LOGOS, AgentLogo } from '@/components/agents/agent-logos';
 import './hero-headline.css';
 
 type Word = { text: string; icon?: LucideIcon; agent?: ProviderId };
@@ -55,7 +55,12 @@ function Swap({
     >
       <span ref={inner} key={at} className="hh-swap__inner">
         {agent ? (
-          <span className="hh-swap__mark" aria-hidden>
+          <span
+            className="hh-swap__mark"
+            aria-hidden
+            // A mark with its own tile (Cursor's black) sits on it, so its light ink reads in both themes.
+            style={AGENT_LOGOS[agent].tile ? { background: AGENT_LOGOS[agent].tile } : undefined}
+          >
             <AgentLogo provider={agent} className="hh-swap__logo" />
           </span>
         ) : Icon ? (

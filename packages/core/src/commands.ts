@@ -41,6 +41,10 @@ const ERRORS: Record<string, string> = {
   session_completed: 'The session ended before this ran.',
   session_error: 'The session failed before this ran.',
   expired: 'Not delivered in time, so it was never run.',
+  provider_signed_out: 'This agent isn’t signed in on your PC. Sign in to it there, then send again.',
+  // What Copilot says itself (PC agents before 2.19.0 passed it on as it was).
+  'Authentication required':
+    'This agent isn’t signed in on your PC. Sign in to it there (for Copilot: copilot login), then send again.',
 };
 
 export function commandError(c: Pick<CommandDto, 'status' | 'error'>): string | null {

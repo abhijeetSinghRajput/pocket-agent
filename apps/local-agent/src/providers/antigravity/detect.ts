@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { findOnPath } from '../fresh-path.js';
 
 /**
  * Google's Antigravity CLI (`agy`, the successor of Gemini CLI for Google accounts): is it on this
@@ -12,11 +13,15 @@ import path from 'node:path';
 
 const DETECT_TIMEOUT_MS = 30_000;
 
-/** The `agy` program: from the installer's folder, else whatever PATH finds. */
+/**
+ * The `agy` program: from the installer's folder, else from the PATH as it is now (an install
+ * after Pocket Agent started counts too), else the bare name.
+ */
 export function antigravityCommand(home = os.homedir()): string {
   const exe = process.platform === 'win32' ? 'agy.exe' : 'agy';
   const installed = path.join(home, '.gemini', 'bin', exe);
-  return existsSync(installed) ? installed : 'agy';
+  if (existsSync(installed)) return installed;
+  return findOnPath('agy') ?? 'agy';
 }
 
 /** The installer records the version next to the program (`agy.version.json`). */

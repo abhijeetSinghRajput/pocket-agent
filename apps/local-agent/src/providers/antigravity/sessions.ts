@@ -155,22 +155,29 @@ export class AcpSessions implements ManagedRuntime {
     const client = await this.ensureClient();
     // An ended chat continues: Antigravity reopens the session (its whole conversation) from its
     // own history on this PC, without sending it again.
-    const created = await client.request<{
-      sessionId?: string;
-      models?: { currentModelId?: string; availableModels?: Array<{ modelId?: unknown }> };
-    }>(
-      !input.resumeSessionId
-        ? 'session/new'
-        : this.profile.resume === 'load'
-          ? // The history it replays arrives before the chat is known here, so it is dropped.
-            'session/load'
-          : 'session/resume',
-      {
-        ...(input.resumeSessionId ? { sessionId: input.resumeSessionId } : {}),
-        cwd: projectPath,
-        mcpServers: [],
-      },
-    );
+    const created = await client
+      .request<{
+        sessionId?: string;
+        models?: { currentModelId?: string; availableModels?: Array<{ modelId?: unknown }> };
+      }>(
+        !input.resumeSessionId
+          ? 'session/new'
+          : this.profile.resume === 'load'
+            ? // The history it replays arrives before the chat is known here, so it is dropped.
+              'session/load'
+            : 'session/resume',
+        {
+          ...(input.resumeSessionId ? { sessionId: input.resumeSessionId } : {}),
+          cwd: projectPath,
+          mcpServers: [],
+        },
+      )
+      .catch((err: Error) => {
+        // Not signed in on this PC: said so in the app's words, with how to sign in.
+        throw /auth(entication|orization)? required|not (signed|logged) in|unauthenticated/i.test(err.message)
+          ? new Error('provider_signed_out')
+          : err;
+      });
     const id = created.sessionId ?? input.resumeSessionId;
     if (!id) throw new Error(`${this.profile.name} did not start a session`);
     const c: Chat = {

@@ -51,7 +51,9 @@ import {
   uninstallHooks,
 } from './providers/claude-code/install.js';
 import type { QueryFn } from './providers/claude-code/managed.js';
+import { antigravityCommand, detectAntigravity } from './providers/antigravity/detect.js';
 import { detectCodex } from './providers/codex/detect.js';
+import { copilotCommand, detectCopilot } from './providers/copilot/copilot.js';
 import { findCodex, spawnAppServer } from './providers/codex/rpc.js';
 import { createSecretStore } from './secret-store.js';
 import { AgentService } from './service.js';
@@ -569,6 +571,51 @@ async function codexCheck(): Promise<Check> {
     : { label: 'Codex', mark: 'warn', detail: `${found.version}, signed out`, hint: 'Sign in: codex login' };
 }
 
+/**
+ * Antigravity CLI as the background service will see it. The Antigravity IDE is a different
+ * program (no `agy`), which is the usual reason it isn't found.
+ */
+async function antigravityCheck(): Promise<Check> {
+  const program = antigravityCommand();
+  const found = await withSpinner('Asking Antigravity…', () => detectAntigravity({ command: program }));
+  if (!found)
+    return {
+      label: 'Antigravity CLI',
+      mark: 'info',
+      detail: 'not found (no agy program)',
+      hint: 'Optional. Pocket Agent needs Antigravity CLI (the agy program), not the Antigravity IDE. Install it from antigravity.google, then run agy once to sign in. Installed somewhere else? Make sure agy is on your PATH, then: pocket-agent stop, then pocket-agent start --background.',
+    };
+  return found.signedIn
+    ? { label: 'Antigravity CLI', mark: 'ok', detail: `${found.version}, signed in (${program})` }
+    : {
+        label: 'Antigravity CLI',
+        mark: 'warn',
+        detail: `found at ${program}, but it lists no models (signed out?)`,
+        hint: 'Run agy once and sign in with your Google account.',
+      };
+}
+
+/** Copilot CLI as the background service will see it: found, and really signed in. */
+async function copilotCheck(): Promise<Check> {
+  const program = copilotCommand();
+  const found = await withSpinner('Asking Copilot…', () => detectCopilot({ command: program }));
+  if (!found)
+    return {
+      label: 'Copilot CLI',
+      mark: 'info',
+      detail: 'not found',
+      hint: 'Optional. To chat with Copilot: npm install -g @github/copilot, then copilot login.',
+    };
+  return found.signedIn
+    ? { label: 'Copilot CLI', mark: 'ok', detail: `${found.version}, signed in` }
+    : {
+        label: 'Copilot CLI',
+        mark: 'warn',
+        detail: `${found.version}, not signed in`,
+        hint: 'Sign in: copilot login (then wait a few minutes, or restart Pocket Agent, for the app to see it).',
+      };
+}
+
 async function runChecks(full: boolean): Promise<Check[]> {
   const ctx = setupContext();
   const checks: Check[] = [];
@@ -603,6 +650,8 @@ async function runChecks(full: boolean): Promise<Check[]> {
           },
     );
     checks.push(await codexCheck());
+    checks.push(await antigravityCheck());
+    checks.push(await copilotCheck());
   }
 
   checks.push(

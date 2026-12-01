@@ -223,7 +223,16 @@ test('in Away mode, Claude’s question in a session started in the editor is an
   });
 
   await page.goto('/chat');
-  // On any other screen the question pops up as a dialog; "Open chat" goes to the conversation.
+  // On any other screen the question pops up as a dialog: the sheet itself is the surface (its
+  // heading says what, where from and the time left; no card inside it repeating that).
+  const prompt = page.getByTestId('approval-prompt');
+  await expect(prompt).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('heading', { name: 'Claude is asking you' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'rps', exact: true })).toBeVisible();
+  await expect(prompt.getByText('Claude is asking you')).toHaveCount(0);
+  await prompt.getByRole('radio', { name: /^📄 Paper/ }).click();
+  await page.screenshot({ path: `test-results/question-prompt-${info.project.name}.png` });
+  // "Open chat" goes to the conversation.
   await page.getByRole('link', { name: 'Open chat' }).click();
   const sheet = page.getByTestId('question-sheet');
   await expect(sheet).toBeVisible({ timeout: 15_000 });

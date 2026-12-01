@@ -92,11 +92,14 @@ function QuestionForm({
   picks,
   onPick,
   disabled,
+  plain = false,
 }: {
   questions: AskedQuestion[];
   picks: Record<string, Pick>;
   onPick: (question: string, pick: Pick) => void;
   disabled: boolean;
+  /** On a surface of its own (the pop-up sheet): no box around each question. */
+  plain?: boolean;
 }) {
   return (
     <div className="flex flex-col gap-3">
@@ -115,19 +118,30 @@ function QuestionForm({
           }
         };
         return (
-          <fieldset key={qi} disabled={disabled} className="rounded-xl border bg-muted/30 p-3">
+          <fieldset
+            key={qi}
+            disabled={disabled}
+            className={plain ? 'min-w-0' : 'rounded-xl border bg-muted/30 p-3'}
+          >
             <legend className="sr-only">{q.question}</legend>
             {q.header && (
               <span className="mb-1.5 inline-block rounded-full bg-accent px-2 py-0.5 text-[11px] font-medium text-accent-foreground">
                 {q.header}
               </span>
             )}
-            <p className="text-sm font-medium text-pretty [overflow-wrap:anywhere]">{q.question}</p>
+            <p
+              className={cn(
+                'font-medium text-pretty [overflow-wrap:anywhere]',
+                plain ? 'text-[15px] leading-snug' : 'text-sm',
+              )}
+            >
+              {q.question}
+            </p>
             {q.multiSelect && <p className="mt-0.5 text-xs text-muted-foreground">Pick any</p>}
             <div
               role={q.multiSelect ? 'group' : 'radiogroup'}
               aria-label={q.question}
-              className="mt-2 flex flex-col gap-1.5"
+              className={cn('flex flex-col gap-1.5', plain ? 'mt-3' : 'mt-2')}
             >
               {q.options.map((o) => {
                 const on = pick.labels.includes(o.label);
@@ -192,8 +206,60 @@ function QuestionForm({
   );
 }
 
-/** One pending permission request, with everything needed to decide on a phone. */
-export function ApprovalCard({ approval, onDecided }: { approval: ApprovalDto; onDecided: () => void }) {
+/** The request's heading: "Claude is asking you" / "Claude wants to run a command". */
+export function approvalTitle(approval: ApprovalDto): string {
+  const agent = agentName(approval.provider);
+  return approval.toolName === 'AskUserQuestion' && parseQuestions(approval.input).length > 0
+    ? `${agent} is asking you`
+    : `${agent} wants to ${describeRequest(approval.toolName).verb}`;
+}
+
+/** Where it comes from, and the time left to answer: "pocket_agent · DESKTOP · 9:47 left". */
+export function ApprovalMeta({ approval, onOpenChat }: { approval: ApprovalDto; onOpenChat?: () => void }) {
+  const left = useCountdown(approval.expiresAt);
+  const expired = left <= 0;
+  return (
+    <p className="flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground">
+      <span className="min-w-0 truncate">
+        <Link
+          href={routes.chat(approval.sessionId)}
+          onClick={onOpenChat}
+          className="font-medium text-foreground underline-offset-4 hover:underline"
+        >
+          {approval.projectName}
+        </Link>{' '}
+        · {approval.deviceName}
+      </span>
+      <span aria-hidden>·</span>
+      <span
+        className={cn(
+          'flex shrink-0 items-center gap-1 font-medium tabular-nums',
+          expired ? 'text-muted-foreground' : 'text-warning',
+        )}
+        aria-live="off"
+        title="Time left to answer"
+      >
+        <Clock className="size-3.5" aria-hidden />
+        {expired ? 'Expired' : `${mmss(left)} left`}
+      </span>
+    </p>
+  );
+}
+
+/**
+ * One pending permission request, with everything needed to decide on a phone. `plain`: inside the
+ * pop-up sheet, which is already the surface and carries the heading (ApprovalMeta): no box, no
+ * header, no bands; only the options stay outlined.
+ */
+export function ApprovalCard({
+  approval,
+  onDecided,
+  plain = false,
+}: {
+  approval: ApprovalDto;
+  onDecided: () => void;
+  plain?: boolean;
+}) {
   const left = useCountdown(approval.expiresAt);
   const [busy, setBusy] = useState<'allow' | 'deny' | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -233,59 +299,64 @@ export function ApprovalCard({ approval, onDecided }: { approval: ApprovalDto; o
   const pages = useQuestionPages(questions, answers);
   return (
     <article
-      className="flex flex-col overflow-hidden rounded-2xl bg-card"
+      className={cn('flex flex-col', !plain && 'overflow-hidden rounded-2xl bg-card')}
       data-testid="approval-card"
       data-request-id={approval.requestId}
     >
-      <header
-        className={cn(
-          'flex items-start gap-3 border-b px-4 py-3',
-          answering ? 'bg-primary/8' : 'bg-warning/8',
-        )}
-      >
-        <span
+      {!plain && (
+        <header
           className={cn(
-            'grid size-9 shrink-0 place-items-center rounded-full',
-            answering ? 'bg-primary/15 text-primary' : 'bg-warning/20 text-warning',
+            'flex items-start gap-3 border-b px-4 py-3',
+            answering ? 'bg-primary/8' : 'bg-warning/8',
           )}
         >
-          {answering ? (
-            <MessageCircleQuestion className="size-4.5" aria-hidden />
-          ) : (
-            <ShieldAlert className="size-4.5" aria-hidden />
-          )}
-        </span>
-        <div className="min-w-0 flex-1">
-          <h3 className="text-[15px] leading-snug font-semibold">
-            {answering
-              ? `${agentName(approval.provider)} is asking you`
-              : `${agentName(approval.provider)} wants to ${what.verb}`}
-          </h3>
-          <p className="mt-0.5 truncate text-xs text-muted-foreground">
-            <Link
-              href={routes.chat(approval.sessionId)}
-              className="font-medium text-foreground underline-offset-4 hover:underline"
-            >
-              {approval.projectName}
-            </Link>{' '}
-            · {approval.deviceName} · {timeAgo(approval.createdAt)}
-          </p>
-        </div>
-        <span
-          className={cn(
-            'flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium tabular-nums',
-            expired ? 'bg-muted text-muted-foreground' : 'bg-warning/15 text-warning',
-          )}
-          aria-live="off"
-          title="Time left to decide"
-        >
-          <Clock className="size-3" aria-hidden />
-          {expired ? 'Expired' : mmss(left)}
-        </span>
-      </header>
+          <span
+            className={cn(
+              'grid size-9 shrink-0 place-items-center rounded-full',
+              answering ? 'bg-primary/15 text-primary' : 'bg-warning/20 text-warning',
+            )}
+          >
+            {answering ? (
+              <MessageCircleQuestion className="size-4.5" aria-hidden />
+            ) : (
+              <ShieldAlert className="size-4.5" aria-hidden />
+            )}
+          </span>
+          <div className="min-w-0 flex-1">
+            <h3 className="text-[15px] leading-snug font-semibold">
+              {answering
+                ? `${agentName(approval.provider)} is asking you`
+                : `${agentName(approval.provider)} wants to ${what.verb}`}
+            </h3>
+            <p className="mt-0.5 truncate text-xs text-muted-foreground">
+              <Link
+                href={routes.chat(approval.sessionId)}
+                className="font-medium text-foreground underline-offset-4 hover:underline"
+              >
+                {approval.projectName}
+              </Link>{' '}
+              · {approval.deviceName} · {timeAgo(approval.createdAt)}
+            </p>
+          </div>
+          <span
+            className={cn(
+              'flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium tabular-nums',
+              expired ? 'bg-muted text-muted-foreground' : 'bg-warning/15 text-warning',
+            )}
+            aria-live="off"
+            title="Time left to decide"
+          >
+            <Clock className="size-3" aria-hidden />
+            {expired ? 'Expired' : mmss(left)}
+          </span>
+        </header>
+      )}
 
       {answering ? (
-        <div className="flex flex-col gap-2 px-4 py-3" data-testid="approval-questions">
+        <div
+          className={cn('flex flex-col', plain ? 'gap-4' : 'gap-2 px-4 py-3')}
+          data-testid="approval-questions"
+        >
           {pages.paged && (
             <QuestionProgress questions={questions} answers={answers} page={pages.page} onGo={pages.go} />
           )}
@@ -294,15 +365,18 @@ export function ApprovalCard({ approval, onDecided }: { approval: ApprovalDto; o
             picks={picks}
             onPick={(q, pick) => setPicks((prev) => ({ ...prev, [q]: pick }))}
             disabled={!!busy || !!sent || expired}
+            plain={plain}
           />
-          <p className="text-xs text-muted-foreground">
-            Your answer goes straight to Claude on your PC. Not answered in time: Claude carries on without
-            it.
-          </p>
+          {!plain && (
+            <p className="text-xs text-muted-foreground">
+              Your answer goes straight to Claude on your PC. Not answered in time: Claude carries on without
+              it.
+            </p>
+          )}
         </div>
       ) : (
         // Exactly what will run: the decision applies to this, unchanged.
-        <div className="flex flex-col gap-1.5 px-4 py-3">
+        <div className={cn('flex flex-col gap-1.5', !plain && 'px-4 py-3')}>
           <p className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
             {what.label} · {approval.toolName}
           </p>
@@ -332,7 +406,7 @@ export function ApprovalCard({ approval, onDecided }: { approval: ApprovalDto; o
         </div>
       )}
 
-      <div className="border-t bg-muted/30 px-4 py-3">
+      <div className={plain ? 'pt-5' : 'border-t bg-muted/30 px-4 py-3'}>
         {sent ? (
           <p className="text-sm text-muted-foreground" role="status">
             {answering

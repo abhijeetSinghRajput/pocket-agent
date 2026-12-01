@@ -3,6 +3,17 @@ import { CommandResponse, type AttachmentRef, type CommandDto } from '@pocket-ag
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiClientError, apiRequest } from '@/lib/api';
 import { failedOffline, holdMessage } from '@/features/chat/waiting';
+import { uploadAttachment, type PickedFile } from '@/features/chat/upload';
+import type { PendingUpload } from '@/features/chat/use-draft-files';
+
+/** A file of the message still uploading (or whose upload failed, to try again). */
+interface Uploading {
+  key: string;
+  file: PickedFile;
+  progress: number;
+  /** The upload running now (none after it failed: a retry uploads the file again). */
+  done?: Promise<AttachmentRef>;
+}
 
 /** A message on its way: what was sent, where, and how far it got. */
 interface Outgoing {
@@ -17,10 +28,14 @@ interface Outgoing {
   error?: string;
   /** The command the server made of it, once it answered. */
   commandId?: string;
+  /** Files still uploading: the message is posted once they are all stored. */
+  uploads?: Uploading[];
 }
 
-/** A message to send: where, what, and its idempotency key. */
-export type OutgoingMessage = Pick<Outgoing, 'key' | 'path' | 'body' | 'text' | 'files'>;
+/** A message to send: where, what, and its idempotency key (and files still uploading). */
+export type OutgoingMessage = Pick<Outgoing, 'key' | 'path' | 'body' | 'text' | 'files'> & {
+  uploads?: PendingUpload[];
+};
 
 /**
  * Messages sent from this chat, shown the moment they are sent (before the server answers) and
@@ -45,10 +60,47 @@ export function useOutbox(on: {
     latest.current = outgoing;
   });
 
-  const post = useCallback(async (o: Outgoing) => {
+  const post = useCallback(async (sent: Outgoing) => {
+    let o = sent;
     const update = (change: Partial<Outgoing>) =>
       setOutgoing((list) => list.map((x) => (x.key === o.key ? { ...x, ...change } : x)));
     update({ state: 'sending', error: undefined });
+    // Files still uploading: wait for them (one that failed uploads again), then send them along.
+    if (o.uploads?.length) {
+      const progress = (key: string, value: number) =>
+        setOutgoing((list) =>
+          list.map((x) =>
+            x.key === o.key
+              ? { ...x, uploads: x.uploads?.map((u) => (u.key === key ? { ...u, progress: value } : u)) }
+              : x,
+          ),
+        );
+      for (const u of o.uploads) if (!u.done) progress(u.key, 0);
+      const results = await Promise.allSettled(
+        o.uploads.map(
+          (u) => u.done ?? uploadAttachment(u.file, undefined, (value) => progress(u.key, value)),
+        ),
+      );
+      const stored = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+      const left = o.uploads.filter((_, i) => results[i]!.status === 'rejected');
+      const files = [...o.files, ...stored];
+      o = {
+        ...o,
+        files,
+        body: { ...o.body, attachmentIds: files.map((f) => f.id) },
+        // -1: not uploaded (the bubble says so); sending again uploads it anew.
+        uploads: left.map((u) => ({ key: u.key, file: u.file, progress: -1 })),
+      };
+      const next = o;
+      setOutgoing((list) => list.map((x) => (x.key === next.key ? next : x)));
+      if (left.length) {
+        const reason = (results.find((r) => r.status === 'rejected') as PromiseRejectedResult).reason;
+        update({ state: 'failed', error: (reason as Error)?.message ?? 'The upload failed.' });
+        handlers.current.failed();
+        return;
+      }
+      delete o.uploads;
+    }
     const { chat } = handlers.current;
     const hold = (extra: { key?: string; replaces?: string }) => {
       holdMessage({ ...chat, path: o.path, body: o.body, text: o.text, files: o.files, at: o.at, ...extra });
@@ -72,8 +124,29 @@ export function useOutbox(on: {
   /** Sends a message: it shows in the chat at once. */
   const send = useCallback(
     (message: OutgoingMessage) => {
-      const o: Outgoing = { ...message, at: new Date().toISOString(), state: 'sending' };
+      const { uploads, ...rest } = message;
+      const o: Outgoing = {
+        ...rest,
+        at: new Date().toISOString(),
+        state: 'sending',
+        ...(uploads?.length
+          ? {
+              uploads: uploads.map((u) => ({ key: u.key, file: u.file, progress: u.progress, done: u.done })),
+            }
+          : {}),
+      };
       setOutgoing((list) => [...list, o]);
+      // The bubble follows each upload's progress.
+      for (const u of uploads ?? [])
+        u.watch((value) =>
+          setOutgoing((list) =>
+            list.map((x) =>
+              x.key === o.key
+                ? { ...x, uploads: x.uploads?.map((f) => (f.key === u.key ? { ...f, progress: value } : f)) }
+                : x,
+            ),
+          ),
+        );
       void post(o);
     },
     [post],
@@ -107,6 +180,18 @@ export function useOutbox(on: {
         at: o.at,
         text: o.text,
         ...(o.files.length ? { attachments: o.files } : {}),
+        ...(o.uploads?.length
+          ? {
+              uploading: o.uploads.map((u) => ({
+                key: u.key,
+                name: u.file.name,
+                mime: u.file.mime,
+                size: u.file.size,
+                uri: u.file.uri,
+                progress: u.progress,
+              })),
+            }
+          : {}),
         local: o.state,
       }));
   };

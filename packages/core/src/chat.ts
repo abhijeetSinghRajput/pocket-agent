@@ -121,6 +121,11 @@ export type ChatItem =
       /** Photos/PDFs sent with it (from the app, or attached in the editor). */
       attachments?: AttachmentRef[];
       /**
+       * Files still uploading from this phone (sent before they finished): shown in the bubble
+       * with their progress; the message goes once they are all stored.
+       */
+      uploading?: { key: string; name: string; mime: string; size: number; uri: string; progress: number }[];
+      /**
        * Sent from this app and not confirmed by the server yet ('sending'), kept on the phone
        * until the connection or the PC is back ('waiting': it goes by itself), or not sent at
        * all ('failed': it can be sent again). Absent for everything the server knows.

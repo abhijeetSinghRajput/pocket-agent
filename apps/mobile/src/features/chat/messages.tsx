@@ -348,7 +348,9 @@ function UserMessage({ item }: { item: Of<'user'> }) {
           paddingVertical: 8,
         }}
       >
-        {item.attachments && <SentAttachments files={item.attachments} />}
+        {(item.attachments || item.uploading) && (
+          <SentAttachments files={item.attachments ?? []} uploading={item.uploading} />
+        )}
         <Text
           numberOfLines={long && !open && !found ? FOLD_LINES : undefined}
           style={{

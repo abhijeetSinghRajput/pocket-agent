@@ -103,6 +103,8 @@ export function NewChatScreen({ deviceId, path, name }: { deviceId: string; path
         ? ''
         : newChatModel(models);
   const starting = command !== null;
+  // Sent while files still upload: it starts once they are stored.
+  const [uploadWait, setUploadWait] = useState(false);
   const locked = !device
     ? 'This PC is no longer paired.'
     : device.status !== 'Online'
@@ -123,21 +125,33 @@ export function NewChatScreen({ deviceId, path, name }: { deviceId: string; path
     if (tag == null) return;
     return enableImagePaste(tag, onPasted);
   }, [canAttach]);
-  const hasContent = !!text.trim() || files.ready.length > 0;
+  const hasContent = !!text.trim() || files.ready.length > 0 || files.uploading;
 
   async function start() {
     dictation.cancel();
     // A first message can be just files: Claude is then told what they are called.
+    const attached = files.drafts.filter((d) => d.status === 'ready' || d.status === 'uploading');
     const value =
       text.trim() ||
-      (files.ready.length ? `Attached: ${files.ready.map((d) => d.ref!.name).join(', ')}` : '');
-    if (!value || starting || locked || files.uploading) return;
+      (attached.length ? `Attached: ${attached.map((d) => d.ref?.name ?? d.file.name).join(', ')}` : '');
+    if (!value || starting || uploadWait || locked) return;
     // Sent: the keyboard goes away, so the conversation has the screen (like a messenger).
     Keyboard.dismiss();
     const typed = text;
     setError(null);
     thud();
     try {
+      // Files still uploading: the session starts once they are stored (they show their progress).
+      let ids = files.ids;
+      if (files.uploading) {
+        setUploadWait(true);
+        try {
+          ids = (await files.settled()).map((f) => f.id);
+        } finally {
+          setUploadWait(false);
+        }
+        if (!alive.current) return;
+      }
       let { command: sent } = await apiRequest(`/devices/${deviceId}/sessions`, CommandResponse, {
         method: 'POST',
         body: {
@@ -148,7 +162,7 @@ export function NewChatScreen({ deviceId, path, name }: { deviceId: string; path
           ...(chosenModel ? { model: chosenModel } : {}),
           ...(mode && modesOk ? { permissionMode: mode as TurnMode } : {}),
           ...(effort ? { effort: effort as TurnEffort } : {}),
-          ...(files.ready.length ? { attachmentIds: files.ids } : {}),
+          ...(ids.length ? { attachmentIds: ids } : {}),
         },
       });
       setCommand(sent);
@@ -397,9 +411,11 @@ export function NewChatScreen({ deviceId, path, name }: { deviceId: string; path
                 {dictates && !locked && <MicButton dictation={dictation} disabled={starting} />}
                 <SendButton
                   stopMode={false}
-                  disabled={starting || files.uploading || !hasContent || !!locked}
-                  busy={starting}
-                  label={starting ? 'Starting on your PC…' : 'Start session'}
+                  disabled={starting || uploadWait || !hasContent || !!locked}
+                  busy={starting || uploadWait}
+                  label={
+                    uploadWait ? 'Uploading files…' : starting ? 'Starting on your PC…' : 'Start session'
+                  }
                   onPress={() => void start()}
                 />
               </View>

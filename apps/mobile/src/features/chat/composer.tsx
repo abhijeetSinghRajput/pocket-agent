@@ -385,7 +385,7 @@ export function Composer({
   // Something typed or attached: the button sends. Nothing, and Claude is working: it stops Claude.
   // An ended chat says so in its placeholder ("Continue this session…"): no line under the box.
   const hint = locked || resuming ? '' : deliveryHint(session);
-  const hasContent = !!text.trim() || ready.length > 0;
+  const hasContent = !!text.trim() || ready.length > 0 || uploading;
   const stopMode = !hasContent && showStop;
 
   // Claude finished and waits: one tap sends a common next step.
@@ -401,9 +401,14 @@ export function Composer({
   /** Hands the message to the chat's outbox: it shows at once, and the box is empty again. */
   function send(reply?: string) {
     // A message can be just files: Claude is then told what they are called.
+    // Files still uploading go with it: the bubble shows them loading and the message goes once
+    // they are stored.
+    const attached = drafts.filter((d) => d.status === 'ready' || d.status === 'uploading');
     const value =
-      reply ?? (text.trim() || (ready.length ? `Attached: ${ready.map((d) => d.ref!.name).join(', ')}` : ''));
-    if (!value || locked || uploading) return;
+      reply ??
+      (text.trim() ||
+        (attached.length ? `Attached: ${attached.map((d) => d.ref?.name ?? d.file.name).join(', ')}` : ''));
+    if (!value || locked) return;
     // Sent: the keyboard goes away, so the conversation has the screen (like a messenger).
     Keyboard.dismiss();
     dictation.cancel();
@@ -428,11 +433,12 @@ export function Composer({
       },
       text: value,
       files: reply ? [] : ready.map((d) => d.ref!),
+      ...(reply || !uploading ? {} : { uploads: files.handOff() }),
     });
     key.current = newId();
     if (reply) return;
     setText('');
-    files.clear();
+    if (!uploading) files.clear();
   }
 
   async function interrupt() {
@@ -623,7 +629,7 @@ export function Composer({
           {dictates && !locked && <MicButton dictation={dictation} disabled={false} />}
           <SendButton
             stopMode={stopMode}
-            disabled={stopMode ? interrupting || !canInterrupt : uploading || !hasContent || !!locked}
+            disabled={stopMode ? interrupting || !canInterrupt : !hasContent || !!locked}
             busy={interrupting}
             label={
               stopMode

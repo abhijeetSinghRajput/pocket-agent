@@ -5,7 +5,7 @@ import {
   isPreviewable,
   type AttachmentRef,
 } from '@pocket-agent/protocol';
-import { fileSize } from '@pocket-agent/core';
+import { fileSize, type ChatItem } from '@pocket-agent/core';
 import { Image } from 'expo-image';
 import * as WebBrowser from 'expo-web-browser';
 import { FileText, ImageOff, X } from 'lucide-react-native';
@@ -20,7 +20,13 @@ import {
   useSimultaneousGestures,
   useTapGesture,
 } from 'react-native-gesture-handler';
-import Animated, { useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 import { API_URL, apiRequest, authHeaders } from '@/lib/api';
@@ -248,14 +254,156 @@ function SentFile({ file, single, fg }: { file: AttachmentRef; single: boolean; 
   );
 }
 
-/** The photos/PDFs of a message, above its text. */
-export function SentAttachments({ files, color }: { files: AttachmentRef[]; color?: string }) {
+type UploadingFile = NonNullable<Extract<ChatItem, { kind: 'user' }>['uploading']>[number];
+
+/**
+ * A file of the message still uploading from this phone: the picture itself (from the phone),
+ * dimmed, with its progress; a PDF or other file as a card. It turns into the sent file when stored.
+ */
+function UploadingTile({ file, single, fg }: { file: UploadingFile; single: boolean; fg: string }) {
+  const failed = file.progress < 0;
+  // Only the bytes' part of an upload reports progress (the server also signs and checks it), so
+  // the bar creeps on by itself too, slowing as it goes, and never stalls.
+  const sent = useSharedValue(0);
+  const creep = useSharedValue(0);
+  useEffect(() => {
+    sent.set(withTiming(Math.max(0, file.progress), { duration: dur.quick, easing: ease.move }));
+  }, [file.progress, sent]);
+  useEffect(() => {
+    creep.set(withTiming(0.9, { duration: 6000, easing: Easing.out(Easing.cubic) }));
+  }, [creep]);
+  const bar = useAnimatedStyle(() => ({
+    transform: [{ scaleX: Math.max(creep.value, 0.08 + 0.8 * sent.value) }],
+  }));
+  const percent = Math.round(Math.max(0, Math.min(1, file.progress)) * 100);
+  const label = `${file.name}, uploading${percent ? ` ${percent}%` : ''}`;
+  const track = (
+    <View
+      style={{
+        position: 'absolute',
+        left: 0,
+        right: 0,
+        bottom: 0,
+        height: 3,
+        backgroundColor: 'rgba(255, 255, 255, 0.25)',
+      }}
+    >
+      <Animated.View
+        style={[{ height: 3, width: '100%', backgroundColor: WHITE, transformOrigin: 'left' }, bar]}
+      />
+    </View>
+  );
+
+  if (!isPreviewable(file.mime) || isPdf(file)) {
+    const ext = fileExtension(file.name) || 'file';
+    return (
+      <View
+        accessibilityLabel={label}
+        testID="attachment-uploading"
+        style={{
+          width: '100%',
+          minWidth: 0,
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 10,
+          padding: 8,
+          paddingRight: 12,
+          borderRadius: radius.lg,
+          backgroundColor: ON_BUBBLE,
+          overflow: 'hidden',
+        }}
+      >
+        <View
+          style={{
+            width: 40,
+            height: 40,
+            borderRadius: radius.md,
+            backgroundColor: ON_BUBBLE_DEEP,
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          {failed ? (
+            <FileText size={20} color={fg} strokeWidth={1.8} />
+          ) : (
+            <ActivityIndicator size="small" color={WHITE} />
+          )}
+        </View>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <T variant="smallMedium" style={{ color: fg, fontSize: 13 }} numberOfLines={1}>
+            {file.name}
+          </T>
+          <T variant="caption" style={{ color: fg, opacity: 0.8, fontSize: 11 }}>
+            {ext.slice(0, 4).toUpperCase()} ·{' '}
+            {failed ? 'Not uploaded' : `Uploading${percent ? ` ${percent}%` : '…'}`}
+          </T>
+        </View>
+        {!failed && track}
+      </View>
+    );
+  }
+
+  return (
+    <View
+      accessibilityLabel={label}
+      testID="attachment-uploading"
+      style={[
+        single ? { width: 224, maxWidth: '100%' } : { width: '48.5%' },
+        { borderRadius: radius.lg, overflow: 'hidden', backgroundColor: ON_BUBBLE },
+      ]}
+    >
+      <Image
+        source={{ uri: file.uri }}
+        recyclingKey={file.key}
+        contentFit="cover"
+        style={single ? { width: '100%', height: 224 } : { aspectRatio: 1 }}
+        accessibilityIgnoresInvertColors
+      />
+      <View
+        style={[
+          StyleSheet.absoluteFill,
+          { backgroundColor: 'rgba(0, 0, 0, 0.35)', alignItems: 'center', justifyContent: 'center', gap: 4 },
+        ]}
+      >
+        {failed ? (
+          <ImageOff size={24} color={WHITE} strokeWidth={1.8} />
+        ) : (
+          <>
+            <ActivityIndicator size="small" color={WHITE} />
+            {percent > 0 && (
+              <T variant="captionMedium" style={{ color: WHITE, fontSize: 11 }}>
+                {percent}%
+              </T>
+            )}
+          </>
+        )}
+      </View>
+      {!failed && track}
+    </View>
+  );
+}
+
+/** The photos/PDFs of a message, above its text (and those still uploading from this phone). */
+export function SentAttachments({
+  files,
+  uploading = [],
+  color,
+}: {
+  files: AttachmentRef[];
+  uploading?: UploadingFile[];
+  color?: string;
+}) {
   const { c } = useTheme();
-  if (!files.length) return null;
+  const count = files.length + uploading.length;
+  if (!count) return null;
+  const fg = color ?? c.bubbleOutForeground;
   return (
     <View testID="attachments" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 6 }}>
       {files.map((f) => (
-        <SentFile key={f.id} file={f} single={files.length === 1} fg={color ?? c.bubbleOutForeground} />
+        <SentFile key={f.id} file={f} single={count === 1} fg={fg} />
+      ))}
+      {uploading.map((u) => (
+        <UploadingTile key={u.key} file={u} single={count === 1} fg={fg} />
       ))}
     </View>
   );

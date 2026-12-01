@@ -347,7 +347,8 @@ export function ChatScreen({ id }: { id: string }) {
   const { send, retry: resend } = outbox;
   const submit = useCallback(
     (m: OutgoingMessage) => {
-      if (!waiting.some((w) => !w.error) || !state.data) return send(m);
+      // Files still uploading: the outbox waits for them (and holds the message if it then can't go).
+      if (!waiting.some((w) => !w.error) || !state.data || m.uploads?.length) return send(m);
       holdMessage({ sessionId: id, deviceId: state.data.deviceId, ...m });
       setSentAt(null);
     },

@@ -146,7 +146,7 @@ function TimeField({
 }) {
   const { c } = useTheme();
   return (
-    <View style={{ gap: 4 }}>
+    <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
       <T variant="caption" tone="muted">
         {label}
       </T>
@@ -157,8 +157,7 @@ function TimeField({
         onPress={onPress}
         scale={0.96}
         style={{
-          width: 112,
-          height: 40,
+          height: 44,
           borderRadius: radius.md,
           borderWidth: 1.5,
           borderColor: c.input,
@@ -221,6 +220,12 @@ export function NotificationSettings() {
     quiet ??
     (settings.quietHours ? { start: settings.quietHours.start, end: settings.quietHours.end } : null);
 
+  // Save shows only once a time was changed and not yet saved.
+  const changed =
+    !!settings.quietHours &&
+    !!q &&
+    (q.start !== settings.quietHours.start || q.end !== settings.quietHours.end);
+
   return (
     <Animated.View entering={enter.fade} layout={layout} style={{ gap: 24 }} testID="notification-settings">
       <View style={{ gap: 8 }}>
@@ -265,9 +270,16 @@ export function NotificationSettings() {
         </View>
       </View>
 
-      <Animated.View layout={layout}>
+      <Animated.View layout={layout} style={{ marginTop: -16 }}>
+        <Divider />
         <View
-          style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 16,
+            paddingVertical: 10,
+          }}
         >
           <View style={{ flex: 1, minWidth: 0 }}>
             <T variant="smallMedium">Quiet hours</T>
@@ -293,8 +305,8 @@ export function NotificationSettings() {
           />
         </View>
         {settings.quietHours && q && (
-          <Animated.View entering={enter.fade} exiting={exit.fade} style={{ marginTop: 12, gap: 12 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 12, flexWrap: 'wrap' }}>
+          <Animated.View entering={enter.fade} exiting={exit.fade} style={{ marginTop: 4, gap: 10 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 12 }}>
               <TimeField
                 label="From"
                 value={q.start}
@@ -302,19 +314,30 @@ export function NotificationSettings() {
                 testID="quiet-start"
               />
               <TimeField label="To" value={q.end} onPress={() => setPicking('end')} testID="quiet-end" />
-              <Button
-                label="Save"
-                variant="outline"
-                size="sm"
-                disabled={saving}
-                testID="quiet-save"
-                style={{ height: 40 }}
-                onPress={() => void save({ quietHours: { ...q, timezone: deviceTimeZone() } })}
-              />
             </View>
-            <T variant="caption" tone="muted" testID="quiet-timezone" style={{ fontFamily: fonts.regular }}>
-              Time zone: {settings.quietHours.timezone}
-            </T>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+              <T
+                variant="caption"
+                tone="muted"
+                testID="quiet-timezone"
+                style={{ flex: 1, minWidth: 0, fontFamily: fonts.regular }}
+                numberOfLines={1}
+              >
+                Time zone: {settings.quietHours.timezone}
+              </T>
+              {changed && (
+                <Animated.View entering={enter.fade} exiting={exit.fade}>
+                  <Button
+                    label="Save"
+                    size="sm"
+                    disabled={saving}
+                    loading={saving}
+                    testID="quiet-save"
+                    onPress={() => void save({ quietHours: { ...q, timezone: deviceTimeZone() } })}
+                  />
+                </Animated.View>
+              )}
+            </View>
             <TimeSheet
               open={picking !== null}
               title={picking === 'end' ? 'To' : 'From'}

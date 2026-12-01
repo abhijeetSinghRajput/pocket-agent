@@ -27,8 +27,7 @@ describe('Claude Code hook payloads → protocol events', () => {
     // Every emitted frame is on-contract.
     for (const e of events) expect(AgentToBackend.safeParse(e).success, JSON.stringify(e)).toBe(true);
     expect(events.map((e) => e.eventType)).toEqual([
-      'agent.session.started',
-      'agent.session.updated', // SessionStart → WaitingForInput
+      'agent.session.started', // already WaitingForInput: no Running → Waiting blip
       'agent.output', // user prompt
       'agent.session.updated', // Running + currentTask
       'agent.tool.started',
@@ -46,6 +45,20 @@ describe('Claude Code hook payloads → protocol events', () => {
       projectName: 'demo-project',
       capabilities: { remoteApproval: false, instructAnytime: false, interrupt: false }, // approvals are PC opt-in
     });
+  });
+
+  it('a session started without a prompt never looks like a finished turn', () => {
+    // VS Code starts Claude in the background (config cache, a panel opening): SessionStart, then
+    // SessionEnd. The server reads Running → WaitingForInput as "Claude is done".
+    const { events, handler } = setup();
+    handler.handle(byEvent('SessionStart'));
+    handler.handle(byEvent('SessionEnd'));
+    const statuses = events.flatMap((e) =>
+      e.eventType === 'agent.session.started' || e.eventType === 'agent.session.updated'
+        ? [(e.payload as { status: string }).status]
+        : [],
+    );
+    expect(statuses).toEqual(['WaitingForInput']);
   });
 
   it('correlates PermissionRequest (which has no tool_use_id) with its PreToolUse', () => {
@@ -88,7 +101,7 @@ describe('Claude Code hook payloads → protocol events', () => {
     expect(wire).not.toContain('transcript');
     expect(wire).not.toContain('scratchpad');
     const inputs = events.map((e) => (e.payload as { input?: string }).input).filter(Boolean);
-    expect(inputs).toContain(String.raw`{"file_path":"C:\\work\\demo-project\\.env","characters":26}`); // size only
+    expect(inputs).toContain(String.raw`{"file_path":"C:\\work\\demo-project\\.env","characters":26,"lines_added":1}`); // size only
     expect(inputs).toContain('{"arguments":["sql"]}'); // MCP: argument names only
   });
 

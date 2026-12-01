@@ -1,5 +1,10 @@
 import type { PermissionUpdate } from '@anthropic-ai/claude-agent-sdk';
-import { APPROVAL_WAIT_MS, CLAUDE_CODE_CAPABILITIES, type SessionCapabilities } from '@pocket-agent/protocol';
+import {
+  APPROVAL_WAIT_MS,
+  CLAUDE_CODE_CAPABILITIES,
+  type AgentStatus,
+  type SessionCapabilities,
+} from '@pocket-agent/protocol';
 import { createHash } from 'node:crypto';
 import { truncate, type SessionRegistry } from '../../sessions/registry.js';
 import type { AttachmentRef } from '@pocket-agent/protocol';
@@ -163,7 +168,15 @@ export class ClaudeHookHandler {
       this.registry.end(sessionId, s(p['reason']) ?? 'ended');
       return;
     }
-    this.ensureAnnounced(sessionId, cwd, event === 'SessionStart' ? s(p['source']) : undefined);
+    this.ensureAnnounced(
+      sessionId,
+      cwd,
+      event === 'SessionStart' ? s(p['source']) : undefined,
+      // A session that just started waits for its first prompt; announced as running, the move to
+      // waiting right after read as a finished turn ("Claude is done") each time an editor started
+      // Claude in the background (VS Code starts helper sessions that never get a prompt).
+      event === 'SessionStart' ? 'WaitingForInput' : undefined,
+    );
     this.transcripts.attach(sessionId, s(p['transcript_path']));
     // Claude's words since the last hook come first, in the order the editor shows them.
     this.flushText(sessionId);
@@ -357,7 +370,7 @@ export class ClaudeHookHandler {
     }
   }
 
-  private ensureAnnounced(sessionId: string, cwd: string, source?: string): void {
+  private ensureAnnounced(sessionId: string, cwd: string, source?: string, status?: AgentStatus): void {
     const existing = this.registry.get(sessionId);
     // First hook for a session (or the first after discovery found it): hooks are connected.
     if (!existing || !existing.sources.has('hooks') || source) {
@@ -367,7 +380,7 @@ export class ClaudeHookHandler {
           provider: 'claude-code',
           mode: 'observed',
           projectPath: cwd,
-          status: existing?.status ?? 'Running',
+          status: status ?? existing?.status ?? 'Running',
           capabilities: this.capabilities(),
           metadata: { hooks: 'connected', ...(source ? { startSource: source } : {}) },
         },

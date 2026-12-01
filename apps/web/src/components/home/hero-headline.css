@@ -125,10 +125,6 @@
   font-size: 13px;
 }
 
-.hh-hint__arrow {
-  color: var(--primary);
-}
-
 /* The install pill: the command to copy and the way in, as one control */
 .hh-pill {
   display: inline-flex;

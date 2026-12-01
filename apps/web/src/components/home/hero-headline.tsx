@@ -1,7 +1,7 @@
 'use client';
 
 import type { ProviderId } from '@pocket-agent/protocol';
-import { BedDouble, Bot, Smartphone, Sofa, TrainFront, type LucideIcon } from 'lucide-react';
+import { Bot, type LucideIcon } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AgentLogo } from '@/components/agents/agent-logos';
 import './hero-headline.css';
@@ -11,19 +11,14 @@ type Word = { text: string; icon?: LucideIcon; agent?: ProviderId };
 /** "Run any agent", then each agent by name ("Run Codex"): `any` only goes with the word agent. */
 const WHAT: Word[] = [
   { text: 'agent', icon: Bot },
-  { text: 'Claude Code', agent: 'claude-code' },
+  { text: 'Claude', agent: 'claude-code' },
   { text: 'Codex', agent: 'codex' },
   { text: 'Cursor', agent: 'cursor' },
   { text: 'Copilot', agent: 'copilot' },
   { text: 'OpenCode', agent: 'opencode' },
   { text: 'Antigravity', agent: 'antigravity' },
 ];
-const WHERE: Word[] = [
-  { text: 'phone', icon: Smartphone },
-  { text: 'couch', icon: Sofa },
-  { text: 'commute', icon: TrainFront },
-  { text: 'bed', icon: BedDouble },
-];
+const WHERE: Word[] = [{ text: 'phone' }, { text: 'couch' }, { text: 'commute' }, { text: 'bed' }];
 
 /** How long each word stays before the next one rolls in by itself (the two words take turns). */
 const STEP_MS = 2200;
@@ -75,7 +70,6 @@ function Swap({
 export function HeroHeadline() {
   const [what, setWhat] = useState(0);
   const [where, setWhere] = useState(0);
-  const [touched, setTouched] = useState(false);
   // Bumped by a tap: the automatic turn starts over, so a word you picked stays a moment.
   const [tapped, setTapped] = useState(0);
   const [paused, setPaused] = useState(false);
@@ -93,7 +87,6 @@ export function HeroHeadline() {
 
   const next = (set: (f: (n: number) => number) => void, n: number) => () => {
     set((i) => (i + 1) % n);
-    setTouched(true);
     setTapped((t) => t + 1);
   };
   return (
@@ -120,21 +113,7 @@ export function HeroHeadline() {
           <Swap words={WHERE} at={where} onNext={next(setWhere, WHERE.length)} label="Tap to swap" />.
         </span>
       </h1>
-      <p className="hh-hint" aria-live="polite">
-        {touched
-          ? 'Every combination is something it really does. Keep going.'
-          : 'Tap a highlighted word to swap it.'}
-        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden className="hh-hint__arrow">
-          <path
-            d="M4 18c6-1 11-5 13-12M12 6h5v5"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      </p>
+      <p className="hh-hint">Tap a highlighted word to swap it.</p>
     </>
   );
 }

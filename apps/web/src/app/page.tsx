@@ -221,7 +221,8 @@ export default function HomePage() {
                 <Link
                   href="/register"
                   className={buttonVariants({
-                    className: 'raise-ink hidden h-10 rounded-full px-5 text-white sm:inline-flex sm:h-10',
+                    // Phones: the command alone, so it shows whole (Get started is in the header).
+                    className: 'raise-ink h-10 rounded-full px-5 text-white max-sm:hidden! sm:h-10',
                   })}
                 >
                   Get started

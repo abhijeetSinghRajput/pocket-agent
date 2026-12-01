@@ -26,8 +26,15 @@ import {
 import { ClaudeSpinner } from '@/components/agents/claude-spinner';
 import { SentAttachments } from '@/components/agents/attachments';
 import { Markdown } from '@/components/agents/markdown';
-import { ToolRun, type RunStep } from '@/components/agents/tool-run';
-import { isQueued, readAnswer, summaryParts, type AskedQuestion, type ChatItem } from '@/lib/chat';
+import {
+  isQueued,
+  readAnswer,
+  SHELL_TOOLS,
+  summaryParts,
+  TOOL_STATE,
+  type AskedQuestion,
+  type ChatItem,
+} from '@/lib/chat';
 import { commandError, controlText, STATUS_LABEL } from '@/lib/commands';
 import { clockTime, dayLabel, daysAgo } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -137,6 +144,78 @@ function AssistantMessage({ item }: { item: Of<'assistant'> }) {
       </time>
       <span className="sr-only">{agent}:</span>
       <Markdown text={item.text} />
+    </Step>
+  );
+}
+
+const DOT: Record<Of<'tool'>['state'], string> = {
+  running: 'bg-primary animate-pulse',
+  done: 'bg-success',
+  failed: 'bg-destructive',
+};
+/**
+ * A tool call as Claude Code shows it. Shell commands get an IN/OUT block (one line of command,
+ * the first lines of output, tap for all); other tools a single line: the name, then the file,
+ * pattern or URL it used.
+ */
+function ToolStep({ item }: { item: Of<'tool'> }) {
+  const [open, setOpen] = useState(false);
+  const target = item.target || '';
+  const output = item.output ?? '';
+  const shell = SHELL_TOOLS.has(item.toolName);
+  const block = shell ? !!(target || output) : !!output;
+  const more = shell && (target.length > 48 || target.includes('\n') || output.split('\n').length > 3);
+  return (
+    <Step dot={DOT[item.state]} data-tool-state={item.state}>
+      <p className="flex min-w-0 items-baseline gap-2 text-[14px] leading-[1.6]">
+        <span className="shrink-0 font-semibold">{item.toolName}</span>
+        <span className="sr-only">{` ${TOOL_STATE[item.state]} `}</span>
+        {!shell && target && (
+          <span className="min-w-0 truncate font-mono text-[12.5px] text-(--tool-link)">{target}</span>
+        )}
+      </p>
+      {block && (
+        <button
+          type="button"
+          disabled={!more}
+          aria-expanded={more ? open : undefined}
+          aria-label={more ? (open ? 'Show less' : 'Show more') : undefined}
+          onClick={() => setOpen(!open)}
+          className="mt-1 block w-full overflow-hidden rounded-md bg-card text-left font-mono text-[12px] leading-[1.55] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/40"
+        >
+          {shell && target && (
+            <span className="flex gap-3 px-2.5 py-1.5">
+              <span className="w-7 shrink-0 font-sans text-[10.5px] leading-[1.9] font-semibold text-muted-foreground">
+                IN
+              </span>
+              <span
+                className={cn(
+                  'min-w-0 flex-1',
+                  open ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : 'truncate',
+                )}
+              >
+                {target}
+              </span>
+            </span>
+          )}
+          {output && (
+            <span className={cn('flex gap-3 px-2.5 py-1.5', shell && target && 'border-t')}>
+              <span className="w-7 shrink-0 font-sans text-[10.5px] leading-[1.9] font-semibold text-muted-foreground">
+                OUT
+              </span>
+              <span
+                className={cn(
+                  'min-w-0 flex-1 whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]',
+                  open ? 'max-h-80 overflow-y-auto' : 'tool-out-fold',
+                  item.state === 'failed' && 'text-destructive',
+                )}
+              >
+                {output}
+              </span>
+            </span>
+          )}
+        </button>
+      )}
     </Step>
   );
 }
@@ -382,36 +461,6 @@ export function TypingIndicator({ kind, since }: { kind: 'working' | 'starting';
   );
 }
 
-/** Items drawn as a step on the chat's line (a run joins it above and below). */
-const ON_LINE: ReadonlySet<ChatItem['kind']> = new Set([
-  'assistant',
-  'tool',
-  'thought',
-  'question',
-  'permission',
-]);
-
-/**
- * Consecutive tool calls from `i` on, as one run; a permission request joins the step that asked
- * for it. Returns the steps and the index after the run.
- */
-function takeRun(items: ChatItem[], i: number): { steps: RunStep[]; end: number } {
-  const steps: RunStep[] = [];
-  const day = daysAgo(items[i]!.at);
-  let j = i;
-  for (; j < items.length; j++) {
-    const it = items[j]!;
-    if (daysAgo(it.at) !== day) break;
-    if (it.kind === 'tool') steps.push({ tool: it });
-    else if (it.kind === 'permission') {
-      const asker = steps.findLast((s) => s.tool.toolName === it.toolName && !s.permission);
-      if (!asker) break;
-      asker.permission = it;
-    } else break;
-  }
-  return { steps, end: j };
-}
-
 /** Groups runs of tool calls together and inserts a separator whenever the day changes. */
 function renderItems(items: ChatItem[]): ReactNode[] {
   const out: ReactNode[] = [];
@@ -423,27 +472,15 @@ function renderItems(items: ChatItem[]): ReactNode[] {
       out.push(<DaySeparator key={`day-${item.key}`} at={item.at} />);
       lastDay = day;
     }
-    if (item.kind === 'tool') {
-      const { steps, end } = takeRun(items, i);
-      const before = items[i - 1];
-      const after = items[end];
-      out.push(
-        <ToolRun
-          key={`run-${item.key}`}
-          steps={steps}
-          joinTop={!!before && ON_LINE.has(before.kind) && daysAgo(before.at) === day}
-          joinBottom={!!after && ON_LINE.has(after.kind) && daysAgo(after.at) === day}
-        />,
-      );
-      i = end - 1;
-      continue;
-    }
     switch (item.kind) {
       case 'user':
         out.push(<UserMessage key={item.key} item={item} />);
         break;
       case 'assistant':
         out.push(<AssistantMessage key={item.key} item={item} />);
+        break;
+      case 'tool':
+        out.push(<ToolStep key={item.key} item={item} />);
         break;
       case 'thought':
         out.push(

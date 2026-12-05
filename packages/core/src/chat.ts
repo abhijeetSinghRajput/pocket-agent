@@ -110,6 +110,31 @@ function parseAnswers(output: string): Record<string, string> {
 
 export type ToolState = 'running' | 'done' | 'failed';
 
+/** Tokens a turn (or a chat) used: input newly sent (cache reads left out), and output. */
+export interface TurnTokens {
+  input: number;
+  output: number;
+}
+
+/** "12.4k tokens": a count of tokens, short (one decimal under 100 of a unit). */
+export function tokensText(n: number): string {
+  const units: [number, string][] = [
+    [1e9, 'B'],
+    [1e6, 'M'],
+    [1e3, 'k'],
+  ];
+  const round = (v: number) => (v >= 100 ? Math.round(v) : Math.round(v * 10) / 10);
+  let short = `${n}`;
+  for (let i = units.length - 1; i >= 0; i--) {
+    const [size, unit] = units[i]!;
+    if (n < size) break;
+    const v = round(n / size);
+    // 999,999 rounds to 1000k: that is 1M.
+    short = v >= 1000 && i > 0 ? `${round(n / units[i - 1]![0])}${units[i - 1]![1]}` : `${v}${unit}`;
+  }
+  return `${short} ${n === 1 ? 'token' : 'tokens'}`;
+}
+
 export type ChatItem =
   | {
       kind: 'user';
@@ -132,7 +157,14 @@ export type ChatItem =
        */
       local?: 'sending' | 'waiting' | 'failed';
     }
-  | { kind: 'assistant'; key: string; at: string; text: string }
+  | {
+      kind: 'assistant';
+      key: string;
+      at: string;
+      text: string;
+      /** On a turn's last reply: the tokens the turn used (input without cache reads, output). */
+      tokens?: TurnTokens;
+    }
   | {
       kind: 'tool';
       key: string;
@@ -242,6 +274,8 @@ export function buildChat(events: AgentEventDto[], commands: CommandDto[] = []):
   let turnStart: string | null = null;
   let turnTools: Tool[] = [];
   const turns: { key: string; at: string; startedAt: string; tools: Tool[] }[] = [];
+  // A turn's tokens that came before its last reply: that reply takes them.
+  const pending: { tokens: TurnTokens | null } = { tokens: null };
 
   for (const e of sorted) {
     const p = e.payload;
@@ -271,11 +305,21 @@ export function buildChat(events: AgentEventDto[], commands: CommandDto[] = []):
           userItems.push(item);
           items.push(item);
           turnStart ??= at;
+          pending.tokens = null;
           break;
         }
         const text = str(p['text']);
         if (p['role'] === 'assistant') {
-          if (text.trim()) items.push({ kind: 'assistant', key: e.id, at, text });
+          if (text.trim()) {
+            items.push({
+              kind: 'assistant',
+              key: e.id,
+              at,
+              text,
+              ...(pending.tokens ? { tokens: pending.tokens } : {}),
+            });
+            pending.tokens = null;
+          }
         } else if (THOUGHT.test(text)) {
           items.push({ kind: 'thought', key: e.id, at, text });
         } else if (text) {
@@ -371,6 +415,32 @@ export function buildChat(events: AgentEventDto[], commands: CommandDto[] = []):
           tone: 'muted',
         });
         break;
+      case 'agent.turn.usage': {
+        const input = Number(p['inputTokens']) || 0;
+        const output = Number(p['outputTokens']) || 0;
+        if (!input && !output) break;
+        // The turn's last reply (after your last message) shows them; none yet: the next one.
+        let reply: Extract<ChatItem, { kind: 'assistant' }> | undefined;
+        for (let i = items.length - 1; i >= 0; i--) {
+          const it = items[i]!;
+          if (it.kind === 'user') break;
+          if (it.kind === 'assistant') {
+            reply = it;
+            break;
+          }
+        }
+        const tokens = {
+          input: (reply?.tokens?.input ?? 0) + input,
+          output: (reply?.tokens?.output ?? 0) + output,
+        };
+        if (reply) reply.tokens = tokens;
+        else
+          pending.tokens = {
+            input: (pending.tokens?.input ?? 0) + input,
+            output: (pending.tokens?.output ?? 0) + output,
+          };
+        break;
+      }
       case 'agent.session.updated':
         // Claude finished and waits for you: the turn is over.
         if (p['status'] === 'WaitingForInput' && turnStart) {

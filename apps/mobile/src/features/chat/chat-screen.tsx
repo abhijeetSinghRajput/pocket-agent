@@ -6,6 +6,7 @@ import {
   pendingQuestion,
   quickReplies,
   timeAgo,
+  tokensText,
   type ChatItem,
 } from '@pocket-agent/core';
 import {
@@ -259,6 +260,18 @@ function Header({
                 color={p.live ? c.primary : c.mutedForeground}
               />
             </View>
+            {/* What the chat used so far (input + output, cache reads left out), when the PC says. */}
+            {s.inputTokens + s.outputTokens > 0 && (
+              <T
+                variant="caption"
+                tone="muted"
+                numberOfLines={1}
+                testID="chat-tokens"
+                style={{ flexShrink: 0, fontVariant: ['tabular-nums'] }}
+              >
+                · {tokensText(s.inputTokens + s.outputTokens)}
+              </T>
+            )}
           </View>
         </View>
       </Press>

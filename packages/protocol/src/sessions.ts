@@ -33,6 +33,12 @@ export const AgentSessionDto = z.object({
   pinned: z.boolean().default(false),
   /** Moved out of the chat list into Archived. */
   archived: z.boolean().default(false),
+  /**
+   * Tokens the chat's turns used so far, as its PC reported them (input without cache reads, and
+   * output). 0 when nothing was reported (older PC agents, or an agent that doesn't say).
+   */
+  inputTokens: z.number().int().nonnegative().default(0),
+  outputTokens: z.number().int().nonnegative().default(0),
 });
 export type AgentSessionDto = z.infer<typeof AgentSessionDto>;
 

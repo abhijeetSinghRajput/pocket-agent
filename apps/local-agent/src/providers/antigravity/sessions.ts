@@ -16,6 +16,7 @@ import type { CommandAck } from '../claude-code/instructions.js';
 import { AppServerClient, spawnLines, type Transport } from '../codex/rpc.js';
 import type { ManagedRuntime } from '../types.js';
 import { antigravityCommand } from './detect.js';
+import { reportTurnUsage, type TurnTokens } from '../../sessions/turn-usage.js';
 
 /**
  * Chats with Antigravity CLI that this PC runs for Pocket Agent, through one `agy acp` process
@@ -369,21 +370,24 @@ export class AcpSessions implements ManagedRuntime {
       this.registry.setStatus(c.id, 'Running', truncate(item.text.trim().split(/\r?\n/)[0] ?? '', 200));
       let stopReason = '';
       let error: string | undefined;
+      let tokens: TurnTokens | null = null;
       try {
         await this.apply(c, item.model, item.permissionMode);
         const client = await this.ensureClient();
-        const res = await client.request<{ stopReason?: string }>(
+        const res = await client.request<{ stopReason?: string; usage?: unknown }>(
           'session/prompt',
           { sessionId: c.id, prompt: await antigravityPrompt(item.text, item.files) },
           // A turn takes as long as it takes (the PC agent's own limits end a stuck one).
           6 * 60 * 60_000,
         );
         stopReason = String(res?.stopReason ?? '');
+        tokens = acpTokens(res?.usage);
       } catch (err) {
         error = truncate((err as Error).message);
       }
       this.flushText(c);
       if (c.closed) return;
+      reportTurnUsage(this.registry, c.id, tokens);
       if (error) {
         this.registry.event(c.id, 'agent.error', { message: error });
         this.registry.setStatus(c.id, 'Failed');
@@ -681,3 +685,31 @@ export async function antigravityPrompt(text: string, files: LocalFile[] | undef
 
 /** Antigravity CLI's chats (`agy acp`). */
 export class AntigravitySessions extends AcpSessions {}
+
+/**
+ * The tokens of an ACP turn, from session/prompt's `usage` (agents that report it): input without
+ * cache reads, output with the model's thinking. Agents split the parts differently (seen live:
+ * OpenCode's total = input + output + cache reads; Antigravity's and Copilot's total = input +
+ * output, the thinking inside the output and the cache reads inside the input), so the parts are
+ * read against the agent's own total.
+ */
+export function acpTokens(usage: unknown): TurnTokens | null {
+  if (!usage || typeof usage !== 'object') return null;
+  const u = usage as Record<string, unknown>;
+  const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
+  const input = n(u['inputTokens']);
+  const output = n(u['outputTokens']);
+  const cacheRead = n(u['cachedReadTokens']);
+  const cacheWrite = n(u['cachedWriteTokens']);
+  const thought = n(u['thoughtTokens']);
+  const total = n(u['totalTokens']);
+  let t = { inputTokens: input, outputTokens: output };
+  if (total && total === input + output + cacheRead + cacheWrite + thought) {
+    // Every part apart: the cache writes are new input, the thinking is output.
+    t = { inputTokens: input + cacheWrite, outputTokens: output + thought };
+  } else if (total && total === input + output) {
+    // The cache reads are inside the input.
+    t = { inputTokens: Math.max(0, input - cacheRead), outputTokens: output };
+  }
+  return t.inputTokens || t.outputTokens ? t : null;
+}

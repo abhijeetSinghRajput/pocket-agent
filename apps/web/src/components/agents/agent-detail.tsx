@@ -1,6 +1,6 @@
 'use client';
 
-import { agentName } from '@pocket-agent/core';
+import { agentName, tokensText } from '@pocket-agent/core';
 import {
   SessionResponse,
   type AgentEventDto,
@@ -318,6 +318,21 @@ export function AgentDetail({ id }: { id: string }) {
                 ·
               </span>
               <span className="truncate text-muted-foreground">{s.deviceName}</span>
+              {/* What the chat used so far (input + output, cache reads left out), when the PC says. */}
+              {s.inputTokens + s.outputTokens > 0 && (
+                <>
+                  <span aria-hidden className="text-muted-foreground">
+                    ·
+                  </span>
+                  <span
+                    data-testid="chat-tokens"
+                    className="shrink-0 text-muted-foreground tabular-nums"
+                    title={`${s.inputTokens.toLocaleString()} in · ${s.outputTokens.toLocaleString()} out`}
+                  >
+                    {tokensText(s.inputTokens + s.outputTokens)}
+                  </span>
+                </>
+              )}
             </p>
           </div>
           <div className="hidden shrink-0 items-center gap-1.5 sm:flex">

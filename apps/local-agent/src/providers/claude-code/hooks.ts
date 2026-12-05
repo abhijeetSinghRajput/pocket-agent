@@ -16,6 +16,7 @@ import { summarizeToolInput, summarizeToolOutput, toolKey } from './summarize.js
 import { workerStatus } from './managed.js';
 import { TranscriptTail } from './transcript.js';
 import { describeRules, sessionRules } from './session-rules.js';
+import { reportTurnUsage } from '../../sessions/turn-usage.js';
 
 /** JSON a hook may print to answer Claude Code: Stop (deliver an instruction) or PermissionRequest (remote decision). */
 export type HookOutput =
@@ -193,6 +194,8 @@ export class ClaudeHookHandler {
         const busy = this.opts.wake?.blockPrompt(sessionId);
         if (busy) return { decision: 'block', reason: busy };
         const prompt = s(p['prompt']) ?? '';
+        // A new turn: what was read before it isn't counted in it.
+        this.transcripts.takeTokens(sessionId);
         this.resolvePending(sessionId);
         this.registry.event(sessionId, 'agent.output', { role: 'user', text: truncate(prompt) });
         this.registry.setStatus(sessionId, 'Running', firstLine(prompt));
@@ -306,6 +309,7 @@ export class ClaudeHookHandler {
         if (last && this.transcripts.claim(sessionId, last)) {
           this.registry.event(sessionId, 'agent.output', { role: 'assistant', text: truncate(last) });
         }
+        reportTurnUsage(this.registry, sessionId, this.transcripts.takeTokens(sessionId));
         this.registry.setStatus(sessionId, 'WaitingForInput');
         // Deliver a queued instruction (only if the PC owner allowed it — checked when queued).
         if (this.opts.instructionsAllowed?.()) return this.opts.instructions?.onStop(sessionId);
@@ -317,6 +321,7 @@ export class ClaudeHookHandler {
         this.registry.event(sessionId, 'agent.error', {
           message: truncate(s(p['error']) ?? s(p['message']) ?? 'The turn ended with an API error'),
         });
+        reportTurnUsage(this.registry, sessionId, this.transcripts.takeTokens(sessionId));
         this.registry.setStatus(sessionId, 'Failed');
         break;
 

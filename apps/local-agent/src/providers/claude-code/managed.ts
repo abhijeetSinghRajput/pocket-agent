@@ -12,6 +12,7 @@ import { truncate, type SessionRegistry } from '../../sessions/registry.js';
 import type { CommandAck } from './instructions.js';
 import { summarizeToolInput, summarizeToolOutput } from './summarize.js';
 import { describeRules, sessionRules } from './session-rules.js';
+import { anthropicTokens, reportTurnUsage } from '../../sessions/turn-usage.js';
 
 export type QueryFn = (args: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => Query;
 
@@ -458,6 +459,7 @@ export class ManagedSessions {
         reportSdkMessage(this.registry, id, m.toolNames, msg);
         return;
       case 'result':
+        reportTurnUsage(this.registry, id, anthropicTokens(msg.usage));
         if (msg.subtype === 'success') {
           this.registry.setStatus(id, 'WaitingForInput');
           this.finishTurn(m, 'Completed');

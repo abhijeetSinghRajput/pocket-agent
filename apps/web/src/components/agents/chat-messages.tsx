@@ -1,6 +1,6 @@
 'use client';
 
-import { agentName } from '@pocket-agent/core';
+import { agentName, tokensText } from '@pocket-agent/core';
 import type { CommandStatus } from '@pocket-agent/protocol';
 import {
   ArrowDown,
@@ -136,12 +136,19 @@ function AssistantMessage({ item }: { item: Of<'assistant'> }) {
   const agent = useContext(AgentName);
   return (
     <Step dot="bg-muted-foreground/45">
-      <time
-        dateTime={item.at}
-        className="absolute -top-4 right-0 text-[11px] leading-4 text-muted-foreground tabular-nums"
-      >
-        {clockTime(item.at)}
-      </time>
+      <span className="absolute -top-4 right-0 text-[11px] leading-4 text-muted-foreground tabular-nums">
+        <time dateTime={item.at}>{clockTime(item.at)}</time>
+        {/* What the turn used: input + output tokens (cache reads left out). */}
+        {item.tokens && (
+          <span
+            data-testid="turn-tokens"
+            title={`${item.tokens.input.toLocaleString()} in · ${item.tokens.output.toLocaleString()} out`}
+          >
+            {' · '}
+            {tokensText(item.tokens.input + item.tokens.output)}
+          </span>
+        )}
+      </span>
       <span className="sr-only">{agent}:</span>
       <Markdown text={item.text} />
     </Step>

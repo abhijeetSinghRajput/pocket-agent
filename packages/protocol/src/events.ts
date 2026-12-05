@@ -106,6 +106,18 @@ export const AgentOutput = defineEvent(
   }),
 );
 export const AgentError = defineEvent('agent.error', z.object({ message: text }));
+/** Most tokens one turn can report (a sanity bound, far above any real turn). */
+export const TURN_TOKENS_MAX = 1_000_000_000;
+const tokens = z.number().int().nonnegative().max(TURN_TOKENS_MAX);
+/**
+ * A turn ended: the tokens it used, as the agent reports them. Input is what was newly sent
+ * (re-read context from the cache is left out); output is what the model wrote (reasoning
+ * included). Sent just before the session goes back to waiting. PC agents from 2.20.0.
+ */
+export const AgentTurnUsage = defineEvent(
+  'agent.turn.usage',
+  z.object({ inputTokens: tokens, outputTokens: tokens }),
+);
 /**
  * A worker Claude started in the session (a sub-agent or workflow, by its tool call) moved on: it
  * went to the background (`running`), or it ended. Background workers end after their tool call,
@@ -328,6 +340,7 @@ export const AgentToBackend = z.discriminatedUnion('eventType', [
   AgentPermissionResolved,
   AgentOutput,
   AgentError,
+  AgentTurnUsage,
   AgentWorkerUpdated,
   AgentSessionsSnapshot,
   CommandAck,
@@ -351,6 +364,7 @@ export const SESSION_SCOPED_EVENTS = new Set<AgentToBackend['eventType']>([
   'agent.permission.resolved',
   'agent.output',
   'agent.error',
+  'agent.turn.usage',
   'agent.worker.updated',
 ]);
 

@@ -5,6 +5,7 @@ import { APP_CONTEXT } from './app-context.js';
 import { LIVE_SETTINGS_METADATA, type TurnEffort, type TurnMode } from '@pocket-agent/protocol';
 import type { CommandAck } from './instructions.js';
 import { approvalGate, reportSdkMessage, type ManagedApprovalOptions, type QueryFn } from './managed.js';
+import { anthropicTokens, reportTurnUsage } from '../../sessions/turn-usage.js';
 
 interface Item {
   commandId: string;
@@ -330,6 +331,7 @@ export class IdleWake {
           for (const b of msg.message.content) if (b.type === 'text' && b.text.trim()) w.reply = b.text;
         }
         if (msg.type === 'result') {
+          reportTurnUsage(this.registry, sessionId, anthropicTokens(msg.usage));
           if (msg.subtype !== 'success')
             this.registry.event(sessionId, 'agent.error', { message: `Turn ended: ${msg.subtype}` });
           this.turnDone(sessionId, w, msg.subtype === 'success' ? 'Completed' : 'Failed', msg.subtype);

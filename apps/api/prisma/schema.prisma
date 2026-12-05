@@ -221,6 +221,9 @@ model AgentSession {
   pinnedAt          DateTime?
   /// Moved out of the chat list into Archived (set from the app).
   archivedAt        DateTime?
+  /// Tokens the chat's turns used, summed from agent.turn.usage (input without cache reads).
+  inputTokens       BigInt      @default(0)
+  outputTokens      BigInt      @default(0)
 
   device    Device       @relation(fields: [deviceId], references: [id], onDelete: Cascade)
   events    AgentEvent[]

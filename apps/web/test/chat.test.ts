@@ -533,3 +533,35 @@ describe('a message taken back to be edited', () => {
     expect(items.map((i) => (i.kind === 'user' ? i.text : i.kind))).toEqual(['Thanks']);
   });
 });
+
+describe('turn tokens', () => {
+  it('go on the turn’s last reply, even when they arrive before it', () => {
+    const items = buildChat([
+      ev(1, 'agent.output', { role: 'user', text: 'Fix it' }),
+      ev(2, 'agent.output', { role: 'assistant', text: 'Looking.' }),
+      ev(3, 'agent.output', { role: 'assistant', text: 'Fixed.' }),
+      ev(4, 'agent.turn.usage', { inputTokens: 1200, outputTokens: 80 }),
+      ev(5, 'agent.output', { role: 'user', text: 'Thanks' }),
+      ev(6, 'agent.turn.usage', { inputTokens: 10, outputTokens: 2 }),
+      ev(6, 'agent.output', { role: 'assistant', text: 'Welcome.' }),
+    ]);
+    const replies = items.filter((i) => i.kind === 'assistant');
+    expect(replies.map((r) => r.tokens ?? null)).toEqual([
+      null,
+      { input: 1200, output: 80 },
+      { input: 10, output: 2 },
+    ]);
+  });
+
+  it('read short', async () => {
+    const { tokensText } = await import('@pocket-agent/core');
+    expect([1, 950, 1234, 12_400, 999_999, 2_500_000].map(tokensText)).toEqual([
+      '1 token',
+      '950 tokens',
+      '1.2k tokens',
+      '12.4k tokens',
+      '1M tokens',
+      '2.5M tokens',
+    ]);
+  });
+});

@@ -11,6 +11,7 @@ import {
   TOOL_STATE,
   STATUS_LABEL,
   summaryParts,
+  tokensText,
   type AskedQuestion,
   type ChatItem,
 } from '@pocket-agent/core';
@@ -554,6 +555,19 @@ function AssistantMessage({ item, ...join }: { item: Of<'assistant'> } & Join) {
           >
             {clockTime(item.at)}
           </T>
+          {/* What the turn used, beside Copy: input + output tokens (cache reads left out). */}
+          {item.tokens && (
+            <T
+              variant="caption"
+              tone="muted"
+              testID="turn-tokens"
+              accessibilityLabel={`${tokensText(item.tokens.input + item.tokens.output)}: ${item.tokens.input} in, ${item.tokens.output} out`}
+              style={{ fontSize: 11, lineHeight: 16, fontVariant: ['tabular-nums'] }}
+            >
+              {' · '}
+              {tokensText(item.tokens.input + item.tokens.output)}
+            </T>
+          )}
         </View>
       </View>
     </Step>

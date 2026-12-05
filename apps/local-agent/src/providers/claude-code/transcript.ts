@@ -1,6 +1,7 @@
 import { ATTACHMENT_MAX_BYTES, ATTACHMENT_MAX_PER_MESSAGE } from '@pocket-agent/protocol';
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 import type { PastedFile } from '../../attachments.js';
+import { addTokens, anthropicTokens, type TurnTokens } from '../../sessions/turn-usage.js';
 
 export type TranscriptEntry =
   | { kind: 'text' | 'thought'; text: string }
@@ -27,6 +28,8 @@ interface Tail {
   seen: Set<string>;
   /** The last text reported, from either source (to skip Stop's copy of it, or the transcript's). */
   last: string;
+  /** This turn's model replies so far, by message id, with their tokens (a later line of one wins). */
+  usage: Map<string, TurnTokens>;
 }
 
 /**
@@ -49,7 +52,14 @@ export class TranscriptTail {
     if (!path) return;
     const t = this.tails.get(sessionId);
     if (t && t.path === path) return;
-    this.tails.set(sessionId, { path, offset: size(path), rest: '', seen: new Set(), last: t?.last ?? '' });
+    this.tails.set(sessionId, {
+      path,
+      offset: size(path),
+      rest: '',
+      seen: new Set(),
+      last: t?.last ?? '',
+      usage: new Map(),
+    });
   }
 
   /**
@@ -87,6 +97,9 @@ export class TranscriptTail {
     t.rest = lines.pop() ?? '';
     const out: TranscriptEntry[] = [];
     for (const line of lines) {
+      const used = replyTokens(line);
+      // A reply streams as several lines of one message: its last line has its final count.
+      if (used) t.usage.set(used.messageId, used.tokens);
       if (line.includes('<task-notification>')) {
         for (const n of taskNotifications(line)) {
           const key = `task:${n.toolUseId}:${n.status}`;
@@ -138,12 +151,26 @@ export class TranscriptTail {
     return true;
   }
 
+  /**
+   * The tokens of the replies read since the last call (the turn's, when called at its start and
+   * end), and starts counting again. Call after `read`.
+   */
+  takeTokens(sessionId: string): TurnTokens | null {
+    const t = this.tails.get(sessionId);
+    if (!t) return null;
+    let sum: TurnTokens | null = null;
+    for (const u of t.usage.values()) sum = addTokens(sum, u);
+    t.usage.clear();
+    return sum;
+  }
+
   /** Skip what was written meanwhile (a turn Pocket Agent ran itself and already reported). */
   skipToEnd(sessionId: string): void {
     const t = this.tails.get(sessionId);
     if (!t) return;
     t.offset = size(t.path);
     t.rest = '';
+    t.usage.clear();
   }
 
   forget(sessionId: string): void {
@@ -211,6 +238,22 @@ function thinkingTime(line: string): { messageId: string; ms: number } | undefin
   const id = (o['message'] as { id?: unknown } | undefined)?.id;
   if (typeof ms !== 'number' || !(ms >= 0) || typeof id !== 'string') return undefined;
   return { messageId: `think:${id}`, ms };
+}
+
+/** The tokens of a main-thread model reply line (sub-agents keep their own transcripts). */
+function replyTokens(line: string): { messageId: string; tokens: TurnTokens } | undefined {
+  if (!line.includes('"usage"') || !line.includes('"assistant"')) return undefined; // cheap pre-filter
+  let o: Record<string, unknown>;
+  try {
+    o = JSON.parse(line) as Record<string, unknown>;
+  } catch {
+    return undefined;
+  }
+  if (o['type'] !== 'assistant' || o['isSidechain'] === true) return undefined;
+  const message = o['message'] as { id?: unknown; usage?: unknown } | undefined;
+  if (typeof message?.id !== 'string') return undefined;
+  const tokens = anthropicTokens(message.usage);
+  return tokens ? { messageId: message.id, tokens } : undefined;
 }
 
 /** The text of a main-thread assistant text line, or undefined for anything else. */

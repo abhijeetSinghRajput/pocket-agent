@@ -57,6 +57,8 @@ export function toSessionDto(s: AgentSession & { device: Pick<Device, 'name'> })
     endedAt: s.endedAt?.toISOString() ?? null,
     pinned: !!s.pinnedAt,
     archived: !!s.archivedAt,
+    inputTokens: Number(s.inputTokens),
+    outputTokens: Number(s.outputTokens),
   };
 }
 

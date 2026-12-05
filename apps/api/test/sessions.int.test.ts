@@ -106,6 +106,27 @@ describe('session lifecycle from agent events', () => {
     s.agent.ws.close();
   });
 
+  it('adds up the tokens of each turn on the chat (a replayed turn counts once)', async () => {
+    const s = await setup();
+    const ext = sid();
+    await s.agent.send(sessionStarted(ext));
+    const turn = (inputTokens: number, outputTokens: number) =>
+      createEvent('agent.turn.usage', { inputTokens, outputTokens }, { sessionId: ext });
+    const first = turn(1200, 80);
+    await s.agent.send(first);
+    await s.agent.send(first); // replay after a reconnect
+    await s.agent.send(turn(300, 20));
+    const session = await dbSession(s.deviceId, ext);
+    const detail = SessionResponse.parse((await get(`/sessions/${session.id}`, s.cookie)).json());
+    expect(detail.session).toMatchObject({ inputTokens: 1500, outputTokens: 100 });
+    const page = EventPage.parse((await get(`/sessions/${session.id}/events`, s.cookie)).json());
+    expect(page.events[0]).toMatchObject({
+      eventType: 'agent.turn.usage',
+      payload: { inputTokens: 300, outputTokens: 20 },
+    });
+    s.agent.ws.close();
+  });
+
   it('is idempotent: replayed events are acknowledged but stored once', async () => {
     const s = await setup();
     const ext = sid();

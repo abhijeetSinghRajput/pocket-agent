@@ -43,7 +43,8 @@ export function useDevices() {
 const sessionChange = (e: BackendToWeb) =>
   e.eventType === 'agent.status.changed' ||
   e.eventType === 'device.status.changed' ||
-  (e.eventType === 'agent.event.created' && e.payload.eventType.startsWith('agent.session.'));
+  (e.eventType === 'agent.event.created' &&
+    (e.payload.eventType.startsWith('agent.session.') || e.payload.eventType === 'agent.turn.usage'));
 
 /** Chats: the active ones, or all of them. */
 export function useSessions(scope: 'active' | 'all') {

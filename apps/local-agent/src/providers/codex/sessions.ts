@@ -15,6 +15,7 @@ import type { ManagedApprovalOptions } from '../claude-code/managed.js';
 import type { ManagedRuntime } from '../types.js';
 import { codexAnswer, isCodexApproval, readCodexRequest } from './approvals.js';
 import { AppServerClient, type Transport } from './rpc.js';
+import { addTokens, reportTurnUsage, type TurnTokens } from '../../sessions/turn-usage.js';
 
 /**
  * Chats with Codex that this PC runs for Pocket Agent, through one `codex app-server` process
@@ -104,6 +105,8 @@ interface Thread {
   files: Map<string, string[]>;
   /** Approval requests waiting for the phone. */
   waiting: Set<string>;
+  /** Tokens of the running turn so far (each model request's own count, summed). */
+  tokens?: TurnTokens | null;
 }
 
 export class CodexSessions implements ManagedRuntime {
@@ -380,7 +383,22 @@ export class CodexSessions implements ManagedRuntime {
     switch (method) {
       case 'turn/started':
         t.turnId = String((params['turn'] as Json | undefined)?.['id'] ?? t.turnId ?? '');
+        t.tokens = null;
         return;
+      case 'thread/tokenUsage/updated': {
+        // `last` is the latest model request's count; the turn's is their sum. OpenAI counts the
+        // cached part inside the input, and the reasoning inside the output.
+        if (t.turnId && params['turnId'] && params['turnId'] !== t.turnId) return;
+        const last = (params['tokenUsage'] as Json | undefined)?.['last'] as Json | undefined;
+        const n = (v: unknown) => (typeof v === 'number' && v > 0 ? v : 0);
+        if (last) {
+          t.tokens = addTokens(t.tokens, {
+            inputTokens: Math.max(0, n(last['inputTokens']) - n(last['cachedInputTokens'])),
+            outputTokens: n(last['outputTokens']),
+          });
+        }
+        return;
+      }
       case 'item/started': {
         const item = params['item'] as Json | undefined;
         if (item?.['type'] === 'fileChange' && Array.isArray(item['changes'])) {
@@ -401,6 +419,8 @@ export class CodexSessions implements ManagedRuntime {
       case 'turn/completed': {
         const turn = (params['turn'] ?? {}) as Json;
         const status = String(turn['status'] ?? '');
+        reportTurnUsage(this.registry, t.id, t.tokens);
+        t.tokens = null;
         if (status === 'completed') {
           this.registry.setStatus(t.id, 'WaitingForInput');
           this.finishTurn(t, 'Completed');

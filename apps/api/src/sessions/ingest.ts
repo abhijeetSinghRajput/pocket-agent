@@ -120,6 +120,11 @@ export async function ingestSessionEvent(
         data.currentTask = msg.payload.currentTask;
       }
       if (msg.eventType === 'agent.session.ended') data.endedAt = now;
+      // The chat's running total of tokens (the turn's own count stays in its event).
+      if (msg.eventType === 'agent.turn.usage') {
+        data.inputTokens = { increment: msg.payload.inputTokens };
+        data.outputTokens = { increment: msg.payload.outputTokens };
+      }
       session = await tx.agentSession.update({ where: { id: session.id }, data });
     }
 

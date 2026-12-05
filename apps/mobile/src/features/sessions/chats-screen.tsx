@@ -7,7 +7,7 @@ import { useMemo, useState } from 'react';
 import { RefreshControl, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { SessionAvatar, SessionKindBadge, SessionStatusBadge } from '@/features/sessions/badges';
+import { SessionAvatar } from '@/features/sessions/badges';
 import { ChatActions } from '@/features/sessions/chat-actions';
 import { NewChatSheet } from '@/features/sessions/new-chat-sheet';
 import { Workspaces } from '@/features/sessions/workspaces';
@@ -157,15 +157,6 @@ function SessionRow({
               </T>
             </View>
           )}
-        </View>
-        <View
-          style={{ marginTop: 6, flexDirection: 'row', alignItems: 'center', gap: 6, overflow: 'hidden' }}
-        >
-          <SessionStatusBadge status={s.status} />
-          <SessionKindBadge session={s} />
-          <T variant="caption" tone="muted" numberOfLines={1} style={{ flexShrink: 1 }}>
-            {s.deviceName}
-          </T>
         </View>
       </View>
     </Press>

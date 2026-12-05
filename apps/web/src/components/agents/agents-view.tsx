@@ -9,7 +9,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { ArchiveArt } from '@/components/agents/archive-art';
 import { NewSessionDialog } from '@/components/agents/new-session-dialog';
 import { Workspaces } from '@/components/agents/workspaces';
-import { SessionAvatar, SessionKindBadge, SessionStatusBadge } from '@/components/agents/session-badges';
+import { SessionAvatar } from '@/components/agents/session-badges';
 import { Button } from '@/components/ui/button';
 import { Segmented } from '@/components/ui/segmented';
 import { TerminalGuide } from '@/components/ui/terminal-guide';
@@ -89,11 +89,6 @@ function SessionRow({ s, active, waiting }: { s: AgentSessionDto; active: boolea
                 {waiting}
               </span>
             )}
-          </div>
-          <div className="mt-1.5 flex min-w-0 items-center gap-1.5 overflow-hidden">
-            <SessionStatusBadge status={s.status} />
-            <SessionKindBadge session={s} />
-            <span className="truncate text-xs text-muted-foreground">{s.deviceName}</span>
           </div>
         </div>
       </Link>

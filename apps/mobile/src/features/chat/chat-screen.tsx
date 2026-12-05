@@ -10,7 +10,9 @@ import {
 } from '@pocket-agent/core';
 import {
   CommandResponse,
+  type AgentEventDto,
   type AgentSessionDto,
+  type AgentStatus,
   type AttachmentRef,
   type NotificationPage,
 } from '@pocket-agent/protocol';
@@ -81,6 +83,33 @@ function typingKind(s: AgentSessionDto): 'working' | 'starting' | null {
   if (s.status === 'Running') return 'working';
   if (s.status === 'Starting') return 'starting';
   return null;
+}
+
+/**
+ * The header ("working…") and the typing line come from the chat itself, the conversation from its
+ * events. A live update can be missed, or land while an older fetch of the chat is still on its way
+ * (that fetch then wins, with the old status): Claude finished, but the chat still said "working…".
+ * When the newest status in the conversation isn't the one shown, the chat is fetched again (once
+ * per such event).
+ */
+function useHeaderInStep(id: string, events: readonly AgentEventDto[], shown: AgentStatus | undefined) {
+  const client = useQueryClient();
+  const latest = useMemo(() => {
+    let found: AgentEventDto | undefined;
+    for (const e of events) {
+      if (e.eventType !== 'agent.session.updated' && e.eventType !== 'agent.session.started') continue;
+      if (!found || e.createdAt > found.createdAt) found = e;
+    }
+    return found;
+  }, [events]);
+  const status = typeof latest?.payload['status'] === 'string' ? latest.payload['status'] : undefined;
+  const stale = !!latest && !!shown && !!status && status !== shown;
+  const eventId = latest?.id;
+  useEffect(() => {
+    if (!stale) return;
+    // A new fetch even if one is under way (that one may carry the old status).
+    void client.invalidateQueries({ queryKey: ['session', id], exact: true }, { cancelRefetch: true });
+  }, [client, id, stale, eventId]);
 }
 
 /**
@@ -267,6 +296,7 @@ export function ChatScreen({ id }: { id: string }) {
   useMarkChatRead(id);
   const { state, refresh } = useSession(id);
   const feed = useEventFeed(`/sessions/${id}/events`);
+  useHeaderInStep(id, feed.events, state.data?.status);
   const approvals = useApprovals('pending');
   // A question from Claude waiting for this chat (the first one, if several).
   const question = pendingQuestion(approvals.state.data, id);

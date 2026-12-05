@@ -530,6 +530,7 @@ export function ChatMessages({
 }) {
   const queued = items.filter((i): i is Of<'user'> => isQueued(i));
   const said = queued.length ? items.filter((i) => !isQueued(i)) : items;
+  const starting = typing === 'starting' && queued.length > 0;
   // Only messages that arrive after the first render animate in; the history is just there.
   const [settled, setSettled] = useState(false);
   useEffect(() => {
@@ -586,7 +587,7 @@ export function ChatMessages({
               No messages yet.
             </p>
           )}
-          {typing && (
+          {typing && !starting && (
             <TypingIndicator kind={typing} since={said.findLast((i) => i.kind === 'user')?.at ?? null} />
           )}
           {/* Sent but not picked up yet: these stay under everything until Claude takes them. */}
@@ -602,6 +603,9 @@ export function ChatMessages({
               ))}
             </ol>
           )}
+          {/* A new chat starting on the PC: Claude is on none of the messages yet, so the indicator
+              comes under them (not above the first message). */}
+          {starting && <TypingIndicator kind="starting" since={queued.at(-1)?.at ?? null} />}
           {footer}
         </div>
       </div>

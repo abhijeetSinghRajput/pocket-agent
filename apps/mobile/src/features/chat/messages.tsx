@@ -1218,7 +1218,9 @@ function buildRows(items: ChatItem[], typing: TypingKind | null): Row[] {
     joinAbove: false,
     joinBelow: false,
   }));
-  if (typing === 'sending') {
+  // Sending, or a new chat starting on the PC: Claude is on none of the messages yet, so they come
+  // first and the indicator under them (not above the first message of a new chat).
+  if (typing === 'sending' || typing === 'starting') {
     rows.push(...waiting, ...typingRow(queued.at(-1)?.at ?? null));
   } else {
     rows.push(...typingRow([...said].reverse().find((i) => i.kind === 'user')?.at ?? null), ...waiting);

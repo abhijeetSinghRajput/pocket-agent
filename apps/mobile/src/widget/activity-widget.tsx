@@ -2,6 +2,7 @@
 // functions, outside React, so the compiler's memo hooks would crash and the widget stay blank.
 'use no memo';
 
+import { chatListTime } from '@pocket-agent/core';
 import { FlexWidget, TextWidget } from 'react-native-android-widget';
 import type { ActivityChat, WidgetActivity } from '@/widget/data';
 import { AgentIcon } from '@/widget/icons';
@@ -19,48 +20,94 @@ import {
 } from '@/widget/usage-widget';
 
 /**
- * The home-screen activity widget: your chats with any agent that are still going, what needs you
- * first (a request waiting for your OK), then what is working, then what waits for your next
- * message. Tapping a chat opens it; the approvals line opens Alerts.
+ * The home-screen chats widget, laid out like a messenger's: your chats with any agent that are
+ * still going, what needs you first (a request waiting for your OK, with its count), then what is
+ * working, then what waits for your next message. Tapping a chat opens it.
  */
 
-const HEADING = 'Activity';
+const HEADING = 'Chats';
 
-/** The colour of a chat's state: needs you (warning), working (accent), waiting for you (success). */
-function dot(c: ActivityChat, p: Palette) {
-  if (c.status === 'WaitingForPermission') return p.warning;
-  if (c.status === 'Running' || c.status === 'Starting') return p.primary;
-  if (c.status === 'WaitingForInput') return p.success;
-  return p.muted;
+/** What a chat's second line says, and in which colour: its state while it needs you or works, else its last message. */
+function line(c: ActivityChat, p: Palette): { text: string; color: Palette['fg'] } {
+  if (c.status === 'WaitingForPermission') return { text: 'needs your OK', color: p.warning };
+  if (c.status === 'Running') return { text: 'working…', color: p.primary };
+  if (c.status === 'Starting') return { text: 'starting…', color: p.primary };
+  if (c.status === 'Disconnected') return { text: 'PC offline', color: p.muted };
+  return { text: c.task || c.text || 'Waiting for your next message', color: p.muted };
 }
 
-function Row({ c, p }: { c: ActivityChat; p: Palette }) {
+/** One chat, as a messenger lists it: the agent's mark, the chat's name and time, its last line and a count. */
+function Row({ c, p, now, last }: { c: ActivityChat; p: Palette; now: number; last: boolean }) {
+  const l = line(c, p);
+  const waiting = c.waiting ?? 0;
   return (
     <FlexWidget
       clickAction="OPEN_URI"
       clickActionData={{ uri: `pocketagent://chat/${c.id}` }}
-      accessibilityLabel={`${c.agent} in ${c.project}: ${c.text}. Opens the chat.`}
-      style={{ width: 'match_parent', flexDirection: 'row', alignItems: 'center', marginTop: 10 }}
+      accessibilityLabel={`${c.project}, ${c.agent}: ${l.text}.${waiting ? ` ${waiting} waiting for your OK.` : ''} Opens the chat.`}
+      style={{ width: 'match_parent', flexDirection: 'row', alignItems: 'center', height: 58 }}
     >
-      <AgentIcon provider={c.provider} dark={p.dark} size={30} />
-      <FlexWidget style={{ flex: 1, flexDirection: 'column', marginLeft: 10 }}>
-        <TextWidget
-          text={`${c.agent} · ${c.project}`}
-          style={{ fontSize: 13, fontFamily: SEMIBOLD, color: p.fg }}
-          maxLines={1}
-          truncate="END"
-        />
-        <FlexWidget style={{ flexDirection: 'row', alignItems: 'center', marginTop: 1 }}>
+      <AgentIcon provider={c.provider} dark={p.dark} size={42} />
+      <FlexWidget style={{ flex: 1, height: 58, flexDirection: 'column', marginLeft: 12 }}>
+        <FlexWidget
+          style={{ flex: 1, width: 'match_parent', flexDirection: 'column', justifyContent: 'center' }}
+        >
+          <FlexWidget style={{ width: 'match_parent', flexDirection: 'row', alignItems: 'center' }}>
+            <FlexWidget style={{ flex: 1 }}>
+              <TextWidget
+                text={c.project}
+                style={{ fontSize: 15, fontFamily: SEMIBOLD, color: p.fg }}
+                maxLines={1}
+                truncate="END"
+              />
+            </FlexWidget>
+            <TextWidget
+              text={chatListTime(c.at, now)}
+              style={{
+                fontSize: 12,
+                fontFamily: REGULAR,
+                color: waiting ? p.warning : p.muted,
+                marginLeft: 8,
+              }}
+              maxLines={1}
+            />
+          </FlexWidget>
           <FlexWidget
-            style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: dot(c, p), marginRight: 6 }}
-          />
-          <TextWidget
-            text={c.text}
-            style={{ fontSize: 12, fontFamily: REGULAR, color: p.muted }}
-            maxLines={1}
-            truncate="END"
-          />
+            style={{ width: 'match_parent', flexDirection: 'row', alignItems: 'center', marginTop: 3 }}
+          >
+            <FlexWidget style={{ flex: 1 }}>
+              <TextWidget
+                text={l.text}
+                style={{ fontSize: 13, fontFamily: REGULAR, color: l.color }}
+                maxLines={1}
+                truncate="END"
+              />
+            </FlexWidget>
+            {waiting > 0 ? (
+              <FlexWidget
+                style={{
+                  height: 20,
+                  paddingHorizontal: 7,
+                  borderRadius: 10,
+                  backgroundColor: p.warning,
+                  justifyContent: 'center',
+                  alignItems: 'center',
+                  marginLeft: 8,
+                }}
+              >
+                <TextWidget
+                  text={String(waiting)}
+                  style={{ fontSize: 11, fontFamily: SEMIBOLD, color: '#000000' }}
+                  maxLines={1}
+                />
+              </FlexWidget>
+            ) : null}
+          </FlexWidget>
         </FlexWidget>
+        {/* A hairline under the text, as between a messenger's chats (not under the last). */}
+        <FlexWidget
+          style={{ width: 'match_parent', height: 1, backgroundColor: last ? '#00000000' : p.track }}
+        />
       </FlexWidget>
     </FlexWidget>
   );
@@ -102,35 +149,16 @@ function Activity({
     );
   }
   // As many chats as the widget's height has room for.
-  const room = Math.max(2, Math.min(a.chats.length, Math.floor(((height || 210) - 90) / 44)));
+  const room = Math.max(2, Math.min(a.chats.length, Math.floor(((height || 210) - 76) / 58)));
   return (
     <Frame p={p} label={HEADING}>
       <Header p={p} refreshing={refreshing} title={HEADING} />
-      {a.approvals > 0 ? (
-        <FlexWidget
-          clickAction="OPEN_URI"
-          clickActionData={{ uri: 'pocketagent://alerts' }}
-          accessibilityLabel={`${a.approvals} waiting for your OK. Opens Alerts.`}
-          style={{
-            width: 'match_parent',
-            marginTop: 8,
-            paddingHorizontal: 10,
-            paddingVertical: 6,
-            borderRadius: 10,
-            backgroundColor: p.track,
-            flexDirection: 'row',
-            alignItems: 'center',
-          }}
-        >
-          <TextWidget
-            text={`${a.approvals} waiting for your OK`}
-            style={{ fontSize: 12, fontFamily: MEDIUM, color: p.warning }}
-            maxLines={1}
-          />
-        </FlexWidget>
-      ) : null}
       {a.chats.length ? (
-        a.chats.slice(0, room).map((c) => <Row key={c.id} c={c} p={p} />)
+        <FlexWidget style={{ width: 'match_parent', flexDirection: 'column', marginTop: 4 }}>
+          {a.chats.slice(0, room).map((c, i) => (
+            <Row key={c.id} c={c} p={p} now={now} last={i === Math.min(room, a.chats.length) - 1} />
+          ))}
+        </FlexWidget>
       ) : (
         <FlexWidget style={{ width: 'match_parent', flexDirection: 'column', marginTop: 12 }}>
           <TextWidget

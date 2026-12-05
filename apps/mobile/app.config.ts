@@ -14,7 +14,7 @@ const config: ExpoConfig = {
   name: 'Pocket Agent',
   slug: 'pocket-agent',
   owner: 'pocket-agents-team',
-  version: '2.5.1',
+  version: '2.6.0',
   orientation: 'portrait',
   icon: './assets/images/icon.png',
   scheme: 'pocketagent',
@@ -25,7 +25,7 @@ const config: ExpoConfig = {
   },
   android: {
     package: 'com.mrcodium.pocketagent',
-    versionCode: 12,
+    versionCode: 13,
     // Firebase config for push (Firebase console → project settings → the Android app). Locally:
     // GOOGLE_SERVICES_JSON=./google-services.json; on EAS: a file environment variable of that name.
     ...(process.env.GOOGLE_SERVICES_JSON ? { googleServicesFile: process.env.GOOGLE_SERVICES_JSON } : {}),
@@ -117,16 +117,19 @@ const config: ExpoConfig = {
             previewImage: './assets/images/widget-preview.png',
           },
           {
-            // Chats still going with any agent, and requests waiting for your OK.
+            // Chats still going with any agent, as a messenger lists them (what needs your OK first).
+            // The name stays 'Activity': widgets already on home screens keep working.
             name: 'Activity',
-            label: 'Agent activity',
-            description: 'Your chats with any agent that are working or waiting, and approvals to answer.',
+            label: 'Agent chats',
+            description:
+              'Your active chats with any agent: what needs your OK, what is working, the last message.',
             minWidth: '250dp',
             minHeight: '180dp',
             targetCellWidth: 4,
             targetCellHeight: 3,
             resizeMode: 'horizontal|vertical',
             updatePeriodMillis: 30 * 60 * 1000,
+            previewImage: './assets/images/widget-preview-chats.png',
           },
         ],
       },

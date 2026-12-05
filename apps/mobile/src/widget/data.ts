@@ -171,6 +171,10 @@ export interface ActivityChat {
   status: AgentSessionDto['status'];
   /** Its current task, or its state in words. */
   text: string;
+  /** The last message in it (your latest prompt), when there is one. */
+  task?: string | null;
+  /** Requests in it waiting for your OK (the badge). */
+  waiting?: number;
   at: string;
 }
 
@@ -220,6 +224,8 @@ export function pickActivity(
         (s.status === 'WaitingForPermission' ? STATE_TEXT[s.status] : s.currentTask) ||
         STATE_TEXT[s.status] ||
         '',
+      task: s.currentTask,
+      waiting: approvals.filter((a) => a.status === 'Pending' && a.sessionId === s.id).length,
       at: s.lastActivityAt,
     }));
   return {

@@ -5,7 +5,6 @@ import {
   isBusy,
   pendingQuestion,
   quickReplies,
-  timeAgo,
   tokensText,
   type ChatItem,
 } from '@pocket-agent/core';
@@ -57,27 +56,6 @@ import { Roll, Skeleton } from '@/ui/feedback';
 
 /** How far above the message box the background starts fading in. */
 const FADE = 28;
-
-/** What the header says under the name, like a messenger's "online" / "typing…". */
-function presence(s: AgentSessionDto, sending: boolean): { text: string; live: boolean } {
-  if (s.endedAt && !sending) return { text: `ended ${timeAgo(s.endedAt)}`, live: false };
-  // Just sent, before the PC reports Claude on it: shown at once instead of seconds later.
-  if (sending && !isBusy(s)) return { text: 'sending…', live: true };
-  switch (s.status) {
-    case 'Starting':
-      return { text: 'starting…', live: true };
-    case 'Running':
-      return { text: 'working…', live: true };
-    case 'WaitingForPermission':
-      return { text: 'needs permission', live: true };
-    case 'WaitingForInput':
-      return { text: 'waiting for you', live: false };
-    case 'Disconnected':
-      return { text: `PC offline · last seen ${timeAgo(s.lastActivityAt)}`, live: false };
-    default:
-      return { text: `active ${timeAgo(s.lastActivityAt)}`, live: false };
-  }
-}
 
 function typingKind(s: AgentSessionDto): 'working' | 'starting' | null {
   if (s.endedAt) return null;
@@ -191,13 +169,11 @@ function WeeklyLimit({ session: s }: { session: AgentSessionDto }) {
 /** The bar on top of the chat: back, who you are talking to and how it is doing (tap for details), end. */
 function Header({
   session: s,
-  sending,
   onInfo,
   onSearch,
   onChange,
 }: {
   session: AgentSessionDto;
-  sending: boolean;
   onInfo: () => void;
   onSearch: () => void;
   onChange: () => void;
@@ -205,7 +181,6 @@ function Header({
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const p = presence(s, sending);
   return (
     <View
       testID="chat-header"
@@ -252,27 +227,17 @@ function Header({
           <T variant="subheading" numberOfLines={1} accessibilityRole="header">
             {s.projectName}
           </T>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 1 }}>
-            <View style={{ flexShrink: 1 }}>
+          {/* Under the name, only what the chat used so far (input + output, cache reads left
+              out), when the PC says; how Claude is doing shows in the conversation. */}
+          {s.inputTokens + s.outputTokens > 0 && (
+            <View testID="chat-tokens" style={{ marginTop: 1 }}>
               <Roll
-                text={p.text}
-                variant={p.live ? 'captionMedium' : 'caption'}
-                color={p.live ? c.primary : c.mutedForeground}
+                text={tokensText(s.inputTokens + s.outputTokens)}
+                variant="caption"
+                color={c.mutedForeground}
               />
             </View>
-            {/* What the chat used so far (input + output, cache reads left out), when the PC says. */}
-            {s.inputTokens + s.outputTokens > 0 && (
-              <T
-                variant="caption"
-                tone="muted"
-                numberOfLines={1}
-                testID="chat-tokens"
-                style={{ flexShrink: 0, fontVariant: ['tabular-nums'] }}
-              >
-                · {tokensText(s.inputTokens + s.outputTokens)}
-              </T>
-            )}
-          </View>
+          )}
         </View>
       </Press>
       <WeeklyLimit session={s} />
@@ -575,7 +540,6 @@ export function ChatScreen({ id }: { id: string }) {
       ) : (
         <Header
           session={s}
-          sending={sending}
           onInfo={() => setInfoOpen(true)}
           onSearch={() => setSearching(true)}
           onChange={changed}

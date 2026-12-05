@@ -420,6 +420,8 @@ function PcCard({ device: d, index, startOpen }: { device: DeviceDto; index: num
   const all = pcAgents(d);
   const agents = all.filter((a) => a.state !== 'missing').sort((x, y) => ORDER[x.state] - ORDER[y.state]);
   const missing = all.filter((a) => a.state === 'missing');
+  // The closed card shows the marks in the order the open one lists them (installed first, by state).
+  const marks = [...agents, ...missing];
   const ready = all.filter((a) => a.state === 'ready').length;
   const [asking, setAsking] = useState<ProviderId | null>(null);
   const installs = useInstalls();
@@ -566,7 +568,7 @@ function PcCard({ device: d, index, startOpen }: { device: DeviceDto; index: num
               {/* Every agent at a glance: the ones it can chat with now in colour, the rest muted. */}
               {!open && (
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginLeft: 52 }}>
-                  {all.map((a) => (
+                  {marks.map((a) => (
                     <MorphSpot
                       key={a.provider}
                       provider={a.provider}

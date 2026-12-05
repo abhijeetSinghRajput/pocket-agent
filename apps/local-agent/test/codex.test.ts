@@ -522,3 +522,32 @@ describe('finding Codex on the PC', () => {
     expect(codexVersion('pocket-agent/0.172.0 (Windows)')).toBe('0.172.0');
   });
 });
+
+describe('Codex turn tokens', () => {
+  const usage = (total: [number, number, number], last: [number, number, number]) => ({
+    tokenUsage: {
+      total: { inputTokens: total[0], cachedInputTokens: total[1], outputTokens: total[2] },
+      last: { inputTokens: last[0], cachedInputTokens: last[1], outputTokens: last[2] },
+      modelContextWindow: null,
+    },
+  });
+
+  it('counts the total’s growth (a repeated update adds nothing; a late one still counts)', async () => {
+    const h = harness();
+    await h.codex.start({ projectPath: h.project, prompt: 'go', commandId: 'c1' });
+    await h.tick();
+    const n = (method: string, params: Json) =>
+      h.server.emit({ method, params: { threadId: 'th-1', turnId: 'tu-1', ...params } });
+    n('turn/started', { turn: { id: 'tu-1' } });
+    // A resumed thread: its first total includes earlier turns; only `last` is this turn's.
+    n('thread/tokenUsage/updated', usage([50_000, 40_000, 900], [1_200, 1_000, 100]));
+    n('thread/tokenUsage/updated', usage([50_000, 40_000, 900], [1_200, 1_000, 100])); // sent twice
+    n('thread/tokenUsage/updated', usage([53_000, 42_000, 1_000], [3_000, 2_000, 100]));
+    n('turn/completed', { turn: { id: 'tu-1', status: 'completed', error: null } });
+    n('thread/tokenUsage/updated', usage([53_500, 42_000, 1_050], [500, 0, 50])); // late
+    expect(h.of('agent.turn.usage')).toEqual([
+      { inputTokens: 200 + 1_000, outputTokens: 100 + 100 },
+      { inputTokens: 500, outputTokens: 50 },
+    ]);
+  });
+});

@@ -107,6 +107,8 @@ interface Thread {
   waiting: Set<string>;
   /** Tokens of the running turn so far (each model request's own count, summed). */
   tokens?: TurnTokens | null;
+  /** The thread's running total as last reported (input without cached, output). */
+  usageTotal?: TurnTokens;
 }
 
 export class CodexSessions implements ManagedRuntime {
@@ -386,17 +388,38 @@ export class CodexSessions implements ManagedRuntime {
         t.tokens = null;
         return;
       case 'thread/tokenUsage/updated': {
-        // `last` is the latest model request's count; the turn's is their sum. OpenAI counts the
-        // cached part inside the input, and the reasoning inside the output.
-        if (t.turnId && params['turnId'] && params['turnId'] !== t.turnId) return;
-        const last = (params['tokenUsage'] as Json | undefined)?.['last'] as Json | undefined;
+        // Counted from the thread's running total: what it grew by since the last update, so an
+        // update sent twice adds nothing. The first one seen (a resumed thread's total includes
+        // its earlier turns) counts only its latest request (`last`). OpenAI counts the cached
+        // part inside the input, and the reasoning inside the output.
+        const usage = (params['tokenUsage'] ?? {}) as Json;
         const n = (v: unknown) => (typeof v === 'number' && v > 0 ? v : 0);
-        if (last) {
-          t.tokens = addTokens(t.tokens, {
-            inputTokens: Math.max(0, n(last['inputTokens']) - n(last['cachedInputTokens'])),
-            outputTokens: n(last['outputTokens']),
-          });
+        const ours = (b: Json | undefined): TurnTokens | null =>
+          b
+            ? {
+                inputTokens: Math.max(0, n(b['inputTokens']) - n(b['cachedInputTokens'])),
+                outputTokens: n(b['outputTokens']),
+              }
+            : null;
+        const total = ours(usage['total'] as Json | undefined);
+        const before = t.usageTotal;
+        let grew: TurnTokens | null;
+        if (total && before) {
+          grew = {
+            inputTokens: total.inputTokens - before.inputTokens,
+            outputTokens: total.outputTokens - before.outputTokens,
+          };
+          // Went down (a new thread total): only its latest request is known to be new.
+          if (grew.inputTokens < 0 || grew.outputTokens < 0) grew = ours(usage['last'] as Json | undefined);
+        } else {
+          grew = ours(usage['last'] as Json | undefined);
         }
+        if (total) t.usageTotal = total;
+        if (!grew || (!grew.inputTokens && !grew.outputTokens)) return;
+        const running = !!t.turnId && (!params['turnId'] || params['turnId'] === t.turnId);
+        // Late (its turn already ended): reported on its own; the chat adds it to that turn.
+        if (running) t.tokens = addTokens(t.tokens, grew);
+        else reportTurnUsage(this.registry, t.id, grew);
         return;
       }
       case 'item/started': {

@@ -12,7 +12,8 @@ import { truncate, type SessionRegistry } from '../../sessions/registry.js';
 import type { CommandAck } from './instructions.js';
 import { summarizeToolInput, summarizeToolOutput } from './summarize.js';
 import { describeRules, sessionRules } from './session-rules.js';
-import { anthropicTokens, reportTurnUsage } from '../../sessions/turn-usage.js';
+import { reportTurnUsage } from '../../sessions/turn-usage.js';
+import { SdkTurnTokens } from './turn-tokens.js';
 
 export type QueryFn = (args: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => Query;
 
@@ -56,6 +57,8 @@ interface Managed {
   abort: AbortController;
   query: Query | null;
   toolNames: Map<string, string>;
+  /** Each turn's tokens (main agent, sub-agents and side calls), counted once. */
+  tokens: SdkTurnTokens;
 }
 
 /**
@@ -241,6 +244,7 @@ export class ManagedSessions {
       abort: new AbortController(),
       query: null,
       toolNames: new Map(),
+      tokens: new SdkTurnTokens(id, !!input.resumeSessionId),
     };
     this.sessions.set(id, m);
 
@@ -459,7 +463,7 @@ export class ManagedSessions {
         reportSdkMessage(this.registry, id, m.toolNames, msg);
         return;
       case 'result':
-        reportTurnUsage(this.registry, id, anthropicTokens(msg.usage));
+        reportTurnUsage(this.registry, id, m.tokens.turn(msg.modelUsage, msg.usage));
         if (msg.subtype === 'success') {
           this.registry.setStatus(id, 'WaitingForInput');
           this.finishTurn(m, 'Completed');

@@ -5,7 +5,8 @@ import { APP_CONTEXT } from './app-context.js';
 import { LIVE_SETTINGS_METADATA, type TurnEffort, type TurnMode } from '@pocket-agent/protocol';
 import type { CommandAck } from './instructions.js';
 import { approvalGate, reportSdkMessage, type ManagedApprovalOptions, type QueryFn } from './managed.js';
-import { anthropicTokens, reportTurnUsage } from '../../sessions/turn-usage.js';
+import { reportTurnUsage } from '../../sessions/turn-usage.js';
+import { SdkTurnTokens } from './turn-tokens.js';
 
 interface Item {
   commandId: string;
@@ -46,6 +47,8 @@ interface Woken {
   /** The current turn's reply and tool names (what the transcript and the catch-up need). */
   reply: string;
   toolNames: Map<string, string>;
+  /** Each turn's tokens (main agent, sub-agents and side calls), counted once; the process resumes the session. */
+  tokens: SdkTurnTokens;
 }
 
 /** One exchange that happened outside the PC's own Claude Code window. */
@@ -226,6 +229,7 @@ export class IdleWake {
       finished: false,
       reply: '',
       toolNames: new Map(),
+      tokens: new SdkTurnTokens(sessionId, true),
     };
     this.woken.set(sessionId, w);
     // While this process is open, the app can switch its mode and model at once (configure).
@@ -331,7 +335,7 @@ export class IdleWake {
           for (const b of msg.message.content) if (b.type === 'text' && b.text.trim()) w.reply = b.text;
         }
         if (msg.type === 'result') {
-          reportTurnUsage(this.registry, sessionId, anthropicTokens(msg.usage));
+          reportTurnUsage(this.registry, sessionId, w.tokens.turn(msg.modelUsage, msg.usage));
           if (msg.subtype !== 'success')
             this.registry.event(sessionId, 'agent.error', { message: `Turn ended: ${msg.subtype}` });
           this.turnDone(sessionId, w, msg.subtype === 'success' ? 'Completed' : 'Failed', msg.subtype);

@@ -33,8 +33,12 @@ export interface UpstreamStatus {
   retryAt?: number;
   protocolVersion?: string;
   server?: { name: string; version: string };
+  /** The server's own icons (serverInfo.icons), validated later by the gateway before use. */
+  serverIcons?: { src: string; mimeType?: string; sizes?: string[]; theme?: 'light' | 'dark' }[];
   tools?: Tool[];
   connectedAt?: number;
+  /** The last authentication answer from the server (400/401/403): mapped for the app, never shown raw. */
+  authSignal?: { status: number; wwwAuthenticate: string | null; body: string };
 }
 
 /** What a tool call was for, so a confirmation prompt from the server can be tied to it. */
@@ -58,8 +62,8 @@ export type ElicitationHandler = (
 export interface UpstreamDeps {
   /** Secret values by name (env vars or header values), from the vault. */
   secrets: () => Promise<Record<string, string>>;
-  /** Bearer token for Google sign-in integrations. */
-  accessToken?: () => Promise<string>;
+  /** Bearer token for Google sign-in and generic sign-in (Milestone 6) integrations. */
+  accessToken?: () => Promise<string | null>;
   /** Called when the server rejected the bearer token, before one retry. */
   invalidateToken?: () => Promise<void>;
   onElicitation: ElicitationHandler;
@@ -98,6 +102,8 @@ export class Upstream {
   private guarded: FetchFn | null = null;
   /** Set when sign-in failed inside the transport (the SDK wraps that error). */
   private authFailure: Error | null = null;
+  /** The last 400/401/403 answer (status, challenge, start of the body), cleared by a success. */
+  private authSignal: UpstreamStatus['authSignal'] | null = null;
 
   constructor(
     private config: IntegrationConfig,
@@ -111,7 +117,9 @@ export class Upstream {
   }
 
   status(): UpstreamStatus {
-    return structuredClone(this.status_);
+    const s = structuredClone(this.status_);
+    if (this.authSignal) s.authSignal = { ...this.authSignal };
+    return s;
   }
 
   /** New configuration: drops the connection if anything that matters for it changed. */
@@ -317,7 +325,11 @@ export class Upstream {
         ? { protocolVersion: client.getNegotiatedProtocolVersion()! }
         : {}),
       ...(server ? { server: { name: server.name, version: server.version } } : {}),
+      ...(server && Array.isArray((server as { icons?: unknown }).icons)
+        ? { serverIcons: (server as { icons: UpstreamStatus['serverIcons'] }).icons!.slice(0, 16) }
+        : {}),
     };
+    this.authSignal = null;
     return client;
   }
 
@@ -380,7 +392,11 @@ export class Upstream {
       return transport;
     }
     const staticHeaders: Record<string, string> = { ...t.headers };
-    for (const s of config.secrets) staticHeaders[s.name] = secretFor(s.name, s.prefix);
+    for (const s of config.secrets) {
+      // With a sign-in configured, a missing token slot is fine: the sign-in may provide the header.
+      if (config.oauth && secrets[s.name] === undefined) continue;
+      staticHeaders[s.name] = secretFor(s.name, s.prefix);
+    }
     // Remote servers only ever reach public addresses (plan §9.2), unless the CLI allowed private ones.
     const baseFetch =
       this.deps.fetch ??
@@ -389,23 +405,37 @@ export class Upstream {
       const send = async () => {
         const headers = new Headers(init?.headers);
         for (const [k, v] of Object.entries(staticHeaders)) headers.set(k, v);
-        if (config.auth.kind === 'google' && this.deps.accessToken) {
+        if ((config.auth.kind === 'google' || config.oauth) && this.deps.accessToken) {
           const token = await this.deps.accessToken().catch((err: Error) => {
             if (err instanceof NeedsAuthError) this.authFailure = err;
             throw err;
           });
-          headers.set('authorization', `Bearer ${token}`);
+          if (token) headers.set('authorization', `Bearer ${token}`);
         }
         return baseFetch(input, { ...init, headers });
       };
       let res = await send();
       // An expired or revoked Google token: refresh once. The server rejected the request
       // before doing anything, so sending it again is safe.
-      if (res.status === 401 && config.auth.kind === 'google' && this.deps.invalidateToken) {
+      if (
+        res.status === 401 &&
+        (config.auth.kind === 'google' || config.oauth) &&
+        this.deps.invalidateToken
+      ) {
         await this.deps.invalidateToken();
         res = await send();
       }
       if (res.status === 401) this.authFailure ??= new NeedsAuthError('the server rejected the credentials');
+      if (res.status === 400 || res.status === 401 || res.status === 403) {
+        const body = await res
+          .clone()
+          .text()
+          .then((t) => this.redact(t).slice(0, 300))
+          .catch(() => '');
+        this.authSignal = { status: res.status, wwwAuthenticate: res.headers.get('www-authenticate'), body };
+      } else if (res.ok) {
+        this.authSignal = null;
+      }
       return res;
     };
     const url = new URL(t.url);

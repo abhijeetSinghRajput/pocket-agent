@@ -72,6 +72,39 @@ export const Auth = z.discriminatedUnion('kind', [
 ]);
 export type Auth = z.infer<typeof Auth>;
 
+/**
+ * Generic MCP sign-in (Milestone 6), kept apart from `auth` so a PC rolled back to 3.1.0 still reads the file
+ * (it ignores this field). Endpoints come from the registry (shared sign-ins) or from discovery (RFC 9728 /
+ * RFC 8414), checked before they are stored. The tokens themselves are in the vault, never here.
+ */
+export const OAuthSettings = z.object({
+  method: z.enum(['device', 'code']),
+  /** Registry connector whose shared client is used (device flow), if any. */
+  connector: z.string().max(40).optional(),
+  /** The authorization server's issuer (https). */
+  issuer: z.string().url().max(300),
+  authorizationEndpoint: z.string().url().max(300).optional(),
+  tokenEndpoint: z.string().url().max(300),
+  deviceEndpoint: z.string().url().max(300).optional(),
+  revocationEndpoint: z.string().url().max(300).optional(),
+  registrationEndpoint: z.string().url().max(300).optional(),
+  /** RFC 8707 resource (the MCP server). */
+  resource: z.string().url().max(300).optional(),
+  scopes: z.array(z.string().max(100)).max(20).default([]),
+});
+export type OAuthSettings = z.infer<typeof OAuthSettings>;
+
+/** What the last probe found (Milestone 6 §2.1). No secrets. */
+export const ProbeInfo = z.object({
+  kind: z.enum(['none', 'oauth', 'manual', 'unknown']),
+  /** oauth found but no way to register a client: why. */
+  signInUnavailable: z.string().max(200).nullable().default(null),
+  /** A documentation link the server advertised (https only). */
+  serverDocs: z.string().max(300).nullable().default(null),
+  checkedAt: z.string(),
+});
+export type ProbeInfo = z.infer<typeof ProbeInfo>;
+
 export const ToolPolicy = z.enum(['allow', 'ask', 'off']);
 export type ToolPolicy = z.infer<typeof ToolPolicy>;
 
@@ -105,6 +138,10 @@ export const IntegrationConfig = z
     fingerprints: z.record(z.string().max(128), z.string().regex(/^[0-9a-f]{64}$/)).default({}),
     /** Tools whose definition changed since last seen (reset to Ask until the owner sets them). */
     changedTools: z.array(z.string().max(128)).max(300).default([]),
+    /** Generic sign-in settings (3.2.0+). */
+    oauth: OAuthSettings.optional(),
+    /** The last connection probe (3.2.0+). */
+    probe: ProbeInfo.optional(),
   })
   .refine((c) => c.transport.type !== 'stdio' || c.secrets.every((s) => s.target === 'env'), {
     message: 'a stdio server takes secrets as environment variables only',

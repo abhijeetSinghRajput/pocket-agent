@@ -12,10 +12,18 @@ import { TEMPLATES } from './catalog.js';
 import type { IntegrationConfig, IntegrationInput } from './config.js';
 import type { McpGateway } from './gateway.js';
 import { exchangeCode, type FetchFn, type PhoneSignIns } from './google-oauth.js';
-import { BlockedAddressError, resolveChecked, type Resolver } from './net-guard.js';
+import { probeServer } from './auth-probe.js';
+import { BlockedAddressError, guardedFetch, resolveChecked, type Resolver } from './net-guard.js';
+import {
+  OAuthFlowError,
+  revokeTokens,
+  type CodeSignIns,
+  type DeviceSignIns,
+  type DeviceStart,
+} from './oauth-flows.js';
 import { ensurePcKey } from './pc-key.js';
 import { assertPolicyAllowed } from './policy.js';
-import { mirrorOf } from './snapshot.js';
+import { mirrorOf, type MirrorExtras } from './snapshot.js';
 import type { IntegrationStore } from './store.js';
 import { toolFingerprint } from './tool-fingerprint.js';
 import type { Vault } from './vault.js';
@@ -92,6 +100,13 @@ export interface RemoteDeps {
   callbackUrl: string;
   /** Changes were made: send a new snapshot. */
   onChanged: () => void;
+  /** Milestone 6 sign-ins (device flow / code flow); absent → those actions are not supported. */
+  devices?: DeviceSignIns;
+  codes?: CodeSignIns;
+  /** Where any provider redirects after a code-flow sign-in: `<api>/integrations/oauth/callback`. */
+  oauthCallbackUrl?: string;
+  /** Pending device sign-ins and server icons, for the mirror in answers. */
+  mirrorExtras?: MirrorExtras;
   fetch?: FetchFn;
   resolver?: Resolver;
   log?: (level: 'info' | 'warn', msg: string) => void;
@@ -112,7 +127,12 @@ const refuse = (code: IntegrationErrorCode, message: string): never => {
 };
 
 /** Actions that need the caller's view of the current revision. */
-const NEEDS_REVISION = new Set<IntegrationAction['action']>(['remove', 'secret_set', 'google_signout']);
+const NEEDS_REVISION = new Set<IntegrationAction['action']>([
+  'remove',
+  'secret_set',
+  'google_signout',
+  'oauth_signout',
+]);
 
 export class IntegrationRemote {
   private queue: Promise<unknown> = Promise.resolve();
@@ -143,6 +163,7 @@ export class IntegrationRemote {
         revision: await this.deps.store.revision(),
         ...(result.integrationId ? await this.mirror(result.integrationId) : {}),
         ...(result.authUrl ? { authUrl: result.authUrl } : {}),
+        ...(result.device ? { device: result.device } : {}),
       };
     } catch (err) {
       const r =
@@ -156,7 +177,9 @@ export class IntegrationRemote {
         revision: await this.deps.store.revision().catch(() => 0),
       };
     }
-    await this.requests.put(p.requestId, answer);
+    // The device user code is answered once and never written to disk (a replay asks to start again).
+    const { device: _shownOnce, ...kept } = answer as Answer & { device?: unknown };
+    await this.requests.put(p.requestId, kept as Answer);
     this.deps.log?.(
       'info',
       `integration request ${p.request.action}${'integrationId' in p.request && p.request.integrationId ? ` ${p.request.integrationId}` : ''}: ${answer.ok ? 'done' : answer.error!.code}`,
@@ -168,12 +191,12 @@ export class IntegrationRemote {
   private async mirror(id: string): Promise<{ integration?: Answer['integration'] }> {
     const part = this.deps.gateway.parts().find((x) => x.config.id === id);
     const vault = await this.deps.vault.read().catch(() => null);
-    return part ? { integration: mirrorOf(part.config, part.status, vault) } : {};
+    return part ? { integration: mirrorOf(part.config, part.status, vault, this.deps.mirrorExtras) } : {};
   }
 
   private async apply(
     p: IntegrationRequestPayload,
-  ): Promise<{ changed: boolean; integrationId?: string; authUrl?: string }> {
+  ): Promise<{ changed: boolean; integrationId?: string; authUrl?: string; device?: DeviceStart }> {
     const { store, vault, gateway } = this.deps;
     const r = p.request;
     if (p.deviceId !== this.deps.deviceId) refuse('invalid', 'This request is for another PC');
@@ -210,6 +233,7 @@ export class IntegrationRemote {
           trust: 'trusted',
         };
         await this.add(input);
+        await this.probeAndStore(input.id);
         return { changed: true, integrationId: input.id };
       }
       case 'add_remote': {
@@ -235,6 +259,7 @@ export class IntegrationRemote {
           agents: r.agents ?? 'all',
         };
         await this.add(input);
+        await this.probeAndStore(id);
         return { changed: true, integrationId: id };
       }
       case 'update': {
@@ -268,6 +293,8 @@ export class IntegrationRemote {
         await store.remove(config.id);
         await vault.removeIntegration(config.id);
         this.deps.signIns.cancel(config.id);
+        this.deps.devices?.cancel(config.id);
+        this.deps.codes?.cancel(config.id);
         await gateway.reload();
         return { changed: true };
       }
@@ -315,6 +342,84 @@ export class IntegrationRemote {
       case 'google_signout': {
         const config = need();
         await vault.setGoogleTokens(config.id, undefined);
+        await store.transact(() => undefined);
+        await gateway.reconnect(config.id);
+        return { changed: true, integrationId: config.id };
+      }
+      case 'probe': {
+        const config = need();
+        if (config.transport.type === 'stdio' || config.auth.kind === 'google') {
+          refuse('invalid', 'Only remote servers are checked this way');
+        }
+        await this.probeAndStore(config.id);
+        return { changed: true, integrationId: config.id };
+      }
+      case 'oauth_device_start': {
+        const config = need();
+        if (!this.deps.devices) refuse('not_supported', 'Not supported by this PC');
+        if (config.oauth?.method !== 'device')
+          refuse('not_supported', 'This integration has no device sign-in');
+        try {
+          const device = await this.deps.devices!.start(config.id, config.oauth!);
+          return { changed: true, integrationId: config.id, device };
+        } catch (err) {
+          if (err instanceof OAuthFlowError) refuse(err.code, err.message);
+          throw err;
+        }
+      }
+      case 'oauth_cancel': {
+        const config = need();
+        this.deps.devices?.cancel(config.id);
+        this.deps.codes?.cancel(config.id);
+        return { changed: true, integrationId: config.id };
+      }
+      case 'oauth_start': {
+        const config = need();
+        if (!this.deps.codes || !this.deps.oauthCallbackUrl)
+          refuse('not_supported', 'Not supported by this PC');
+        if (config.oauth?.method !== 'code')
+          refuse('not_supported', 'This integration has no browser sign-in');
+        if (r.redirectUri !== this.deps.oauthCallbackUrl) refuse('invalid', 'Unexpected redirect address');
+        try {
+          const authUrl = await this.deps.codes!.start(config.id, config.oauth!, {
+            state: r.state,
+            pendingRequestId: r.pendingRequestId,
+            redirectUri: r.redirectUri,
+          });
+          return { changed: false, authUrl };
+        } catch (err) {
+          if (err instanceof OAuthFlowError) refuse(err.code, err.message);
+          throw err;
+        }
+      }
+      case 'oauth_code': {
+        const config = need();
+        if (!this.deps.codes || config.oauth?.method !== 'code') refuse('not_supported', 'Not supported');
+        let tokens;
+        try {
+          tokens = await this.deps.codes!.finish(config.id, config.oauth!, {
+            state: r.state,
+            pendingRequestId: r.pendingRequestId,
+            code: r.code,
+            ...(r.iss !== undefined ? { iss: r.iss } : {}),
+          });
+        } catch (err) {
+          if (err instanceof OAuthFlowError) refuse(err.code, err.message);
+          throw err;
+        }
+        await vault.setOAuthTokens(config.id, tokens!);
+        await store.transact(() => undefined);
+        await gateway.reconnect(config.id);
+        return { changed: true, integrationId: config.id };
+      }
+      case 'oauth_signout': {
+        const config = need();
+        this.deps.devices?.cancel(config.id);
+        this.deps.codes?.cancel(config.id);
+        const tokens = await vault.getOAuthTokens(config.id);
+        if (tokens && config.oauth)
+          await revokeTokens(this.fetchFor(config), config.oauth, tokens).catch(() => false);
+        await vault.setOAuthTokens(config.id, undefined);
         await store.transact(() => undefined);
         await gateway.reconnect(config.id);
         return { changed: true, integrationId: config.id };
@@ -372,6 +477,31 @@ export class IntegrationRemote {
       const msg = (err as Error).message;
       refuse(/already exists/.test(msg) ? 'exists' : 'invalid', msg.slice(0, 300));
     }
+    await this.deps.gateway.reload();
+  }
+
+  /** The network a request about this integration may use (the guard, unless the CLI allowed private). */
+  private fetchFor(config: IntegrationConfig): FetchFn {
+    return this.deps.fetch ?? (config.allowPrivateNetwork ? fetch : guardedFetch(this.deps.resolver));
+  }
+
+  /** Checks how the server authenticates and keeps the result (best effort: never fails the request). */
+  private async probeAndStore(id: string): Promise<void> {
+    const config = await this.deps.store.get(id);
+    if (!config || config.transport.type === 'stdio' || config.auth.kind === 'google') return;
+    const result = await probeServer(config.transport.url, this.fetchFor(config), {
+      template: config.template,
+    }).catch(() => null);
+    if (!result) return;
+    await this.deps.store.update(id, (c) => {
+      c.probe = {
+        kind: result.kind,
+        signInUnavailable: result.signInUnavailable,
+        serverDocs: result.serverDocs,
+        checkedAt: new Date((this.deps.now ?? Date.now)()).toISOString(),
+      };
+      if (result.oauth) c.oauth = result.oauth;
+    });
     await this.deps.gateway.reload();
   }
 

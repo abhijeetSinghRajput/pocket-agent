@@ -1,4 +1,10 @@
-import { createEvent, INTEGRATIONS_FEATURE, type Platform } from '@pocket-agent/protocol';
+import { connectorFor } from '@pocket-agent/core';
+import {
+  createEvent,
+  INTEGRATIONS_FEATURE,
+  INTEGRATIONS_V2_FEATURE,
+  type Platform,
+} from '@pocket-agent/protocol';
 import path from 'node:path';
 import { ApprovalBroker } from './approvals.js';
 import { Handover } from './sessions/handover.js';
@@ -13,6 +19,9 @@ import { Vault } from './integrations/vault.js';
 import { AgentIntegrations, type BridgeLauncher } from './integrations/agent-servers.js';
 import { PhoneApprover, SessionRefs } from './integrations/phone-approver.js';
 import { PhoneSignIns } from './integrations/google-oauth.js';
+import { IconStore, IconTracker } from './integrations/icon-fetch.js';
+import { guardedFetch } from './integrations/net-guard.js';
+import { CodeSignIns, DeviceSignIns } from './integrations/oauth-flows.js';
 import { ensurePcKey } from './integrations/pc-key.js';
 import { IntegrationRemote } from './integrations/remote.js';
 import { buildSnapshot } from './integrations/snapshot.js';
@@ -122,6 +131,10 @@ export class AgentService {
   private readonly integrationRemote: IntegrationRemote;
   private readonly integrationSnapshot: { store: IntegrationStore; vault: Vault };
   private integrationsOnServer = false;
+  /** The server announced Milestone 6 support (icon uploads, generic sign-in). */
+  private integrationsV2 = false;
+  private readonly deviceSignIns: DeviceSignIns;
+  private readonly iconTracker: IconTracker;
   private lastSnapshot = '';
   private snapshotTimer: NodeJS.Timeout | null = null;
   /** Connection states change without a request: the mirror is checked every minute. */
@@ -314,6 +327,26 @@ export class AgentService {
     });
     // Managing integrations from the app (Milestone 4): requests are checked and applied here.
     this.integrationSnapshot = { store: integrationStore, vault: integrationVault };
+    const netFetch = guardedFetch();
+    this.deviceSignIns = new DeviceSignIns({
+      vault: integrationVault,
+      fetch: netFetch,
+      onSignedIn: (id) => {
+        void integrationStore
+          .transact(() => undefined)
+          .then(() => this.integrations.reconnect(id))
+          .catch(() => undefined)
+          .finally(() => this.scheduleSnapshot(0));
+      },
+      onEnded: () => this.scheduleSnapshot(0),
+      log: opts.log,
+    });
+    this.iconTracker = new IconTracker(
+      IconStore.inHome(opts.home),
+      () => netFetch,
+      () => this.scheduleSnapshot(),
+      (p) => Boolean(connectorFor({ template: p.template, url: p.url })?.icon),
+    );
     this.integrationRemote = new IntegrationRemote({
       home: opts.home,
       store: integrationStore,
@@ -322,6 +355,10 @@ export class AgentService {
       signIns: new PhoneSignIns(),
       deviceId: opts.deviceId,
       callbackUrl: new URL('/integrations/google/callback', opts.apiUrl).toString(),
+      oauthCallbackUrl: new URL('/integrations/oauth/callback', opts.apiUrl).toString(),
+      devices: this.deviceSignIns,
+      codes: new CodeSignIns(integrationVault, netFetch),
+      mirrorExtras: this.mirrorExtras(),
       onChanged: () => this.scheduleSnapshot(),
       log: opts.log,
     });
@@ -374,11 +411,14 @@ export class AgentService {
     // The server says again after every connect whether it supports integrations.
     this.link.on('disconnected', () => {
       this.integrationsOnServer = false;
+      this.integrationsV2 = false;
       this.lastSnapshot = '';
     });
     this.link.on('message', (msg) => {
       if (msg.eventType === 'server.features') {
         this.integrationsOnServer = msg.payload.features.includes(INTEGRATIONS_FEATURE);
+        this.integrationsV2 = msg.payload.features.includes(INTEGRATIONS_V2_FEATURE);
+        this.iconTracker.resetUploads();
         if (this.integrationsOnServer) {
           void ensurePcKey(this.integrationSnapshot.vault)
             .catch((err: Error) => opts.log('warn', `integration key: ${err.message}`))
@@ -689,7 +729,23 @@ export class AgentService {
     this.snapshotTimer = setTimeout(() => {
       this.snapshotTimer = null;
       if (!this.integrationsOnServer || !this.link.isOpen) return;
-      void buildSnapshot({ ...this.integrationSnapshot, gateway: this.integrations })
+      this.iconTracker.update(
+        this.integrations.parts().map(({ config, status }) => ({
+          id: config.id,
+          template: config.template,
+          url: config.transport.type === 'stdio' ? null : config.transport.url,
+          icons: status.serverIcons,
+        })),
+      );
+      // Icons go first, so the mirror never points at an icon the server doesn't have.
+      void this.uploadIcons()
+        .then(() =>
+          buildSnapshot({
+            ...this.integrationSnapshot,
+            gateway: this.integrations,
+            extras: this.mirrorExtras(),
+          }),
+        )
         .then((snap) => {
           const text = JSON.stringify(snap);
           if (text === this.lastSnapshot) return;
@@ -700,7 +756,24 @@ export class AgentService {
     this.snapshotTimer.unref?.();
   }
 
+  /** Pending device sign-ins and validated icons for the mirror (Milestone 6). */
+  private mirrorExtras() {
+    return {
+      pendingDevice: (id: string) => this.deviceSignIns.isPending(id),
+      icons: (id: string) => (this.integrationsV2 ? this.iconTracker.refsFor(id) : undefined),
+    };
+  }
+
+  /** Sends icon bytes the server may not have yet (only to servers that announced `integrations.v2`). */
+  private async uploadIcons(): Promise<void> {
+    if (!this.integrationsV2 || !this.link.isOpen) return;
+    for (const icon of await this.iconTracker.toUpload()) {
+      if (this.link.send(createEvent('integration.icon', icon))) this.iconTracker.markUploaded(icon.sha256);
+    }
+  }
+
   async stop(): Promise<void> {
+    this.deviceSignIns.cancelAll();
     if (this.snapshotTimer) clearTimeout(this.snapshotTimer);
     if (this.snapshotPoll) clearInterval(this.snapshotPoll);
     this.handover.freeze();

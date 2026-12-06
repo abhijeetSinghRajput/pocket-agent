@@ -40,6 +40,30 @@ const GoogleTokens = z.object({
 });
 export type GoogleTokens = z.infer<typeof GoogleTokens>;
 
+/** Tokens from a generic MCP sign-in (Milestone 6): device flow or authorization code + PKCE. */
+const OAuthTokens = z.object({
+  accessToken: z.string(),
+  refreshToken: z.string().optional(),
+  /** ms since epoch */
+  expiresAt: z.number().optional(),
+  refreshExpiresAt: z.number().optional(),
+  scope: z.string().optional(),
+  /** The signed-in account (login / email) when the provider exposes it. */
+  account: z.string().max(200).optional(),
+  /** The client the tokens belong to (needed to refresh). */
+  clientId: z.string(),
+  obtainedAt: z.string(),
+});
+export type OAuthTokens = z.infer<typeof OAuthTokens>;
+
+/** A client this PC registered with an authorization server (RFC 7591), per issuer. */
+const ClientRegistration = z.object({
+  clientId: z.string(),
+  redirectUri: z.string().url(),
+  registeredAt: z.string(),
+});
+export type ClientRegistration = z.infer<typeof ClientRegistration>;
+
 const GoogleClient = z.object({
   clientId: z.string().min(1),
   clientSecret: z.string().min(1),
@@ -66,9 +90,12 @@ const VaultData = z.object({
       z.object({
         secrets: z.record(z.string(), z.string()).default({}),
         google: GoogleTokens.optional(),
+        oauth: OAuthTokens.optional(),
       }),
     )
     .default({}),
+  /** Clients registered by this PC (dynamic registration), by authorization-server issuer. */
+  registrations: z.record(z.string(), ClientRegistration).default({}),
 });
 export type VaultData = z.infer<typeof VaultData>;
 
@@ -148,6 +175,29 @@ export class Vault {
       const entry = (d.integrations[id] ??= { secrets: {} });
       if (tokens) entry.google = tokens;
       else delete entry.google;
+    });
+  }
+
+  async getOAuthTokens(id: string): Promise<OAuthTokens | undefined> {
+    return (await this.read()).integrations[id]?.oauth;
+  }
+
+  /** Replaces (or with undefined, deletes) an integration's sign-in tokens, atomically. */
+  setOAuthTokens(id: string, tokens: OAuthTokens | undefined): Promise<void> {
+    return this.update((d) => {
+      const entry = (d.integrations[id] ??= { secrets: {} });
+      if (tokens) entry.oauth = OAuthTokens.parse(tokens);
+      else delete entry.oauth;
+    });
+  }
+
+  async getRegistration(issuer: string): Promise<ClientRegistration | undefined> {
+    return (await this.read()).registrations[issuer];
+  }
+
+  setRegistration(issuer: string, reg: ClientRegistration): Promise<void> {
+    return this.update((d) => {
+      d.registrations[issuer] = ClientRegistration.parse(reg);
     });
   }
 

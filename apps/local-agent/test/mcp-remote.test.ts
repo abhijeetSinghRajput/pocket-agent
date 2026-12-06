@@ -896,7 +896,8 @@ describe('request log: 24-hour retention and bound (plan §9.6)', () => {
     expect(await again.get(ids[4]!)).toBeUndefined();
     expect(await again.get(ids[5]!)).toBeDefined();
     expect(await again.get(ids[2004]!)).toBeDefined();
-  }, 60_000);
+    // ~30 s alone (2,005 file writes); the full suite runs files in parallel, so allow more.
+  }, 120_000);
 
   it('after 24 hours a replayed change still cannot act on newer state (revision check)', async () => {
     let t = Date.now();

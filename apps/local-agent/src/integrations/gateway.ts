@@ -1,6 +1,8 @@
 import type { CallToolResult, ElicitRequest, ElicitResult, Tool } from '@modelcontextprotocol/client';
 import { allowsAgent, type IntegrationConfig, type ToolPolicy } from './config.js';
 import { GoogleTokenSource, NeedsAuthError, type FetchFn } from './google-oauth.js';
+import { guardedFetch } from './net-guard.js';
+import { OAuthTokenSource } from './oauth-flows.js';
 import {
   denyChoice,
   effectivePolicy,
@@ -500,12 +502,25 @@ export class McpGateway {
     const tokens =
       config.auth.kind === 'google'
         ? new GoogleTokenSource(this.opts.vault, config.id, this.opts.fetch)
-        : null;
+        : config.oauth
+          ? new OAuthTokenSource(
+              this.opts.vault,
+              config.id,
+              config.oauth,
+              this.opts.fetch ?? (config.allowPrivateNetwork ? fetch : guardedFetch()),
+            )
+          : null;
+    // Generic sign-in: use its token when signed in; otherwise a pasted token (if any) is used as is.
+    const vault = this.opts.vault;
+    const accessToken =
+      tokens instanceof OAuthTokenSource
+        ? async () => ((await vault.getOAuthTokens(config.id)) ? tokens.accessToken() : null)
+        : tokens
+          ? () => tokens.accessToken()
+          : null;
     return new Upstream(config, {
       secrets: () => this.opts.vault.getSecrets(config.id),
-      ...(tokens
-        ? { accessToken: () => tokens.accessToken(), invalidateToken: () => tokens.invalidate() }
-        : {}),
+      ...(tokens && accessToken ? { accessToken, invalidateToken: () => tokens.invalidate() } : {}),
       onElicitation: (prompt, call) => this.onElicitation(config.id, prompt, call),
       onTools: (tools) => this.onTools(config.id, tools),
       ...(this.opts.fetch ? { fetch: this.opts.fetch } : {}),

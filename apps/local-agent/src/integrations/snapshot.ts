@@ -1,4 +1,5 @@
-import type { IntegrationMirror, IntegrationsSnapshotPayload } from '@pocket-agent/protocol';
+import { authFailureFrom, type IconRef } from '@pocket-agent/core';
+import type { ConnectionInfo, IntegrationMirror, IntegrationsSnapshotPayload } from '@pocket-agent/protocol';
 import { MAX_FRAME_BYTES } from '@pocket-agent/protocol';
 import type { IntegrationConfig } from './config.js';
 import type { McpGateway } from './gateway.js';
@@ -24,10 +25,75 @@ function shownUrl(config: IntegrationConfig): string | null {
   return clip(`${u.origin}${u.pathname}`, 300)!;
 }
 
+/** What the mirror needs from outside the config (Milestone 6). */
+export interface MirrorExtras {
+  /** A device sign-in is waiting for the user. */
+  pendingDevice?: (id: string) => boolean;
+  /** Validated server icons. */
+  icons?: (id: string) => IconRef[] | undefined;
+}
+
+const hostOf = (url: string | undefined) => {
+  try {
+    return url ? new URL(url).host : '';
+  } catch {
+    return '';
+  }
+};
+
+/** How the integration connects (plan M6 §2.7): no secrets, no codes, no raw server text. */
+function connectionOf(
+  config: IntegrationConfig,
+  status: UpstreamStatus,
+  stored: VaultData['integrations'][string] | undefined,
+  extras: MirrorExtras,
+): ConnectionInfo | undefined {
+  if (config.transport.type === 'stdio') return undefined;
+  const signal = status.authSignal ? authFailureFrom(status.authSignal) : null;
+  const failure = signal ? { kind: signal.failure, scopes: signal.scopes.slice(0, 20) } : null;
+  if (config.auth.kind === 'google') {
+    return {
+      kind: 'oauth',
+      signIn: {
+        method: 'code',
+        host: 'accounts.google.com',
+        signedIn: Boolean(stored?.google),
+        account: stored?.google?.email ?? null,
+        scopes: [],
+        pending: false,
+      },
+      signInUnavailable: null,
+      failure,
+      serverDocs: null,
+      checkedAt: null,
+    };
+  }
+  if (!config.probe && !config.oauth) return undefined;
+  const o = config.oauth;
+  return {
+    kind: config.probe?.kind ?? (o ? 'oauth' : 'unknown'),
+    signIn: o
+      ? {
+          method: o.method,
+          host: hostOf(o.issuer),
+          signedIn: Boolean(stored?.oauth),
+          account: stored?.oauth?.account ?? null,
+          scopes: o.scopes.slice(0, 20),
+          pending: extras.pendingDevice?.(config.id) ?? false,
+        }
+      : null,
+    signInUnavailable: config.probe?.signInUnavailable ?? null,
+    failure,
+    serverDocs: config.probe?.serverDocs ?? null,
+    checkedAt: config.probe?.checkedAt ?? null,
+  };
+}
+
 export function mirrorOf(
   config: IntegrationConfig,
   status: UpstreamStatus,
   vault: VaultData | null,
+  extras: MirrorExtras = {},
 ): IntegrationMirror {
   const stored = vault?.integrations[config.id];
   const tools = (status.tools ?? []).slice(0, 300).map((t) => ({
@@ -62,6 +128,14 @@ export function mirrorOf(
       checkedAt: status.connectedAt ? new Date(status.connectedAt).toISOString() : null,
     },
     tools,
+    ...((): Partial<IntegrationMirror> => {
+      const connection = connectionOf(config, status, stored, extras);
+      const icons = extras.icons?.(config.id);
+      return {
+        ...(connection ? { connection } : {}),
+        ...(icons?.length ? { icons: icons.slice(0, 3) } : {}),
+      };
+    })(),
   };
 }
 
@@ -72,10 +146,13 @@ export async function buildSnapshot(deps: {
   store: IntegrationStore;
   vault: Vault;
   gateway: McpGateway;
+  extras?: MirrorExtras;
 }): Promise<IntegrationsSnapshotPayload> {
   const file = await deps.store.read();
   const vault = await deps.vault.read().catch(() => null);
-  const integrations = deps.gateway.parts().map(({ config, status }) => mirrorOf(config, status, vault));
+  const integrations = deps.gateway
+    .parts()
+    .map(({ config, status }) => mirrorOf(config, status, vault, deps.extras));
   const snapshot: IntegrationsSnapshotPayload = {
     revision: file.revision,
     integrations,

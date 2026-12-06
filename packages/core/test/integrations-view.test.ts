@@ -140,6 +140,46 @@ describe('status', () => {
       ).label,
     ).toBe('Not checked yet');
   });
+  it('uses what the PC found out about signing in (3.2.0+)', () => {
+    const conn = (over: Record<string, unknown> = {}) => ({
+      kind: 'oauth' as const,
+      signIn: {
+        method: 'device' as const,
+        host: 'github.com',
+        signedIn: false,
+        account: null,
+        scopes: ['repo'],
+        pending: false,
+      },
+      signInUnavailable: null,
+      failure: null,
+      serverDocs: null,
+      checkedAt: null,
+      ...over,
+    });
+    const gh = (c: ReturnType<typeof conn>, set = false) =>
+      integration({ secrets: [{ name: 'Authorization', set }], connection: c });
+    expect(integrationStatus(gh(conn())).label).toBe('Needs sign-in');
+    expect(integrationStatus(gh(conn({ signIn: { ...conn().signIn, pending: true } }))).label).toBe(
+      'Waiting for sign-in',
+    );
+    expect(integrationStatus(gh(conn({ signIn: { ...conn().signIn, signedIn: true } }))).label).toBe(
+      'Connected',
+    );
+    expect(integrationStatus(gh(conn({ failure: { kind: 'bad_format', scopes: [] } }), true))).toMatchObject({
+      label: 'Key not accepted',
+      tone: 'danger',
+      hint: null,
+    });
+    expect(
+      integrationStatus(gh(conn({ failure: { kind: 'insufficient_scope', scopes: ['repo'] } }))).label,
+    ).toBe('Needs more access');
+    expect(integrationStatus(gh(conn({ kind: 'manual', signIn: null })))).toMatchObject({
+      label: 'Needs a key',
+    });
+    expect(integrationStatus(gh(conn(), true)).label).toBe('Connected');
+  });
+
   it('while the PC is offline, the last state is never shown as live', () => {
     expect(integrationStatus(integration(), { pcOnline: false })).toEqual({
       label: 'PC offline',

@@ -167,7 +167,27 @@ function liveStatus(i: IntegrationMirror): IntegrationStatusView {
   if (!i.enabled) return { label: 'Off', tone: 'muted', hint: null };
   if (i.auth === 'google' && !i.google?.signedIn)
     return { label: 'Needs sign-in', tone: 'warning', hint: 'Sign in with Google to use it.' };
-  const missing = i.secrets.find((s) => !s.set);
+  // Milestone 6: what the PC found out about signing in (PCs from 3.2.0).
+  const conn = i.connection;
+  const tokenSet = i.secrets.some((s) => s.set);
+  if (conn?.failure) {
+    const label: Record<typeof conn.failure.kind, string> = {
+      bad_format: 'Key not accepted',
+      rejected: conn.signIn?.signedIn ? 'Sign in again' : 'Key not accepted',
+      expired: conn.signIn?.signedIn ? 'Sign-in expired' : 'Key expired',
+      insufficient_scope: 'Needs more access',
+      forbidden: 'Access refused',
+      signin_lost: 'Sign in again',
+    };
+    return { label: label[conn.failure.kind], tone: 'danger', hint: null };
+  }
+  if (conn?.kind === 'oauth' && conn.signIn && !conn.signIn.signedIn && !tokenSet) {
+    return conn.signIn.pending
+      ? { label: 'Waiting for sign-in', tone: 'warning', hint: null }
+      : { label: 'Needs sign-in', tone: 'warning', hint: null };
+  }
+  if (conn?.kind === 'manual' && !tokenSet) return { label: 'Needs a key', tone: 'warning', hint: null };
+  const missing = conn?.signIn?.signedIn ? undefined : i.secrets.find((s) => !s.set);
   if (missing) return { label: 'Needs token', tone: 'warning', hint: `Set ${missing.name} to use it.` };
   switch (i.status.state) {
     case 'ready':

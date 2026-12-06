@@ -1,6 +1,7 @@
 import { deviceList, formatDate, timeAgo } from '@pocket-agent/core';
 import { type DeviceDto } from '@pocket-agent/protocol';
-import { Monitor, Plus } from 'lucide-react-native';
+import { ChevronRight, Monitor, Plug, Plus } from 'lucide-react-native';
+import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { View } from 'react-native';
 import Animated from 'react-native-reanimated';
@@ -30,6 +31,7 @@ function DeviceRow({
   onRename: (d: DeviceDto) => void;
 }) {
   const { c } = useTheme();
+  const router = useRouter();
   const { icon: Icon, label } = PLATFORM[device.platform];
   const revoked = device.status === 'Revoked';
   const seen = revoked
@@ -87,6 +89,29 @@ function DeviceRow({
               {/* Remounts when the server value changes (e.g. switched from the PC). */}
               <AwayMode key={String(device.awayMode)} device={device} />
             </View>
+            <Divider />
+            <Press
+              accessibilityRole="button"
+              accessibilityLabel={`Integrations of ${device.name}`}
+              testID="device-integrations"
+              scale={0.98}
+              onPress={() =>
+                router.push({ pathname: '/devices/[id]/integrations', params: { id: device.id } })
+              }
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 10,
+                paddingHorizontal: 16,
+                paddingVertical: 12,
+              }}
+            >
+              <Plug size={18} color={c.mutedForeground} />
+              <T variant="body" style={{ flex: 1 }}>
+                Integrations
+              </T>
+              <ChevronRight size={18} color={c.mutedForeground} />
+            </Press>
             <Divider />
             <View
               style={{

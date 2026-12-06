@@ -8,27 +8,35 @@ import type { ExpoConfig } from 'expo/config';
  * GOOGLE_SERVICES_JSON: path to the Firebase config that turns on push on Android.
  */
 const allowHttp = process.env.POCKET_AGENT_ALLOW_HTTP === '1';
+/**
+ * POCKET_AGENT_VARIANT=crypto-check: a test build that only runs the encryption check (Milestone 5,
+ * phase 1). Its own package id, name and scheme, so it installs next to the real app without
+ * touching it; no push, no over-the-air updates, never released.
+ */
+const cryptoCheck = process.env.POCKET_AGENT_VARIANT === 'crypto-check';
 const BRAND = '#ee6a1b';
 
 const config: ExpoConfig = {
-  name: 'Pocket Agent',
+  name: cryptoCheck ? 'PA Encryption Check' : 'Pocket Agent',
   slug: 'pocket-agent',
   owner: 'pocket-agents-team',
-  version: '2.6.0',
+  version: '2.7.0',
   orientation: 'portrait',
   icon: './assets/images/icon.png',
-  scheme: 'pocketagent',
+  scheme: cryptoCheck ? 'pocketagentcheck' : 'pocketagent',
   userInterfaceStyle: 'automatic',
   ios: {
     bundleIdentifier: 'com.mrcodium.pocketagent',
     supportsTablet: false,
   },
   android: {
-    package: 'com.mrcodium.pocketagent',
-    versionCode: 13,
+    package: cryptoCheck ? 'com.mrcodium.pocketagent.cryptocheck' : 'com.mrcodium.pocketagent',
+    versionCode: 14,
     // Firebase config for push (Firebase console → project settings → the Android app). Locally:
     // GOOGLE_SERVICES_JSON=./google-services.json; on EAS: a file environment variable of that name.
-    ...(process.env.GOOGLE_SERVICES_JSON ? { googleServicesFile: process.env.GOOGLE_SERVICES_JSON } : {}),
+    ...(process.env.GOOGLE_SERVICES_JSON && !cryptoCheck
+      ? { googleServicesFile: process.env.GOOGLE_SERVICES_JSON }
+      : {}),
     adaptiveIcon: {
       backgroundColor: BRAND,
       foregroundImage: './assets/images/adaptive-foreground.png',
@@ -141,6 +149,7 @@ const config: ExpoConfig = {
   // update targets one app version (a new native build is a new version, installed from the app).
   runtimeVersion: { policy: 'appVersion' },
   updates: {
+    enabled: !cryptoCheck,
     url: `${process.env.EXPO_PUBLIC_API_URL || 'https://pocket-agent-api.onrender.com'}/updates/manifest`,
     checkAutomatically: 'ON_LOAD',
     // Start with what is on the phone at once; a new update is used from the next start.
@@ -150,7 +159,10 @@ const config: ExpoConfig = {
   },
   experiments: { typedRoutes: true, reactCompiler: true },
   // The Expo (EAS) project the cloud builds belong to.
-  extra: { eas: { projectId: '8fd9b55c-b6d6-49c4-840d-1cafbcbd2822' } },
+  extra: {
+    eas: { projectId: '8fd9b55c-b6d6-49c4-840d-1cafbcbd2822' },
+    variant: cryptoCheck ? 'crypto-check' : 'app',
+  },
 };
 
 export default config;

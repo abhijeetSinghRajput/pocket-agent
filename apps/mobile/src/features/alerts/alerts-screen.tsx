@@ -10,6 +10,7 @@ import {
   CircleCheck,
   MonitorOff,
   Play,
+  Plug,
   ShieldAlert,
   type LucideIcon,
 } from 'lucide-react-native';
@@ -36,6 +37,7 @@ const LOOK: Record<string, { icon: LucideIcon; tone: Tone }> = {
   device_disconnected: { icon: MonitorOff, tone: 'muted' },
   task_completed: { icon: CircleCheck, tone: 'success' },
   agent_started: { icon: Play, tone: 'primary' },
+  integration_changed: { icon: Plug, tone: 'primary' },
   test: { icon: Bell, tone: 'muted' },
 };
 const DEFAULT_LOOK = { icon: Bell, tone: 'muted' as Tone };

@@ -8,6 +8,7 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ApiClientError, apiRequest } from '@/lib/api';
+import { forgetAllPins } from '@/lib/key-pins';
 import { pushSignedOut } from '@/lib/push';
 import { loadToken, onTokenChange, saveToken, signedOut } from '@/lib/session';
 import { widgetSignedOut } from '@/widget/sync';
@@ -56,6 +57,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const off = onTokenChange((token) => {
       if (token) return;
       client.clear();
+      // PC keys verified on this phone belong to that account.
+      void forgetAllPins().catch(() => undefined);
       setState({ status: 'unauthenticated', user: null });
     });
     return () => {

@@ -6,6 +6,7 @@ import {
   useFonts,
 } from '@expo-google-fonts/geist';
 import { GeistMono_400Regular, GeistMono_500Medium } from '@expo-google-fonts/geist-mono';
+import Constants from 'expo-constants';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider, useRouter, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
@@ -14,6 +15,7 @@ import { useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
+import { EncryptionCheckScreen } from '@/features/integrations/encryption-check-screen';
 import { loadThemePreference } from '@/lib/appearance';
 import { AuthProvider, useAuth } from '@/lib/auth';
 import { QueryProvider } from '@/lib/query';
@@ -22,6 +24,9 @@ import { Button, T } from '@/ui/core';
 import { ToastProvider } from '@/ui/toast';
 
 void SplashScreen.preventAutoHideAsync();
+
+/** The encryption-check test build (app.config.ts): only that screen, no sign-in, no server. */
+const CRYPTO_CHECK = Constants.expoConfig?.extra?.['variant'] === 'crypto-check';
 
 function RootNavigator() {
   const { state, refresh } = useAuth();
@@ -84,6 +89,13 @@ function RootNavigator() {
   );
 }
 
+function CryptoCheckOnly() {
+  useEffect(() => {
+    void SplashScreen.hideAsync();
+  }, []);
+  return <EncryptionCheckScreen standalone />;
+}
+
 export default function RootLayout() {
   const { c, dark } = useTheme();
   const [fontsLoaded, fontError] = useFonts({
@@ -129,7 +141,7 @@ export default function RootLayout() {
             <AuthProvider>
               <ToastProvider>
                 <StatusBar style={dark ? 'light' : 'dark'} />
-                <RootNavigator />
+                {CRYPTO_CHECK ? <CryptoCheckOnly /> : <RootNavigator />}
               </ToastProvider>
             </AuthProvider>
           </QueryProvider>

@@ -6,6 +6,8 @@
 //   npm run apk -- --clean    → regenerates the native project and builds everything (~12 min):
 //                               needed after a native change (a new module, plugin or permission)
 //   npm run apk -- --emulator → also for the PC's Android emulator (x86_64)
+//   POCKET_AGENT_VARIANT=crypto-check npm run apk -- --clean
+//                             → the encryption-check test build (own package id; never released)
 //
 // Needs: JDK 17 and the Android SDK (JAVA_HOME / ANDROID_HOME), credentials.json + the keystore
 // from `eas credentials` (never committed), google-services.json. Windows: long paths enabled.
@@ -24,6 +26,15 @@ if (!creds)
   throw new Error('credentials.json has no android keystore: run `eas credentials -p android` → download');
 // The same environment as over-the-air updates (see release-env.mjs).
 const env = releaseEnv();
+const cryptoCheck = process.env.POCKET_AGENT_VARIANT === 'crypto-check';
+// The native project is generated for one package id: switching between the app and the test
+// build needs a fresh one.
+const variantFile = path.join(root, 'android', '.pocket-agent-variant');
+const variant = cryptoCheck ? 'crypto-check' : 'app';
+const lastVariant = existsSync(variantFile) ? readFileSync(variantFile, 'utf8').trim() : 'app';
+if (existsSync(path.join(root, 'android')) && lastVariant !== variant && !process.argv.includes('--clean')) {
+  throw new Error(`The native project was made for "${lastVariant}": add --clean to build "${variant}"`);
+}
 
 // 1. Native project from app.config.ts, only with `--clean` (or none yet): Expo regenerates it from
 // scratch each time, and then everything compiles again. Otherwise the existing one is reused and
@@ -44,6 +55,7 @@ if (process.argv.includes('--clean') || !existsSync(path.join(root, 'android')))
     }
   }
   run('npx', ['expo', 'prebuild', '--platform', 'android', '--clean', '--no-install'], { env });
+  writeFileSync(variantFile, variant);
 }
 
 // 2. Sign the release build with the EAS key; newer CMake (its ninja handles long Windows paths).
@@ -106,9 +118,16 @@ run(
 
 const { version } = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
 mkdirSync(path.join(root, 'dist'), { recursive: true });
-const out = path.join(root, 'dist', `pocket-agent-${version}.apk`);
+const out = path.join(
+  root,
+  'dist',
+  cryptoCheck ? `pocket-agent-encryption-check-${version}.apk` : `pocket-agent-${version}.apk`,
+);
 copyFileSync(path.join(root, 'android/app/build/outputs/apk/release/app-release.apk'), out);
 console.log(`\nAPK: ${out}`);
+
+// The test build is never released: no fingerprint for over-the-air updates.
+if (cryptoCheck) process.exit(0);
 
 // The native parts this APK was built with: an over-the-air update for this version is refused
 // when they have changed since (scripts/ota.mjs).

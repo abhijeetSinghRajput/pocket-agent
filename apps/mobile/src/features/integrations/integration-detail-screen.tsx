@@ -1,0 +1,438 @@
+import {
+  agentEnabled,
+  agentProduct,
+  ALL_AGENTS,
+  hasSensitiveTools,
+  integrationErrorMessage,
+  integrationStatus,
+  managedOnPc,
+  PENDING_AGENTS,
+  policyChoices,
+  timeAgo,
+  toggleAgent,
+  toolGroups,
+} from '@pocket-agent/core';
+import type {
+  IntegrationMirror,
+  IntegrationToolMirror,
+  ProviderId,
+  ToolPolicyValue,
+} from '@pocket-agent/protocol';
+import { useRouter } from 'expo-router';
+import * as WebBrowser from 'expo-web-browser';
+import { useState } from 'react';
+import { RefreshControl, ScrollView, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { changesBlocked, useSealReadiness } from '@/features/integrations/integrations-list-screen';
+import { Chip, Command, ConfirmSheet, Section, StatusDot } from '@/features/integrations/parts';
+import { TokenSheet } from '@/features/integrations/token-sheet';
+import { useDevices } from '@/lib/data';
+import { friendly, useIntegrationActions, useIntegrations } from '@/lib/integrations';
+import { useTheme } from '@/lib/theme';
+import { Button, Divider, T, buzz } from '@/ui/core';
+import { EmptyState, Notice, Skeleton } from '@/ui/feedback';
+import { Segmented, Toggle } from '@/ui/form';
+import { NavBar } from '@/ui/screen';
+import { useToast } from '@/ui/toast';
+import { Wrench } from 'lucide-react-native';
+
+const POLICY_LABEL: Record<ToolPolicyValue, string> = { allow: 'Allow', ask: 'Ask', off: 'Off' };
+const GROUP_TITLE: Record<ToolPolicyValue, string> = { allow: 'ALLOWED', ask: 'ASK FIRST', off: 'OFF' };
+
+/** The secret slots the phone may set: declared ones, or a bearer token for a phone-added remote server. */
+function tokenSlots(i: IntegrationMirror): { name: string; set: boolean }[] {
+  if (i.secrets.length) return i.secrets;
+  if (i.origin === 'phone' && i.template === 'remote') return [{ name: 'Authorization', set: false }];
+  return [];
+}
+
+export function IntegrationDetailScreen({
+  deviceId,
+  integrationId,
+}: {
+  deviceId: string;
+  integrationId: string;
+}) {
+  const { c } = useTheme();
+  const insets = useSafeAreaInsets();
+  const router = useRouter();
+  const toast = useToast();
+  const device = useDevices().state.data?.find((d) => d.id === deviceId);
+  const { state, refresh, refreshing } = useIntegrations(deviceId);
+  const actions = useIntegrationActions(deviceId);
+  const data = state.data;
+  const readiness = useSealReadiness(deviceId, data);
+  const i = data?.integrations.find((x) => x.id === integrationId);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState<IntegrationMirror | null>(null);
+  const [confirmSignOut, setConfirmSignOut] = useState<IntegrationMirror | null>(null);
+  const [confirmAgent, setConfirmAgent] = useState<ProviderId | null>(null);
+  const [token, setToken] = useState<{ name: string; replace: boolean } | null>(null);
+
+  const blocked = data ? changesBlocked(data) : null;
+
+  const act = async (what: string, fn: () => Promise<unknown>, done?: string) => {
+    setBusy(what);
+    try {
+      await friendly(fn);
+      buzz(true);
+      if (done) toast({ title: done, tone: 'success', key: `integration-${what}` });
+    } catch (err) {
+      buzz(false);
+      toast({ title: (err as Error).message, tone: 'danger', key: `integration-${what}` });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  if (!i) {
+    return (
+      <View style={{ flex: 1, backgroundColor: c.background }}>
+        <NavBar title="Integration" subtitle={device?.name} />
+        <View style={{ padding: 16, gap: 12 }}>
+          {state.status === 'loading' && <Skeleton height={200} />}
+          {state.status === 'error' && <Notice>{state.error}</Notice>}
+          {data && <Notice tone="warning">{integrationErrorMessage('not_found')}</Notice>}
+        </View>
+      </View>
+    );
+  }
+
+  const status = integrationStatus(i, { pcOnline: data?.online !== false });
+  const cli = managedOnPc(i);
+  const groups = toolGroups(i.tools);
+  const slots = tokenSlots(i);
+  const disabled = !!blocked || !!busy;
+
+  const setAgent = (agent: ProviderId, on: boolean) =>
+    void act(`agent-${agent}`, () => actions.update(i.id, { agents: toggleAgent(i.agents, agent, on) }));
+
+  const signIn = () =>
+    void act('google', async () => {
+      const url = await actions.googleStart(i.id);
+      await WebBrowser.openBrowserAsync(url, { showTitle: true });
+      void refresh();
+    });
+
+  return (
+    <View style={{ flex: 1, backgroundColor: c.background }}>
+      <NavBar title={i.name} subtitle={device?.name} />
+      <ScrollView
+        contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: insets.bottom + 24 }}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}
+      >
+        {blocked && <Notice tone="warning">{blocked}</Notice>}
+
+        <Section title="STATUS">
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <StatusDot tone={status.tone} size={10} />
+            <T variant="bodyMedium" testID="integration-status">
+              {status.label}
+            </T>
+          </View>
+          {status.hint && (
+            <T variant="small" tone={status.tone === 'danger' ? 'danger' : 'muted'} style={{ marginTop: 4 }}>
+              {status.hint}
+            </T>
+          )}
+          {i.url && (
+            <T variant="caption" tone="muted" style={{ marginTop: 6 }} selectable>
+              {i.url}
+            </T>
+          )}
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+            {i.trust === 'untrusted' && <Chip label="Untrusted" tone="warning" />}
+            {cli && <Chip label="Added on the PC" />}
+            {i.status.protocolVersion && <Chip label={`MCP ${i.status.protocolVersion}`} />}
+          </View>
+          {i.status.checkedAt && (
+            <T variant="caption" tone="muted" style={{ marginTop: 6 }}>
+              Checked {timeAgo(i.status.checkedAt)}
+            </T>
+          )}
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              marginTop: 12,
+            }}
+          >
+            <T variant="body">Enabled</T>
+            <Toggle
+              label="Enabled"
+              value={i.enabled}
+              disabled={disabled}
+              testID="integration-enabled"
+              onChange={(on) => void act('enable', () => actions.update(i.id, { enabled: on }))}
+            />
+          </View>
+          <Button
+            label="Test connection"
+            variant="outline"
+            style={{ marginTop: 12 }}
+            full
+            loading={busy === 'test'}
+            disabled={disabled}
+            testID="integration-test"
+            onPress={() => void act('test', () => actions.test(i.id), 'Connection checked')}
+          />
+        </Section>
+
+        {i.auth === 'google' && (
+          <Section title="GOOGLE ACCOUNT">
+            {i.google?.signedIn ? (
+              <>
+                <T variant="bodyMedium" testID="google-email">
+                  {i.google.email ?? 'Signed in'}
+                </T>
+                {!i.google.email && (
+                  <T variant="small" tone="muted">
+                    Sign in again to show which account this is.
+                  </T>
+                )}
+                <Button
+                  label="Sign out"
+                  variant="outline"
+                  style={{ marginTop: 10 }}
+                  disabled={disabled}
+                  onPress={() => setConfirmSignOut(i)}
+                />
+              </>
+            ) : (
+              <>
+                <T variant="small" tone="muted">
+                  Sign in with the Google account this PC should use. The sign-in finishes on the PC; its
+                  tokens stay there.
+                </T>
+                <Button
+                  label="Sign in with Google"
+                  style={{ marginTop: 10 }}
+                  loading={busy === 'google'}
+                  disabled={disabled}
+                  testID="google-sign-in"
+                  onPress={signIn}
+                />
+              </>
+            )}
+          </Section>
+        )}
+
+        {slots.length > 0 && (
+          <Section title={slots.length === 1 ? 'TOKEN' : 'TOKENS'}>
+            {slots.map((s, n) => (
+              <View key={s.name}>
+                {n > 0 && <Divider />}
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 }}>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <T variant="bodyMedium">{s.name}</T>
+                    <T variant="small" tone="muted">
+                      {s.set ? 'Set on the PC' : i.template === 'remote' ? 'Not set (optional)' : 'Not set'}
+                    </T>
+                  </View>
+                  {!cli && (
+                    <Button
+                      label={s.set ? 'Replace' : 'Set'}
+                      size="sm"
+                      variant="outline"
+                      disabled={disabled}
+                      testID={`token-${s.name}`}
+                      onPress={() => setToken({ name: s.name, replace: s.set })}
+                    />
+                  )}
+                </View>
+              </View>
+            ))}
+            {cli && slots[0] && (
+              <View style={{ gap: 6, marginTop: 6 }}>
+                <T variant="small" tone="muted">
+                  Added on the PC: change its token there.
+                </T>
+                <Command>{`pocket-agent mcp secret set ${i.id} ${slots[0].name}`}</Command>
+              </View>
+            )}
+          </Section>
+        )}
+
+        <Section title="AGENTS">
+          {ALL_AGENTS.map((agent, n) => {
+            const pending = PENDING_AGENTS.includes(agent);
+            const on = agentEnabled(i.agents, agent);
+            return (
+              <View key={agent}>
+                {n > 0 && <Divider />}
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 }}>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <T variant="body">{agentProduct(agent)}</T>
+                    {pending && (
+                      <T variant="caption" tone="muted">
+                        Pending verification
+                      </T>
+                    )}
+                  </View>
+                  <Toggle
+                    label={agentProduct(agent)}
+                    value={on && !pending}
+                    disabled={disabled || pending}
+                    testID={`agent-${agent}`}
+                    onChange={(next) => {
+                      if (next && hasSensitiveTools(i)) setConfirmAgent(agent);
+                      else setAgent(agent, next);
+                    }}
+                  />
+                </View>
+              </View>
+            );
+          })}
+        </Section>
+
+        <Section title="TOOLS" right={<T variant="caption" tone="muted">{`${i.tools.length}`}</T>}>
+          {i.tools.length === 0 ? (
+            <EmptyState
+              icon={Wrench}
+              title="No tools listed yet"
+              body="Test the connection to list its tools."
+            />
+          ) : (
+            (['allow', 'ask', 'off'] as const).map((g) =>
+              groups[g].length ? (
+                <View key={g} style={{ marginBottom: 8 }}>
+                  <T variant="overline" tone="muted" style={{ marginTop: 8, marginBottom: 4 }}>
+                    {`${GROUP_TITLE[g]} · ${groups[g].length}`}
+                  </T>
+                  {groups[g].map((t, n) => (
+                    <ToolRow
+                      key={t.name}
+                      tool={t}
+                      first={n === 0}
+                      disabled={disabled}
+                      onChange={(policy) =>
+                        void act(`tool-${t.name}`, () =>
+                          actions.update(i.id, { tools: { [t.name]: policy } }),
+                        )
+                      }
+                    />
+                  ))}
+                </View>
+              ) : null,
+            )
+          )}
+        </Section>
+
+        <Button
+          label="Remove integration"
+          variant="destructive"
+          size="lg"
+          full
+          disabled={disabled}
+          testID="integration-remove"
+          onPress={() => setConfirmRemove(i)}
+        />
+      </ScrollView>
+
+      <ConfirmSheet
+        subject={confirmRemove}
+        onClose={() => setConfirmRemove(null)}
+        title={(s) => `Remove “${s.name}”?`}
+        description={(s) =>
+          managedOnPc(s)
+            ? 'It was added on the PC: adding it back needs the pocket-agent command there. Its sign-in and tokens are deleted from the PC.'
+            : 'Its sign-in and tokens are deleted from the PC, and no agent can use it any more.'
+        }
+        confirmLabel={() => 'Remove'}
+        destructive
+        onConfirm={async (s) => {
+          await friendly(() => actions.remove(s.id));
+          router.back();
+        }}
+      />
+      <ConfirmSheet
+        subject={confirmSignOut}
+        onClose={() => setConfirmSignOut(null)}
+        title={() => 'Sign out of Google?'}
+        description={(s) =>
+          `${s.google?.email ?? 'The account'} is signed out on the PC and its tokens are deleted there. Agents can’t use ${s.name} until you sign in again.`
+        }
+        confirmLabel={() => 'Sign out'}
+        destructive
+        onConfirm={(s) => friendly(() => actions.googleSignOut(s.id))}
+      />
+      <ConfirmSheet
+        subject={confirmAgent}
+        onClose={() => setConfirmAgent(null)}
+        title={(a) => `Let ${agentProduct(a)} use ${i.name}?`}
+        description={(a) =>
+          `${i.name} has tools that send, delete or share. They always ask you first, but ${agentProduct(a)} will be able to request them.`
+        }
+        confirmLabel={() => 'Allow access'}
+        onConfirm={(a) =>
+          friendly(() => actions.update(i.id, { agents: toggleAgent(i.agents, a, true) })).then(
+            () => undefined,
+          )
+        }
+      />
+      <TokenSheet
+        target={token ? { integration: i, ...token } : null}
+        readiness={readiness}
+        onClose={() => setToken(null)}
+        onVerify={() => {
+          setToken(null);
+          router.push({ pathname: '/devices/[id]/verify-key', params: { id: deviceId } });
+        }}
+        onSend={(name, value) => friendly(() => actions.setSecret(i.id, name, value))}
+      />
+    </View>
+  );
+}
+
+function ToolRow({
+  tool,
+  first,
+  disabled,
+  onChange,
+}: {
+  tool: IntegrationToolMirror;
+  first: boolean;
+  disabled: boolean;
+  onChange: (p: ToolPolicyValue) => void;
+}) {
+  const choices = policyChoices(tool);
+  return (
+    <View>
+      {!first && <Divider />}
+      <View style={{ paddingVertical: 10, gap: 8 }} testID="tool-row">
+        <View style={{ gap: 2 }}>
+          <T variant="smallMedium" numberOfLines={1}>
+            {tool.title || tool.name}
+          </T>
+          {tool.title && tool.title !== tool.name && (
+            <T variant="caption" tone="muted" numberOfLines={1}>
+              {tool.name}
+            </T>
+          )}
+          {tool.description && (
+            <T variant="caption" tone="muted" numberOfLines={2}>
+              {tool.description}
+            </T>
+          )}
+          {(tool.changed || tool.sensitive) && (
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
+              {tool.changed && <Chip label="Changed — reset to Ask" tone="warning" />}
+              {tool.sensitive && <Chip label="Always asks you" />}
+            </View>
+          )}
+        </View>
+        <Segmented
+          compact
+          label={`${tool.name} permission`}
+          options={choices.map((p) => ({ value: p, label: POLICY_LABEL[p] }))}
+          value={tool.policy}
+          disabled={disabled}
+          onChange={(p) => {
+            if (p !== tool.policy) onChange(p);
+          }}
+        />
+      </View>
+    </View>
+  );
+}

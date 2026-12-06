@@ -21,6 +21,12 @@ export default function AppLayout() {
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="chat/[id]" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen name="new-chat" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="encryption-check" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="integrations/index" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="devices/[id]/integrations/index" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="devices/[id]/integrations/add" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="devices/[id]/integrations/[iid]" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="devices/[id]/verify-key" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen
             name="agent/[sessionId]/[toolUseId]/index"
             options={{ animation: 'slide_from_right' }}

@@ -1,11 +1,14 @@
 {
   "name": "@pocket-agent/mobile",
-  "version": "2.6.0",
+  "version": "2.7.0",
   "main": "index.js",
   "dependencies": {
     "@expo-google-fonts/geist": "^0.4.2",
     "@expo-google-fonts/geist-mono": "^0.4.3",
     "@expo/ui": "~58.0.29",
+    "@noble/ciphers": "2.4.0",
+    "@noble/curves": "2.4.0",
+    "@noble/hashes": "2.4.0",
     "@react-native-async-storage/async-storage": "2.2.0",
     "@react-native-google-signin/google-signin": "^17.0.0",
     "@shopify/flash-list": "2.3.2",
@@ -19,6 +22,7 @@
     "expo-camera": "~58.0.14",
     "expo-clipboard": "~58.0.4",
     "expo-constants": "~58.0.16",
+    "expo-crypto": "~58.0.9",
     "expo-dev-client": "~58.0.21",
     "expo-device": "~58.0.5",
     "expo-document-picker": "~58.0.5",

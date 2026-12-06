@@ -9,6 +9,9 @@ const packages = path.resolve(projectRoot, '../../packages');
 const SHARED = {
   '@pocket-agent/protocol': path.join(packages, 'protocol', 'src', 'index.ts'),
   '@pocket-agent/core': path.join(packages, 'core', 'src', 'index.ts'),
+  // Entry points of their own: only screens that seal secrets pull in the crypto libraries.
+  '@pocket-agent/core/sealed-secret': path.join(packages, 'core', 'src', 'sealed-secret.ts'),
+  '@pocket-agent/core/seal-guard': path.join(packages, 'core', 'src', 'seal-guard.ts'),
 };
 
 const config = getDefaultConfig(projectRoot);

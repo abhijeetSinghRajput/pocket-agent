@@ -8,6 +8,8 @@
       "@/assets/*": ["./assets/*"],
       "@pocket-agent/protocol": ["../../packages/protocol/src/index.ts"],
       "@pocket-agent/core": ["../../packages/core/src/index.ts"],
+      "@pocket-agent/core/sealed-secret": ["../../packages/core/src/sealed-secret.ts"],
+      "@pocket-agent/core/seal-guard": ["../../packages/core/src/seal-guard.ts"],
       "zod": ["./node_modules/zod"]
     }
   },

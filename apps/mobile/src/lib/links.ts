@@ -16,6 +16,8 @@ export function routeForLink(link: string | null | undefined): Href {
   // Requests waiting for a decision are on the Agents tab (under "Needs you").
   if (link.startsWith('/approvals')) return '/agents';
   if (link.startsWith('/notifications')) return '/alerts';
+  const pc = /^\/devices\/([0-9a-f-]{36})\/integrations\b/.exec(link)?.[1];
+  if (pc) return { pathname: '/devices/[id]/integrations', params: { id: pc } };
   if (link.startsWith('/devices')) return '/devices';
   if (link.startsWith('/profile') || link.startsWith('/settings')) return '/profile';
   return '/';

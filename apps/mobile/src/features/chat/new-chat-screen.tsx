@@ -43,7 +43,7 @@ import { newId } from '@/features/chat/upload';
 import { useDraftFiles } from '@/features/chat/use-draft-files';
 import { enableImagePaste, ensureImagePaste, type PastedImage } from '../../../modules/image-paste';
 import { apiRequest } from '@/lib/api';
-import { getDraft, saveDraft, useDraft } from '@/lib/drafts';
+import { getDraft, newChatDraftKey, saveDraft, useDraft } from '@/lib/drafts';
 import { useDevices } from '@/lib/data';
 import { dur, ease, enter, exit, layout } from '@/lib/motion';
 import { alpha, fonts, radius, useTheme } from '@/lib/theme';
@@ -64,8 +64,11 @@ export function NewChatScreen({ deviceId, path, name }: { deviceId: string; path
   const device = useDevices().state.data?.find((d) => d.id === deviceId);
   // What is typed stays on this phone until sent (per PC and folder): leaving and coming back,
   // or closing the app, keeps it, like an open chat's draft.
-  const draftKey = `new:${deviceId}:${path}`;
+  const draftKey = newChatDraftKey(deviceId, path);
   const { ready: draftReady } = useDraft(draftKey);
+  // Which agent: Claude Code, or another the PC reports (Codex, Antigravity) that its PC agent
+  // can start. A draft keeps the agent it was typed for (shown on its row in the chat list).
+  const [provider, setProvider] = useState<ProviderId>(() => getDraft(draftKey).provider ?? 'claude-code');
   const [text, setTyped] = useState(() => getDraft(draftKey).text);
   const setText = (next: string) => {
     setTyped(next);
@@ -75,8 +78,9 @@ export function NewChatScreen({ deviceId, path, name }: { deviceId: string; path
   const [restored, setRestored] = useState(false);
   if (draftReady && !restored) {
     setRestored(true);
-    const saved = getDraft(draftKey).text;
-    if (saved && !text) setTyped(saved);
+    const saved = getDraft(draftKey);
+    if (saved.text && !text) setTyped(saved.text);
+    if (saved.provider) setProvider(saved.provider);
   }
   const dictation = useDictation(text, setText);
   const [dictates] = useState(canDictate);
@@ -84,9 +88,6 @@ export function NewChatScreen({ deviceId, path, name }: { deviceId: string; path
   const [model, setModel] = useState<string | null>(null);
   const [mode, setMode] = useState<string>(NEW_CHAT_MODE);
   const [effort, setEffort] = useState('');
-  // Which agent: Claude Code, or another the PC reports (Codex, Antigravity) that its PC agent
-  // can start.
-  const [provider, setProvider] = useState<ProviderId>('claude-code');
   const others = (device?.agents ?? []).filter(
     (a) => !versionBelow(device?.agentVersion ?? '0', providerAgentVersion(a.provider)),
   );
@@ -276,6 +277,7 @@ export function NewChatScreen({ deviceId, path, name }: { deviceId: string; path
                     value={agent}
                     onChange={(next) => {
                       setProvider(next);
+                      saveDraft(draftKey, { ...getDraft(draftKey), provider: next });
                       // Each agent has its own models.
                       setModel(null);
                       setEffort('');

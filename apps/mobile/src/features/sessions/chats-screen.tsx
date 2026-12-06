@@ -7,12 +7,12 @@ import { useMemo, useState } from 'react';
 import { RefreshControl, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { SessionAvatar } from '@/features/sessions/badges';
+import { AgentLogo, agentBackdrop, SessionAvatar } from '@/features/sessions/badges';
 import { ChatActions } from '@/features/sessions/chat-actions';
 import { NewChatSheet } from '@/features/sessions/new-chat-sheet';
 import { Workspaces } from '@/features/sessions/workspaces';
 import { useApprovals, useDevices, useSessions } from '@/lib/data';
-import { useDrafts, type Draft } from '@/lib/drafts';
+import { parseNewChatDraftKey, useDrafts, type Draft } from '@/lib/drafts';
 import { exit, layout } from '@/lib/motion';
 import { alpha, fonts, radius, useTheme } from '@/lib/theme';
 import { useArrivals } from '@/ui/arrive';
@@ -163,6 +163,73 @@ function SessionRow({
   );
 }
 
+/** A chat typed in New chat but not sent yet: kept per PC and folder. */
+interface NewChatDraft {
+  key: string;
+  deviceId: string;
+  path: string;
+  name: string;
+  deviceName: string;
+  draft: Draft;
+}
+
+/** A not-started chat's draft: like a chat row, it opens New chat in that folder with the text. */
+function NewChatDraftRow({ d, onPress }: { d: NewChatDraft; onPress: () => void }) {
+  const { c, dark } = useTheme();
+  const provider = d.draft.provider ?? 'claude-code';
+  return (
+    <Press
+      accessibilityRole="button"
+      accessibilityLabel={`${d.name} on ${d.deviceName}, draft: ${draftText(d.draft)}`}
+      accessibilityHint="Opens New chat with the unsent message"
+      testID="new-chat-draft"
+      onPress={onPress}
+      scale={0.98}
+      style={{
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        paddingHorizontal: 12,
+        paddingVertical: 12,
+        borderRadius: radius.xl,
+      }}
+    >
+      <View
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        style={{
+          width: 48,
+          height: 48,
+          borderRadius: 24,
+          backgroundColor: agentBackdrop(provider, dark),
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <AgentLogo provider={provider} size={24} />
+      </View>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
+          <T variant="subheading" style={{ flex: 1, fontSize: 15, lineHeight: 21 }} numberOfLines={1}>
+            {d.name}
+          </T>
+          {d.draft.at !== undefined && (
+            <T variant="caption" style={{ fontVariant: ['tabular-nums'], color: c.mutedForeground }}>
+              {chatListTime(new Date(d.draft.at).toISOString())}
+            </T>
+          )}
+        </View>
+        <T variant="small" numberOfLines={1} style={{ marginTop: 2, color: alpha(c.foreground, 0.8) }}>
+          <T variant="smallMedium" tone="primary">
+            Draft:{' '}
+          </T>
+          {draftText(d.draft)}
+        </T>
+      </View>
+    </Press>
+  );
+}
+
 type Scope = ChatScope;
 const SCOPES: { value: Scope; label: string }[] = [
   { value: 'active', label: 'Active' },
@@ -182,7 +249,25 @@ function SessionsPage({ scope, query, width }: { scope: Scope; query: string; wi
   const [menu, setMenu] = useState<AgentSessionDto | null>(null);
   const approvals = useApprovals('pending').state.data;
   const drafts = useDrafts();
-  const hasDevices = (useDevices().state.data ?? []).some((d) => d.status !== 'Revoked');
+  const devices = useDevices().state.data;
+  const hasDevices = (devices ?? []).some((d) => d.status !== 'Revoked');
+
+  // Chats typed in New chat but not sent: on top, newest first (not under Archived).
+  const newDrafts = useMemo(() => {
+    if (scope === 'archived') return [];
+    const q = query.trim().toLowerCase();
+    const out: NewChatDraft[] = [];
+    for (const [key, draft] of drafts) {
+      const place = parseNewChatDraftKey(key);
+      const device = place && devices?.find((d) => d.id === place.deviceId && d.status !== 'Revoked');
+      if (!place || !device) continue;
+      const name = place.path.split(/[\\/]/).filter(Boolean).at(-1) ?? place.path;
+      if (q && ![name, place.path, device.name, draft.text].some((f) => f.toLowerCase().includes(q)))
+        continue;
+      out.push({ key, ...place, name, deviceName: device.name, draft });
+    }
+    return out.sort((a, b) => (b.draft.at ?? 0) - (a.draft.at ?? 0));
+  }, [drafts, devices, scope, query]);
 
   const waitingBySession = useMemo(() => {
     const m = new Map<string, number>();
@@ -297,7 +382,7 @@ function SessionsPage({ scope, query, width }: { scope: Scope; query: string; wi
         />
       </Animated.View>
     );
-  } else if (!sessions.length) {
+  } else if (!sessions.length && !newDrafts.length) {
     body = (
       <Animated.View entering={arriving('none', 0)} style={{ paddingHorizontal: 20, paddingVertical: 40 }}>
         <T variant="small" tone="muted" center>
@@ -327,6 +412,25 @@ function SessionsPage({ scope, query, width }: { scope: Scope; query: string; wi
             />
           </Animated.View>
         )}
+        ListHeaderComponent={
+          newDrafts.length ? (
+            <View>
+              {newDrafts.map((d, i) => (
+                <Animated.View key={d.key} entering={arriving(d.key, i)} exiting={exit.fade}>
+                  <NewChatDraftRow
+                    d={d}
+                    onPress={() =>
+                      router.push({
+                        pathname: '/new-chat',
+                        params: { deviceId: d.deviceId, path: d.path, name: d.name },
+                      })
+                    }
+                  />
+                </Animated.View>
+              ))}
+            </View>
+          ) : undefined
+        }
         ListEmptyComponent={body}
         accessibilityLabel={`${SCOPES.find((o) => o.value === scope)!.label} sessions`}
         testID={`sessions-${scope}`}

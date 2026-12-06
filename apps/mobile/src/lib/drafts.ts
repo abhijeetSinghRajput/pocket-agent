@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import type { AttachmentRef } from '@pocket-agent/protocol';
+import type { AttachmentRef, ProviderId } from '@pocket-agent/protocol';
 import { useSyncExternalStore } from 'react';
 
 /**
@@ -17,6 +17,23 @@ export interface DraftAttachment {
 export interface Draft {
   text: string;
   files: DraftAttachment[];
+  /** When it was last changed (ms): the chat list's time for a chat not started yet. */
+  at?: number;
+  /** A chat not started yet: the agent picked for it. */
+  provider?: ProviderId;
+}
+
+/** A chat not started yet is kept under the PC and folder it will start in. */
+const NEW_CHAT = 'new:';
+export const newChatDraftKey = (deviceId: string, path: string) => `${NEW_CHAT}${deviceId}:${path}`;
+
+/** The PC and folder of a not-started chat's draft (null for an open chat's draft). */
+export function parseNewChatDraftKey(key: string): { deviceId: string; path: string } | null {
+  if (!key.startsWith(NEW_CHAT)) return null;
+  const rest = key.slice(NEW_CHAT.length);
+  // Device ids have no ':'; the path may (C:\…), so only the first one splits.
+  const i = rest.indexOf(':');
+  return i > 0 ? { deviceId: rest.slice(0, i), path: rest.slice(i + 1) } : null;
 }
 
 const KEY = 'pocket-agent:chat-draft:';
@@ -82,8 +99,9 @@ export function saveDraft(sessionId: string, draft: Draft): void {
     if (!drafts.delete(sessionId)) return;
     void AsyncStorage.removeItem(KEY + sessionId).catch(() => undefined);
   } else {
-    drafts.set(sessionId, draft);
-    void AsyncStorage.setItem(KEY + sessionId, JSON.stringify(draft)).catch(() => undefined);
+    const stamped = { ...draft, at: Date.now() };
+    drafts.set(sessionId, stamped);
+    void AsyncStorage.setItem(KEY + sessionId, JSON.stringify(stamped)).catch(() => undefined);
   }
   emit();
 }

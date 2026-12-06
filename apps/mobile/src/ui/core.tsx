@@ -120,10 +120,15 @@ export function Press({
   const android = Platform.OS === 'android';
   const fade = dim && !android;
   const pressed = useSharedValue(0);
-  const animated = useAnimatedStyle(() => ({
-    transform: [{ scale: 1 - (1 - scale) * pressed.value }],
-    opacity: fade ? 1 - 0.14 * pressed.value : 1,
-  }));
+  // Disabled is part of the animated opacity: a plain style's opacity would be overridden by it.
+  const off = !!disabled;
+  const animated = useAnimatedStyle(
+    () => ({
+      transform: [{ scale: 1 - (1 - scale) * pressed.value }],
+      opacity: (off ? 0.45 : 1) * (fade ? 1 - 0.14 * pressed.value : 1),
+    }),
+    [off, fade, scale],
+  );
   // The ripple is drawn inside the shape: a rounded button keeps its corners.
   const rounded = android && ripple !== false && StyleSheet.flatten(style)?.borderRadius !== undefined;
   return (
@@ -145,7 +150,7 @@ export function Press({
         if (haptic) tap();
         onPress?.(e);
       }}
-      style={[style, rounded && { overflow: 'hidden' }, animated, disabled && { opacity: 0.45 }]}
+      style={[style, rounded && { overflow: 'hidden' }, animated]}
     >
       {children}
     </AnimatedPressable>

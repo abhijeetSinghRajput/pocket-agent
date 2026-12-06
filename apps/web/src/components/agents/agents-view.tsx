@@ -9,6 +9,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { ArchiveArt } from '@/components/agents/archive-art';
 import { NewSessionDialog } from '@/components/agents/new-session-dialog';
 import { Workspaces } from '@/components/agents/workspaces';
+import { AgentLogo, agentBackdrop, agentInk } from '@/components/agents/agent-logos';
 import { SessionAvatar } from '@/components/agents/session-badges';
 import { Button } from '@/components/ui/button';
 import { Segmented } from '@/components/ui/segmented';
@@ -16,6 +17,7 @@ import { TerminalGuide } from '@/components/ui/terminal-guide';
 import { apiRequest } from '@/lib/api';
 import { routes } from '@/lib/nav';
 import { chatList, type ChatScope } from '@/lib/chat';
+import { parseNewChatDraftKey, useNewChatDrafts, type NewChatDraft } from '@/lib/drafts';
 import { chatListTime } from '@/lib/format';
 import { useLiveRefresh } from '@/lib/live';
 import { useApprovals } from '@/lib/use-approvals';
@@ -96,6 +98,55 @@ function SessionRow({ s, active, waiting }: { s: AgentSessionDto; active: boolea
   );
 }
 
+/** A chat typed in New chat but not sent: kept per PC and folder. */
+interface DraftChat {
+  key: string;
+  deviceId: string;
+  path: string;
+  name: string;
+  deviceName: string;
+  draft: NewChatDraft;
+}
+
+/** A not-started chat's draft: like a chat row, it opens New chat in that folder with the text. */
+function DraftRow({ d }: { d: DraftChat }) {
+  const provider = d.draft.provider ?? 'claude-code';
+  const at = new Date(d.draft.at).toISOString();
+  return (
+    <li>
+      <Link
+        href={routes.newChat({ deviceId: d.deviceId, path: d.path, name: d.name })}
+        data-testid="new-chat-draft"
+        aria-label={`${d.name} on ${d.deviceName}, draft: ${d.draft.text.trim()}`}
+        className="flex items-center gap-3 rounded-xl px-3 py-3 outline-none transition-colors hover:bg-accent/50 focus-visible:bg-accent/60"
+      >
+        <span
+          aria-hidden
+          style={{ ...agentInk(provider), backgroundColor: agentBackdrop(provider) }}
+          className="agent-ink grid size-12 shrink-0 place-items-center rounded-full"
+        >
+          <AgentLogo provider={provider} className="size-6" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-baseline gap-2">
+            <span className="min-w-0 flex-1 truncate text-[15px] font-semibold">{d.name}</span>
+            <time dateTime={at} className="shrink-0 text-xs text-muted-foreground tabular-nums">
+              {chatListTime(at)}
+            </time>
+          </div>
+          <p className="mt-0.5 min-w-0 truncate text-sm text-foreground/80">
+            <span className="font-medium text-primary">Draft: </span>
+            {d.draft.text
+              .trim()
+              .split(/\s*\n\s*/)
+              .join(' ')}
+          </p>
+        </div>
+      </Link>
+    </li>
+  );
+}
+
 /** Every session as a chat, newest activity first — the left pane on desktop, the whole screen on phones. */
 const SCOPES = [
   { value: 'active', label: 'Active' },
@@ -111,7 +162,25 @@ export function AgentsView({ activeId = null }: { activeId?: string | null }) {
   const [creating, setCreating] = useState(false);
   const [query, setQuery] = useState('');
   // A paired PC (not revoked): then an empty Active page offers its workspaces.
-  const hasDevices = (useDevices().state.data ?? []).some((d) => d.status !== 'Revoked');
+  const devices = useDevices().state.data;
+  const hasDevices = (devices ?? []).some((d) => d.status !== 'Revoked');
+  const newChatDrafts = useNewChatDrafts();
+  // Chats typed in New chat but not sent: on top, newest first (not under Archived).
+  const drafts = useMemo(() => {
+    if (scope === 'archived') return [];
+    const q = query.trim().toLowerCase();
+    const out: DraftChat[] = [];
+    for (const [key, draft] of newChatDrafts) {
+      const place = parseNewChatDraftKey(key);
+      const device = place && devices?.find((d) => d.id === place.deviceId && d.status !== 'Revoked');
+      if (!place || !device) continue;
+      const name = place.path.split(/[\\/]/).filter(Boolean).at(-1) ?? place.path;
+      if (q && ![name, place.path, device.name, draft.text].some((f) => f.toLowerCase().includes(q)))
+        continue;
+      out.push({ key, ...place, name, deviceName: device.name, draft });
+    }
+    return out.sort((a, b) => b.draft.at - a.draft.at);
+  }, [newChatDrafts, devices, scope, query]);
   const fetcher = useCallback(
     (signal: AbortSignal) =>
       apiRequest(`/sessions?scope=${from}`, SessionListResponse, { signal }).then((r) => r.sessions),
@@ -271,7 +340,14 @@ export function AgentsView({ activeId = null }: { activeId?: string | null }) {
                 />
               </section>
             )}
-          {state.status === 'ready' && listed > 0 && !sessions.length && (
+          {drafts.length > 0 && (
+            <ul className="flex flex-col" aria-label="Drafts">
+              {drafts.map((d) => (
+                <DraftRow key={d.key} d={d} />
+              ))}
+            </ul>
+          )}
+          {state.status === 'ready' && listed > 0 && !sessions.length && !drafts.length && (
             <p className="px-4 py-10 text-center text-sm text-muted-foreground">
               No sessions match “{query.trim()}”.
             </p>

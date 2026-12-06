@@ -32,9 +32,11 @@ import { AgentName, ChatMessages } from '@/components/agents/chat-messages';
 import { DropOverlay, useDraftFiles, useFileDrop } from '@/components/agents/draft-files';
 import { NewSessionDialog, useDevices } from '@/components/agents/new-session-dialog';
 import { ModelPicker, ModePicker } from '@/components/agents/remote-control';
+import { useMounted } from '@/components/theme';
 import { Button } from '@/components/ui/button';
 import { playSound } from '@/components/ui/sound';
 import { apiRequest } from '@/lib/api';
+import { getNewChatDraft, saveNewChatDraft } from '@/lib/drafts';
 import { routes } from '@/lib/nav';
 import { cn } from '@/lib/utils';
 
@@ -86,14 +88,28 @@ function NewChatIn({ deviceId, path, name }: { deviceId: string; path: string; n
   const router = useRouter();
   const devices = useDevices().state;
   const device = devices.data?.find((d) => d.id === deviceId);
-  const [text, setText] = useState('');
+  // Which agent: Claude Code, or another the PC reports (Codex, Antigravity…) that its PC agent
+  // can start.
+  const [provider, setProvider] = useState<ProviderId>('claude-code');
+  // What is typed stays in this browser until sent (per PC and folder), like the app: the chat
+  // list shows it as a draft. It is read once the page runs in the browser.
+  const [text, setTyped] = useState('');
+  const setText = (next: string) => {
+    setTyped(next);
+    saveNewChatDraft(deviceId, path, { text: next, provider });
+  };
+  const mounted = useMounted();
+  const [restored, setRestored] = useState(false);
+  if (mounted && !restored) {
+    setRestored(true);
+    const saved = getNewChatDraft(deviceId, path);
+    if (saved.text && !text) setTyped(saved.text);
+    if (saved.provider) setProvider(saved.provider);
+  }
   // null until picked: the new-chat default (Opus) applies; '' is the PC's own default.
   const [model, setModel] = useState<string | null>(null);
   const [mode, setMode] = useState<string>(NEW_CHAT_MODE);
   const [effort, setEffort] = useState('');
-  // Which agent: Claude Code, or another the PC reports (Codex, Antigravity…) that its PC agent
-  // can start.
-  const [provider, setProvider] = useState<ProviderId>('claude-code');
   const others = (device?.agents ?? []).filter(
     (a) => !versionBelow(device?.agentVersion ?? '0', providerAgentVersion(a.provider)),
   );
@@ -267,6 +283,7 @@ function NewChatIn({ deviceId, path, name }: { deviceId: string; path: string; n
                   value={agent}
                   onChange={(next) => {
                     setProvider(next);
+                    saveNewChatDraft(deviceId, path, { text, provider: next });
                     // Each agent has its own models.
                     setModel(null);
                     setEffort('');

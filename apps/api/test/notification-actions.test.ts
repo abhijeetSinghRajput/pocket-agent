@@ -120,3 +120,36 @@ describe('clean notifications', () => {
     expect(wantsTo('mcp__github__create_issue', 'PC')).toBe('Wants to use mcp__github__create_issue on PC');
   });
 });
+
+describe('integration approvals (MCP) on a notification', () => {
+  const preview = {
+    integration: 'gmail',
+    integrationName: 'Gmail',
+    tool: 'send_message',
+    action: 'send an email',
+    sensitive: true,
+    kind: 'tool',
+    fields: [
+      { label: 'To', value: 'boss@example.com' },
+      { label: 'Subject', value: 'Salary' },
+      { label: 'Body', value: 'private text' },
+    ],
+  };
+
+  it('says the action and the integration, never any email content', () => {
+    const body = wantsTo('mcp__pa_gmail__send_message', 'PC', preview);
+    expect(body).toBe('Wants to send an email with Gmail');
+    for (const secret of ['boss@example.com', 'Salary', 'private text']) expect(body).not.toContain(secret);
+    // Without a preview (older PC): still no arguments, just the integration.
+    expect(wantsTo('mcp__pa_gmail__send_message', 'PC')).toBe('Wants to use a tool with gmail');
+  });
+
+  it('offers Allow / Deny only (never "Allow for session")', () => {
+    const { actions } = yesNoActions({
+      id: 'a1',
+      toolName: 'mcp__pa_gmail__send_message',
+      requestPayload: { input: '{"arguments":["to"]}', preview },
+    });
+    expect(actions?.map((a) => a.id)).toEqual(['allow', 'deny']);
+  });
+});

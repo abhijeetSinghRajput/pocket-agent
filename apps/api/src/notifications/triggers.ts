@@ -1,5 +1,5 @@
 import { agentName } from '@pocket-agent/core';
-import type { BackendToWeb } from '@pocket-agent/protocol';
+import { INTEGRATION_TOOL_PREFIX, type BackendToWeb } from '@pocket-agent/protocol';
 import type { FastifyInstance } from 'fastify';
 import type { PushAction } from './push.js';
 import { notify, type NotifyServices } from './service.js';
@@ -60,8 +60,21 @@ export function yesNoActions(a: { id: string; toolName: string; requestPayload: 
  * What Claude wants to do, in plain words, for a permission notification. Never the command or
  * the file itself: a push passes through Google's servers.
  */
-export function wantsTo(toolName: string, deviceName: string): string {
+export function wantsTo(
+  toolName: string,
+  deviceName: string,
+  /** An integration approval's own words (never its email fields or message). */
+  preview?: { action?: unknown; integrationName?: unknown },
+): string {
   const on = `on ${deviceName}`;
+  if (toolName.startsWith(INTEGRATION_TOOL_PREFIX)) {
+    const integration =
+      typeof preview?.integrationName === 'string'
+        ? preview.integrationName
+        : (toolName.slice(INTEGRATION_TOOL_PREFIX.length).split('__')[0] ?? 'an integration');
+    const action = typeof preview?.action === 'string' ? preview.action : 'use a tool';
+    return `Wants to ${action} with ${integration}`.slice(0, 160);
+  }
   switch (toolName) {
     case 'Bash':
     case 'PowerShell':
@@ -98,7 +111,15 @@ export async function notifyFromEvents(ctx: NotifyServices, events: BackendToWeb
         // Plain words, the chat's name in the header; no command text in the push itself (it
         // passes through Google/Apple), the app shows it.
         title: asking ? `${agent} has a question` : `${agent} needs your OK`,
-        body: asking ? 'Tap to answer.' : wantsTo(a.toolName, a.device.name),
+        // Integration approvals: the action and integration only, never email content.
+        body: asking
+          ? 'Tap to answer.'
+          : wantsTo(
+              a.toolName,
+              a.device.name,
+              (a.requestPayload as { preview?: { action?: unknown; integrationName?: unknown } } | null)
+                ?.preview,
+            ),
         subtitle: a.session.projectName,
         group: a.sessionId,
         link: asking ? `/agents/${a.sessionId}` : '/approvals',

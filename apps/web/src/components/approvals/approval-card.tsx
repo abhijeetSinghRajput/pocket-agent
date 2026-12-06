@@ -1,6 +1,7 @@
 'use client';
 
-import { ApprovalResponse, type ApprovalDto } from '@pocket-agent/protocol';
+import { ApprovalResponse, INTEGRATION_TOOL_PREFIX, type ApprovalDto } from '@pocket-agent/protocol';
+import { IntegrationDetails } from '@/components/approvals/integration-details';
 import { Check, CheckCheck, Clock, MessageCircleQuestion, Send, ShieldAlert, X } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
@@ -25,7 +26,22 @@ export const APPROVAL_STATUS: Record<
 };
 
 /** What the request is, in plain words. */
-export function describeRequest(tool: string): { verb: string; label: string; shell: boolean } {
+export function describeRequest(
+  tool: string,
+  /** An integration action (MCP tool through Pocket Agent): its own words. */
+  preview?: ApprovalDto['preview'],
+): { verb: string; label: string; shell: boolean } {
+  if (preview) {
+    return {
+      verb: `${preview.action} with ${preview.integrationName}`,
+      label: preview.integrationName,
+      shell: false,
+    };
+  }
+  if (tool.startsWith(INTEGRATION_TOOL_PREFIX)) {
+    const integration = tool.slice(INTEGRATION_TOOL_PREFIX.length).split('__')[0] || 'an integration';
+    return { verb: `use ${integration}`, label: 'Integration', shell: false };
+  }
   switch (tool) {
     case 'Bash':
     case 'PowerShell':
@@ -211,7 +227,7 @@ export function approvalTitle(approval: ApprovalDto): string {
   const agent = agentName(approval.provider);
   return approval.toolName === 'AskUserQuestion' && parseQuestions(approval.input).length > 0
     ? `${agent} is asking you`
-    : `${agent} wants to ${describeRequest(approval.toolName).verb}`;
+    : `${agent} wants to ${describeRequest(approval.toolName, approval.preview).verb}`;
 }
 
 /** Where it comes from, and the time left to answer: "pocket_agent · DESKTOP · 9:47 left". */
@@ -288,7 +304,7 @@ export function ApprovalCard({
     }
   }
 
-  const what = describeRequest(approval.toolName);
+  const what = describeRequest(approval.toolName, approval.preview);
   const shown = target || readableInput(approval.input);
   const asking = approval.toolName === 'AskUserQuestion';
   const questions = asking ? parseQuestions(approval.input) : [];
@@ -378,9 +394,11 @@ export function ApprovalCard({
         // Exactly what will run: the decision applies to this, unchanged.
         <div className={cn('flex flex-col gap-1.5', !plain && 'px-4 py-3')}>
           <p className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
-            {what.label} · {approval.toolName}
+            {what.label} · {approval.preview ? approval.preview.tool : approval.toolName}
           </p>
-          {asking ? (
+          {approval.preview ? (
+            <IntegrationDetails preview={approval.preview} />
+          ) : asking ? (
             <p
               className="rounded-lg border bg-muted/40 px-3 py-2.5 text-sm text-muted-foreground"
               data-testid="approval-questions"

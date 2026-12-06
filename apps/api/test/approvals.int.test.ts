@@ -355,3 +355,166 @@ describe('away mode', () => {
     s.agent.ws.close();
   });
 });
+
+describe('MCP integration approvals (preview, owner decision option A)', () => {
+  const preview = {
+    integration: 'gmail',
+    integrationName: 'Gmail',
+    tool: 'send_message',
+    action: 'send an email',
+    sensitive: true,
+    kind: 'tool' as const,
+    fields: [
+      { label: 'To', value: 'boss@example.com' },
+      { label: 'Subject', value: 'Quarterly numbers' },
+      { label: 'Body', value: 'Private body text' },
+    ],
+  };
+
+  async function mcpRequest(s: Awaited<ReturnType<typeof setup>>, expiresIn = 60_000) {
+    const requestId = `mcp-${randomUUID()}`;
+    await s.agent.send(
+      createEvent(
+        'agent.permission.requested',
+        {
+          toolUseId: requestId,
+          toolName: 'mcp__pa_gmail__send_message',
+          input: '{"arguments":["to","subject","body"]}',
+          requestId,
+          awaitingRemote: true,
+          expiresAt: new Date(Date.now() + expiresIn).toISOString(),
+          preview,
+        },
+        { sessionId: s.ext },
+      ),
+    );
+    let approval: ReturnType<typeof ApprovalListResponse.parse>['approvals'][number] | undefined;
+    await waitFor(async () => {
+      const list = ApprovalListResponse.parse(
+        (await t.app.inject({ method: 'GET', url: '/approvals', headers: { cookie: s.cookie } })).json(),
+      );
+      approval = list.approvals.find((a) => a.requestId === requestId);
+      return !!approval;
+    });
+    return { requestId, approval: approval! };
+  }
+
+  const stored = async (id: string) => JSON.stringify((await dbApproval(id)).requestPayload);
+  const noContent = (text: string) => {
+    for (const s of ['boss@example.com', 'Quarterly numbers', 'Private body text'])
+      expect(text).not.toContain(s);
+  };
+
+  it('shows the preview while pending; keeps it out of the event log and the notification', async () => {
+    const s = await setup();
+    const { requestId, approval } = await mcpRequest(s);
+    expect(approval.preview).toEqual(preview);
+    expect(approval.remember).toBeNull();
+    const events = await t.ctx.prisma.agentEvent.findMany({
+      where: { eventType: 'agent.permission.requested' },
+    });
+    const mine = events.filter((e) => JSON.stringify(e.payload).includes(requestId));
+    expect(mine).toHaveLength(1);
+    noContent(JSON.stringify(mine[0]!.payload));
+    await waitFor(
+      async () =>
+        !!(await t.ctx.prisma.notification.findFirst({ where: { dedupeKey: `approval:${approval.id}` } })),
+    );
+    const n = await t.ctx.prisma.notification.findFirstOrThrow({
+      where: { dedupeKey: `approval:${approval.id}` },
+    });
+    expect(n.body).toBe('Wants to send an email with Gmail');
+    noContent(JSON.stringify(n));
+  });
+
+  it('clears the preview once approved (after the PC applied it)', async () => {
+    const s = await setup();
+    const { approval } = await mcpRequest(s);
+    expect((await decide(s.cookie, approval.id, 'allow')).statusCode).toBe(200);
+    // Still pending until the PC confirms: still shown.
+    expect(await stored(approval.id)).toContain('Private body text');
+    await s.agent.send(ackDecision(approval.id, 'applied'));
+    await waitFor(async () => (await dbApproval(approval.id)).status === 'Approved');
+    noContent(await stored(approval.id));
+    const dto = ApprovalResponse.parse(
+      (
+        await t.app.inject({ method: 'GET', url: `/approvals/${approval.id}`, headers: { cookie: s.cookie } })
+      ).json(),
+    );
+    expect(dto.approval.preview).toBeNull();
+  });
+
+  it(
+    'clears it when denied, when the PC cancels (stale or timeout), and when it expires',
+    { timeout: 40_000 },
+    async () => {
+      const s = await setup();
+      const denied = await mcpRequest(s);
+      await decide(s.cookie, denied.approval.id, 'deny');
+      await s.agent.send(ackDecision(denied.approval.id, 'applied'));
+      await waitFor(async () => (await dbApproval(denied.approval.id)).status === 'Denied');
+      noContent(await stored(denied.approval.id));
+
+      const stale = await mcpRequest(s);
+      await decide(s.cookie, stale.approval.id, 'allow');
+      await s.agent.send(ackDecision(stale.approval.id, 'stale'));
+      await waitFor(async () => (await dbApproval(stale.approval.id)).status === 'Cancelled');
+      noContent(await stored(stale.approval.id));
+
+      const cancelled = await mcpRequest(s);
+      await s.agent.send(
+        createEvent(
+          'agent.permission.resolved',
+          { requestId: cancelled.requestId, outcome: 'cancelled' },
+          { sessionId: s.ext },
+        ),
+      );
+      await waitFor(async () => (await dbApproval(cancelled.approval.id)).status === 'Cancelled');
+      noContent(await stored(cancelled.approval.id));
+
+      const timedOut = await mcpRequest(s);
+      await s.agent.send(
+        createEvent(
+          'agent.permission.resolved',
+          { requestId: timedOut.requestId, outcome: 'timeout' },
+          { sessionId: s.ext },
+        ),
+      );
+      await waitFor(async () => (await dbApproval(timedOut.approval.id)).status === 'Expired');
+      noContent(await stored(timedOut.approval.id));
+
+      // Expired by the server's own sweep (every 10 s), with nothing from the PC.
+      const late = await mcpRequest(s, 300);
+      await waitFor(async () => (await dbApproval(late.approval.id)).status === 'Expired', 15_000);
+      noContent(await stored(late.approval.id));
+      // An expired one cannot be approved any more.
+      expect((await decide(s.cookie, late.approval.id, 'allow')).statusCode).toBeGreaterThanOrEqual(400);
+    },
+  );
+
+  it('clears it when the chat ends with the approval still open', async () => {
+    const s = await setup();
+    const { approval } = await mcpRequest(s);
+    await s.agent.send(
+      createEvent(
+        'agent.session.ended',
+        { externalSessionId: s.ext, reason: 'stopped' },
+        { sessionId: s.ext },
+      ),
+    );
+    await waitFor(async () => (await dbApproval(approval.id)).status === 'Cancelled');
+    noContent(await stored(approval.id));
+  });
+
+  it('never offers "Allow for session" for an integration action', async () => {
+    const s = await setup();
+    const { approval } = await mcpRequest(s);
+    const r = await t.app.inject({
+      method: 'POST',
+      url: `/approvals/${approval.id}/decision`,
+      headers: browser(s.cookie),
+      payload: { decision: 'allow', remember: true },
+    });
+    expect(r.statusCode).toBe(400);
+  });
+});

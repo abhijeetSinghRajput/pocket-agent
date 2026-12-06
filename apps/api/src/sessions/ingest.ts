@@ -151,7 +151,9 @@ export async function ingestSessionEvent(
         deviceId: device.id,
         sessionId: session.id,
         eventType: msg.eventType,
-        payload: msg.payload as Prisma.InputJsonValue,
+        // An integration's preview (email To / Subject / body start) is never kept in the event
+        // log: it goes on the approval only, and is cleared there when the approval closes.
+        payload: withoutPreview(msg) as Prisma.InputJsonValue,
         createdAt: new Date(msg.timestamp),
       },
     });
@@ -175,6 +177,7 @@ export async function ingestSessionEvent(
         toolName: msg.payload.toolName,
         inputSummary: msg.payload.input,
         ...(msg.payload.remember ? { remember: msg.payload.remember } : {}),
+        ...(msg.payload.preview ? { preview: msg.payload.preview } : {}),
         expiresAt: msg.payload.expiresAt
           ? new Date(msg.payload.expiresAt)
           : new Date(now.getTime() + APPROVAL_WAIT_MS.observed),
@@ -260,4 +263,11 @@ export async function markDeviceSessionsDisconnected(ctx: AppContext, deviceId: 
     data: { status: 'Disconnected' },
   });
   return r.count;
+}
+
+/** The event as stored: a permission request's integration preview removed. */
+function withoutPreview(msg: { eventType: string; payload: unknown }): unknown {
+  if (msg.eventType !== 'agent.permission.requested') return msg.payload;
+  const { preview: _preview, ...rest } = msg.payload as Record<string, unknown>;
+  return rest;
 }

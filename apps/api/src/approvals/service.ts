@@ -1,6 +1,7 @@
 import {
   BackendToAgent,
   createEvent,
+  IntegrationPreview,
   ProviderId,
   type ApprovalDto,
   type ApprovalStatus,
@@ -12,6 +13,21 @@ import { CHANNELS, notifyUser } from '../realtime/bus.js';
 import type { Services } from '../commands/service.js';
 
 type Db = Prisma.TransactionClient | Services['prisma'];
+
+/**
+ * An MCP integration's preview (email To / Subject / first 300 characters) lives only while its
+ * approval is open (owner decision 2026-12-06): removed as soon as the approval leaves Pending —
+ * decided, expired, cancelled. Without ids: every closed approval that still has one (the
+ * periodic sweep, in case a path was missed).
+ */
+export async function clearPreviews(db: Db, ids?: string[]): Promise<void> {
+  if (ids && !ids.length) return;
+  if (ids) {
+    await db.$executeRaw`UPDATE "approvals" SET "requestPayload" = "requestPayload" - 'preview' WHERE "id" = ANY(${ids}::uuid[]) AND "status" <> 'Pending' AND jsonb_exists("requestPayload", 'preview')`;
+  } else {
+    await db.$executeRaw`UPDATE "approvals" SET "requestPayload" = "requestPayload" - 'preview' WHERE "status" <> 'Pending' AND jsonb_exists("requestPayload", 'preview')`;
+  }
+}
 export type ApprovalRow = Approval & {
   session: Pick<AgentSession, 'projectName' | 'mode' | 'provider'>;
   device: Pick<Device, 'name'>;
@@ -22,7 +38,9 @@ export const approvalInclude = {
 } as const;
 
 export function toApprovalDto(a: ApprovalRow): ApprovalDto {
-  const payload = (a.requestPayload ?? {}) as { input?: unknown; remember?: unknown };
+  const payload = (a.requestPayload ?? {}) as { input?: unknown; remember?: unknown; preview?: unknown };
+  // Shown only while it can still be decided (it is also deleted when the approval closes).
+  const preview = a.status === 'Pending' ? IntegrationPreview.safeParse(payload.preview) : null;
   return {
     id: a.id,
     sessionId: a.sessionId,
@@ -35,6 +53,7 @@ export function toApprovalDto(a: ApprovalRow): ApprovalDto {
     toolName: a.toolName,
     input: typeof payload.input === 'string' ? payload.input : '{}',
     remember: typeof payload.remember === 'string' ? payload.remember : null,
+    preview: preview?.success ? preview.data : null,
     status: a.status,
     decision: a.decision === 'allow' || a.decision === 'deny' ? a.decision : null,
     decisionMessage: a.decisionMessage,
@@ -86,6 +105,8 @@ export async function openApproval(
     inputSummary: string;
     /** What "Allow for this session" would allow, when the PC offers it. */
     remember?: string;
+    /** An MCP integration action: what it does (kept only while the approval is open). */
+    preview?: IntegrationPreview;
     expiresAt: Date;
   },
 ): Promise<Approval | null> {
@@ -100,7 +121,11 @@ export async function openApproval(
       sessionId: input.sessionId,
       requestId: input.requestId,
       toolName: input.toolName.slice(0, 200),
-      requestPayload: { input: input.inputSummary, ...(input.remember ? { remember: input.remember } : {}) },
+      requestPayload: {
+        input: input.inputSummary,
+        ...(input.remember ? { remember: input.remember } : {}),
+        ...(input.preview ? { preview: input.preview } : {}),
+      },
       expiresAt: input.expiresAt,
     },
   });
@@ -119,6 +144,7 @@ export async function closeApprovalFromPc(
   if (!a || a.status !== 'Pending') return null;
   const r = await tx.approval.updateMany({ where: { id: a.id, status: 'Pending' }, data: { status } });
   if (!r.count) return null;
+  await clearPreviews(tx, [a.id]);
   await markApprovalNotificationRead(tx, a, new Date());
   return { ...a, status };
 }
@@ -139,6 +165,10 @@ export async function closeApprovalsOfEndedSession(tx: Db, sessionId: string): P
     await markApprovalNotificationRead(tx, a, new Date());
     closed.push({ ...a, status: 'Cancelled' });
   }
+  await clearPreviews(
+    tx,
+    closed.map((a) => a.id),
+  );
   return closed;
 }
 
@@ -225,6 +255,7 @@ export async function decideApproval(
       where: { id: a.id, status: 'Pending' },
       data: { status: 'Expired' },
     });
+    await clearPreviews(ctx.prisma, [a.id]);
     throw new DecisionError('expired', 'This request expired; Claude Code handled it on the PC.');
   }
   const online =
@@ -306,6 +337,7 @@ export async function applyDecisionAck(
     data: { status },
   });
   if (r.count) {
+    await clearPreviews(ctx.prisma, [a.id]);
     await audit(ctx.prisma, {
       userId: a.userId,
       actorType: 'device',
@@ -332,9 +364,12 @@ export async function expireApprovals(ctx: Services): Promise<number> {
     });
     if (r.count) {
       n++;
+      await clearPreviews(ctx.prisma, [a.id]);
       await notifyApproval(ctx, { ...a, status: 'Expired' }, 'approval.updated');
     }
   }
+  // Any closed approval still holding a preview (belt and braces).
+  await clearPreviews(ctx.prisma);
   return n;
 }
 

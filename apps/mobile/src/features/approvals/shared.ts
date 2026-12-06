@@ -1,5 +1,10 @@
 import type { AskedQuestion } from '@pocket-agent/core';
-import { ApprovalResponse, type ApprovalDto, type DecideApprovalRequest } from '@pocket-agent/protocol';
+import {
+  ApprovalResponse,
+  INTEGRATION_TOOL_PREFIX,
+  type ApprovalDto,
+  type DecideApprovalRequest,
+} from '@pocket-agent/protocol';
 import { useEffect, useState } from 'react';
 import { apiRequest } from '@/lib/api';
 import { buzz, type Tone } from '@/ui/core';
@@ -14,7 +19,22 @@ export const APPROVAL_STATUS: Record<ApprovalDto['status'], { label: string; ton
 };
 
 /** What the request is, in plain words. */
-export function describeRequest(tool: string): { verb: string; label: string; shell: boolean } {
+export function describeRequest(
+  tool: string,
+  /** An integration action (MCP tool through Pocket Agent): its own words. */
+  preview?: ApprovalDto['preview'],
+): { verb: string; label: string; shell: boolean } {
+  if (preview) {
+    return {
+      verb: `${preview.action} with ${preview.integrationName}`,
+      label: preview.integrationName,
+      shell: false,
+    };
+  }
+  if (tool.startsWith(INTEGRATION_TOOL_PREFIX)) {
+    const integration = tool.slice(INTEGRATION_TOOL_PREFIX.length).split('__')[0] || 'an integration';
+    return { verb: `use ${integration}`, label: 'Integration', shell: false };
+  }
   switch (tool) {
     case 'Bash':
     case 'PowerShell':

@@ -23,6 +23,7 @@ import {
   isSessionEvent,
   markDeviceSessionsDisconnected,
 } from '../sessions/ingest.js';
+import { scrubPreview } from '../lib/privacy.js';
 
 /** Invalid frames tolerated per connection before it is closed. */
 const MAX_INVALID_FRAMES = 10;
@@ -233,7 +234,12 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
             if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
               return ack(msg.eventId); // concurrent replay already stored it
             }
-            throw err; // not acked → the agent resends after reconnecting
+            // Not acked → the agent resends after reconnecting. Logged without any email preview
+            // the frame carried (a database error can quote what it was writing).
+            throw scrubPreview(
+              err,
+              msg.eventType === 'agent.permission.requested' ? msg.payload.preview : undefined,
+            );
           }
           return;
         }

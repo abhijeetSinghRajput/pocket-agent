@@ -1,5 +1,6 @@
 'use client';
 
+import { IntegrationDetails } from '@/components/approvals/integration-details';
 import { ApprovalResponse, type ApprovalDto } from '@pocket-agent/protocol';
 import { Check, CheckCheck, Clock, X } from 'lucide-react';
 import { useState } from 'react';
@@ -30,7 +31,7 @@ export function PermissionSheet({
   const [error, setError] = useState<string | null>(null);
   // Allowing with "don't ask again in this session" (the PC offers it for some requests).
   const [forSession, setForSession] = useState(false);
-  const what = describeRequest(approval.toolName);
+  const what = describeRequest(approval.toolName, approval.preview);
   const shown = requestTarget(approval.toolName, approval.input) || readableInput(approval.input);
 
   async function decide(decision: 'allow' | 'deny', remember = false) {
@@ -76,10 +77,18 @@ export function PermissionSheet({
           {agentName(approval.provider)} wants to {what.verb}
         </p>
         <p className="mt-0.5 text-sm text-muted-foreground">
-          {what.label} · {approval.toolName}
+          {what.label} · {approval.preview ? approval.preview.tool : approval.toolName}
         </p>
+        {approval.preview ? (
+          <div className="mt-3">
+            <IntegrationDetails preview={approval.preview} />
+          </div>
+        ) : null}
         {/* Exactly what will run: the decision applies to this, unchanged. */}
-        <pre className="mt-3 max-h-[40dvh] overflow-auto rounded-2xl border bg-card px-4 py-3 font-mono text-[13px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
+        <pre
+          hidden={!!approval.preview}
+          className="mt-3 max-h-[40dvh] overflow-auto rounded-2xl border bg-card px-4 py-3 font-mono text-[13px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]"
+        >
           {what.shell
             ? shellTokens(shown).map((t, i) => (
                 <span key={i} className={t.cls}>

@@ -16,6 +16,7 @@ import { alpha, fonts, radius, useTheme } from '@/lib/theme';
 import { buzz, Card, Press, T } from '@/ui/core';
 import { Notice } from '@/ui/feedback';
 import { CodeBlock } from '@/ui/code-block';
+import { IntegrationDetails } from './integration-details';
 import { AnswerButtons, BigButton, CountdownPill, OptionMark, PermissionDecision, SentNote } from './parts';
 import {
   answerText,
@@ -241,7 +242,7 @@ export function ApprovalCard({
   const target = requestTarget(approval.toolName, approval.input);
   const expired = left <= 0;
 
-  const what = describeRequest(approval.toolName);
+  const what = describeRequest(approval.toolName, approval.preview);
   const shown = target || readableInput(approval.input);
   // Claude's own words for what the command is for, above it.
   const purpose = requestPurpose(approval.input);
@@ -425,9 +426,14 @@ export function ApprovalCard({
               tone="muted"
               style={{ fontSize: 11, lineHeight: 15, letterSpacing: 0.6, textTransform: 'uppercase' }}
             >
-              {what.label} · {approval.toolName}
+              {what.label} · {approval.preview ? approval.preview.tool : approval.toolName}
             </T>
-            {asking ? (
+            {approval.preview ? (
+              <IntegrationDetails
+                preview={approval.preview}
+                maxHeight={inSheet ? Math.round(height * 0.3) : 224}
+              />
+            ) : asking ? (
               <View
                 testID="approval-questions"
                 style={{

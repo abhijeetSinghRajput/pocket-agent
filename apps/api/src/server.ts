@@ -3,6 +3,7 @@ import { buildApp } from './app.js';
 import { EnvError, loadEnv } from './env.js';
 import { createPrisma, createRedis } from './infra.js';
 import { createFcmSender } from './notifications/push.js';
+import { LOG_REDACT_PATHS } from './lib/privacy.js';
 
 /** Hard limit on a graceful shutdown. */
 const SHUTDOWN_DEADLINE_MS = 10_000;
@@ -33,7 +34,8 @@ async function main(): Promise<void> {
     updates: { base: env.OTA_MANIFEST_BASE },
     logger: {
       level: env.LOG_LEVEL,
-      redact: ['req.headers.authorization', 'req.headers.cookie'],
+      // Secrets in headers, and integration previews (email content) anywhere in a logged object.
+      redact: LOG_REDACT_PATHS,
       ...(env.NODE_ENV === 'development' ? { transport: { target: 'pino-pretty' } } : {}),
     },
     health: {

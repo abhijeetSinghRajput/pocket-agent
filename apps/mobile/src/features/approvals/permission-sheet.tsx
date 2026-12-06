@@ -7,6 +7,7 @@ import { layout } from '@/lib/motion';
 import { T } from '@/ui/core';
 import { Notice } from '@/ui/feedback';
 import { CodeBlock } from '@/ui/code-block';
+import { IntegrationDetails } from './integration-details';
 import { CountdownInline, PermissionDecision, SheetFrame } from './parts';
 import {
   describeRequest,
@@ -36,7 +37,7 @@ export function PermissionSheet({
   const left = useCountdown(approval.expiresAt);
   const expired = left <= 0;
   const decision = useDecision(approval, onDone);
-  const what = describeRequest(approval.toolName);
+  const what = describeRequest(approval.toolName, approval.preview);
   const shown = requestTarget(approval.toolName, approval.input) || readableInput(approval.input);
   const purpose = requestPurpose(approval.input);
 
@@ -60,20 +61,26 @@ export function PermissionSheet({
           {agentName(approval.provider)} wants to {what.verb}
         </T>
         <T variant="small" tone="muted">
-          {what.label} · {approval.toolName}
+          {what.label} · {approval.preview ? approval.preview.tool : approval.toolName}
         </T>
         {purpose && (
           <T variant="small" numberOfLines={4} style={{ marginTop: 8 }}>
             {purpose}
           </T>
         )}
-        {/* Exactly what will run: the decision applies to this, unchanged. */}
-        <CodeBlock
-          text={shown}
-          shell={what.shell}
-          maxHeight={Math.round(height * 0.3)}
-          style={{ marginTop: 12 }}
-        />
+        {approval.preview ? (
+          <View style={{ marginTop: 12 }}>
+            <IntegrationDetails preview={approval.preview} maxHeight={Math.round(height * 0.3)} />
+          </View>
+        ) : (
+          // Exactly what will run: the decision applies to this, unchanged.
+          <CodeBlock
+            text={shown}
+            shell={what.shell}
+            maxHeight={Math.round(height * 0.3)}
+            style={{ marginTop: 12 }}
+          />
+        )}
       </View>
       <Animated.View
         layout={layout}

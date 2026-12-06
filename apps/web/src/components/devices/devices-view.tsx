@@ -5,6 +5,7 @@ import { DeviceListResponse, type DeviceDto } from '@pocket-agent/protocol';
 import { Laptop, Monitor, Plus, Server } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { AddDeviceDialog } from '@/components/devices/add-device-dialog';
+import { DeviceIntegrations } from '@/components/devices/device-integrations';
 import { DeviceStatusBadge } from '@/components/devices/device-status';
 import { PageHeader } from '@/components/page';
 import { Button } from '@/components/ui/button';
@@ -127,6 +128,9 @@ function DeviceRow({ device, onRevoke }: { device: DeviceDto; onRevoke: (d: Devi
           {/* Remounts when the server value changes (e.g. switched from another tab). */}
           <div className="border-t px-4 py-3">
             <AwayMode key={String(device.awayMode)} device={device} />
+          </div>
+          <div className="border-t px-4 py-3">
+            <DeviceIntegrations device={device} />
           </div>
           <div className="flex items-center justify-between gap-3 border-t px-4 py-2">
             <span className="text-xs text-muted-foreground">Paired {formatDate(device.createdAt)}</span>

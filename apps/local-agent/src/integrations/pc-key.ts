@@ -5,7 +5,7 @@ import {
   integrationKeyPair,
   keyFingerprint,
   toBase64Url,
-} from '@pocket-agent/core';
+} from '@pocket-agent/core/sealed-secret';
 import type { IntegrationKeyInfo } from '@pocket-agent/protocol';
 import type { Vault } from './vault.js';
 

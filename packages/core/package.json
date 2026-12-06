@@ -8,6 +8,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./sealed-secret": {
+      "types": "./dist/sealed-secret.d.ts",
+      "default": "./dist/sealed-secret.js"
     }
   },
   "files": [

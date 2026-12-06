@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { fromBase64Url, integrationKeyId, sealSecret } from '@pocket-agent/core';
+import { fromBase64Url, integrationKeyId, sealSecret } from '@pocket-agent/core/sealed-secret';
 import {
   IntegrationRequestPayload,
   type IntegrationAction,

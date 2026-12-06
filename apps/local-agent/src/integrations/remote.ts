@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { openSealedSecret, SealError } from '@pocket-agent/core';
+import { openSealedSecret, SealError } from '@pocket-agent/core/sealed-secret';
 import type {
   IntegrationAction,
   IntegrationErrorCode,

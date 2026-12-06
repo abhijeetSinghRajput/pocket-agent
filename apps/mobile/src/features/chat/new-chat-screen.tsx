@@ -43,6 +43,7 @@ import { newId } from '@/features/chat/upload';
 import { useDraftFiles } from '@/features/chat/use-draft-files';
 import { enableImagePaste, ensureImagePaste, type PastedImage } from '../../../modules/image-paste';
 import { apiRequest } from '@/lib/api';
+import { getDraft, saveDraft, useDraft } from '@/lib/drafts';
 import { useDevices } from '@/lib/data';
 import { dur, ease, enter, exit, layout } from '@/lib/motion';
 import { alpha, fonts, radius, useTheme } from '@/lib/theme';
@@ -61,7 +62,22 @@ export function NewChatScreen({ deviceId, path, name }: { deviceId: string; path
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const device = useDevices().state.data?.find((d) => d.id === deviceId);
-  const [text, setText] = useState('');
+  // What is typed stays on this phone until sent (per PC and folder): leaving and coming back,
+  // or closing the app, keeps it, like an open chat's draft.
+  const draftKey = `new:${deviceId}:${path}`;
+  const { ready: draftReady } = useDraft(draftKey);
+  const [text, setTyped] = useState(() => getDraft(draftKey).text);
+  const setText = (next: string) => {
+    setTyped(next);
+    saveDraft(draftKey, { ...getDraft(draftKey), text: next });
+  };
+  // Drafts are read from storage once: one that wasn't read yet comes back when it is.
+  const [restored, setRestored] = useState(false);
+  if (draftReady && !restored) {
+    setRestored(true);
+    const saved = getDraft(draftKey).text;
+    if (saved && !text) setTyped(saved);
+  }
   const dictation = useDictation(text, setText);
   const [dictates] = useState(canDictate);
   // null until picked: the new-chat default (Opus) applies; '' is the PC's own default.

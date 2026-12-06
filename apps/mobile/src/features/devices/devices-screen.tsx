@@ -11,8 +11,9 @@ import { apiRequest } from '@/lib/api';
 import { useDevices } from '@/lib/data';
 import { enter, exit, layout } from '@/lib/motion';
 import { radius, useTheme } from '@/lib/theme';
-import { Button, Card, Divider, IconTile, Press, T, buzz } from '@/ui/core';
+import { Button, Card, Divider, IconTile, Press, T, buzz, thud } from '@/ui/core';
 import { EmptyState, Notice, Skeleton } from '@/ui/feedback';
+import { Field } from '@/ui/form';
 import { Screen } from '@/ui/screen';
 import { Sheet } from '@/ui/sheet';
 
@@ -20,10 +21,13 @@ function DeviceRow({
   device,
   index,
   onRevoke,
+  onRename,
 }: {
   device: DeviceDto;
   index: number;
   onRevoke: (d: DeviceDto) => void;
+  /** Long-press: rename the PC. */
+  onRename: (d: DeviceDto) => void;
 }) {
   const { c } = useTheme();
   const { icon: Icon, label } = PLATFORM[device.platform];
@@ -43,7 +47,23 @@ function DeviceRow({
       style={{ opacity: revoked ? 0.6 : 1 }}
     >
       <Card style={{ overflow: 'hidden' }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }}>
+        <Press
+          accessibilityRole="button"
+          accessibilityLabel={device.name}
+          accessibilityHint={revoked ? undefined : 'Long-press to rename'}
+          accessibilityActions={revoked ? undefined : [{ name: 'longpress', label: 'Rename' }]}
+          onAccessibilityAction={() => onRename(device)}
+          disabled={revoked}
+          onLongPress={() => {
+            thud();
+            onRename(device);
+          }}
+          delayLongPress={350}
+          haptic={false}
+          scale={0.98}
+          testID="device-card"
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }}
+        >
           <IconTile icon={Icon} tone="muted" />
           <View style={{ flex: 1, minWidth: 0 }}>
             <T variant="bodyMedium" numberOfLines={1}>
@@ -59,7 +79,7 @@ function DeviceRow({
               {seen}
             </T>
           </View>
-        </View>
+        </Press>
         {!revoked && (
           <>
             <Divider />
@@ -163,6 +183,86 @@ function RevokeSheet({
   );
 }
 
+function RenameSheet({
+  device,
+  onClose,
+  onRenamed,
+}: {
+  device: DeviceDto | null;
+  onClose: () => void;
+  onRenamed: () => void;
+}) {
+  const [name, setName] = useState('');
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // The name stays while the sheet leaves; a newly opened sheet starts with the current name.
+  const [shown, setShown] = useState<DeviceDto | null>(device);
+  if (device && device !== shown) {
+    setShown(device);
+    setName(device.name);
+    setError(null);
+  }
+  const trimmed = name.trim();
+  const close = () => {
+    setError(null);
+    onClose();
+  };
+  async function save() {
+    if (!shown || pending) return;
+    if (!trimmed) return setError('Enter a name.');
+    if (trimmed === shown.name) return close();
+    setPending(true);
+    try {
+      await apiRequest(`/devices/${shown.id}`, null, { method: 'PATCH', body: { name: trimmed } });
+      buzz(true);
+      onRenamed();
+      close();
+    } catch (err) {
+      setError((err as Error).message);
+      buzz(false);
+    } finally {
+      setPending(false);
+    }
+  }
+  return (
+    <Sheet
+      open={!!device}
+      onClose={close}
+      dismissable={!pending}
+      title="Rename device"
+      description="The name this PC has in the app. The PC itself is not changed."
+    >
+      <View style={{ gap: 12, paddingTop: 4 }}>
+        <Field
+          label="Name"
+          value={name}
+          onChangeText={(t) => {
+            setName(t);
+            setError(null);
+          }}
+          error={error}
+          maxLength={100}
+          autoFocus
+          selectTextOnFocus
+          returnKeyType="done"
+          onSubmitEditing={() => void save()}
+          testID="rename-device-name"
+        />
+        <Button
+          label={pending ? 'Saving…' : 'Save'}
+          size="lg"
+          full
+          loading={pending}
+          disabled={!trimmed}
+          testID="rename-device-save"
+          onPress={() => void save()}
+        />
+        <Button label="Cancel" variant="outline" size="lg" full disabled={pending} onPress={close} />
+      </View>
+    </Sheet>
+  );
+}
+
 function LoadingRows() {
   return (
     <Animated.View
@@ -184,11 +284,12 @@ function LoadingRows() {
   );
 }
 
-/** The account's PCs: status, Away mode, revoke, and pairing a new one. */
+/** The account's PCs: status, Away mode, rename (long-press), revoke, and pairing a new one. */
 export function DevicesScreen() {
   const { state, refresh, refreshing } = useDevices();
   const [adding, setAdding] = useState(false);
   const [revoking, setRevoking] = useState<DeviceDto | null>(null);
+  const [renaming, setRenaming] = useState<DeviceDto | null>(null);
 
   const devices = state.data ?? [];
   // Revoked PCs are gone; online ones first, then by when they were last seen.
@@ -241,7 +342,7 @@ export function DevicesScreen() {
       {state.status === 'ready' && sorted.length > 0 && (
         <View accessibilityLabel="Devices" style={{ gap: 12 }}>
           {sorted.map((d, i) => (
-            <DeviceRow key={d.id} device={d} index={i} onRevoke={setRevoking} />
+            <DeviceRow key={d.id} device={d} index={i} onRevoke={setRevoking} onRename={setRenaming} />
           ))}
         </View>
       )}
@@ -252,6 +353,7 @@ export function DevicesScreen() {
         knownDeviceIds={devices.map((d) => d.id)}
         onPaired={() => void refresh()}
       />
+      <RenameSheet device={renaming} onClose={() => setRenaming(null)} onRenamed={() => void refresh()} />
       <RevokeSheet device={revoking} onClose={() => setRevoking(null)} onRevoked={() => void refresh()} />
     </Screen>
   );

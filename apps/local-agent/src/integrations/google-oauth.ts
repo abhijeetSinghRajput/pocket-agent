@@ -1,0 +1,246 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { createServer, type Server } from 'node:http';
+import type { GoogleClient, GoogleTokens, Vault } from './vault.js';
+
+/**
+ * Google OAuth for integrations, done entirely on this PC (owner decision): the PKCE verifier,
+ * the client secret and every token stay here, and access tokens are refreshed directly with
+ * Google. No Pocket Agent server takes part. (Sign-in from the phone, Milestone 4, only relays the
+ * one-time authorization code to this PC.)
+ */
+
+export const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
+export const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
+export const DEFAULT_REDIRECT_URI = 'http://localhost:8765/oauth/callback';
+/** Refresh this long before the access token expires. */
+const REFRESH_MARGIN_MS = 120_000;
+
+export type FetchFn = typeof fetch;
+
+/** The account must sign in again (refresh token revoked, expired, or never obtained). */
+export class NeedsAuthError extends Error {
+  readonly code = 'needs_auth';
+}
+
+const b64url = (b: Buffer) => b.toString('base64url');
+
+export interface PendingSignIn {
+  url: string;
+  state: string;
+  verifier: string;
+  redirectUri: string;
+}
+
+/** The consent URL; keep `verifier` and `state` until the redirect comes back. */
+export function buildAuthUrl(
+  client: GoogleClient,
+  scopes: string[],
+  redirectUri = client.redirectUri ?? DEFAULT_REDIRECT_URI,
+): PendingSignIn {
+  const verifier = b64url(randomBytes(32));
+  const state = b64url(randomBytes(16));
+  const url = new URL(GOOGLE_AUTH_URL);
+  url.search = new URLSearchParams({
+    client_id: client.clientId,
+    redirect_uri: redirectUri,
+    response_type: 'code',
+    scope: scopes.join(' '),
+    // A refresh token, and a fresh consent so Google issues one even if it did before.
+    access_type: 'offline',
+    prompt: 'consent',
+    state,
+    code_challenge: b64url(createHash('sha256').update(verifier).digest()),
+    code_challenge_method: 'S256',
+  }).toString();
+  return { url: url.toString(), state, verifier, redirectUri };
+}
+
+/** The authorization code from the redirect URL; checks `state` and Google's error. */
+export function parseRedirect(redirect: string, expectedState: string): string {
+  let url: URL;
+  try {
+    url = new URL(redirect.trim());
+  } catch {
+    throw new Error('That is not the address of the page Google opened');
+  }
+  const error = url.searchParams.get('error');
+  if (error) {
+    throw new Error(
+      error === 'access_denied'
+        ? 'Sign-in was cancelled in Google'
+        : error === 'admin_policy_enforced'
+          ? "This Google account's administrator blocks this app (admin_policy_enforced)"
+          : `Google returned an error: ${error}`,
+    );
+  }
+  const state = url.searchParams.get('state') ?? '';
+  const a = Buffer.from(state);
+  const b = Buffer.from(expectedState);
+  if (a.length !== b.length || !a.equals(b))
+    throw new Error('This sign-in link does not belong to this request (state mismatch)');
+  const code = url.searchParams.get('code');
+  if (!code) throw new Error('The address has no authorization code');
+  return code;
+}
+
+async function tokenRequest(
+  fetchFn: FetchFn,
+  body: Record<string, string>,
+): Promise<Record<string, unknown>> {
+  const res = await fetchFn(GOOGLE_TOKEN_URL, {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams(body),
+    signal: AbortSignal.timeout(30_000),
+  });
+  const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok) {
+    const error = typeof json['error'] === 'string' ? json['error'] : `http_${res.status}`;
+    // Never include the response body beyond Google's error code: it may echo request data.
+    if (error === 'invalid_grant')
+      throw new NeedsAuthError('Google sign-in has expired or was revoked; sign in again');
+    throw new Error(`Google token request failed: ${error}`);
+  }
+  return json;
+}
+
+export async function exchangeCode(
+  client: GoogleClient,
+  pending: Pick<PendingSignIn, 'verifier' | 'redirectUri'>,
+  code: string,
+  fetchFn: FetchFn = fetch,
+  now = Date.now(),
+): Promise<GoogleTokens> {
+  const j = await tokenRequest(fetchFn, {
+    grant_type: 'authorization_code',
+    code,
+    redirect_uri: pending.redirectUri,
+    client_id: client.clientId,
+    client_secret: client.clientSecret,
+    code_verifier: pending.verifier,
+  });
+  if (typeof j['refresh_token'] !== 'string') {
+    throw new Error('Google did not return a refresh token (was offline access granted?)');
+  }
+  return {
+    refreshToken: j['refresh_token'],
+    ...(typeof j['access_token'] === 'string' ? { accessToken: j['access_token'] } : {}),
+    ...(typeof j['expires_in'] === 'number' ? { expiresAt: now + j['expires_in'] * 1000 } : {}),
+    ...(typeof j['scope'] === 'string' ? { scope: j['scope'] } : {}),
+    obtainedAt: new Date(now).toISOString(),
+  };
+}
+
+/**
+ * Hands out a valid access token for one integration, refreshing it directly with Google when it
+ * is about to expire. Concurrent callers share one refresh.
+ */
+export class GoogleTokenSource {
+  private inflight: Promise<string> | null = null;
+
+  constructor(
+    private readonly vault: Vault,
+    private readonly integrationId: string,
+    private readonly fetchFn: FetchFn = fetch,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  async accessToken(): Promise<string> {
+    const tokens = await this.vault.getGoogleTokens(this.integrationId);
+    if (!tokens) throw new NeedsAuthError('Not signed in to Google yet');
+    if (tokens.accessToken && tokens.expiresAt && tokens.expiresAt - REFRESH_MARGIN_MS > this.now()) {
+      return tokens.accessToken;
+    }
+    this.inflight ??= this.refresh(tokens).finally(() => {
+      this.inflight = null;
+    });
+    return this.inflight;
+  }
+
+  /** Forces the next call to refresh (after the server rejected the token). */
+  async invalidate(): Promise<void> {
+    const tokens = await this.vault.getGoogleTokens(this.integrationId);
+    if (tokens?.accessToken) {
+      const { accessToken: _drop, expiresAt: _exp, ...rest } = tokens;
+      await this.vault.setGoogleTokens(this.integrationId, rest);
+    }
+  }
+
+  private async refresh(tokens: GoogleTokens): Promise<string> {
+    const client = await this.vault.getGoogleClient();
+    if (!client) throw new NeedsAuthError('No Google client on this PC (pocket-agent mcp google client)');
+    const j = await tokenRequest(this.fetchFn, {
+      grant_type: 'refresh_token',
+      refresh_token: tokens.refreshToken,
+      client_id: client.clientId,
+      client_secret: client.clientSecret,
+    });
+    if (typeof j['access_token'] !== 'string') throw new Error('Google returned no access token');
+    const next: GoogleTokens = {
+      ...tokens,
+      accessToken: j['access_token'],
+      expiresAt: this.now() + (typeof j['expires_in'] === 'number' ? j['expires_in'] : 3600) * 1000,
+      // Google may rotate the refresh token.
+      ...(typeof j['refresh_token'] === 'string' ? { refreshToken: j['refresh_token'] } : {}),
+    };
+    await this.vault.setGoogleTokens(this.integrationId, next);
+    return next.accessToken!;
+  }
+}
+
+/**
+ * Waits for Google's redirect on this PC (sign-in in a browser on this PC). Listens on the
+ * loopback address only, answers only the redirect path, and closes after the first valid code
+ * or the timeout.
+ */
+export function waitForLoopbackCode(
+  pending: Pick<PendingSignIn, 'redirectUri' | 'state'>,
+  timeoutMs = 10 * 60_000,
+): { code: Promise<string>; close: () => void } {
+  const target = new URL(pending.redirectUri);
+  if (target.protocol !== 'http:' || !['localhost', '127.0.0.1'].includes(target.hostname)) {
+    throw new Error('The redirect URI is not a loopback address; paste the address instead');
+  }
+  let server: Server | null = null;
+  let timer: NodeJS.Timeout | null = null;
+  const close = () => {
+    if (timer) clearTimeout(timer);
+    server?.close();
+    server = null;
+  };
+  const code = new Promise<string>((resolve, reject) => {
+    server = createServer((req, res) => {
+      const url = new URL(req.url ?? '/', `http://${target.host}`);
+      if (url.pathname !== target.pathname) {
+        res.writeHead(404).end();
+        return;
+      }
+      try {
+        const c = parseRedirect(url.toString(), pending.state);
+        res
+          .writeHead(200, { 'content-type': 'text/plain; charset=utf-8' })
+          .end('Pocket Agent: signed in. You can close this tab.');
+        close();
+        resolve(c);
+      } catch (err) {
+        res
+          .writeHead(400, { 'content-type': 'text/plain; charset=utf-8' })
+          .end(`Pocket Agent: ${(err as Error).message}`);
+        if (url.searchParams.get('error')) {
+          close();
+          reject(err as Error);
+        }
+      }
+    });
+    server.once('error', (err) => {
+      close();
+      reject(new Error(`Could not listen on ${target.host}: ${err.message}`));
+    });
+    server.listen(Number(target.port || 80), '127.0.0.1');
+    timer = setTimeout(() => {
+      close();
+      reject(new Error('Timed out waiting for Google sign-in'));
+    }, timeoutMs);
+  });
+  return { code, close };
+}

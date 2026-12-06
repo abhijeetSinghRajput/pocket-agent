@@ -1,0 +1,173 @@
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import type { ProviderId } from '@pocket-agent/protocol';
+import type { McpGateway } from './gateway.js';
+import type { SessionRefs } from './phone-approver.js';
+
+/**
+ * The MCP servers a chat's agent gets for this PC's integrations: one stdio bridge per enabled
+ * integration, named `pa_<id>`, in each agent's own format. Only these bridge tools are ever
+ * pre-approved inside an agent (the gateway asks the user itself); every other tool keeps the
+ * agent's normal permission flow.
+ */
+
+export interface BridgeLauncher {
+  command: string;
+  /** Arguments before the bridge's own (for example a loader in development). */
+  args: string[];
+  /** The bridge script. */
+  script: string;
+}
+
+/** `node mcp-bridge.js` next to the CLI; in development (tsx) the .ts source with the same loaders. */
+export function bridgeLauncher(
+  cliDir: string,
+  execPath = process.execPath,
+  execArgv = process.execArgv,
+): BridgeLauncher | null {
+  const js = path.join(cliDir, 'mcp-bridge.js');
+  if (existsSync(js)) return { command: execPath, args: [], script: js };
+  const ts = path.join(cliDir, 'mcp-bridge.ts');
+  if (existsSync(ts)) return { command: execPath, args: [...execArgv], script: ts };
+  return null;
+}
+
+export interface McpServerSpec {
+  /** `pa_<integration id>`: the server name the agent sees. */
+  name: string;
+  integration: string;
+  command: string;
+  args: string[];
+}
+
+export interface ChatServers {
+  /** The chat's random reference (bind it to the session id once known; release at the end). */
+  ref: string;
+  servers: McpServerSpec[];
+}
+
+export const BRIDGE_PREFIX = 'pa_';
+
+export class AgentIntegrations {
+  constructor(
+    private readonly gateway: Pick<McpGateway, 'forAgent' | 'cachedToolNames'>,
+    readonly refs: SessionRefs,
+    private readonly launcher: BridgeLauncher | null,
+    private readonly home: string,
+  ) {}
+
+  /** Servers for a chat starting now; null when the agent gets none (nothing enabled for it). */
+  forChat(provider: ProviderId, sessionId?: string): ChatServers | null {
+    if (!this.launcher) return null;
+    const configs = this.gateway.forAgent(provider);
+    if (!configs.length) return null;
+    const ref = this.refs.create(provider, sessionId);
+    return {
+      ref,
+      servers: configs.map((c) => ({
+        name: `${BRIDGE_PREFIX}${c.id}`,
+        integration: c.id,
+        command: this.launcher!.command,
+        args: [
+          ...this.launcher!.args,
+          this.launcher!.script,
+          '--home',
+          this.home,
+          '--integration',
+          c.id,
+          '--agent',
+          provider,
+          '--session',
+          ref,
+        ],
+      })),
+    };
+  }
+
+  bind(ref: string, sessionId: string): void {
+    this.refs.bind(ref, sessionId);
+  }
+
+  release(ref: string): void {
+    this.refs.release(ref);
+  }
+
+  /**
+   * Whether a permission prompt is about one of this chat's bridge tools: the title must name a
+   * `pa_` server of this chat and one of that integration's real tools. Anything else (unknown
+   * server, unknown tool, ambiguous) is not a bridge tool and goes through the normal flow.
+   */
+  isBridgeCall(servers: McpServerSpec[], titles: Iterable<string>): boolean {
+    for (const title of titles) {
+      const hit = bridgeToolFromTitle(
+        title,
+        servers.map((s) => s.name),
+      );
+      if (!hit) continue;
+      const integration = hit.server.slice(BRIDGE_PREFIX.length);
+      if (this.gateway.cachedToolNames(integration).includes(hit.tool)) return true;
+    }
+    return false;
+  }
+}
+
+/**
+ * The bridge server and tool a prompt title names, in the forms agents use (verified
+ * 2026-12-06): Claude `mcp__pa_x__tool`, Antigravity `Run mcp_pa_x_tool`, Cursor
+ * `pa_x-tool: tool`, Copilot's tool_call `pa_x-tool`, OpenCode `pa_x_tool`.
+ */
+export function bridgeToolFromTitle(
+  title: string,
+  serverNames: string[],
+): { server: string; tool: string } | null {
+  let t = title.trim().replace(/^Run\s+/i, '');
+  const colon = t.indexOf(':');
+  if (colon > 0) t = t.slice(0, colon).trim();
+  // Longest server name first, so pa_mail_2 is not read as pa_mail + "2_…".
+  for (const s of [...serverNames].sort((a, b) => b.length - a.length)) {
+    if (!s.startsWith(BRIDGE_PREFIX)) continue;
+    for (const prefix of [`mcp__${s}__`, `mcp_${s}_`, `${s}-`, `${s}__`, `${s}_`]) {
+      if (t.startsWith(prefix) && t.length > prefix.length)
+        return { server: s, tool: t.slice(prefix.length) };
+    }
+  }
+  return null;
+}
+
+/** A Claude tool name `mcp__pa_<id>__<tool>` of one of this chat's bridge servers. */
+export function isClaudeBridgeTool(toolName: string, servers: McpServerSpec[]): boolean {
+  return servers.some(
+    (s) => toolName.startsWith(`mcp__${s.name}__`) && toolName.length > `mcp__${s.name}__`.length,
+  );
+}
+
+/** Claude Agent SDK `mcpServers`. */
+export function claudeServers(
+  servers: McpServerSpec[],
+): Record<string, { type: 'stdio'; command: string; args: string[]; env: Record<string, string> }> {
+  return Object.fromEntries(
+    servers.map((s) => [s.name, { type: 'stdio' as const, command: s.command, args: s.args, env: {} }]),
+  );
+}
+
+/** ACP `session/new` `mcpServers` (stdio: every ACP agent supports it). */
+export function acpServers(
+  servers: McpServerSpec[],
+): Array<{ name: string; command: string; args: string[]; env: [] }> {
+  return servers.map((s) => ({ name: s.name, command: s.command, args: s.args, env: [] }));
+}
+
+/**
+ * Codex `thread/start` `config` overrides. A long tool timeout: a call may wait for the user's
+ * decision on their phone (Codex's default is 60 s).
+ */
+export function codexConfig(servers: McpServerSpec[]): Record<string, unknown> {
+  return {
+    mcp_servers: Object.fromEntries(
+      servers.map((s) => [
+        s.name,
+        { command: s.command, args: s.args, tool_timeout_sec: 900, startup_timeout_sec: 30 },
+      ]),
+    ),
+  };
+}

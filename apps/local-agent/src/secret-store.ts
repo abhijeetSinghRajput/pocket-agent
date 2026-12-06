@@ -29,17 +29,33 @@ function powershell(script: string, stdin: string): Promise<string> {
   });
 }
 
-const PROTECT = `Add-Type -AssemblyName System.Security
+const protectScript = (entropy: string) => `Add-Type -AssemblyName System.Security
 $in = [Console]::In.ReadToEnd()
 $data = [Text.Encoding]::UTF8.GetBytes($in)
-$ent = [Text.Encoding]::UTF8.GetBytes('${ENTROPY}')
+$ent = [Text.Encoding]::UTF8.GetBytes('${entropy}')
 [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect($data, $ent, 'CurrentUser'))`;
 
-const UNPROTECT = `Add-Type -AssemblyName System.Security
+const unprotectScript = (entropy: string) => `Add-Type -AssemblyName System.Security
 $in = [Console]::In.ReadToEnd().Trim()
-$ent = [Text.Encoding]::UTF8.GetBytes('${ENTROPY}')
+$ent = [Text.Encoding]::UTF8.GetBytes('${entropy}')
 $plain = [Security.Cryptography.ProtectedData]::Unprotect([Convert]::FromBase64String($in), $ent, 'CurrentUser')
 [Console]::Out.Write([Text.Encoding]::UTF8.GetString($plain))`;
+
+const PROTECT = protectScript(ENTROPY);
+const UNPROTECT = unprotectScript(ENTROPY);
+
+/**
+ * Windows DPAPI (CurrentUser scope) with the caller's own entropy, for other secrets than the
+ * device credential (the integration vault). Plain text must be ASCII: callers base64-encode it.
+ * The text goes through stdin, never the command line.
+ */
+export function dpapiProtect(plain: string, entropy: string): Promise<string> {
+  return powershell(protectScript(entropy), plain);
+}
+
+export function dpapiUnprotect(blob: string, entropy: string): Promise<string> {
+  return powershell(unprotectScript(entropy), blob);
+}
 
 export function createSecretStore(home: string, platform: NodeJS.Platform = process.platform): SecretStore {
   if (platform === 'win32') {

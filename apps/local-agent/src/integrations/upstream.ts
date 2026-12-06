@@ -1,0 +1,409 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import {
+  Client,
+  SSEClientTransport,
+  StreamableHTTPClientTransport,
+  type CallToolResult,
+  type ElicitRequest,
+  type ElicitResult,
+  type Tool,
+  type Transport,
+} from '@modelcontextprotocol/client';
+import { getDefaultEnvironment, StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import type { IntegrationConfig } from './config.js';
+import { NeedsAuthError, type FetchFn } from './google-oauth.js';
+
+/**
+ * One connection from the gateway to one upstream MCP server (stdio, Streamable HTTP or legacy
+ * SSE), shared by every chat that uses the integration. Connects on first use, keeps the tool
+ * list, reconnects after a drop (with back-off after failures), and closes a stdio server that
+ * has been idle a while.
+ *
+ * A tools/call is never retried after a lost connection: it may already have run (an email sent
+ * twice is worse than an error).
+ */
+
+export type UpstreamState = 'disabled' | 'idle' | 'connecting' | 'ready' | 'needs_auth' | 'error';
+
+export interface UpstreamStatus {
+  state: UpstreamState;
+  error?: string;
+  /** When the next connection attempt is allowed (after failures). */
+  retryAt?: number;
+  protocolVersion?: string;
+  server?: { name: string; version: string };
+  tools?: Tool[];
+  connectedAt?: number;
+}
+
+/** What a tool call was for, so a confirmation prompt from the server can be tied to it. */
+export interface CallContext {
+  tool: string;
+  args: Record<string, unknown>;
+  /** Set by the gateway when the user already approved this exact call. */
+  approvedByUser: boolean;
+  /** Who made the call and from which chat, so a server's question reaches the right chat. */
+  agent?: string;
+  sessionRef?: string;
+  signal?: AbortSignal;
+}
+
+/** Answers a confirmation (MCP elicitation) the server sends during a call. */
+export type ElicitationHandler = (
+  prompt: ElicitRequest['params'],
+  call: CallContext | undefined,
+) => Promise<ElicitResult>;
+
+export interface UpstreamDeps {
+  /** Secret values by name (env vars or header values), from the vault. */
+  secrets: () => Promise<Record<string, string>>;
+  /** Bearer token for Google sign-in integrations. */
+  accessToken?: () => Promise<string>;
+  /** Called when the server rejected the bearer token, before one retry. */
+  invalidateToken?: () => Promise<void>;
+  onElicitation: ElicitationHandler;
+  fetch?: FetchFn;
+  log?: (level: 'info' | 'warn', msg: string) => void;
+  now?: () => number;
+  /** Tests: replace the transport. */
+  makeTransport?: (config: IntegrationConfig) => Promise<Transport>;
+  clientVersion?: string;
+  /** Stdio servers unused this long are closed (they start again on the next use). */
+  idleMs?: number;
+}
+
+const CONNECT_TIMEOUT_MS = 30_000;
+const LIST_TIMEOUT_MS = 30_000;
+/** A call may wait on the user's decision on their phone. */
+const CALL_TIMEOUT_MS = 15 * 60_000;
+const MAX_BACKOFF_MS = 60_000;
+
+export class Upstream {
+  private client: Client | null = null;
+  private connecting: Promise<Client> | null = null;
+  private status_: UpstreamStatus;
+  private failures = 0;
+  private idleTimer: NodeJS.Timeout | null = null;
+  private inflight = 0;
+  private stderrTail = '';
+  private readonly calls = new AsyncLocalStorage<CallContext>();
+  /** Calls in progress, for prompts that arrive outside the call's async context (2025-era servers). */
+  private readonly active = new Set<CallContext>();
+  private secretValues: string[] = [];
+  /** Set when sign-in failed inside the transport (the SDK wraps that error). */
+  private authFailure: Error | null = null;
+
+  constructor(
+    private config: IntegrationConfig,
+    private readonly deps: UpstreamDeps,
+  ) {
+    this.status_ = { state: config.enabled ? 'idle' : 'disabled' };
+  }
+
+  get id(): string {
+    return this.config.id;
+  }
+
+  status(): UpstreamStatus {
+    return structuredClone(this.status_);
+  }
+
+  /** New configuration: drops the connection if anything that matters for it changed. */
+  async reconfigure(config: IntegrationConfig): Promise<void> {
+    const reconnect =
+      JSON.stringify([config.transport, config.secrets, config.auth]) !==
+      JSON.stringify([this.config.transport, this.config.secrets, this.config.auth]);
+    this.config = config;
+    if (!config.enabled) {
+      await this.close();
+      this.status_ = { state: 'disabled' };
+      return;
+    }
+    if (reconnect) {
+      await this.close();
+      this.failures = 0;
+      this.status_ = { state: 'idle' };
+    } else if (this.status_.state === 'disabled') {
+      this.status_ = { state: 'idle' };
+    }
+  }
+
+  /** The server's tools (connecting first if needed). */
+  async tools(refresh = false): Promise<Tool[]> {
+    const client = await this.ensure();
+    if (!refresh && this.status_.tools) return this.status_.tools;
+    return this.track(async () => {
+      const tools: Tool[] = [];
+      let cursor: string | undefined;
+      // Servers may page their tool list.
+      for (let page = 0; page < 20; page++) {
+        const r = await client.listTools(cursor ? { cursor } : undefined, { timeout: LIST_TIMEOUT_MS });
+        tools.push(...r.tools);
+        cursor = r.nextCursor;
+        if (!cursor) break;
+      }
+      this.status_.tools = tools;
+      return tools;
+    });
+  }
+
+  /** Runs a tool. Prompts the server sends meanwhile go to `onElicitation` with this call's context. */
+  async call(
+    tool: string,
+    args: Record<string, unknown>,
+    approvedByUser: boolean,
+    signal?: AbortSignal,
+    caller: { agent?: string; sessionRef?: string } = {},
+  ): Promise<CallToolResult> {
+    const client = await this.ensure();
+    const ctx: CallContext = { tool, args, approvedByUser, ...caller, ...(signal ? { signal } : {}) };
+    this.active.add(ctx);
+    try {
+      return await this.track(() =>
+        this.calls.run(
+          ctx,
+          () =>
+            client.callTool(
+              { name: tool, arguments: args },
+              { timeout: CALL_TIMEOUT_MS, ...(signal ? { signal } : {}) },
+            ) as Promise<CallToolResult>,
+        ),
+      );
+    } catch (err) {
+      if (this.authFailure) {
+        // Signed out since connecting (token revoked, password changed): say so, and start over.
+        const failure = this.authFailure;
+        await this.close();
+        this.status_ = { state: 'needs_auth', error: this.redact(failure.message) };
+        throw new NeedsAuthError(`${this.config.name} needs sign-in: ${this.redact(failure.message)}`);
+      }
+      // No `cause`: the original error may hold a secret value; only the redacted text goes on.
+      // eslint-disable-next-line preserve-caught-error
+      throw new Error(this.redact((err as Error).message));
+    } finally {
+      this.active.delete(ctx);
+    }
+  }
+
+  /** Connects now (for `mcp test`); resolves with the status. */
+  async test(): Promise<UpstreamStatus> {
+    try {
+      await this.tools(true);
+    } catch {
+      // the status says what went wrong
+    }
+    return this.status();
+  }
+
+  async close(): Promise<void> {
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.idleTimer = null;
+    const c = this.client;
+    this.client = null;
+    this.connecting = null;
+    if (c) await c.close().catch(() => undefined);
+    if (this.status_.state === 'ready' || this.status_.state === 'connecting') {
+      this.status_ = { state: this.config.enabled ? 'idle' : 'disabled' };
+    }
+  }
+
+  private async track<T>(fn: () => Promise<T>): Promise<T> {
+    this.inflight++;
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    try {
+      return await fn();
+    } finally {
+      this.inflight--;
+      this.armIdle();
+    }
+  }
+
+  private armIdle(): void {
+    if (this.config.transport.type !== 'stdio' || this.inflight > 0) return;
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.idleTimer = setTimeout(
+      () => {
+        if (this.inflight === 0) void this.close();
+      },
+      this.deps.idleMs ?? 15 * 60_000,
+    );
+    this.idleTimer.unref();
+  }
+
+  private now(): number {
+    return (this.deps.now ?? Date.now)();
+  }
+
+  private ensure(): Promise<Client> {
+    if (!this.config.enabled) return Promise.reject(new Error(`${this.config.name} is turned off`));
+    if (this.client) return Promise.resolve(this.client);
+    if (this.connecting) return this.connecting;
+    if (this.status_.retryAt && this.status_.retryAt > this.now()) {
+      const secs = Math.ceil((this.status_.retryAt - this.now()) / 1000);
+      return Promise.reject(
+        new Error(
+          `${this.config.name} is unavailable (${this.status_.error ?? 'error'}); retrying in ${secs}s`,
+        ),
+      );
+    }
+    this.connecting = this.connect().finally(() => {
+      this.connecting = null;
+    });
+    return this.connecting;
+  }
+
+  private async connect(): Promise<Client> {
+    this.status_ = { state: 'connecting' };
+    this.stderrTail = '';
+    this.authFailure = null;
+    const client = new Client(
+      { name: 'pocket-agent-gateway', version: this.deps.clientVersion ?? '0' },
+      {
+        capabilities: { elicitation: { form: {} } },
+        // Speaks MCP 2026-07-28 where the server does (Google's approval prompts need it), 2025 otherwise.
+        versionNegotiation: { mode: 'auto', probe: { timeoutMs: 15_000 } },
+      },
+    );
+    client.setRequestHandler('elicitation/create', async (req) => {
+      const ctx = this.calls.getStore() ?? (this.active.size === 1 ? [...this.active][0] : undefined);
+      try {
+        return await this.deps.onElicitation(req.params, ctx);
+      } catch (err) {
+        this.deps.log?.('warn', `${this.config.id}: confirmation failed: ${(err as Error).message}`);
+        return { action: 'decline' };
+      }
+    });
+    try {
+      const secrets = await this.deps.secrets();
+      this.secretValues = Object.values(secrets).filter((v) => v.length >= 4);
+      const transport = await (this.deps.makeTransport ?? ((c) => this.makeTransport(c, secrets)))(
+        this.config,
+      );
+      await withTimeout(client.connect(transport), CONNECT_TIMEOUT_MS, 'connecting timed out');
+    } catch (err) {
+      await client.close().catch(() => undefined);
+      throw this.fail(err as Error);
+    }
+    client.onclose = () => {
+      if (this.client !== client) return;
+      this.client = null;
+      this.status_ = { ...this.status_, state: this.config.enabled ? 'idle' : 'disabled' };
+      this.deps.log?.('info', `${this.config.id}: connection closed`);
+    };
+    client.onerror = (err) => {
+      this.deps.log?.('warn', `${this.config.id}: ${this.redact(err.message)}`);
+    };
+    this.client = client;
+    this.failures = 0;
+    const server = client.getServerVersion();
+    this.status_ = {
+      state: 'ready',
+      connectedAt: this.now(),
+      ...(client.getNegotiatedProtocolVersion()
+        ? { protocolVersion: client.getNegotiatedProtocolVersion()! }
+        : {}),
+      ...(server ? { server: { name: server.name, version: server.version } } : {}),
+    };
+    return client;
+  }
+
+  /** Records a failed connection: needs sign-in, or an error with back-off before the next try. */
+  private fail(err: Error): Error {
+    const needsAuth =
+      err instanceof NeedsAuthError ||
+      this.authFailure !== null ||
+      /\b401\b|unauthori[sz]ed|invalid[_ ]token/i.test(err.message);
+    const detail = this.redact(
+      [
+        this.authFailure?.message ?? err.message,
+        this.stderrTail.trim() ? `server said: ${this.stderrTail.trim().slice(-400)}` : '',
+      ]
+        .filter(Boolean)
+        .join(' — '),
+    );
+    if (needsAuth) {
+      this.status_ = { state: 'needs_auth', error: detail };
+      return new NeedsAuthError(`${this.config.name} needs sign-in: ${detail}`);
+    }
+    this.failures++;
+    const backoff = Math.min(MAX_BACKOFF_MS, 1000 * 2 ** (this.failures - 1));
+    this.status_ = { state: 'error', error: detail, retryAt: this.now() + backoff };
+    return new Error(`${this.config.name} could not connect: ${detail}`);
+  }
+
+  /** Removes secret values from text that may be shown or logged. */
+  redact(text: string): string {
+    let out = text;
+    for (const v of this.secretValues) out = out.split(v).join('***');
+    return out.replace(/Bearer\s+[A-Za-z0-9._~+/=-]{8,}/g, 'Bearer ***');
+  }
+
+  private async makeTransport(
+    config: IntegrationConfig,
+    secrets: Record<string, string>,
+  ): Promise<Transport> {
+    const t = config.transport;
+    const secretFor = (name: string, prefix?: string) => {
+      const v = secrets[name];
+      if (v === undefined)
+        throw new Error(`the secret "${name}" is not set (pocket-agent mcp secret set ${config.id} ${name})`);
+      return `${prefix ?? ''}${v}`;
+    };
+    if (t.type === 'stdio') {
+      // A small default environment (PATH, APPDATA, …), not the agent's whole environment.
+      const env: Record<string, string> = { ...getDefaultEnvironment(), ...t.env };
+      for (const s of config.secrets) env[s.name] = secretFor(s.name, s.prefix);
+      const transport = new StdioClientTransport({
+        command: t.command,
+        args: t.args,
+        env,
+        ...(t.cwd ? { cwd: t.cwd } : {}),
+        stderr: 'pipe',
+      });
+      transport.stderr?.on('data', (d: Buffer) => {
+        this.stderrTail = (this.stderrTail + d.toString('utf8')).slice(-2000);
+      });
+      return transport;
+    }
+    const staticHeaders: Record<string, string> = { ...t.headers };
+    for (const s of config.secrets) staticHeaders[s.name] = secretFor(s.name, s.prefix);
+    const baseFetch = this.deps.fetch ?? fetch;
+    const authed: FetchFn = async (input, init) => {
+      const send = async () => {
+        const headers = new Headers(init?.headers);
+        for (const [k, v] of Object.entries(staticHeaders)) headers.set(k, v);
+        if (config.auth.kind === 'google' && this.deps.accessToken) {
+          const token = await this.deps.accessToken().catch((err: Error) => {
+            if (err instanceof NeedsAuthError) this.authFailure = err;
+            throw err;
+          });
+          headers.set('authorization', `Bearer ${token}`);
+        }
+        return baseFetch(input, { ...init, headers });
+      };
+      let res = await send();
+      // An expired or revoked Google token: refresh once. The server rejected the request
+      // before doing anything, so sending it again is safe.
+      if (res.status === 401 && config.auth.kind === 'google' && this.deps.invalidateToken) {
+        await this.deps.invalidateToken();
+        res = await send();
+      }
+      if (res.status === 401) this.authFailure ??= new NeedsAuthError('the server rejected the credentials');
+      return res;
+    };
+    const url = new URL(t.url);
+    return t.type === 'http'
+      ? new StreamableHTTPClientTransport(url, { fetch: authed })
+      : new SSEClientTransport(url, { fetch: authed });
+  }
+}
+
+function withTimeout<T>(p: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: NodeJS.Timeout;
+  return Promise.race([
+    p,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(message)), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { QuestionAnswers } from './approvals.js';
+import { IntegrationPreview, QuestionAnswers } from './approvals.js';
 import { AttachmentRefs } from './attachments.js';
 import { SessionCapabilities } from './capabilities.js';
 import { defineEvent } from './envelope.js';
@@ -83,6 +83,12 @@ export const AgentPermissionRequested = defineEvent(
      * 0.1.8; only narrow, session-only rules).
      */
     remember: z.string().max(300).optional(),
+    /**
+     * An MCP integration action (tool `mcp__pa_<id>__<tool>`): what it does. The API keeps it on
+     * the approval only — stripped from the stored event and never put in a push — and clears it
+     * when the approval closes. `input` carries argument names only, as for any MCP tool.
+     */
+    preview: IntegrationPreview.optional(),
   }),
 );
 export const AgentPermissionResolved = defineEvent(

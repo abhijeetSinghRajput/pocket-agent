@@ -7,6 +7,12 @@ import type { CommandAck } from './instructions.js';
 import { approvalGate, reportSdkMessage, type ManagedApprovalOptions, type QueryFn } from './managed.js';
 import { reportTurnUsage } from '../../sessions/turn-usage.js';
 import { SdkTurnTokens } from './turn-tokens.js';
+import {
+  claudeServers,
+  isClaudeBridgeTool,
+  type AgentIntegrations,
+  type ChatServers,
+} from '../../integrations/agent-servers.js';
 
 interface Item {
   commandId: string;
@@ -29,6 +35,8 @@ interface Woken {
   current: Item | null;
   query: Query | null;
   abort: AbortController;
+  /** Pocket Agent integration bridges this process was given (MCP servers pa_<id>). */
+  mcp?: ChatServers | null;
   /** The effort the process was started with (it can't change mid-process). */
   effort: TurnEffort | undefined;
   /** The mode and model in use (switched only when a message asks for others). */
@@ -84,6 +92,9 @@ export class IdleWake {
   private readonly briefed = new Set<string>();
   /** Folder where files from the app are saved (readable by woken turns). */
   filesRoot: string | undefined;
+
+  /** This PC's MCP integrations, given to each woken turn as stdio bridges. */
+  integrations: AgentIntegrations | null = null;
 
   constructor(
     private readonly registry: SessionRegistry,
@@ -235,13 +246,21 @@ export class IdleWake {
     // While this process is open, the app can switch its mode and model at once (configure).
     this.registry.setMetadata(sessionId, { [LIVE_SETTINGS_METADATA]: 'on' });
     const first = inbox[0];
+    const gate = approvalGate(this.registry, sessionId, this.approvals, this.now);
+    w.mcp = this.integrations?.forChat('claude-code', sessionId) ?? null;
+    const servers = w.mcp?.servers ?? [];
     try {
       w.query = this.query({
         prompt: this.messages(sessionId, w),
         options: {
           cwd,
           resume: sessionId, // same session id, full history
-          canUseTool: approvalGate(this.registry, sessionId, this.approvals, this.now),
+          // Only this turn's Pocket Agent bridge tools are pre-approved (the gateway asks itself).
+          canUseTool: (toolName, toolInput, opts) =>
+            servers.length && isClaudeBridgeTool(toolName, servers)
+              ? Promise.resolve({ behavior: 'allow' as const, updatedInput: toolInput })
+              : gate(toolName, toolInput, opts),
+          ...(servers.length ? { mcpServers: claudeServers(servers) } : {}),
           permissionMode: first?.permissionMode ?? 'default',
           abortController: w.abort,
           ...(first?.model ? { model: first.model } : {}),
@@ -393,6 +412,7 @@ export class IdleWake {
   private finish(sessionId: string, w: Woken, reason: string): void {
     if (w.finished) return;
     w.finished = true;
+    if (w.mcp) this.integrations?.release(w.mcp.ref);
     if (w.idleTimer) clearTimeout(w.idleTimer);
     if (this.woken.get(sessionId) === w) {
       this.woken.delete(sessionId);

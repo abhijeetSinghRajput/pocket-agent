@@ -1,0 +1,165 @@
+import { randomBytes } from 'node:crypto';
+import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { z } from 'zod';
+import { dpapiProtect, dpapiUnprotect } from '../secret-store.js';
+
+/**
+ * The integration vault: every secret an integration needs (API keys, header values, the Google
+ * client secret, refresh and access tokens), in one file encrypted with Windows DPAPI (current
+ * user, own entropy). On other platforms a 0600 file, like the device credential.
+ *
+ * Secrets never leave this module except to the gateway in this process, which hands them to a
+ * stdio server as environment variables or to an HTTP server as request headers.
+ */
+
+export interface Protector {
+  protect(plain: string): Promise<string>;
+  unprotect(blob: string): Promise<string>;
+}
+
+const ENTROPY = 'Pocket Agent-integrations-v1';
+
+export function platformProtector(platform: NodeJS.Platform = process.platform): Protector {
+  if (platform === 'win32') {
+    return { protect: (p) => dpapiProtect(p, ENTROPY), unprotect: (b) => dpapiUnprotect(b, ENTROPY) };
+  }
+  // Same protection as the device credential on these platforms: a file only this user can read.
+  return { protect: async (p) => p, unprotect: async (b) => b };
+}
+
+const GoogleTokens = z.object({
+  refreshToken: z.string(),
+  accessToken: z.string().optional(),
+  /** ms since epoch */
+  expiresAt: z.number().optional(),
+  scope: z.string().optional(),
+  obtainedAt: z.string(),
+});
+export type GoogleTokens = z.infer<typeof GoogleTokens>;
+
+const GoogleClient = z.object({
+  clientId: z.string().min(1),
+  clientSecret: z.string().min(1),
+  /** Registered on the client for sign-in on this PC (a loopback URL). */
+  redirectUri: z.string().url().optional(),
+});
+export type GoogleClient = z.infer<typeof GoogleClient>;
+
+const VaultData = z.object({
+  version: z.literal(1).default(1),
+  /** This PC's Google OAuth client (the owner's personal-mode client). */
+  googleClient: GoogleClient.optional(),
+  integrations: z
+    .record(
+      z.string(),
+      z.object({
+        secrets: z.record(z.string(), z.string()).default({}),
+        google: GoogleTokens.optional(),
+      }),
+    )
+    .default({}),
+});
+export type VaultData = z.infer<typeof VaultData>;
+
+export class Vault {
+  private cache: { data: VaultData; mtimeMs: number; size: number } | null = null;
+  private queue: Promise<unknown> = Promise.resolve();
+
+  constructor(
+    readonly file: string,
+    private readonly protector: Protector = platformProtector(),
+  ) {}
+
+  static inHome(home: string, protector?: Protector): Vault {
+    return new Vault(path.join(home, 'integrations.vault'), protector);
+  }
+
+  /** Decrypted contents (cached until the file changes, for example after a CLI edit). */
+  async read(): Promise<VaultData> {
+    const st = await stat(this.file).catch(() => null);
+    if (!st) return VaultData.parse({});
+    if (this.cache && this.cache.mtimeMs === st.mtimeMs && this.cache.size === st.size)
+      return structuredClone(this.cache.data);
+    const blob = (await readFile(this.file, 'utf8')).trim();
+    let data: VaultData;
+    try {
+      const json = Buffer.from(await this.protector.unprotect(blob), 'base64').toString('utf8');
+      data = VaultData.parse(JSON.parse(json));
+    } catch {
+      // Unreadable (another Windows user, another PC, corrupted): never guess, never overwrite silently.
+      throw new Error(
+        'The integration vault could not be decrypted on this PC/user. Remove it with: pocket-agent mcp reset-vault',
+      );
+    }
+    this.cache = { data, mtimeMs: st.mtimeMs, size: st.size };
+    return structuredClone(data);
+  }
+
+  /** Changes the vault; serialised so concurrent updates in this process never lose each other. */
+  update(change: (data: VaultData) => void): Promise<void> {
+    const run = this.queue.then(async () => {
+      const data = await this.read();
+      change(data);
+      await this.write(VaultData.parse(data));
+    });
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
+  private async write(data: VaultData): Promise<void> {
+    await mkdir(path.dirname(this.file), { recursive: true });
+    const blob = await this.protector.protect(Buffer.from(JSON.stringify(data), 'utf8').toString('base64'));
+    const tmp = `${this.file}.${randomBytes(6).toString('hex')}.tmp`;
+    await writeFile(tmp, blob, { encoding: 'utf8', mode: 0o600 });
+    await chmod(tmp, 0o600).catch(() => undefined);
+    await rename(tmp, this.file);
+    const st = await stat(this.file);
+    this.cache = { data: structuredClone(data), mtimeMs: st.mtimeMs, size: st.size };
+  }
+
+  async getSecrets(id: string): Promise<Record<string, string>> {
+    return (await this.read()).integrations[id]?.secrets ?? {};
+  }
+
+  setSecret(id: string, name: string, value: string): Promise<void> {
+    return this.update((d) => {
+      const entry = (d.integrations[id] ??= { secrets: {} });
+      entry.secrets[name] = value;
+    });
+  }
+
+  async getGoogleTokens(id: string): Promise<GoogleTokens | undefined> {
+    return (await this.read()).integrations[id]?.google;
+  }
+
+  setGoogleTokens(id: string, tokens: GoogleTokens | undefined): Promise<void> {
+    return this.update((d) => {
+      const entry = (d.integrations[id] ??= { secrets: {} });
+      if (tokens) entry.google = tokens;
+      else delete entry.google;
+    });
+  }
+
+  async getGoogleClient(): Promise<GoogleClient | undefined> {
+    return (await this.read()).googleClient;
+  }
+
+  setGoogleClient(client: GoogleClient): Promise<void> {
+    return this.update((d) => {
+      d.googleClient = GoogleClient.parse(client);
+    });
+  }
+
+  /** Forgets everything stored for an integration (when it is removed). */
+  removeIntegration(id: string): Promise<void> {
+    return this.update((d) => {
+      delete d.integrations[id];
+    });
+  }
+
+  async reset(): Promise<void> {
+    await rm(this.file, { force: true });
+    this.cache = null;
+  }
+}

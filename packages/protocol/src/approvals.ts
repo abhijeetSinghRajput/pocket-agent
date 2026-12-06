@@ -3,6 +3,37 @@ import { ApprovalStatus, ProviderId } from './enums.js';
 
 const iso = z.iso.datetime({ offset: true });
 
+/**
+ * What an MCP integration action is about, for deciding on the phone (owner decision 2026-12-06,
+ * option A): the integration and action, and for email only To / Cc / Subject and the first 300
+ * characters of the body. Kept on the approval only (never in the event log or a push), and
+ * cleared when the approval closes. Integration approvals offer Allow once / Deny only.
+ */
+export const INTEGRATION_PREVIEW_BODY_MAX = 300;
+export const IntegrationPreview = z.object({
+  /** Integration id on the PC (gmail) and its display name (Gmail). */
+  integration: z.string().min(1).max(32),
+  integrationName: z.string().min(1).max(80),
+  /** The MCP tool, and what it does in plain words ("send an email"). */
+  tool: z.string().min(1).max(128),
+  action: z.string().min(1).max(120),
+  sensitive: z.boolean(),
+  /** `tool`: Pocket Agent's own ask. `server`: the integration's server asked for confirmation. */
+  kind: z.enum(['tool', 'server']),
+  /** The server's own question (kind `server`), truncated. */
+  message: z.string().max(INTEGRATION_PREVIEW_BODY_MAX).optional(),
+  fields: z
+    .array(
+      z.object({ label: z.string().min(1).max(40), value: z.string().max(INTEGRATION_PREVIEW_BODY_MAX) }),
+    )
+    .max(6)
+    .default([]),
+});
+export type IntegrationPreview = z.infer<typeof IntegrationPreview>;
+
+/** MCP tools of Pocket Agent integrations as agents see them: mcp__pa_<integration>__<tool>. */
+export const INTEGRATION_TOOL_PREFIX = 'mcp__pa_';
+
 export const ApprovalDto = z.object({
   id: z.string(),
   sessionId: z.string(),
@@ -18,6 +49,8 @@ export const ApprovalDto = z.object({
   input: z.string(),
   /** What "Allow for this session" would allow (null: not offered for this request). */
   remember: z.string().nullable().default(null),
+  /** An MCP integration action: what it does (null for coding-agent tools, and once closed). */
+  preview: IntegrationPreview.nullable().default(null),
   status: ApprovalStatus,
   /** Set as soon as someone decides; status becomes Approved/Denied once the PC applied it. */
   decision: z.enum(['allow', 'deny']).nullable(),

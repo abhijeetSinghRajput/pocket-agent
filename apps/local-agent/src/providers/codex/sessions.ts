@@ -15,6 +15,7 @@ import type { ManagedApprovalOptions } from '../claude-code/managed.js';
 import type { ManagedRuntime } from '../types.js';
 import { codexAnswer, isCodexApproval, readCodexRequest } from './approvals.js';
 import { AppServerClient, type Transport } from './rpc.js';
+import { codexConfig, type AgentIntegrations, type ChatServers } from '../../integrations/agent-servers.js';
 import { addTokens, reportTurnUsage, type TurnTokens } from '../../sessions/turn-usage.js';
 
 /**
@@ -87,6 +88,8 @@ interface Instruction {
 
 interface Thread {
   id: string;
+  /** Pocket Agent integration bridges this thread was given (MCP servers pa_<id>). */
+  mcp?: ChatServers | null;
   inbox: Instruction[];
   current: Instruction | null;
   /** The running turn (null: idle). */
@@ -114,6 +117,8 @@ interface Thread {
 export class CodexSessions implements ManagedRuntime {
   private readonly threads = new Map<string, Thread>();
   private client: Promise<AppServerClient> | null = null;
+  /** This PC's MCP integrations, given to each thread as stdio bridges (per-thread config). */
+  integrations: AgentIntegrations | null = null;
 
   constructor(
     private readonly registry: SessionRegistry,
@@ -145,9 +150,11 @@ export class CodexSessions implements ManagedRuntime {
     const client = await this.ensureClient();
     // Codex's own default protection (Auto) unless another mode was chosen: never less.
     const { approvalPolicy, sandbox } = codexPolicy(input.permissionMode);
+    const mcp = this.integrations?.forChat('codex') ?? null;
     const settings = {
       approvalPolicy,
       sandbox,
+      ...(mcp ? { config: codexConfig(mcp.servers) } : {}),
       ...(input.model ? { model: input.model } : {}),
       developerInstructions: CODEX_APP_CONTEXT,
     };
@@ -169,8 +176,10 @@ export class CodexSessions implements ManagedRuntime {
       started = await client.request('thread/start', { cwd: projectPath, ...settings });
     }
     const id = started.thread.id;
+    if (mcp) this.integrations?.bind(mcp.ref, id);
     const t: Thread = {
       id,
+      mcp,
       inbox: [],
       current: null,
       turnId: null,
@@ -370,6 +379,7 @@ export class CodexSessions implements ManagedRuntime {
   private close(t: Thread, reason: string): void {
     if (t.closed) return;
     t.closed = true;
+    if (t.mcp) this.integrations?.release(t.mcp.ref);
     this.cancelWaiting(t);
     if (t.current?.commandId) this.ack(t.current.commandId, 'Failed', { error: `session_${reason}` });
     for (const item of t.inbox)
@@ -472,6 +482,14 @@ export class CodexSessions implements ManagedRuntime {
    */
   private async onRequest(method: string, params: Json): Promise<unknown> {
     const t = this.threads.get(String(params['threadId'] ?? ''));
+    // Codex asks before running an MCP tool (an elicitation). For this thread's own Pocket Agent
+    // bridge servers the bridge is pre-approved (the gateway asks the user itself); any other
+    // server's question is declined. Pending end-to-end verification (Codex sign-in, 2026-12-06).
+    if (method === 'mcpServer/elicitation/request') {
+      const server = String(params['serverName'] ?? '');
+      const ours = !!t && !t.closed && !!t.mcp?.servers.some((x) => x.name === server);
+      return ours ? { action: 'accept', content: {} } : { action: 'decline' };
+    }
     if (!isCodexApproval(method) || !t || t.closed) {
       throw new Error(`${method} is not supported by Pocket Agent`);
     }

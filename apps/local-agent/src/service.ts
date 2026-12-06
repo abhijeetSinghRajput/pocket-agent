@@ -7,6 +7,11 @@ import { runInstaller, type InstallResult } from './installers.js';
 import { isHelperSession } from './providers/claude-code/helper-sessions.js';
 import { listFolders } from './folders.js';
 import { IngestServer } from './ingest-server.js';
+import { McpGateway } from './integrations/gateway.js';
+import { IntegrationStore } from './integrations/store.js';
+import { Vault } from './integrations/vault.js';
+import { AgentIntegrations, type BridgeLauncher } from './integrations/agent-servers.js';
+import { PhoneApprover, SessionRefs } from './integrations/phone-approver.js';
 import { AgentLink, type LinkEvents } from './link.js';
 import { Outbox } from './outbox.js';
 import { loadPolicy, type Policy } from './policy.js';
@@ -75,6 +80,8 @@ export interface ServiceOptions {
   acp?: () => Transport;
   /** false: don't look for Antigravity CLI (tests). */
   antigravity?: false;
+  /** How agents start the MCP bridge (null/absent: integrations are not offered to chats). */
+  mcpBridge?: BridgeLauncher | null;
   /** `opencode acp` stand-in (tests); false: don't look for OpenCode. */
   opencode?: (() => Transport) | false;
   /** `copilot --acp` stand-in (tests); false: don't look for Copilot CLI. */
@@ -106,6 +113,8 @@ export class AgentService {
   readonly wake: IdleWake;
   readonly link: AgentLink;
   readonly ingest: IngestServer;
+  /** MCP integrations on this PC, used by agents through the stdio bridge. */
+  readonly integrations: McpGateway;
   private readonly hooks: ClaudeHookHandler;
   private readonly discovery: ClaudeDiscovery;
   /** Codex chats the user runs in the terminal or VS Code, followed from Codex's session files. */
@@ -284,6 +293,33 @@ export class AgentService {
       activeSessions: () => this.registry.live().length,
       ...(opts.heartbeatMs ? { heartbeatMs: opts.heartbeatMs } : {}),
     });
+    this.integrations = new McpGateway({
+      store: IntegrationStore.inHome(opts.home),
+      vault: Vault.inHome(opts.home),
+      log: opts.log,
+      version: opts.agentVersion,
+    });
+    // Integration approvals go to the phone through the same path as every other approval.
+    const refs = new SessionRefs();
+    this.integrations.approver = new PhoneApprover({
+      refs,
+      broker: this.approvals,
+      event: (id, type, payload) => this.registry.event(id, type, payload),
+      remoteEnabled: () => this.policy.remoteApproval,
+      log: opts.log,
+    });
+    const chatServers = new AgentIntegrations(this.integrations, refs, opts.mcpBridge ?? null, opts.home);
+    for (const runtime of [
+      this.managed,
+      this.wake,
+      this.codex,
+      this.antigravity,
+      this.opencode,
+      this.copilot,
+      this.cursor,
+    ]) {
+      runtime.integrations = chatServers;
+    }
     this.ingest = new IngestServer(opts.home, {
       hook: (p) => this.hooks.handle(p),
       listSessions: () =>
@@ -298,6 +334,10 @@ export class AgentService {
       stopSession: (id) => this.managed.stop(id),
       reloadPolicy: (focus) => this.reloadPolicy(focus),
       status: () => ({ connected: this.link.isOpen, version: opts.agentVersion }),
+      mcp: (id, agent, message, signal, sessionRef) =>
+        this.integrations.handleBridge(id, agent, message, signal, sessionRef),
+      reloadIntegrations: () => this.integrations.reload(),
+      listIntegrations: () => this.integrations.list(),
     });
 
     this.link.on('connected', () => this.flush());
@@ -565,6 +605,10 @@ export class AgentService {
           .catch((err: Error) => this.opts.log('warn', `could not update the hooks: ${err.message}`));
     }
     this.policy = await loadPolicy(this.opts.home);
+    // A broken integrations file must not stop the agent: integrations stay off until it is fixed.
+    await this.integrations
+      .reload()
+      .catch((err: Error) => this.opts.log('warn', `MCP integrations not loaded: ${err.message}`));
     await this.ingest.start();
     this.discovery.start();
     this.codexWatch.start();
@@ -613,6 +657,7 @@ export class AgentService {
     while (this.outbox.size && this.link.isOpen && Date.now() < deadline)
       await new Promise((r) => setTimeout(r, 50));
     await this.ingest.stop();
+    await this.integrations.close().catch(() => undefined);
     this.link.stop();
   }
 }

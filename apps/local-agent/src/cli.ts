@@ -57,6 +57,8 @@ import { copilotCommand, detectCopilot } from './providers/copilot/copilot.js';
 import { findCodex, spawnAppServer } from './providers/codex/rpc.js';
 import { createSecretStore } from './secret-store.js';
 import { AgentService } from './service.js';
+import { registerMcpCommands } from './integrations/cli.js';
+import { bridgeLauncher } from './integrations/agent-servers.js';
 import {
   autostartCurrent,
   checkApi,
@@ -967,6 +969,7 @@ export function buildCli(): Command {
         platform: currentPlatform(),
         query: query as unknown as QueryFn,
         log,
+        mcpBridge: bridgeLauncher(path.dirname(CLI_PATH)),
       });
       const link = service.link;
       link.on('log', log);
@@ -1329,6 +1332,8 @@ export function buildCli(): Command {
         fail((e as Error).message);
       }
     });
+
+  registerMcpCommands(program);
 
   return program;
 }

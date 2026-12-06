@@ -17,6 +17,7 @@ import { acpAppContext } from '../claude-code/app-context.js';
 import { AppServerClient, spawnLines, type Transport } from '../codex/rpc.js';
 import type { ManagedRuntime } from '../types.js';
 import { antigravityCommand } from './detect.js';
+import { acpServers, type AgentIntegrations, type ChatServers } from '../../integrations/agent-servers.js';
 import { reportTurnUsage, type TurnTokens } from '../../sessions/turn-usage.js';
 
 /**
@@ -82,6 +83,10 @@ interface Chat {
   /** Model and mode in use (only sent again when they change). */
   model?: string;
   mode?: TurnMode;
+  /** Pocket Agent integration bridges this chat was given (MCP servers pa_<id>). */
+  mcp?: ChatServers;
+  /** Every title each tool call was given (Copilot names the server only in the first). */
+  titles: Map<string, Set<string>>;
 }
 
 /** What differs between the coding agents spoken to over ACP (Antigravity, OpenCode). */
@@ -116,6 +121,8 @@ export const ANTIGRAVITY_PROFILE: AcpProfile = {
 export class AcpSessions implements ManagedRuntime {
   private readonly chats = new Map<string, Chat>();
   private client: Promise<AppServerClient> | null = null;
+  /** This PC's MCP integrations, given to each chat as stdio bridges (none: no integrations). */
+  integrations: AgentIntegrations | null = null;
 
   constructor(
     private readonly registry: SessionRegistry,
@@ -157,6 +164,7 @@ export class AcpSessions implements ManagedRuntime {
     const st = await stat(projectPath).catch(() => null);
     if (!st?.isDirectory()) throw new Error(`Not a directory: ${projectPath}`);
     const client = await this.ensureClient();
+    const mcp = this.integrations?.forChat(this.profile.provider) ?? null;
     // An ended chat continues: Antigravity reopens the session (its whole conversation) from its
     // own history on this PC, without sending it again.
     const created = await client
@@ -173,19 +181,26 @@ export class AcpSessions implements ManagedRuntime {
         {
           ...(input.resumeSessionId ? { sessionId: input.resumeSessionId } : {}),
           cwd: projectPath,
-          mcpServers: [],
+          mcpServers: mcp ? acpServers(mcp.servers) : [],
         },
       )
       .catch((err: Error) => {
+        if (mcp) this.integrations?.release(mcp.ref);
         // Not signed in on this PC: said so in the app's words, with how to sign in.
         throw /auth(entication|orization)? required|not (signed|logged) in|unauthenticated/i.test(err.message)
           ? new Error('provider_signed_out')
           : err;
       });
     const id = created.sessionId ?? input.resumeSessionId;
-    if (!id) throw new Error(`${this.profile.name} did not start a session`);
+    if (!id) {
+      if (mcp) this.integrations?.release(mcp.ref);
+      throw new Error(`${this.profile.name} did not start a session`);
+    }
+    if (mcp) this.integrations?.bind(mcp.ref, id);
     const c: Chat = {
       id,
+      ...(mcp ? { mcp } : {}),
+      titles: new Map(),
       inbox: [],
       current: null,
       busy: false,
@@ -430,6 +445,7 @@ export class AcpSessions implements ManagedRuntime {
     c.busy = false;
     c.tools.clear();
     c.calls.clear();
+    c.titles.clear();
     this.cancelWaiting(c);
     void this.pump(c);
   }
@@ -437,6 +453,7 @@ export class AcpSessions implements ManagedRuntime {
   private close(c: Chat, reason: string): void {
     if (c.closed) return;
     c.closed = true;
+    if (c.mcp) this.integrations?.release(c.mcp.ref);
     if (c.current?.commandId) this.ack(c.current.commandId, 'Failed', { error: `session_${reason}` });
     for (const item of c.inbox)
       if (item.commandId) this.ack(item.commandId, 'Failed', { error: `session_${reason}` });
@@ -485,6 +502,7 @@ export class AcpSessions implements ManagedRuntime {
     // then only the status): what is known is kept together.
     const call = mergeCall(c.calls.get(id), u);
     c.calls.set(id, call);
+    noteTitle(c, id, u);
     // Shown once it runs, or as soon as it says what it is (a permission request may follow).
     if (!shown && status === 'pending' && !hasDetail(call)) return;
     if (!shown) {
@@ -521,12 +539,20 @@ export class AcpSessions implements ManagedRuntime {
     // The request says most about the call (Copilot's later updates say only its status).
     const call = mergeCall(c.calls.get(toolCallId), (params['toolCall'] ?? {}) as Json);
     if (toolCallId) c.calls.set(toolCallId, call);
+    noteTitle(c, toolCallId, (params['toolCall'] ?? {}) as Json);
     const what = c.tools.get(toolCallId) ?? describeTool(call);
     if (toolCallId && !c.tools.has(toolCallId)) {
       // The step shows in the chat as what was asked about (it runs once allowed).
       this.flushText(c);
       c.tools.set(toolCallId, what);
       this.registry.event(c.id, 'agent.tool.started', { toolUseId: toolCallId, ...what });
+    }
+    // A Pocket Agent integration tool (pa_<id>): the bridge itself is pre-approved here; the
+    // gateway asks the user on their phone for anything that needs it. Only when the prompt
+    // clearly names one of this chat's bridge tools; anything else takes the normal path.
+    if (c.mcp && this.integrations?.isBridgeCall(c.mcp.servers, titlesOf(c, toolCallId, call))) {
+      const once = options.find((o) => o['kind'] === 'allow_once');
+      if (once) return { outcome: { outcome: 'selected', optionId: once['optionId'] } };
     }
     // Unique on this PC: the chat's id, then the tool call's.
     const requestId = truncate(`${c.id}:${toolCallId || this.now()}`, 200);
@@ -645,6 +671,24 @@ export function describeTool(u: Json): { toolName: string; input: string } {
 }
 
 /** A tool call's details so far, with what an update adds (empty values never replace known ones). */
+/** Keeps every title a tool call was given. */
+function noteTitle(c: Chat, toolCallId: string, u: Json): void {
+  if (!toolCallId) return;
+  for (const key of ['title', 'name'] as const) {
+    const v = u[key];
+    if (typeof v !== 'string' || !v) continue;
+    const set = c.titles.get(toolCallId) ?? new Set<string>();
+    if (set.size < 8) set.add(v.slice(0, 300));
+    c.titles.set(toolCallId, set);
+  }
+}
+
+function titlesOf(c: Chat, toolCallId: string, call: Json): string[] {
+  const out = [...(c.titles.get(toolCallId) ?? [])];
+  if (typeof call['title'] === 'string') out.push(call['title']);
+  return out;
+}
+
 function mergeCall(known: Json | undefined, u: Json): Json {
   const out: Json = { ...(known ?? {}) };
   for (const key of ['kind', 'title', 'name', 'status'] as const) {

@@ -14,6 +14,12 @@ import { summarizeToolInput, summarizeToolOutput } from './summarize.js';
 import { describeRules, sessionRules } from './session-rules.js';
 import { reportTurnUsage } from '../../sessions/turn-usage.js';
 import { SdkTurnTokens } from './turn-tokens.js';
+import {
+  claudeServers,
+  isClaudeBridgeTool,
+  type AgentIntegrations,
+  type ChatServers,
+} from '../../integrations/agent-servers.js';
 
 export type QueryFn = (args: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => Query;
 
@@ -56,6 +62,8 @@ interface Managed {
   interrupted: boolean;
   abort: AbortController;
   query: Query | null;
+  /** Pocket Agent integration bridges this chat was given (MCP servers pa_<id>). */
+  mcp?: ChatServers | null;
   toolNames: Map<string, string>;
   /** Each turn's tokens (main agent, sub-agents and side calls), counted once. */
   tokens: SdkTurnTokens;
@@ -208,6 +216,9 @@ export class ManagedSessions {
   /** Where files sent with messages are saved: readable by sessions started here. */
   filesRoot: string | undefined;
 
+  /** This PC's MCP integrations, given to each chat as stdio bridges (none: no integrations). */
+  integrations: AgentIntegrations | null = null;
+
   isManaged = (id: string) => this.sessions.has(id);
 
   ids(): string[] {
@@ -265,7 +276,15 @@ export class ManagedSessions {
       'managed',
     );
 
-    const canUseTool = approvalGate(this.registry, id, this.approvals, this.now);
+    const gate = approvalGate(this.registry, id, this.approvals, this.now);
+    m.mcp = this.integrations?.forChat('claude-code', id) ?? null;
+    const servers = m.mcp?.servers ?? [];
+    // Only this chat's Pocket Agent bridge tools (mcp__pa_<id>__*) are pre-approved: the gateway
+    // asks the user itself for anything that needs it. Every other tool goes through the gate.
+    const canUseTool: typeof gate = (toolName, toolInput, opts) =>
+      servers.length && isClaudeBridgeTool(toolName, servers)
+        ? Promise.resolve({ behavior: 'allow', updatedInput: toolInput })
+        : gate(toolName, toolInput, opts);
 
     m.query = this.query({
       prompt: this.messages(id, m),
@@ -279,6 +298,7 @@ export class ManagedSessions {
         ...(input.model ? { model: input.model } : {}),
         ...(input.effort ? { effort: input.effort } : {}),
         ...(this.filesRoot ? { additionalDirectories: [this.filesRoot] } : {}),
+        ...(servers.length ? { mcpServers: claudeServers(servers) } : {}),
         // Started from the app: Claude is told the user is on their phone, away from this PC.
         ...(input.commandId ? { systemPrompt: appSystemPrompt } : {}),
         // Lets the hook relay skip this session (its events come from this stream).
@@ -434,6 +454,7 @@ export class ManagedSessions {
       }
     } finally {
       m.closed = true;
+      if (m.mcp) this.integrations?.release(m.mcp.ref);
       // Anything still waiting will never run.
       if (m.current?.commandId) this.ack(m.current.commandId, 'Failed', { error: `session_${reason}` });
       for (const item of m.inbox)

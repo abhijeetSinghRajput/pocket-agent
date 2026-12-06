@@ -18,6 +18,19 @@ export interface IngestHandlers {
   stopSession(externalSessionId: string): Promise<boolean>;
   /** Live state for `pocket-agent status` / `connect` / `doctor`. */
   status?(): { connected: boolean; version: string };
+  /**
+   * MCP integrations: one JSON-RPC message from the stdio bridge for an integration, on behalf
+   * of an agent (null for notifications); and re-reading / listing them for the CLI.
+   */
+  mcp?(
+    integration: string,
+    agent: string,
+    message: Record<string, unknown>,
+    signal: AbortSignal,
+    sessionRef?: string,
+  ): Promise<object | null>;
+  reloadIntegrations?(): Promise<void>;
+  listIntegrations?(): Promise<unknown>;
 }
 
 export class HttpError extends Error {
@@ -123,6 +136,32 @@ export class IngestServer {
           ...(typeof b['model'] === 'string' ? { model: b['model'] } : {}),
         });
         return send(201, r);
+      }
+      const mcp = /^\/mcp\/([a-z][a-z0-9_]{1,31})$/.exec(url.pathname);
+      if (req.method === 'POST' && mcp && this.handlers.mcp) {
+        const agent = String(req.headers['x-pocket-agent-agent'] ?? '');
+        if (!/^[a-z][a-z0-9-]{1,31}$/.test(agent)) return send(400, { error: 'agent header required' });
+        const ref = String(req.headers['x-pocket-agent-session'] ?? '');
+        if (ref && !/^[A-Za-z0-9_-]{8,64}$/.test(ref)) return send(400, { error: 'bad session reference' });
+        const body = await readJson(req);
+        // The agent gave up (closed the bridge): stop waiting on its behalf.
+        const abort = new AbortController();
+        res.on('close', () => {
+          if (!res.writableFinished) abort.abort();
+        });
+        const out = await this.handlers.mcp(mcp[1]!, agent, body, abort.signal, ref || undefined);
+        return out ? send(200, out) : send(204);
+      }
+      if (
+        req.method === 'POST' &&
+        url.pathname === '/integrations/reload' &&
+        this.handlers.reloadIntegrations
+      ) {
+        await this.handlers.reloadIntegrations();
+        return send(204);
+      }
+      if (req.method === 'GET' && url.pathname === '/integrations' && this.handlers.listIntegrations) {
+        return send(200, await this.handlers.listIntegrations());
       }
       const stop = /^\/sessions\/([\w-]{1,200})\/stop$/.exec(url.pathname);
       if (req.method === 'POST' && stop) {

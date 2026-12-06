@@ -29,6 +29,8 @@ await build({
   entryPoints: {
     cli: path.join(root, 'src/cli.ts'),
     'hook-relay': path.join(root, 'src/hook-relay.ts'),
+    // What agents launch as the MCP server for an integration (Node built-ins only).
+    'mcp-bridge': path.join(root, 'src/mcp-bridge.ts'),
   },
   outdir: path.join(out, 'dist'),
   bundle: true,

@@ -185,6 +185,10 @@ export const FOLDERS_MIN_AGENT_VERSION = '0.1.7';
 export const SetAwayModeRequest = z.object({ awayMode: z.boolean() });
 export type SetAwayModeRequest = z.infer<typeof SetAwayModeRequest>;
 
+/** `PATCH /devices/:id`: the PC's name in the app (the PC keeps its own hostname). */
+export const RenameDeviceRequest = z.object({ name: z.string().trim().min(1).max(100) });
+export type RenameDeviceRequest = z.infer<typeof RenameDeviceRequest>;
+
 export const DeviceListResponse = z.object({ devices: z.array(DeviceDto) });
 export type DeviceListResponse = z.infer<typeof DeviceListResponse>;
 

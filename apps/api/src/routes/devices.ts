@@ -10,6 +10,7 @@ import {
   AgentAccount,
   OtherAgent,
   PairDeviceRequest,
+  RenameDeviceRequest,
   type DeviceDto,
   type PairingCodeResponse,
 } from '@pocket-agent/protocol';
@@ -127,6 +128,45 @@ export async function deviceRoutes(app: FastifyInstance, ctx: AppContext & { bus
       orderBy: { createdAt: 'desc' },
     });
     return { devices: devices.map(toDeviceDto) };
+  });
+
+  /** Renames a PC as the app shows it (the PC itself keeps its hostname). */
+  app.patch('/devices/:id', { preHandler: [trusted, user], config: limit(ctx, 30) }, async (req, reply) => {
+    const params = DeviceIdParam.safeParse(req.params);
+    if (!params.success) return reply.code(404).send({ error: 'not_found' });
+    const body = RenameDeviceRequest.safeParse(req.body);
+    if (!body.success)
+      return reply.code(400).send({ error: 'invalid_request', message: 'Enter a name (up to 100 characters).' });
+    const userId = req.user!.id;
+    const device = await ctx.prisma.device.findFirst({ where: { id: params.data.id, userId } });
+    if (!device) return reply.code(404).send({ error: 'not_found' });
+    if (device.revokedAt) return reply.code(409).send({ error: 'device_revoked' });
+    if (device.name === body.data.name) return { device: toDeviceDto(device) };
+    const renamed = await ctx.prisma.device.update({
+      where: { id: device.id },
+      data: { name: body.data.name },
+    });
+    await audit(ctx.prisma, {
+      userId,
+      actorType: 'user',
+      actorId: userId,
+      action: 'device.renamed',
+      targetType: 'device',
+      targetId: device.id,
+      metadata: { from: device.name, to: renamed.name },
+      ip: req.ip,
+    });
+    // The user's other screens refresh their device list.
+    await notifyUser(
+      ctx.bus,
+      userId,
+      createEvent(
+        'device.status.changed',
+        { status: renamed.status, lastHeartbeatAt: renamed.lastHeartbeatAt?.toISOString() ?? null },
+        { deviceId: device.id },
+      ),
+    );
+    return { device: toDeviceDto(renamed) };
   });
 
   app.post('/devices/:id/revoke', { preHandler: [trusted, user] }, async (req, reply) => {

@@ -16,7 +16,8 @@ export type AuditAction =
   | 'command.created'
   | 'approval.decided'
   | 'approval.applied'
-  | 'device.away_mode';
+  | 'device.away_mode'
+  | 'device.renamed';
 
 export interface AuditEntry {
   userId: string;

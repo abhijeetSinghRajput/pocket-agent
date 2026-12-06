@@ -179,6 +179,38 @@ describe('device ownership', () => {
     expect(actions.filter((a) => a === 'device.revoked')).toHaveLength(1);
   });
 
+  it('renames a device for its owner only, trimmed, with an audit entry', async () => {
+    const alice = await newUser();
+    const bob = await newUser();
+    const { deviceId } = await pairDevice(t, alice.cookie);
+    const rename = (cookie: string, name: unknown) =>
+      t.app.inject({
+        method: 'PATCH',
+        url: `/devices/${deviceId}`,
+        headers: browser(cookie),
+        payload: { name },
+      });
+
+    expect((await rename(bob.cookie, 'Mine now')).statusCode).toBe(404);
+    expect((await rename(alice.cookie, '   ')).statusCode).toBe(400);
+    expect((await rename(alice.cookie, 'x'.repeat(101))).statusCode).toBe(400);
+
+    const ok = await rename(alice.cookie, '  Work laptop  ');
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json().device.name).toBe('Work laptop');
+    expect((await t.ctx.prisma.device.findUniqueOrThrow({ where: { id: deviceId } })).name).toBe(
+      'Work laptop',
+    );
+    const log = await t.ctx.prisma.auditLog.findMany({
+      where: { userId: alice.user.id, action: 'device.renamed' },
+    });
+    expect(log).toHaveLength(1);
+    expect(log[0]!.metadata).toMatchObject({ to: 'Work laptop' });
+
+    await t.app.inject({ method: 'POST', url: `/devices/${deviceId}/revoke`, headers: browser(alice.cookie) });
+    expect((await rename(alice.cookie, 'Again')).statusCode).toBe(409);
+  });
+
   it('returns 404 for malformed device ids', async () => {
     const { cookie } = await newUser();
     const res = await t.app.inject({

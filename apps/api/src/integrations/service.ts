@@ -1,10 +1,12 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { checkIconBytes } from '@pocket-agent/core';
 import {
   BackendToAgent,
   createEvent,
   IntegrationKeyInfo,
   IntegrationMirror,
   INTEGRATIONS_AGENT_VERSION,
+  INTEGRATIONS_V2_AGENT_VERSION,
   versionBelow,
   type IntegrationAction,
   type IntegrationResultPayload,
@@ -37,7 +39,7 @@ export const CATALOG: IntegrationsResponse['catalog'] = [
   {
     template: 'github',
     title: 'GitHub',
-    description: "GitHub's official remote MCP server, with a token.",
+    description: "GitHub's official remote MCP server: sign in with GitHub, or use a token.",
     fromPhone: true,
   },
   {
@@ -196,6 +198,8 @@ const PC_ERRORS: Record<string, [number, string]> = {
   blocked_address: [422, 'blocked_address'],
   oauth_failed: [400, 'oauth_failed'],
   not_configured: [409, 'not_configured'],
+  unexpected_host: [422, 'unexpected_host'],
+  not_supported: [409, 'not_supported'],
   failed: [502, 'failed'],
 };
 
@@ -276,6 +280,12 @@ const AUDIT_ACTION: Record<IntegrationAction['action'], AuditAction> = {
   google_code: 'integration.google_completed',
   google_signout: 'integration.signed_out',
   secret_set: 'integration.secret_set',
+  probe: 'integration.tested',
+  oauth_device_start: 'integration.signin_started',
+  oauth_start: 'integration.signin_started',
+  oauth_code: 'integration.signin_completed',
+  oauth_cancel: 'integration.signin_cancelled',
+  oauth_signout: 'integration.signed_out',
 };
 
 const NOTICE: Partial<Record<IntegrationAction['action'], string>> = {
@@ -286,6 +296,8 @@ const NOTICE: Partial<Record<IntegrationAction['action'], string>> = {
   google_code: 'Signed in to Google for an integration.',
   google_signout: 'Signed out of Google for an integration.',
   secret_set: 'A token was set for an integration from the app.',
+  oauth_code: 'Signed in for an integration.',
+  oauth_signout: 'Signed out of an integration.',
 };
 
 /** Runs a request for the user: PC answer, audit entry, in-app notice. */
@@ -395,6 +407,8 @@ export async function verifyKey(
 // ---------------------------------------------------------------- Google sign-in (plan §9.3)
 
 interface OAuthState {
+  /** Google (M3/M4 callback) or any provider (M6 callback); records from before M6 have none = google. */
+  kind?: 'google' | 'oauth';
   userId: string;
   deviceId: string;
   integrationId: string;
@@ -407,21 +421,75 @@ const stateKey = (ctx: Pick<AppContext, 'env'>, state: string) => redisKey(ctx, 
 const pendingKey = (ctx: Pick<AppContext, 'env'>, deviceId: string, integrationId: string) =>
   redisKey(ctx, 'oauth-pending', `${deviceId}:${integrationId}`);
 
-export function callbackUrl(ctx: Pick<AppContext, 'env'>): string | null {
+export function callbackUrl(
+  ctx: Pick<AppContext, 'env'>,
+  kind: 'google' | 'oauth' = 'google',
+): string | null {
   return ctx.env.PUBLIC_API_URL
-    ? new URL('/integrations/google/callback', ctx.env.PUBLIC_API_URL).toString()
+    ? new URL(`/integrations/${kind}/callback`, ctx.env.PUBLIC_API_URL).toString()
     : null;
 }
 
-export async function startGoogleSignIn(
+/** Milestone 6 actions need PC agent 3.2.0+. */
+export function requireV2(device: Device): void {
+  if (versionBelow(device.agentVersion, INTEGRATIONS_V2_AGENT_VERSION)) {
+    throw new IntegrationError(
+      409,
+      'agent_outdated',
+      `This needs Pocket Agent ${INTEGRATIONS_V2_AGENT_VERSION} or newer on the PC. Run \`pocket-agent update\` there.`,
+    );
+  }
+}
+
+/** A device sign-in (M6): the PC answers with the code to show; it polls the provider itself. */
+export async function startDeviceSignIn(
+  ctx: Services,
+  user: { id: string },
+  device: Device,
+  integrationId: string,
+  requestId: string,
+) {
+  requireV2(device);
+  const answer = await runIntegrationRequest(ctx, user, device, requestId, {
+    action: 'oauth_device_start',
+    integrationId,
+  });
+  if (!answer.device) throw new IntegrationError(502, 'failed', 'The PC did not return a sign-in code.');
+  return { revision: answer.revision, integration: answer.integration ?? null, device: answer.device };
+}
+
+/** A browser sign-in with any provider (M6): same state rules as Google, generic callback. */
+export function startOAuthSignIn(
   ctx: Services,
   user: { id: string },
   device: Device,
   integrationId: string,
   requestId: string,
 ): Promise<{ authUrl: string; expiresAt: string }> {
+  requireV2(device);
+  return startSignIn(ctx, user, device, integrationId, requestId, 'oauth');
+}
+
+export function startGoogleSignIn(
+  ctx: Services,
+  user: { id: string },
+  device: Device,
+  integrationId: string,
+  requestId: string,
+): Promise<{ authUrl: string; expiresAt: string }> {
+  return startSignIn(ctx, user, device, integrationId, requestId, 'google');
+}
+
+async function startSignIn(
+  ctx: Services,
+  user: { id: string },
+  device: Device,
+  integrationId: string,
+  requestId: string,
+  kind: 'google' | 'oauth',
+): Promise<{ authUrl: string; expiresAt: string }> {
   const redirectUri =
-    callbackUrl(ctx) ??
+    callbackUrl(ctx, kind) ??
     (() => {
       throw new IntegrationError(
         409,
@@ -433,6 +501,7 @@ export async function startGoogleSignIn(
   const pendingRequestId = randomUUID();
   const now = Date.now();
   const record: OAuthState = {
+    kind,
     userId: user.id,
     deviceId: device.id,
     integrationId,
@@ -447,7 +516,7 @@ export async function startGoogleSignIn(
   await ctx.redis.set(stateKey(ctx, state), JSON.stringify(record), 'EX', OAUTH_TTL_S);
   try {
     const answer = await runIntegrationRequest(ctx, user, device, requestId, {
-      action: 'google_start',
+      action: kind === 'google' ? 'google_start' : 'oauth_start',
       integrationId,
       state,
       pendingRequestId,
@@ -465,9 +534,25 @@ export async function startGoogleSignIn(
  * Google's redirect. The state is taken atomically (a second use finds nothing), its expiry and
  * issuer checked, the PC still owned and not revoked; only then is the code relayed to that PC.
  */
-export async function completeGoogleSignIn(
+export function completeGoogleSignIn(
   ctx: Services,
   q: { state?: string; code?: string; iss?: string; error?: string },
+): Promise<{ ok: boolean; message: string; deviceId?: string; integrationId?: string }> {
+  return completeSignIn(ctx, q, 'google');
+}
+
+/** Any provider's redirect (M6): same rules; the PC checks `iss` against the issuer it used. */
+export function completeOAuthSignIn(
+  ctx: Services,
+  q: { state?: string; code?: string; iss?: string; error?: string },
+): Promise<{ ok: boolean; message: string; deviceId?: string; integrationId?: string }> {
+  return completeSignIn(ctx, q, 'oauth');
+}
+
+async function completeSignIn(
+  ctx: Services,
+  q: { state?: string; code?: string; iss?: string; error?: string },
+  kind: 'google' | 'oauth',
 ): Promise<{ ok: boolean; message: string; deviceId?: string; integrationId?: string }> {
   if (!q.state || !/^[A-Za-z0-9_-]{43}$/.test(q.state))
     return { ok: false, message: 'This sign-in link is not valid.' };
@@ -479,28 +564,52 @@ export async function completeGoogleSignIn(
     };
   const s = JSON.parse(raw) as OAuthState;
   await ctx.redis.del(pendingKey(ctx, s.deviceId, s.integrationId));
+  // A state is only valid on the callback of the flow that made it.
+  if ((s.kind ?? 'google') !== kind) return { ok: false, message: 'This sign-in link is not valid.' };
   if (s.expiresAt <= Date.now())
     return { ok: false, message: 'This sign-in link has expired. Start again from the app.' };
   if (q.error)
     return {
       ok: false,
-      message: q.error === 'access_denied' ? 'Sign-in was cancelled.' : 'Google refused the sign-in.',
+      message:
+        q.error === 'access_denied'
+          ? 'Sign-in was cancelled.'
+          : kind === 'google'
+            ? 'Google refused the sign-in.'
+            : 'The service refused the sign-in.',
     };
-  if (q.iss !== 'https://accounts.google.com')
+  if (kind === 'google' && q.iss !== 'https://accounts.google.com')
     return { ok: false, message: 'The answer did not come from Google.' };
-  if (!q.code || q.code.length > 2048) return { ok: false, message: 'Google did not return a code.' };
+  if (q.iss !== undefined && q.iss.length > 300)
+    return { ok: false, message: 'This sign-in link is not valid.' };
+  if (!q.code || q.code.length > 2048) return { ok: false, message: 'The service did not return a code.' };
   const device = await ctx.prisma.device.findFirst({
     where: { id: s.deviceId, userId: s.userId, revokedAt: null },
   });
   if (!device) return { ok: false, message: 'This PC is no longer connected to your account.' };
   try {
-    await runIntegrationRequest(ctx, { id: s.userId }, device, randomUUID(), {
-      action: 'google_code',
-      integrationId: s.integrationId,
-      state: q.state,
-      pendingRequestId: s.pendingRequestId,
-      code: q.code,
-    });
+    await runIntegrationRequest(
+      ctx,
+      { id: s.userId },
+      device,
+      randomUUID(),
+      kind === 'google'
+        ? {
+            action: 'google_code',
+            integrationId: s.integrationId,
+            state: q.state,
+            pendingRequestId: s.pendingRequestId,
+            code: q.code,
+          }
+        : {
+            action: 'oauth_code',
+            integrationId: s.integrationId,
+            state: q.state,
+            pendingRequestId: s.pendingRequestId,
+            code: q.code,
+            ...(q.iss !== undefined ? { iss: q.iss } : {}),
+          },
+    );
     return {
       ok: true,
       message: 'Signed in. You can go back to the app.',
@@ -513,6 +622,62 @@ export async function completeGoogleSignIn(
       message: err instanceof IntegrationError ? err.message : 'Sign-in failed on the PC.',
     };
   }
+}
+
+// ---------------------------------------------------------------- server icons (M6 §3.4)
+
+/** At most this many icons kept per PC (a misbehaving PC can't fill the database). */
+const ICONS_PER_DEVICE = 200;
+
+/**
+ * Stores an icon a 3.2.0+ PC validated: re-checked here (hash, real image type, size), kept per PC and
+ * content hash. Anything that doesn't check out is dropped silently (the app shows the generic icon).
+ */
+export async function storeIcon(
+  ctx: Pick<AppContext, 'prisma'>,
+  device: Device,
+  p: { sha256: string; mimeType: string; data: string },
+): Promise<boolean> {
+  if (versionBelow(device.agentVersion, INTEGRATIONS_V2_AGENT_VERSION)) return false;
+  const bytes = Buffer.from(p.data, 'base64');
+  if (createHash('sha256').update(bytes).digest('hex') !== p.sha256) return false;
+  const check = checkIconBytes(new Uint8Array(bytes), p.mimeType);
+  if (!check.ok) return false;
+  const exists = await ctx.prisma.integrationIcon.findUnique({
+    where: { sha256_deviceId: { sha256: p.sha256, deviceId: device.id } },
+    select: { sha256: true },
+  });
+  if (exists) return true;
+  if ((await ctx.prisma.integrationIcon.count({ where: { deviceId: device.id } })) >= ICONS_PER_DEVICE)
+    return false;
+  await ctx.prisma.integrationIcon
+    .create({
+      data: {
+        sha256: p.sha256,
+        deviceId: device.id,
+        mimeType: check.mimeType,
+        size: bytes.length,
+        data: bytes,
+      },
+    })
+    .catch((err) => {
+      if (!isPrismaConflict(err)) throw err;
+    });
+  return true;
+}
+
+/** An icon for its owner only: one of this user's PCs must have uploaded it. */
+export async function iconFor(
+  ctx: Pick<AppContext, 'prisma'>,
+  userId: string,
+  sha256: string,
+): Promise<{ mimeType: string; data: Buffer } | null> {
+  if (!/^[0-9a-f]{64}$/.test(sha256)) return null;
+  const icon = await ctx.prisma.integrationIcon.findFirst({
+    where: { sha256, device: { userId, revokedAt: null } },
+    select: { mimeType: true, data: true },
+  });
+  return icon ? { mimeType: icon.mimeType, data: Buffer.from(icon.data) } : null;
 }
 
 export function isPrismaConflict(err: unknown): boolean {

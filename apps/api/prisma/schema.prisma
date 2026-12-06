@@ -205,9 +205,28 @@ model Device {
   events    AgentEvent[]
   approvals Approval[]
   commands  Command[]
+  icons     IntegrationIcon[]
 
   @@index([userId])
   @@map("devices")
+}
+
+/// A server icon a PC validated and uploaded (Milestone 6): content-addressed, per PC, so an icon is
+/// served only to the owner of a PC that reported it, and goes when that PC is removed.
+model IntegrationIcon {
+  sha256    String
+  deviceId  String   @db.Uuid
+  /// image/png, image/webp or image/jpeg (checked against the bytes on upload).
+  mimeType  String
+  size      Int
+  data      Bytes
+  createdAt DateTime @default(now())
+
+  device Device @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@id([sha256, deviceId])
+  @@index([deviceId])
+  @@map("integration_icons")
 }
 
 model AgentSession {

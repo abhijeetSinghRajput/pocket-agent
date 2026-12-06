@@ -25,7 +25,8 @@ type SessionEvent = Exclude<
       | 'agents.read.result'
       | 'command.withdrawn'
       | 'integrations.snapshot'
-      | 'integration.result';
+      | 'integration.result'
+      | 'integration.icon';
   }
 >;
 

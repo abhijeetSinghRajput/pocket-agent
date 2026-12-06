@@ -13,12 +13,17 @@ import { limit } from '../context.js';
 import { pcOnline } from '../devices/ask-pc.js';
 import {
   completeGoogleSignIn,
+  completeOAuthSignIn,
+  iconFor,
   integrationsView,
   IntegrationError,
   ownedDevice,
+  requireV2,
   requireVerifiedKey,
   runIntegrationRequest,
+  startDeviceSignIn,
   startGoogleSignIn,
+  startOAuthSignIn,
   verifyKey,
 } from '../integrations/service.js';
 import type { NotifyServices } from '../notifications/service.js';
@@ -242,12 +247,91 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
     },
   );
 
-  // Google's redirect after a sign-in started from the phone: a page in the phone's browser.
-  app.get('/integrations/google/callback', { config: limit(ctx, 20) }, async (req, reply) => {
-    const q = CallbackQuery.safeParse(req.query);
-    const result = q.success
-      ? await completeGoogleSignIn(ctx, q.data)
-      : { ok: false, message: 'This sign-in link is not valid.' };
+  // ---------------------------------------------------------------- Milestone 6 (PCs from 3.2.0)
+
+  /** Runs a simple M6 action for the app and answers with the PC's mirror of the integration. */
+  const m6 = (path: string, action: 'probe' | 'oauth_cancel' | 'oauth_signout', needsRevision = false) =>
+    app.post(path, change, async (req, reply) => {
+      const p = ItemParams.safeParse(req.params);
+      const b = IntegrationActionRequest.safeParse(req.body);
+      if (!p.success) return reply.code(404).send({ error: 'not_found' });
+      if (!b.success || (needsRevision && b.data.ifRevision === undefined))
+        return invalid(reply, needsRevision ? 'idempotencyKey and ifRevision are required' : undefined);
+      try {
+        const device = await ownedDevice(ctx, req.user!.id, p.data.id);
+        requireV2(device);
+        const a = await runIntegrationRequest(
+          ctx,
+          req.user!,
+          device,
+          b.data.idempotencyKey,
+          { action, integrationId: p.data.iid },
+          b.data.ifRevision,
+        );
+        return {
+          revision: a.revision,
+          integration: a.integration ?? null,
+        } satisfies IntegrationChangeResponse;
+      } catch (err) {
+        return sendError(reply, err);
+      }
+    });
+  m6('/devices/:id/integrations/:iid/probe', 'probe');
+  m6('/devices/:id/integrations/:iid/oauth/cancel', 'oauth_cancel');
+  m6('/devices/:id/integrations/:iid/oauth/signout', 'oauth_signout', true);
+
+  // Device sign-in (GitHub): the PC answers with the code to show; it then polls the provider itself.
+  app.post(
+    '/devices/:id/integrations/:iid/oauth/device',
+    { preHandler: [trusted, user], config: limit(ctx, 10) },
+    async (req, reply) => {
+      const p = ItemParams.safeParse(req.params);
+      const b = IntegrationActionRequest.safeParse(req.body);
+      if (!p.success) return reply.code(404).send({ error: 'not_found' });
+      if (!b.success) return invalid(reply);
+      try {
+        const device = await ownedDevice(ctx, req.user!.id, p.data.id);
+        reply.header('cache-control', 'no-store');
+        return await startDeviceSignIn(ctx, req.user!, device, p.data.iid, b.data.idempotencyKey);
+      } catch (err) {
+        return sendError(reply, err);
+      }
+    },
+  );
+
+  // Browser sign-in with any provider (code flow): same rules as Google, generic callback.
+  app.post(
+    '/devices/:id/integrations/:iid/oauth/start',
+    { preHandler: [trusted, user], config: limit(ctx, 10) },
+    async (req, reply) => {
+      const p = ItemParams.safeParse(req.params);
+      const b = IntegrationActionRequest.safeParse(req.body);
+      if (!p.success) return reply.code(404).send({ error: 'not_found' });
+      if (!b.success) return invalid(reply);
+      try {
+        const device = await ownedDevice(ctx, req.user!.id, p.data.id);
+        return await startOAuthSignIn(ctx, req.user!, device, p.data.iid, b.data.idempotencyKey);
+      } catch (err) {
+        return sendError(reply, err);
+      }
+    },
+  );
+
+  // A validated server icon, for the owner of a PC that uploaded it (fixed image headers, no sniffing).
+  app.get('/integration-icons/:sha256', { preHandler: user, config: limit(ctx, 300) }, async (req, reply) => {
+    const sha256 = (req.params as { sha256?: string }).sha256 ?? '';
+    const icon = await iconFor(ctx, req.user!.id, sha256);
+    if (!icon) return reply.code(404).send({ error: 'not_found' });
+    return reply
+      .header('cache-control', 'private, max-age=31536000, immutable')
+      .header('x-content-type-options', 'nosniff')
+      .header('content-security-policy', "default-src 'none'")
+      .header('content-disposition', 'inline')
+      .type(icon.mimeType)
+      .send(icon.data);
+  });
+
+  const callbackPage = (reply: FastifyReply, result: { ok: boolean; message: string }) => {
     const back = 'pocketagent://integrations';
     reply
       .header('cache-control', 'no-store')
@@ -259,5 +343,23 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
     return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pocket Agent</title>
 <style>body{font-family:system-ui,sans-serif;background:#111;color:#eee;display:grid;place-items:center;min-height:90vh;margin:0}main{max-width:22rem;padding:1.5rem;text-align:center}a{display:inline-block;margin-top:1rem;padding:.7rem 1.2rem;border-radius:.7rem;background:#f97316;color:#111;text-decoration:none;font-weight:600}</style></head>
 <body><main><h1>${result.ok ? 'Signed in' : 'Not signed in'}</h1><p>${escape(result.message)}</p><a href="${back}">Back to Pocket Agent</a></main></body></html>`;
+  };
+
+  // Google's redirect after a sign-in started from the phone: a page in the phone's browser.
+  app.get('/integrations/google/callback', { config: limit(ctx, 20) }, async (req, reply) => {
+    const q = CallbackQuery.safeParse(req.query);
+    const result = q.success
+      ? await completeGoogleSignIn(ctx, q.data)
+      : { ok: false, message: 'This sign-in link is not valid.' };
+    return callbackPage(reply, result);
+  });
+
+  // Any provider's redirect (Milestone 6). The PC checks `iss` against the issuer it used.
+  app.get('/integrations/oauth/callback', { config: limit(ctx, 20) }, async (req, reply) => {
+    const q = CallbackQuery.safeParse(req.query);
+    const result = q.success
+      ? await completeOAuthSignIn(ctx, q.data)
+      : { ok: false, message: 'This sign-in link is not valid.' };
+    return callbackPage(reply, result);
   });
 }

@@ -1,6 +1,8 @@
 import {
   INTEGRATIONS_AGENT_VERSION,
   INTEGRATIONS_FEATURE,
+  INTEGRATIONS_V2_AGENT_VERSION,
+  INTEGRATIONS_V2_FEATURE,
   versionBelow,
   AgentToBackend,
   BackendToAgent,
@@ -17,7 +19,7 @@ import { Prisma, type Device } from '../generated/prisma/client.js';
 import { applyDecisionAck } from '../approvals/service.js';
 import { applyCommandAck, resendPending } from '../commands/service.js';
 import { pcAnswered } from '../devices/ask-pc.js';
-import { integrationAnswerId, storeSnapshot } from '../integrations/service.js';
+import { integrationAnswerId, storeIcon, storeSnapshot } from '../integrations/service.js';
 import type { PushSender } from '../notifications/push.js';
 import { notifyFromEvents } from '../notifications/triggers.js';
 import { CHANNELS, notifyUser, type Bus } from '../realtime/bus.js';
@@ -224,7 +226,14 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
             void deviceChanged(device.id);
             // PCs that can be managed from the app learn that this server can (Milestone 4).
             if (!versionBelow(msg.payload.agentVersion, INTEGRATIONS_AGENT_VERSION)) {
-              send(socket, createEvent('server.features', { features: [INTEGRATIONS_FEATURE] }));
+              // 3.2.0+ also learn about Milestone 6 (sign-in, icon uploads); older PCs never get v2.
+              const v2 = !versionBelow(msg.payload.agentVersion, INTEGRATIONS_V2_AGENT_VERSION);
+              send(
+                socket,
+                createEvent('server.features', {
+                  features: v2 ? [INTEGRATIONS_FEATURE, INTEGRATIONS_V2_FEATURE] : [INTEGRATIONS_FEATURE],
+                }),
+              );
             }
           }
           return ack(msg.eventId);
@@ -294,6 +303,12 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
 
         if (msg.eventType === 'integrations.snapshot') {
           await storeSnapshot(ctx, device, msg.payload);
+          return;
+        }
+        if (msg.eventType === 'integration.icon') {
+          // The stored version is the one this PC reported on connect (the row is reloaded for it).
+          const fresh = await ctx.prisma.device.findUnique({ where: { id: device.id } });
+          if (fresh && !fresh.revokedAt) await storeIcon(ctx, fresh, msg.payload);
           return;
         }
         if (msg.eventType === 'integration.result') {

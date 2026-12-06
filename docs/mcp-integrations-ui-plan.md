@@ -1,8 +1,9 @@
 # Pocket Agent — Milestones 4 & 5: MCP Integrations UI (plan)
 
 Status (2026-12-06): revision 2 approved. **Milestone 4 released and verified live on production** (server, PC
-agent 3.1.0 on npm, both PCs updated; results in §18). **Milestone 5 not started** — it ships as app **2.7.0 (new
-APK with `expo-crypto`)**, and its implementation plan awaits the owner's review. Revision 2 added the owner's six
+agent 3.1.0 on npm, both PCs updated; results in §18). **Milestone 5 implemented and verified on the owner's phone,
+not released** — app **2.7.0 (new APK with `expo-crypto`)**; plan, decisions and results in
+[`mcp-integrations-m5-plan.md`](mcp-integrations-m5-plan.md). Revision 2 added the owner's six
 security requirements (§9) and four product decisions (§13). Builds on [`mcp-integrations.md`](mcp-integrations.md)
 (Milestones 1–3, released as PC agent 3.0.0).
 

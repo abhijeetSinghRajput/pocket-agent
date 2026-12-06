@@ -1,5 +1,6 @@
 import { mkdtempSync } from 'node:fs';
 import os from 'node:os';
+import { acpAppContext } from '../src/providers/claude-code/app-context.js';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ApprovalBroker } from '../src/approvals.js';
@@ -96,8 +97,12 @@ describe('Antigravity chats', () => {
     });
     expect(h.server.prompts[0]!.params).toEqual({
       sessionId: 's-1',
-      prompt: [{ type: 'text', text: 'fix the build' }],
+      prompt: [
+        { type: 'text', text: 'fix the build' },
+        { type: 'text', text: acpAppContext('Antigravity') },
+      ],
     });
+    expect(acpAppContext('Antigravity')).toContain('phone app that controls this Antigravity session');
     expect(h.server.sent.every((m) => m['jsonrpc'] === '2.0')).toBe(true);
     expect(h.registry.get('s-1')).toMatchObject({
       provider: 'antigravity',

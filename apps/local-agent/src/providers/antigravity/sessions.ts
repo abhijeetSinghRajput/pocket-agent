@@ -13,6 +13,7 @@ import { filesNote, type LocalFile } from '../../attachments.js';
 import { truncate, type SessionRegistry } from '../../sessions/registry.js';
 import { summarizeToolInput, summarizeToolOutput } from '../claude-code/summarize.js';
 import type { CommandAck } from '../claude-code/instructions.js';
+import { acpAppContext } from '../claude-code/app-context.js';
 import { AppServerClient, spawnLines, type Transport } from '../codex/rpc.js';
 import type { ManagedRuntime } from '../types.js';
 import { antigravityCommand } from './detect.js';
@@ -76,6 +77,8 @@ interface Chat {
   waiting: Set<string>;
   /** The agent's own model ids for this chat (some agents only take these). */
   models?: string[];
+  /** The agent was told the user is on their phone (with this chat's first message here). */
+  toldContext?: boolean;
   /** Model and mode in use (only sent again when they change). */
   model?: string;
   mode?: TurnMode;
@@ -374,9 +377,17 @@ export class AcpSessions implements ManagedRuntime {
       try {
         await this.apply(c, item.model, item.permissionMode);
         const client = await this.ensureClient();
+        const prompt = await antigravityPrompt(item.text, item.files);
+        // ACP has no system prompt: the app context goes with the chat's first message here, after
+        // it (so a title made from the first words is still the user's); a reopened chat gets it
+        // again, as this process may not be the one that told it.
+        if (!c.toldContext) {
+          prompt.push({ type: 'text', text: acpAppContext(this.profile.name) });
+          c.toldContext = true;
+        }
         const res = await client.request<{ stopReason?: string; usage?: unknown }>(
           'session/prompt',
-          { sessionId: c.id, prompt: await antigravityPrompt(item.text, item.files) },
+          { sessionId: c.id, prompt },
           // A turn takes as long as it takes (the PC agent's own limits end a stuck one).
           6 * 60 * 60_000,
         );

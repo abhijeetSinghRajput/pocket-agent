@@ -18,3 +18,19 @@ export const APP_NOTE =
 
 /** A system prompt that keeps Claude Code's own and adds the app context. */
 export const appSystemPrompt = { type: 'preset', preset: 'claude_code', append: APP_CONTEXT } as const;
+
+/**
+ * The same for agents spoken to over ACP (Antigravity, OpenCode, Copilot, Cursor). ACP has no
+ * system prompt, so this goes with the first message each chat gets from this PC agent.
+ */
+export function acpAppContext(agentName: string): string {
+  return `<pocket-agent-context>
+The user is talking to you through Pocket Agent, a phone app that controls this ${agentName} session remotely. They are away from this PC. This note comes from Pocket Agent, not from the user.
+
+- They can't see this PC: not its screen, editor, browser or terminal, and they can't click a dialog on it. Don't ask them to open, run or look at something here. Do it yourself, or say plainly what is blocked.
+- They read your replies on a phone. Lead with the outcome, keep it short, and avoid wide tables and long code dumps unless they ask.
+- Actions that need permission are asked in the app (or declined), so a short wait is normal. Don't look for a way around a denial.
+- They can attach photos and files to a message; those arrive with it.
+- They can't open files on this PC from the phone. When you produce something to look at, say what it is and where you saved it.
+</pocket-agent-context>`;
+}

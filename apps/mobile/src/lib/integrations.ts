@@ -2,8 +2,8 @@ import { integrationErrorMessage, newestRevision } from '@pocket-agent/core';
 import { pinFor, sealForPc, sealReadiness, SealGuardError } from '@pocket-agent/core/seal-guard';
 import {
   IntegrationChangeResponse,
+  IntegrationMirror,
   IntegrationsResponse,
-  type IntegrationMirror,
   type ProviderId,
   type ToolPolicyValue,
 } from '@pocket-agent/protocol';
@@ -11,7 +11,7 @@ import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import * as Crypto from 'expo-crypto';
 import { useCallback } from 'react';
 import { z } from 'zod';
-import { ApiClientError, apiRequest } from '@/lib/api';
+import { API_URL, ApiClientError, apiRequest, authHeaders } from '@/lib/api';
 import { sealSelfTest, secureRandom } from '@/lib/crypto';
 import { forgetPin, readPin, savePin } from '@/lib/key-pins';
 import { useLiveRefresh } from '@/lib/live';
@@ -94,6 +94,17 @@ export function integrationErrorText(err: unknown): string {
 }
 
 const ChangeResponse = IntegrationChangeResponse;
+const DeviceStartResponse = z.object({
+  revision: z.number().int(),
+  integration: IntegrationMirror.nullable(),
+  device: z.object({
+    userCode: z.string().min(4).max(32),
+    verificationUri: z.url(),
+    expiresAt: z.string(),
+    interval: z.number().int(),
+  }),
+});
+export type DeviceStart = z.infer<typeof DeviceStartResponse>['device'];
 const VerifyResponse = z.object({ verified: z.boolean() });
 
 export function useIntegrationActions(deviceId: string) {
@@ -168,6 +179,56 @@ export function useIntegrationActions(deviceId: string) {
       return r.authUrl;
     },
 
+    // ------------------------------------------------ Milestone 6 (PCs from 3.2.0)
+
+    /** Asks the PC to check again how the server signs in. */
+    async probe(integrationId: string) {
+      const r = await apiRequest(`${base(deviceId)}/${integrationId}/probe`, ChangeResponse, {
+        method: 'POST',
+        body: { idempotencyKey: newKey() },
+      });
+      applyChange(client, deviceId, r);
+      return r.integration;
+    },
+
+    /** Device sign-in (GitHub): the code to show, and where (the screen checks the host again). */
+    async deviceSignIn(integrationId: string) {
+      const r = await apiRequest(`${base(deviceId)}/${integrationId}/oauth/device`, DeviceStartResponse, {
+        method: 'POST',
+        body: { idempotencyKey: newKey() },
+      });
+      applyChange(client, deviceId, { revision: r.revision, integration: r.integration });
+      return r.device;
+    },
+
+    /** Browser sign-in with any provider: the consent page (opened in the browser by the screen). */
+    async oauthStart(integrationId: string): Promise<string> {
+      const r = await apiRequest(
+        `${base(deviceId)}/${integrationId}/oauth/start`,
+        z.object({ authUrl: z.url(), expiresAt: z.string() }),
+        { method: 'POST', body: { idempotencyKey: newKey() } },
+      );
+      if (!/^https:\/\//.test(r.authUrl)) throw new ApiClientError(200, 'bad_response', '');
+      return r.authUrl;
+    },
+
+    async oauthCancel(integrationId: string) {
+      const r = await apiRequest(`${base(deviceId)}/${integrationId}/oauth/cancel`, ChangeResponse, {
+        method: 'POST',
+        body: { idempotencyKey: newKey() },
+      });
+      applyChange(client, deviceId, r);
+    },
+
+    async oauthSignOut(integrationId: string) {
+      const ifRevision = await currentRevision(client, deviceId);
+      const r = await apiRequest(`${base(deviceId)}/${integrationId}/oauth/signout`, ChangeResponse, {
+        method: 'POST',
+        body: { idempotencyKey: newKey(), ifRevision },
+      });
+      applyChange(client, deviceId, r);
+    },
+
     async googleSignOut(integrationId: string) {
       const ifRevision = await currentRevision(client, deviceId);
       const r = await apiRequest(`${base(deviceId)}/${integrationId}/google/signout`, ChangeResponse, {
@@ -240,4 +301,17 @@ export async function friendly<T>(fn: () => Promise<T>): Promise<T> {
   } catch (err) {
     throw new Error(integrationErrorText(err));
   }
+}
+
+/** A validated server icon from our API (never the server's own host), with this session's auth. */
+export function iconSource(sha256: string): {
+  uri: string;
+  headers: Record<string, string>;
+  cacheKey: string;
+} {
+  return {
+    uri: `${API_URL}/integration-icons/${sha256}`,
+    headers: authHeaders(),
+    cacheKey: `integration-icon-${sha256}`,
+  };
 }

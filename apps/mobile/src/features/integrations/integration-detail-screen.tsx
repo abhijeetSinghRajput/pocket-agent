@@ -24,10 +24,18 @@ import { useState } from 'react';
 import { RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { changesBlocked, useSealReadiness } from '@/features/integrations/integrations-list-screen';
+import { ConnectionSetupCard, DeviceSignInSheet } from '@/features/integrations/connection-setup';
+import { ConnectorIcon } from '@/features/integrations/connector-icon';
 import { Chip, Command, ConfirmSheet, Section, StatusDot } from '@/features/integrations/parts';
 import { TokenSheet } from '@/features/integrations/token-sheet';
 import { useDevices } from '@/lib/data';
-import { friendly, useIntegrationActions, useIntegrations } from '@/lib/integrations';
+import { friendly, useIntegrationActions, useIntegrations, type DeviceStart } from '@/lib/integrations';
+import {
+  connectorFor,
+  resolveCredentialGuide,
+  sharedSignInFor,
+  type CredentialGuide,
+} from '@pocket-agent/core';
 import { useTheme } from '@/lib/theme';
 import { Button, Divider, T, buzz } from '@/ui/core';
 import { EmptyState, Notice, Skeleton } from '@/ui/feedback';
@@ -67,7 +75,11 @@ export function IntegrationDetailScreen({
   const [confirmRemove, setConfirmRemove] = useState<IntegrationMirror | null>(null);
   const [confirmSignOut, setConfirmSignOut] = useState<IntegrationMirror | null>(null);
   const [confirmAgent, setConfirmAgent] = useState<ProviderId | null>(null);
-  const [token, setToken] = useState<{ name: string; replace: boolean } | null>(null);
+  const [token, setToken] = useState<{ name: string; replace: boolean; guide?: CredentialGuide } | null>(
+    null,
+  );
+  const [deviceStart, setDeviceStart] = useState<DeviceStart | null>(null);
+  const [confirmOAuthSignOut, setConfirmOAuthSignOut] = useState<IntegrationMirror | null>(null);
 
   const blocked = data ? changesBlocked(data) : null;
 
@@ -107,6 +119,31 @@ export function IntegrationDetailScreen({
   const setAgent = (agent: ProviderId, on: boolean) =>
     void act(`agent-${agent}`, () => actions.update(i.id, { agents: toggleAgent(i.agents, agent, on) }));
 
+  const connector = connectorFor({ template: i.template, url: i.url });
+  const service = connector?.name ?? i.name;
+  const startSignIn = () =>
+    void act('signin', async () => {
+      if (i.connection?.signIn?.method === 'device') {
+        setDeviceStart(await actions.deviceSignIn(i.id));
+        return;
+      }
+      const url = await actions.oauthStart(i.id);
+      await WebBrowser.openBrowserAsync(url, { showTitle: true });
+      void refresh();
+    });
+  const setupActions = {
+    probe: () => void act('probe', () => actions.probe(i.id)),
+    signIn: startSignIn,
+    signOut: () => setConfirmOAuthSignOut(i),
+    credential: (guide: CredentialGuide) =>
+      setToken({ name: 'Authorization', replace: i.secrets.some((x) => x.set), guide }),
+  };
+  const credentialGuide = resolveCredentialGuide({
+    template: i.template,
+    url: i.url,
+    serverDocs: i.connection?.serverDocs ?? null,
+  });
+
   const signIn = () =>
     void act('google', async () => {
       const url = await actions.googleStart(i.id);
@@ -124,13 +161,17 @@ export function IntegrationDetailScreen({
         {blocked && <Notice tone="warning">{blocked}</Notice>}
 
         <Section title="STATUS">
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <StatusDot tone={status.tone} size={10} />
-            <T variant="bodyMedium" testID="integration-status">
-              {status.label}
-            </T>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 6 }}>
+            <ConnectorIcon integration={i} size={44} />
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+              <StatusDot tone={status.tone} size={10} />
+              <T variant="bodyMedium" testID="integration-status">
+                {status.label}
+              </T>
+            </View>
           </View>
-          {status.hint && (
+          {/* An authentication failure is explained by the connection card, never as the server's raw text. */}
+          {status.hint && !i.connection?.failure && (
             <T variant="small" tone={status.tone === 'danger' ? 'danger' : 'muted'} style={{ marginTop: 4 }}>
               {status.hint}
             </T>
@@ -178,6 +219,14 @@ export function IntegrationDetailScreen({
             onPress={() => void act('test', () => actions.test(i.id), 'Connection checked')}
           />
         </Section>
+
+        <ConnectionSetupCard
+          integration={i}
+          agentVersion={device?.agentVersion}
+          busy={busy}
+          disabled={disabled}
+          actions={setupActions}
+        />
 
         {i.auth === 'google' && (
           <Section title="GOOGLE ACCOUNT">
@@ -237,7 +286,13 @@ export function IntegrationDetailScreen({
                       variant="outline"
                       disabled={disabled}
                       testID={`token-${s.name}`}
-                      onPress={() => setToken({ name: s.name, replace: s.set })}
+                      onPress={() =>
+                        setToken({
+                          name: s.name,
+                          replace: s.set,
+                          ...(s.name === 'Authorization' ? { guide: credentialGuide } : {}),
+                        })
+                      }
                     />
                   )}
                 </View>
@@ -379,7 +434,51 @@ export function IntegrationDetailScreen({
           setToken(null);
           router.push({ pathname: '/devices/[id]/verify-key', params: { id: deviceId } });
         }}
-        onSend={(name, value) => friendly(() => actions.setSecret(i.id, name, value))}
+        onSend={async (name, value) => {
+          await friendly(() => actions.setSecret(i.id, name, value));
+          // Check it at once, so a wrong key shows up now rather than in a chat later.
+          void act('test', () => actions.test(i.id));
+        }}
+      />
+      <ConfirmSheet
+        subject={confirmOAuthSignOut}
+        onClose={() => setConfirmOAuthSignOut(null)}
+        title={() => `Sign out of ${service}?`}
+        description={(s) => {
+          const revoke = sharedSignInFor(connector?.id)?.revokeUrl;
+          return `The sign-in is deleted from the PC at once and agents can’t use ${s.name} until you sign in again.${
+            revoke
+              ? ` To also remove Pocket Agent’s access on ${service}’s side, open ${revoke.replace(/^https:\/\//, '')} afterwards.`
+              : ''
+          }`;
+        }}
+        confirmLabel={() => 'Sign out'}
+        destructive
+        onConfirm={async (s) => {
+          await friendly(() => actions.oauthSignOut(s.id));
+          const revoke = sharedSignInFor(connector?.id)?.revokeUrl;
+          if (revoke) {
+            toast({
+              title: `Signed out. Tap to remove Pocket Agent on ${service}`,
+              tone: 'success',
+              key: 'oauth-revoke',
+              onPress: () => void WebBrowser.openBrowserAsync(revoke),
+            });
+          }
+        }}
+      />
+      <DeviceSignInSheet
+        start={deviceStart}
+        service={service}
+        connectorId={connector?.id ?? ''}
+        pcName={device?.name ?? 'this PC'}
+        signedIn={Boolean(i.connection?.signIn?.signedIn)}
+        onClose={() => setDeviceStart(null)}
+        onCancel={() => {
+          setDeviceStart(null);
+          void act('cancel', () => actions.oauthCancel(i.id));
+        }}
+        onNewCode={() => void act('signin', async () => setDeviceStart(await actions.deviceSignIn(i.id)))}
       />
     </View>
   );

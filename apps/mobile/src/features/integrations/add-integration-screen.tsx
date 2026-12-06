@@ -4,6 +4,7 @@ import { ChevronRight, FolderOpen, GitBranch, Globe, Mail, TriangleAlert } from 
 import { useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ConnectorIcon } from '@/features/integrations/connector-icon';
 import { changesBlocked } from '@/features/integrations/integrations-list-screen';
 import { Banner, Command, Section } from '@/features/integrations/parts';
 import { friendly, useIntegrationActions, useIntegrations } from '@/lib/integrations';
@@ -172,7 +173,11 @@ export function AddIntegrationScreen({ deviceId }: { deviceId: string }) {
                     testID={`catalog-${item.template}`}
                     style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }}
                   >
-                    <IconTile icon={Icon} tone="muted" />
+                    {item.template === 'gmail' || item.template === 'github' ? (
+                      <ConnectorIcon integration={{ template: item.template, url: null }} />
+                    ) : (
+                      <IconTile icon={Icon} tone="muted" />
+                    )}
                     <View style={{ flex: 1, minWidth: 0 }}>
                       <T variant="bodyMedium">{item.title}</T>
                       <T variant="small" tone="muted">

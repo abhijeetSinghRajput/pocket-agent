@@ -12,6 +12,7 @@ import { useEffect, useState } from 'react';
 import { RefreshControl, ScrollView, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ConnectorIcon } from '@/features/integrations/connector-icon';
 import { Banner, Chip, Command, StatusDot } from '@/features/integrations/parts';
 import { useDevices } from '@/lib/data';
 import { pinStateFor, useIntegrations, type IntegrationsView } from '@/lib/integrations';
@@ -157,6 +158,7 @@ export function IntegrationsListScreen({ deviceId }: { deviceId: string }) {
                         }
                         style={{ padding: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}
                       >
+                        <ConnectorIcon integration={i} />
                         <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
                           <T variant="bodyMedium" numberOfLines={1}>
                             {i.name}

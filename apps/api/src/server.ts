@@ -3,7 +3,7 @@ import { buildApp } from './app.js';
 import { EnvError, loadEnv } from './env.js';
 import { createPrisma, createRedis } from './infra.js';
 import { createFcmSender } from './notifications/push.js';
-import { LOG_REDACT_PATHS } from './lib/privacy.js';
+import { LOG_REDACT_PATHS, LOG_SERIALIZERS } from './lib/privacy.js';
 
 /** Hard limit on a graceful shutdown. */
 const SHUTDOWN_DEADLINE_MS = 10_000;
@@ -36,6 +36,7 @@ async function main(): Promise<void> {
       level: env.LOG_LEVEL,
       // Secrets in headers, and integration previews (email content) anywhere in a logged object.
       redact: LOG_REDACT_PATHS,
+      serializers: LOG_SERIALIZERS,
       ...(env.NODE_ENV === 'development' ? { transport: { target: 'pino-pretty' } } : {}),
     },
     health: {

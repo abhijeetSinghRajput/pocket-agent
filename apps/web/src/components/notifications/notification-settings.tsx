@@ -1,9 +1,8 @@
 'use client';
 
 import {
-  NOTIFICATION_CATEGORIES,
   NotificationSettingsDto,
-  type NotificationCategory,
+  SettingsCategory,
   type NotificationSettingsDto as Settings,
 } from '@pocket-agent/protocol';
 import { BellRing } from 'lucide-react';
@@ -24,7 +23,7 @@ import {
 import { usePoll } from '@/lib/use-poll';
 import { cn } from '@/lib/utils';
 
-const LABELS: Record<NotificationCategory, { title: string; hint: string }> = {
+const LABELS: Record<SettingsCategory, { title: string; hint: string }> = {
   permission_required: {
     title: 'Permission requests',
     hint: 'Also during quiet hours.',
@@ -181,7 +180,7 @@ export function NotificationSettings() {
       <div>
         <h3 className="text-sm font-medium">What to notify</h3>
         <ul className="mt-1 divide-y">
-          {(Object.keys(NOTIFICATION_CATEGORIES) as NotificationCategory[]).map((c) => (
+          {SettingsCategory.options.map((c) => (
             <li key={c} className="flex items-center justify-between gap-4 py-2.5">
               <div className="min-w-0">
                 <p className="text-sm font-medium">{LABELS[c].title}</p>

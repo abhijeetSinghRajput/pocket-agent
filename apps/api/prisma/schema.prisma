@@ -155,39 +155,50 @@ model PairingRequest {
 }
 
 model Device {
-  id                    String       @id @default(uuid(7)) @db.Uuid
-  userId                String       @db.Uuid
-  name                  String
-  platform              Platform
-  agentVersion          String
-  status                DeviceStatus @default(Offline)
+  id                       String       @id @default(uuid(7)) @db.Uuid
+  userId                   String       @db.Uuid
+  name                     String
+  platform                 Platform
+  agentVersion             String
+  status                   DeviceStatus @default(Offline)
   /// sha256 of the high-entropy device secret; the secret itself is never stored.
-  secretHash            String       @unique
+  secretHash               String       @unique
   /// Two-phase rotation: a newly issued secret becomes current the first time the agent
   /// authenticates with it; until then the old secret keeps working (no lock-out on a lost response).
-  pendingSecretHash     String?      @unique
+  pendingSecretHash        String?      @unique
   /// Remote approval is opt-in per device (architecture: Approved constraints #3).
-  remoteApprovalEnabled Boolean      @default(false)
-  awayMode              Boolean      @default(true)
+  remoteApprovalEnabled    Boolean      @default(false)
+  awayMode                 Boolean      @default(true)
   /// Reported by the PC (device.settings), which also enforces them. Display-only on the server.
-  projects              Json         @default("[]")
+  projects                 Json         @default("[]")
   /// Models the PC's Claude Code offers ([{id,name,description}]), as reported by the PC.
-  models                Json         @default("[]")
+  models                   Json         @default("[]")
   /// Claude plan usage reported by the PC ({session, weekly, models, updatedAt}), or null.
-  usage                 Json?
-  observedInstructions  Boolean      @default(false)
+  usage                    Json?
+  observedInstructions     Boolean      @default(false)
   /// The PC's own setup checks ({hooks}), reported by PCs from 2.0.0 (the app's health check).
-  health                Json?
+  health                   Json?
   /// Other coding agents on the PC ([{provider, version, signedIn, models}]), reported by PCs from
   /// 2.5.0. Display and checks only; the PC decides what runs.
-  agents                Json?
+  agents                   Json?
   /// The account Claude Code is signed in with on the PC ({email, plan}), reported by PCs from
   /// 2.14.0. Display only; the sign-in itself stays on the PC.
-  claudeAccount         Json?
-  lastHeartbeatAt       DateTime?
-  revokedAt             DateTime?
-  createdAt             DateTime     @default(now())
-  updatedAt             DateTime     @updatedAt
+  claudeAccount            Json?
+  /// MCP integrations mirror reported by the PC (integrations.snapshot, PCs from 3.1.0): names,
+  /// states, tools and policies, never secrets. Display only; the PC is the source of truth.
+  integrations             Json?
+  /// The newest snapshot revision kept (an older snapshot arriving late is ignored).
+  integrationsRevision     Int          @default(0)
+  integrationsUpdatedAt    DateTime?
+  /// The PC's integration key ({keyId, publicKey, fingerprint, firstSeenAt}). The app seals secrets
+  /// to it only after the user verified its fingerprint against the PC's own screen.
+  integrationKey           Json?
+  integrationKeyVerifiedAt DateTime?
+  integrationKeyVerifiedBy String?      @db.Uuid
+  lastHeartbeatAt          DateTime?
+  revokedAt                DateTime?
+  createdAt                DateTime     @default(now())
+  updatedAt                DateTime     @updatedAt
 
   user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
   sessions  AgentSession[]

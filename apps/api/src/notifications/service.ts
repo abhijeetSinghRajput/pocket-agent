@@ -7,6 +7,8 @@ import {
   type NotificationPriority,
   type NotificationSettingsDto,
   type QuietHours,
+  type SettingsCategory,
+  isInAppOnly,
 } from '@pocket-agent/protocol';
 import type { AppContext } from '../context.js';
 import { Prisma, type Notification } from '../generated/prisma/client.js';
@@ -56,11 +58,13 @@ export async function loadSettings(ctx: NotifyServices, userId: string): Promise
     ctx.prisma.pushSubscription.count({ where: { userId } }),
   ]);
   const categories = Object.fromEntries(
-    (Object.keys(NOTIFICATION_CATEGORIES) as NotificationCategory[]).map((c) => [
-      c,
-      prefs.find((p) => p.category === c)?.enabled ?? NOTIFICATION_CATEGORIES[c].defaultEnabled,
-    ]),
-  ) as Record<NotificationCategory, boolean>;
+    (Object.keys(NOTIFICATION_CATEGORIES) as NotificationCategory[])
+      .filter((c) => !isInAppOnly(c))
+      .map((c) => [
+        c,
+        prefs.find((p) => p.category === c)?.enabled ?? NOTIFICATION_CATEGORIES[c].defaultEnabled,
+      ]),
+  ) as Record<SettingsCategory, boolean>;
   const quietHours: QuietHours | null =
     s?.quietStart && s.quietEnd ? { start: s.quietStart, end: s.quietEnd, timezone: s.timezone } : null;
   return { categories, quietHours, push: { available: ctx.push.available, subscriptions } };
@@ -75,7 +79,13 @@ export async function notify(ctx: NotifyServices, input: NotifyInput): Promise<N
   const settings = await loadSettings(ctx, input.userId);
   const priority: NotificationPriority =
     input.category === 'test' ? 'high' : NOTIFICATION_CATEGORIES[input.category].priority;
-  if (input.category !== 'test' && !settings.categories[input.category]) return null;
+  // In-app-only categories are always on (they are not in the settings).
+  if (
+    input.category !== 'test' &&
+    !isInAppOnly(input.category) &&
+    !settings.categories[input.category as SettingsCategory]
+  )
+    return null;
 
   let n: Notification;
   try {
@@ -99,7 +109,8 @@ export async function notify(ctx: NotifyServices, input: NotifyInput): Promise<N
   // Push (best effort).
   let skipped: string | null = null;
   let sent = 0;
-  if (!ctx.push.available) skipped = 'push_not_configured';
+  if (isInAppOnly(input.category)) skipped = 'in_app_only';
+  else if (!ctx.push.available) skipped = 'push_not_configured';
   else if (priority !== 'critical' && isQuietTime(settings.quietHours, ctx.now())) skipped = 'quiet_hours';
   else {
     const subs = await ctx.prisma.pushSubscription.findMany({ where: { userId: input.userId } });

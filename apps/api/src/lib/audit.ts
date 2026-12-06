@@ -17,7 +17,21 @@ export type AuditAction =
   | 'approval.decided'
   | 'approval.applied'
   | 'device.away_mode'
-  | 'device.renamed';
+  | 'device.renamed'
+  // MCP integrations (Milestone 4): names and switches only, never values or secrets.
+  | 'integration.added'
+  | 'integration.changed'
+  | 'integration.removed'
+  | 'integration.tested'
+  | 'integration.refused'
+  | 'integration.secret_set'
+  | 'integration.google_started'
+  | 'integration.google_completed'
+  | 'integration.signed_out'
+  | 'integration.key_seen'
+  | 'integration.key_changed'
+  | 'integration.key_verified'
+  | 'integration.key_rejected';
 
 export interface AuditEntry {
   userId: string;

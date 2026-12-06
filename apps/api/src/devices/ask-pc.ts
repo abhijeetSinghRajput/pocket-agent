@@ -33,10 +33,11 @@ export async function askPc<T>(
   deviceId: string,
   requestId: string,
   frame: BackendToAgent,
+  waitMs = PC_ANSWER_WAIT_MS,
 ): Promise<T | null> {
   await ctx.bus.publish(CHANNELS.agentCommands, JSON.stringify({ deviceId, frame }));
   const key = replyKey(ctx, requestId);
-  const deadline = Date.now() + PC_ANSWER_WAIT_MS;
+  const deadline = Date.now() + waitMs;
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, POLL_MS));
     const raw = await ctx.redis.get(key);
@@ -49,7 +50,5 @@ export async function askPc<T>(
 
 /** The PC answered (on the instance holding its connection): hand it to the waiting request. */
 export async function pcAnswered(ctx: Pick<AppContext, 'env' | 'redis'>, requestId: string, answer: unknown) {
-  await ctx.redis
-    .set(replyKey(ctx, requestId), JSON.stringify(answer), 'PX', PC_ANSWER_WAIT_MS * 2)
-    .catch(() => undefined);
+  await ctx.redis.set(replyKey(ctx, requestId), JSON.stringify(answer), 'PX', 120_000).catch(() => undefined);
 }

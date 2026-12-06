@@ -33,6 +33,8 @@ export async function startTestApp(
     google?: GoogleVerifier | null;
     storage?: AttachmentStorage | null;
     now?: () => Date;
+    /** How long a request waits for the PC's integration answer. */
+    integrationWaitMs?: number;
   } = {},
 ): Promise<TestApp> {
   const env = loadEnv({
@@ -40,6 +42,7 @@ export async function startTestApp(
     WEB_ORIGINS: ORIGIN,
     REDIS_KEY_PREFIX: `pocket-agent-test:${randomUUID()}:`,
     COOKIE_SECURE: 'false',
+    PUBLIC_API_URL: 'https://api.test',
   });
   const prisma = createPrisma(env.DATABASE_URL);
   const redis = createRedis(env.REDIS_URL);

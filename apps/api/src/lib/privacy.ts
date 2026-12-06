@@ -43,3 +43,19 @@ export function scrubPreview(err: unknown, preview: IntegrationPreview | undefin
   if (code !== undefined) (safe as Error & { code?: unknown }).code = code;
   return safe;
 }
+
+/**
+ * Request logs without query strings: Google's callback carries the one-time authorization code
+ * and state there (single use and useless without the PC's verifier, but never worth logging),
+ * and no other query parameter needs to be in a log either.
+ */
+export const LOG_SERIALIZERS = {
+  req(req: { method?: string; url?: string; hostname?: string; ip?: string }) {
+    return {
+      method: req.method,
+      url: (req.url ?? '').split('?')[0],
+      hostname: req.hostname,
+      remoteAddress: req.ip,
+    };
+  },
+};

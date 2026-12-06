@@ -21,6 +21,7 @@ import { authRoutes } from './routes/auth.js';
 import { firebaseGoogleVerifier, type GoogleVerifier } from './auth/firebase.js';
 import { commandRoutes } from './routes/commands.js';
 import { agentRoutes, deviceRoutes } from './routes/devices.js';
+import { integrationRoutes } from './routes/integrations.js';
 import { pairingAgentRoutes, pairingUserRoutes } from './routes/pairing.js';
 import { healthRoutes, type HealthDeps } from './routes/health.js';
 import { updatesRoutes, type UpdatesDeps } from './routes/updates.js';
@@ -112,6 +113,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     await app.register(websocket, { options: { maxPayload: MAX_FRAME_BYTES } });
     await app.register(authRoutes, services);
     await app.register(deviceRoutes, services);
+    await app.register(integrationRoutes, services);
     await app.register(agentRoutes, services);
     await app.register(pairingAgentRoutes, services);
     await app.register(pairingUserRoutes, services);

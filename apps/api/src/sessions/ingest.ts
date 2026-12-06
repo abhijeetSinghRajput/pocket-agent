@@ -23,7 +23,9 @@ type SessionEvent = Exclude<
       | 'approval.decision.ack'
       | 'folder.listed'
       | 'agents.read.result'
-      | 'command.withdrawn';
+      | 'command.withdrawn'
+      | 'integrations.snapshot'
+      | 'integration.result';
   }
 >;
 

@@ -47,6 +47,10 @@ services:
       # Upload the service-account JSON as Secret File "fcm.json"; Render mounts it here.
       - key: FCM_SERVICE_ACCOUNT_FILE
         value: /etc/secrets/fcm.json
+      # This API's own https address: Google sends phone sign-ins for integrations to
+      # <PUBLIC_API_URL>/integrations/google/callback (add that URL to the Google client once).
+      - key: PUBLIC_API_URL
+        value: https://pocket-agent-api.onrender.com
 
   - type: keyvalue
     name: pocket-agent-redis

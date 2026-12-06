@@ -52,6 +52,12 @@ export const EnvSchema = z.object({
   OTA_MANIFEST_BASE: z
     .url()
     .default('https://github.com/abhijeetSinghRajput/pocket-agent/releases/download/ota-updates'),
+  /**
+   * This API's public https address (e.g. https://pocket-agent-api.onrender.com). Google redirects
+   * phone sign-ins for integrations to <PUBLIC_API_URL>/integrations/google/callback. Optional:
+   * without it, signing in to Google from the phone is unavailable.
+   */
+  PUBLIC_API_URL: z.url().optional(),
   SESSION_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(30),
   /** Defaults to true in production. Only set false for plain-http local development. */
   COOKIE_SECURE: z

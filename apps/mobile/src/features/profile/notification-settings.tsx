@@ -1,7 +1,6 @@
 import {
-  NOTIFICATION_CATEGORIES,
   NotificationSettingsDto,
-  type NotificationCategory,
+  SettingsCategory,
   type NotificationSettingsDto as Settings,
 } from '@pocket-agent/protocol';
 import { ChevronDown, ChevronUp } from 'lucide-react-native';
@@ -18,7 +17,7 @@ import { Notice, Roll, Skeleton } from '@/ui/feedback';
 import { Toggle } from '@/ui/form';
 import { Sheet } from '@/ui/sheet';
 
-const LABELS: Record<NotificationCategory, { title: string; hint: string }> = {
+const LABELS: Record<SettingsCategory, { title: string; hint: string }> = {
   permission_required: {
     title: 'Permission requests',
     hint: 'Also during quiet hours.',
@@ -239,7 +238,7 @@ export function NotificationSettings() {
       <View>
         <T variant="smallMedium">What to notify</T>
         <View style={{ marginTop: 4 }}>
-          {(Object.keys(NOTIFICATION_CATEGORIES) as NotificationCategory[]).map((cat, i) => (
+          {SettingsCategory.options.map((cat, i) => (
             <View key={cat}>
               {i > 0 && <Divider />}
               <View

@@ -1,4 +1,7 @@
 import {
+  INTEGRATIONS_AGENT_VERSION,
+  INTEGRATIONS_FEATURE,
+  versionBelow,
   AgentToBackend,
   BackendToAgent,
   createEvent,
@@ -14,6 +17,7 @@ import { Prisma, type Device } from '../generated/prisma/client.js';
 import { applyDecisionAck } from '../approvals/service.js';
 import { applyCommandAck, resendPending } from '../commands/service.js';
 import { pcAnswered } from '../devices/ask-pc.js';
+import { integrationAnswerId, storeSnapshot } from '../integrations/service.js';
 import type { PushSender } from '../notifications/push.js';
 import { notifyFromEvents } from '../notifications/triggers.js';
 import { CHANNELS, notifyUser, type Bus } from '../realtime/bus.js';
@@ -216,7 +220,13 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
               ? { agentVersion: msg.payload.agentVersion, platform: msg.payload.platform }
               : {};
           if (!(await touch(fields))) return closeRevoked(socket);
-          if (msg.eventType === 'device.connected') void deviceChanged(device.id);
+          if (msg.eventType === 'device.connected') {
+            void deviceChanged(device.id);
+            // PCs that can be managed from the app learn that this server can (Milestone 4).
+            if (!versionBelow(msg.payload.agentVersion, INTEGRATIONS_AGENT_VERSION)) {
+              send(socket, createEvent('server.features', { features: [INTEGRATIONS_FEATURE] }));
+            }
+          }
           return ack(msg.eventId);
         }
 
@@ -280,6 +290,16 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
               ),
             );
           return ack(msg.eventId);
+        }
+
+        if (msg.eventType === 'integrations.snapshot') {
+          await storeSnapshot(ctx, device, msg.payload);
+          return;
+        }
+        if (msg.eventType === 'integration.result') {
+          // Namespaced by this device: no other PC can answer a request sent to this one.
+          await pcAnswered(ctx, integrationAnswerId(device.id, msg.payload.requestId), msg.payload);
+          return;
         }
 
         if (

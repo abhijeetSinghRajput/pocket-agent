@@ -67,3 +67,28 @@ describe('email previews never reach logs', () => {
     expect(scrubPreview(err, undefined)).toBe(err);
   });
 });
+
+describe('request logs drop query strings (OAuth code and state)', () => {
+  it("Google's callback is logged without its code or state", async () => {
+    const { LOG_SERIALIZERS } = await import('../src/lib/privacy.js');
+    const lines: string[] = [];
+    const stream = new Writable({
+      write(chunk, _enc, cb) {
+        lines.push(String(chunk));
+        cb();
+      },
+    });
+    const app = Fastify({
+      logger: { level: 'info', redact: LOG_REDACT_PATHS, serializers: LOG_SERIALIZERS, stream },
+    });
+    app.get('/integrations/google/callback', async () => 'ok');
+    await app.inject({
+      method: 'GET',
+      url: '/integrations/google/callback?state=STATE_SECRET_123&code=4%2FCODE_SECRET&iss=https%3A%2F%2Faccounts.google.com',
+    });
+    await app.close();
+    const out = lines.join('\n');
+    expect(out).toContain('/integrations/google/callback');
+    expect(out).not.toMatch(/STATE_SECRET_123|CODE_SECRET/);
+  });
+});

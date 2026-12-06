@@ -342,6 +342,22 @@ export const ApprovalDecisionAck = defineEvent(
 export const IntegrationsSnapshot = defineEvent('integrations.snapshot', IntegrationsSnapshotPayload);
 /** The PC's answer to an `integration.request`. */
 export const IntegrationResult = defineEvent('integration.result', IntegrationResultPayload);
+/**
+ * A validated server icon's bytes, sent once per hash (PCs from 3.2.0, only after `integrations.v2`): the
+ * server stores it content-addressed and serves it with fixed image headers.
+ */
+export const IntegrationIcon = defineEvent(
+  'integration.icon',
+  z.object({
+    sha256: z.string().regex(/^[0-9a-f]{64}$/),
+    mimeType: z.enum(['image/png', 'image/webp', 'image/jpeg']),
+    /** base64 of at most 128 KB */
+    data: z
+      .string()
+      .max(174764)
+      .regex(/^[A-Za-z0-9+/]+=*$/),
+  }),
+);
 
 export const AgentToBackend = z.discriminatedUnion('eventType', [
   DeviceConnected,
@@ -367,6 +383,7 @@ export const AgentToBackend = z.discriminatedUnion('eventType', [
   CommandWithdrawn,
   IntegrationsSnapshot,
   IntegrationResult,
+  IntegrationIcon,
 ]);
 export type AgentToBackend = z.infer<typeof AgentToBackend>;
 

@@ -14,6 +14,10 @@ import { ProviderId } from './enums.js';
 export const INTEGRATIONS_AGENT_VERSION = '3.1.0';
 /** Feature flag the server sends a 3.1.0+ PC after it connects (`server.features`). */
 export const INTEGRATIONS_FEATURE = 'integrations.v1';
+/** First PC agent with universal connection setup and connector icons (Milestone 6). */
+export const INTEGRATIONS_V2_AGENT_VERSION = '3.2.0';
+/** Announced to 3.2.0+ PCs: connection probing, generic sign-in, icon upload (docs/mcp-integrations-m6-plan.md). */
+export const INTEGRATIONS_V2_FEATURE = 'integrations.v2';
 
 export const IntegrationKeyId = z.string().regex(/^[0-9a-f]{32}$/);
 const Id = z.string().regex(/^[a-z][a-z0-9_]{1,31}$/);
@@ -57,6 +61,53 @@ export const IntegrationToolMirror = z.object({
 });
 export type IntegrationToolMirror = z.infer<typeof IntegrationToolMirror>;
 
+/** A server icon the PC validated and uploaded, by content hash (plan M6 §3.4); never its source URL. */
+export const IntegrationIconRef = z.object({
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  mimeType: z.enum(['image/png', 'image/webp', 'image/jpeg']),
+  theme: z.enum(['light', 'dark']).optional(),
+  size: z.number().int().positive().max(131072),
+});
+export type IntegrationIconRef = z.infer<typeof IntegrationIconRef>;
+
+export const AuthFailureKind = z.enum([
+  'bad_format',
+  'rejected',
+  'expired',
+  'insufficient_scope',
+  'forbidden',
+  'signin_lost',
+]);
+
+/**
+ * How an integration connects (plan M6 §2.1, §2.7): what the PC's probe found and where setup stands. Never a
+ * secret, a code or a token. `manual` means "needs sign-in details it didn't describe", not "needs an API key".
+ */
+export const ConnectionInfo = z.object({
+  kind: z.enum(['none', 'oauth', 'manual', 'unknown']),
+  /** Browser / device sign-in the PC can run (oauth). */
+  signIn: z
+    .object({
+      method: z.enum(['device', 'code']),
+      /** The authorization server's host, shown before anything opens. */
+      host: z.string().max(253),
+      signedIn: z.boolean(),
+      account: z.string().max(200).nullable(),
+      scopes: z.array(z.string().max(100)).max(20),
+      /** A device sign-in waiting for the user (code shown in the app only). */
+      pending: z.boolean().default(false),
+    })
+    .nullable(),
+  /** oauth found but no usable client: why (shown with the credential alternative). */
+  signInUnavailable: z.string().max(200).nullable().default(null),
+  /** The last authentication failure seen, mapped (never the server's raw text). */
+  failure: z.object({ kind: AuthFailureKind, scopes: z.array(z.string().max(100)).max(20) }).nullable(),
+  /** A documentation link the server advertised (https only; always shown as "Provided by <host>"). */
+  serverDocs: z.string().max(300).nullable(),
+  checkedAt: z.iso.datetime({ offset: true }).nullable(),
+});
+export type ConnectionInfo = z.infer<typeof ConnectionInfo>;
+
 /** One integration as the server keeps it: never secrets, never full commands or URLs with queries. */
 export const IntegrationMirror = z.object({
   id: Id,
@@ -82,6 +133,10 @@ export const IntegrationMirror = z.object({
   }),
   /** Tools as last listed (empty until the PC has connected once). */
   tools: z.array(IntegrationToolMirror).max(300),
+  /** PCs from 3.2.0 (optional: older PCs and the 2.7.0 app ignore it). */
+  connection: ConnectionInfo.optional(),
+  /** Validated server icons (light / dark / any), PCs from 3.2.0. */
+  icons: z.array(IntegrationIconRef).max(3).optional(),
 });
 export type IntegrationMirror = z.infer<typeof IntegrationMirror>;
 
@@ -141,6 +196,26 @@ export const IntegrationAction = z.discriminatedUnion('action', [
     code: z.string().min(1).max(2048),
   }),
   z.object({ action: z.literal('google_signout'), integrationId: Id }),
+  // Milestone 6 (PCs from 3.2.0; sent only after `integrations.v2` is announced):
+  z.object({ action: z.literal('probe'), integrationId: Id }),
+  z.object({ action: z.literal('oauth_device_start'), integrationId: Id }),
+  z.object({
+    action: z.literal('oauth_start'),
+    integrationId: Id,
+    state: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+    pendingRequestId: z.uuid(),
+    redirectUri: z.url(),
+  }),
+  z.object({
+    action: z.literal('oauth_code'),
+    integrationId: Id,
+    state: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+    pendingRequestId: z.uuid(),
+    code: z.string().min(1).max(2048),
+    iss: z.string().max(300).optional(),
+  }),
+  z.object({ action: z.literal('oauth_cancel'), integrationId: Id }),
+  z.object({ action: z.literal('oauth_signout'), integrationId: Id }),
   z.object({
     action: z.literal('secret_set'),
     integrationId: Id,
@@ -174,6 +249,8 @@ export const IntegrationErrorCode = z.enum([
   'blocked_address',
   'oauth_failed',
   'not_configured',
+  'unexpected_host',
+  'not_supported',
   'failed',
 ]);
 export type IntegrationErrorCode = z.infer<typeof IntegrationErrorCode>;
@@ -186,8 +263,17 @@ export const IntegrationResultPayload = z.object({
   revision: z.number().int().nonnegative(),
   /** The integration as it is now (add / update / test / sign-in). */
   integration: IntegrationMirror.optional(),
-  /** google_start: the consent page. */
+  /** google_start / oauth_start: the consent page. */
   authUrl: z.url().max(4096).optional(),
+  /** oauth_device_start: what the user enters, and where (host checked against the registry by the app too). */
+  device: z
+    .object({
+      userCode: z.string().min(4).max(32),
+      verificationUri: z.url().max(300),
+      expiresAt: z.iso.datetime({ offset: true }),
+      interval: z.number().int().min(1).max(60),
+    })
+    .optional(),
 });
 export type IntegrationResultPayload = z.infer<typeof IntegrationResultPayload>;
 

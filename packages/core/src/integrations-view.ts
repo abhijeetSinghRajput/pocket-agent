@@ -39,6 +39,8 @@ export const INTEGRATION_ERROR_CODES = [
   'blocked_address',
   'oauth_failed',
   'not_configured',
+  'unexpected_host',
+  'not_supported',
   'failed',
   // the app's network
   'unreachable',
@@ -81,6 +83,9 @@ const MESSAGES: Record<IntegrationErrorKey, string> = {
   oauth_failed: 'Google sign-in didn’t complete. Try again.',
   not_configured:
     'Google sign-in isn’t set up on this PC yet. Run `pocket-agent mcp google client` there once.',
+  unexpected_host:
+    'The sign-in page is on an unexpected address, so Pocket Agent didn’t open it. Nothing was sent.',
+  not_supported: 'This needs a newer Pocket Agent on the PC: run `pocket-agent update` there.',
   failed: 'The PC couldn’t do this. Try again, or check the PC.',
   unreachable: 'Can’t reach Pocket Agent. Check your connection.',
   bad_response: 'Unexpected answer from the server. Update the app and try again.',

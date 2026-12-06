@@ -1,8 +1,10 @@
 # Pocket Agent — Milestones 4 & 5: MCP Integrations UI (plan)
 
-Status: **revision 2, awaiting owner approval** (2026-12-06). Revision 1's architecture and direction were approved;
-this revision adds the owner's six security requirements (§9) and four product decisions (§13). Nothing is
-implemented. Builds on [`mcp-integrations.md`](mcp-integrations.md) (Milestones 1–3, released as PC agent 3.0.0).
+Status (2026-12-06): revision 2 approved. **Milestone 4 released and verified live on production** (server, PC
+agent 3.1.0 on npm, both PCs updated; results in §18). **Milestone 5 not started** — it ships as app **2.7.0 (new
+APK with `expo-crypto`)**, and its implementation plan awaits the owner's review. Revision 2 added the owner's six
+security requirements (§9) and four product decisions (§13). Builds on [`mcp-integrations.md`](mcp-integrations.md)
+(Milestones 1–3, released as PC agent 3.0.0).
 
 Milestone 4 (server + PC agent) and Milestone 5 (mobile UI) are separate releases with separate approvals.
 
@@ -382,7 +384,7 @@ request id already used.
 9. Remote-server protections: SSRF guard (§9.2), untrusted start, tool fingerprints (§9.4).
 10. Audit, in-app notices, live refresh.
 
-**Milestone 5 — mobile app (OTA, separate release)**
+**Milestone 5 — mobile app (app 2.7.0, new APK with `expo-crypto` — see §16.1; separate release)**
 
 Navigation, list / add / detail / verify screens, untrusted warning, agent switches, tool groups, Google sign-in/out
 with account email, GitHub token, statuses and errors, offline state, confirmation sheets, on-device crypto
@@ -440,18 +442,21 @@ Mobile:
 ## 14. Deployment and rollback
 
 Milestone 4 order: **server** (additive migration; endpoints answer only for 3.1.0 PCs) → **PC 3.1.0** (npm).
-Milestone 5: **app OTA** (or an APK if the spike shows a native module is needed).
+Milestone 5: **app 2.7.0 as a new APK** with `expo-crypto` (decided after the spike, §16.1; not an OTA-only
+workaround).
 
 Rollback: server — previous commit (new columns ignored); PC — `npm i -g @mrcodium/pocket-agent@3.0.0` (its files
 stay compatible; the integration key stays in the vault unused); app — `npm run ota:rollback`.
 
 ## 15. Remaining risks
 
-1. **Secure randomness on the installed app** — if the spike fails, Milestone 5 needs a new APK (app 2.7.0).
+1. ~~Secure randomness on the installed app~~ — settled: the spike failed (§16.1), so Milestone 5 is app 2.7.0
+   (new APK with `expo-crypto`); users must install that APK.
 2. **Key verification needs the PC's screen** once per PC (and after a rotation); until then, secrets can't be set
    from the phone.
-3. **Google callback URL** must be added once to the owner's Google client in Google Console.
-4. **Re-consent for `openid email`** on the existing Gmail sign-in.
+3. ~~Google callback URL~~ — added to the Google client on 2026-12-06 and verified live (§18.4).
+4. **Re-consent for `openid email`** on the existing Gmail sign-ins (main and test PC); a new phone sign-in already
+   includes it (§18.4).
 5. **Remote servers on ports other than 443** are CLI-only.
 
 ## 16. Implementation progress
@@ -481,7 +486,7 @@ MD5 `0dfc8315ee4542820bfe33c582537800`, the one `latest.json` points to) plus it
 Milestone 4 is unaffected (the PC uses Node's `crypto`). The shared sealing module takes its random source as a
 parameter, so either choice works; the decision is needed before Milestone 5.
 
-### 16.2 Milestone 4 — built (2026-12-06), not committed, not deployed
+### 16.2 Milestone 4 — built (2026-12-06; released the same day, §18)
 
 **Shared:** `packages/core/src/sealed-secret.ts` (sealing v1, §10) + `test-vectors/sealed-secret-v1.json`;
 `packages/protocol/src/integrations.ts` (mirror, requests, results, sealed envelope, REST payloads) and the events
@@ -544,8 +549,8 @@ connection ready over MCP 2026-07-28; every tool at Ask; Allow + agent limits ap
 verification; sealed token set after verification and opened only on the PC; replay answered without acting;
 envelope reuse refused; stale remove refused; remove applied and mirrored; the token never appeared in the PC log.
 
-Not yet verified live (needs the release): Google sign-in from the phone (needs `PUBLIC_API_URL` on Render and the
-callback URL added to the Google client); the in-app notices on the phone (Milestone 5).
+Not yet verified live at that point: Google sign-in from the phone — since verified on production (§18.4); the
+in-app notices on the phone (Milestone 5).
 
 Note for Milestone 5: the app must keep the revision returned by each change (the mirror trails the PC by about a
 second, because snapshots are debounced).
@@ -612,7 +617,7 @@ protocol 34/34 · core 15/15 · PC agent 431 passed, 1 skipped · server unit 45
 Redis) 165/165 · web 82/82 · typecheck + lint clean (repo, web, mobile) · live end-to-end 20/20 (before these
 changes; none of them touch that path).
 
-### 17.5 Commit scope (not committed)
+### 17.5 Commit scope (as planned before release; actual commits in §18.1)
 
 Excluded: `.agents/`, `.claude/`, `skills-lock.json`, `poc/mcp/results/`, build output (`dist/`, `npm/`).
 
@@ -654,3 +659,85 @@ Excluded: `.agents/`, `.claude/`, `skills-lock.json`, `poc/mcp/results/`, build 
   latest` (web OTP) to move "latest" back; revert commit 4. A 3.1.0 PC talking to a rolled-back server sends no
   snapshots (the old server never announces the feature), so nothing breaks.
 - **App:** `npm run ota:rollback` (apps/mobile) if the follow-up OTA misbehaves.
+
+## 18. Milestone 4 release results (2026-12-06)
+
+Released in the documented order (§17.6) after the owner's release approval. Times are IST.
+
+### 18.1 Steps and results
+
+| # | Step | Result |
+|---|---|---|
+| 1 | `PUBLIC_API_URL=https://pocket-agent-api.onrender.com` on Render | Set by the owner in the dashboard |
+| 2 | Commit + push (19:38): `2602441` Local Agent 3.1.0 · `c9472ff` server · `6aaa0ff` docs | Render built and started the new code; `prisma migrate deploy` applied `20261206133349_device_integrations`; `/health` OK; callback page answers 400 with `no-store`, `no-referrer` and the strict CSP; `/devices/:id/integrations` answers 401 without a session; Vercel web deploy succeeded; both PCs reconnected |
+| 3 | npm publish `@mrcodium/pocket-agent@3.1.0` (14:16 UTC) | Registry SHA-1 `646347993947ff37411f45fcb2b8ee630933bb1e`, 7 files; the installed files' hashes equal the local build; `latest` = 3.1.0 |
+| 4 | `a60acb7` `LATEST_AGENT_VERSION = '3.1.0'` + app OTA | See §18.2 (one fix needed: `dd92bf7`). OTA `86802c92-bdcb-4df6-98c4-8b53db50d098` for app 2.6.0 ("PC agent 3.1.0: the app suggests the update"): API 200, signature valid with the app's certificate, all 69 files match their hashes |
+| 5 | Update both PCs | Test PC "MCP test (temporary)": rebuilt from `dd92bf7`, restarted detached, 3.1.0, connected. Main PC (DESKTOP-DC2HIC3): `pocket-agent update` 3.0.0 → 3.1.0 in 16 s, "Updated to 3.1.0 and reconnected"; status online |
+| 6 | Google callback URL + live verification | Owner added `https://pocket-agent-api.onrender.com/integrations/google/callback` to the client in project `pocket-agent-integrations`; live results in §18.3–18.4 |
+
+### 18.2 Issue found during step 4 and its fix
+
+The first OTA export failed (nothing was published; the previous update stayed live): `Unable to resolve
+"@noble/curves/ed25519.js" from packages/core/src/sealed-secret.ts`. The app bundles `@pocket-agent/core` from source,
+and the core index re-exported the sealing module, whose crypto libraries the app doesn't have until Milestone 5.
+
+Fix `dd92bf7` (no behaviour change): the sealing module is its own entry point, `@pocket-agent/core/sealed-secret`;
+the core index no longer exports it; the PC agent imports the subpath. The published npm 3.1.0 is unaffected (its
+bundle already contains the module; only an import path changed). Checks after the fix: PC agent 431 passed, 1
+skipped; core 15/15; lint and typecheck clean (PC agent, core, web, mobile); npm package built and smoke-tested;
+mobile `expo export` succeeded. While checking, the mobile app's npm `node_modules` were briefly replaced by a pnpm
+install; they were restored with `npm ci` from the app's lockfile before the OTA was built (the app is its own npm
+project — use npm/npx there, never pnpm).
+
+### 18.3 Production verification with a temporary account (20 / 20)
+
+To leave the owner's account and PCs untouched, a throwaway account (`m4-live-check-418e3534@example.invalid`, random
+password not kept) and a temporary PC "M4 live check (temporary)" (PC agent 3.1.0, its own state directory) were
+used. The script called the production API exactly as the app does (`x-pocket-agent-client: mobile` + bearer
+session).
+
+| Check | Result |
+|---|---|
+| Register; pair; pairing prints the PC key fingerprint | pass (`G046-VF6N-3HPQ-R2TX-59AB-B9PA-2502-A5H2`) |
+| PC 3.1.0 online; server announced support; mirror + key reported | pass |
+| App's fingerprint equals the PC screen's; key starts unverified | pass |
+| Add a remote server from the app (DeepWiki), marked untrusted | pass (201) |
+| `https://localhost/mcp` refused by the PC's SSRF guard with real DNS | pass (422 `blocked_address`) |
+| Test connection to the real server | pass (ready, 3 tools, MCP 2026-07-28) |
+| Untrusted: every tool starts at Ask; Allow + agent limits applied | pass |
+| Secret refused while the key is unverified | pass (409 `key_unverified`) |
+| Verify the key; sealed token set and opened only on the PC | pass |
+| Replay → same answer, nothing done again; same envelope under a new request id refused | pass (400 `seal_failed`) |
+| Stale remove refused; remove with the current revision; mirror updated | pass |
+| The token never appears in the PC agent's log | pass |
+
+### 18.4 Gmail sign-in from the phone (production)
+
+Gmail was added to the temporary PC through the API; the temporary PC used the same Google client (copied from the
+test PC's DPAPI vault to the temporary PC's vault on the same Windows account; never written to a file or sent
+anywhere). The owner opened the sign-in link on the phone and signed in with the personal Google account.
+
+| Check | Result |
+|---|---|
+| Sign-in link | `redirect_uri` = the production callback; scopes `gmail.readonly gmail.compose gmail.modify openid email`; PKCE S256; 43-character (32-byte) state |
+| Callback page on the phone | "Signed in. You can go back to the app." |
+| PC reports the connected account (from the ID token) | pass — the personal Gmail address |
+| Test connection through Google's hosted Gmail MCP server | pass — ready, 30 tools |
+| Tool policies | 15 sensitive tools at Ask (send, reply, forward, trash, spam, sensitive labels, label removal, create filter); 7 read-only at Allow; none sensitive at Allow |
+| Same state used again on the callback | refused (400) |
+| Google tokens in the server's integrations answer (12.7 kB) | none (no access / refresh token, client secret or `GOCSPX` value) |
+| Tokens in the temporary PC's logs | none |
+| Sign-out from the API (with `ifRevision`) | pass — account cleared; no Google tokens left in that PC's vault |
+
+### 18.5 Cleanup status
+
+| Item | Status |
+|---|---|
+| Temporary PC "M4 live check (temporary)" | revoked on the server (200); agent stopped; its state directory (vault with the copied client and key) deleted |
+| Temporary account session | logged out (204); `/auth/me` then 401 |
+| Temporary account record | **remains** — the API has no account-deletion route; it owns no active PC and no session. Delete via the database if wanted |
+| Scratch scripts | deleted |
+| Main PC | 3.1.0, online |
+| Test PC "MCP test (temporary)" | 3.1.0, running (kept on purpose for the email-preview and Milestone 5 checks) |
+
+Not verified live yet: the in-app notices on the phone, and everything in the app UI (Milestone 5).

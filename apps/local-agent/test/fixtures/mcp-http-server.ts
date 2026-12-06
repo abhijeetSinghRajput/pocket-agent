@@ -18,6 +18,10 @@ export interface HttpFixture {
   executed: string[];
   /** Reject requests whose bearer token is not this (null: accept anything). */
   requiredToken: string | null;
+  /** search_threads description: change it to simulate a server changing a tool. */
+  searchDescription: string;
+  /** create_draft description (no server-side confirmation): change it to simulate a changed tool. */
+  draftDescription: string;
 }
 
 const choiceSchema = (choices: Array<[string, string]>) => ({
@@ -40,6 +44,8 @@ export function httpFixture(): HttpFixture {
     answers: [],
     executed: [],
     requiredToken: null,
+    searchDescription: 'Search',
+    draftDescription: 'Draft',
   };
 
   /** Runs `done` once the user allowed it; otherwise asks (first round) or refuses (declined). */
@@ -82,7 +88,7 @@ export function httpFixture(): HttpFixture {
     server.registerTool(
       'search_threads',
       {
-        description: 'Search',
+        description: fx.searchDescription,
         inputSchema: z.object({ query: z.string().optional() }),
         annotations: { readOnlyHint: true },
       },
@@ -118,7 +124,7 @@ export function httpFixture(): HttpFixture {
     );
     server.registerTool(
       'create_draft',
-      { description: 'Draft', inputSchema: z.object({ to: z.string() }) },
+      { description: fx.draftDescription, inputSchema: z.object({ to: z.string() }) },
       async ({ to }) => {
         fx.executed.push('create_draft');
         return { content: [{ type: 'text', text: `draft to ${to}` }] };

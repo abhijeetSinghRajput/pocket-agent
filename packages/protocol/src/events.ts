@@ -1,5 +1,10 @@
 import { z } from 'zod';
 import { IntegrationPreview, QuestionAnswers } from './approvals.js';
+import {
+  IntegrationRequestPayload,
+  IntegrationResultPayload,
+  IntegrationsSnapshotPayload,
+} from './integrations.js';
 import { AttachmentRefs } from './attachments.js';
 import { SessionCapabilities } from './capabilities.js';
 import { defineEvent } from './envelope.js';
@@ -333,6 +338,11 @@ export const ApprovalDecisionAck = defineEvent(
   z.object({ approvalId: z.uuid(), result: z.enum(['applied', 'stale']) }),
 );
 
+/** The PC's integrations mirror (no secrets), after a change and on connect (PCs from 3.1.0). */
+export const IntegrationsSnapshot = defineEvent('integrations.snapshot', IntegrationsSnapshotPayload);
+/** The PC's answer to an `integration.request`. */
+export const IntegrationResult = defineEvent('integration.result', IntegrationResultPayload);
+
 export const AgentToBackend = z.discriminatedUnion('eventType', [
   DeviceConnected,
   DeviceHeartbeat,
@@ -355,6 +365,8 @@ export const AgentToBackend = z.discriminatedUnion('eventType', [
   FolderListed,
   AgentsReadResult,
   CommandWithdrawn,
+  IntegrationsSnapshot,
+  IntegrationResult,
 ]);
 export type AgentToBackend = z.infer<typeof AgentToBackend>;
 
@@ -487,6 +499,13 @@ export const AgentsRead = defineEvent(
   z.object({ requestId: z.uuid(), toolUseId: z.string().min(1).max(200) }),
 );
 export const Ack = defineEvent('ack', z.object({ ackEventId: z.uuid() }));
+/** What this server supports, sent to a PC (3.1.0+) after it connects. */
+export const ServerFeatures = defineEvent(
+  'server.features',
+  z.object({ features: z.array(z.string().max(64)).max(32) }),
+);
+/** A change to the PC's integrations, asked from the app (answered with `integration.result`). */
+export const IntegrationRequest = defineEvent('integration.request', IntegrationRequestPayload);
 
 export const BackendToAgent = z.discriminatedUnion('eventType', [
   CommandExecute,
@@ -497,6 +516,8 @@ export const BackendToAgent = z.discriminatedUnion('eventType', [
   AgentsRead,
   CommandWithdraw,
   Ack,
+  ServerFeatures,
+  IntegrationRequest,
 ]);
 export type BackendToAgent = z.infer<typeof BackendToAgent>;
 
@@ -524,6 +545,11 @@ export const ApprovalUpdated = defineEvent(
   z.object({ approvalId: z.uuid(), status: ApprovalStatus }),
 );
 /** A folder on a PC the phone should show (see `device.settings` `focus`). Not stored. */
+/** A PC's integrations changed (the app reloads them). */
+export const IntegrationsChanged = defineEvent(
+  'integrations.changed',
+  z.object({ deviceId: z.uuid(), revision: z.number().int() }),
+);
 export const WorkspaceFocus = defineEvent('device.workspace.focus', z.object({ path: z.string().max(1024) }));
 export const NotificationCreated = defineEvent(
   'notification.created',
@@ -539,5 +565,6 @@ export const BackendToWeb = z.discriminatedUnion('eventType', [
   ApprovalUpdated,
   NotificationCreated,
   WorkspaceFocus,
+  IntegrationsChanged,
 ]);
 export type BackendToWeb = z.infer<typeof BackendToWeb>;

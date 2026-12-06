@@ -10,6 +10,7 @@ import {
   type ApprovalChoice,
 } from './policy.js';
 import type { IntegrationStore } from './store.js';
+import { reconcileTools } from './tool-fingerprint.js';
 import { Upstream, type CallContext, type UpstreamDeps, type UpstreamStatus } from './upstream.js';
 import type { Vault } from './vault.js';
 
@@ -109,8 +110,36 @@ export class McpGateway {
   private configs = new Map<string, IntegrationConfig>();
   approver: Approver;
 
+  /** Fingerprint saves in progress (awaited by close). */
+  private readonly saving = new Set<Promise<void>>();
+
+  /** Called after the gateway itself changed the integrations (tool fingerprints): send a snapshot. */
+  onChanged: (() => void) | null = null;
+
   constructor(private readonly opts: GatewayOptions) {
     this.approver = opts.approver ?? DENY_ALL;
+  }
+
+  /**
+   * A fresh tool list (plan §9.4): changed tools are reset to Ask in memory at once — before the
+   * list is used for any call — then saved. New tools are recorded, removed ones forgotten.
+   */
+  private onTools(id: string, tools: Tool[]): void {
+    const current = this.configs.get(id);
+    if (!current) return;
+    const next = structuredClone(current);
+    const result = reconcileTools(next, tools);
+    if (!result.dirty) return;
+    this.configs.set(id, next);
+    for (const name of result.changed) this.audit(id, name, '-', 'definition changed: reset to ask');
+    const saving = this.opts.store
+      .update(id, (c) => void reconcileTools(c, tools))
+      .then(() => this.onChanged?.())
+      .catch((err: Error) =>
+        this.opts.log?.('warn', `${id}: could not save tool fingerprints: ${err.message}`),
+      )
+      .finally(() => this.saving.delete(saving));
+    this.saving.add(saving);
   }
 
   /** Re-reads integrations.json: new integrations appear, changed ones reconnect, removed ones close. */
@@ -131,7 +160,13 @@ export class McpGateway {
     this.configs = next;
   }
 
+  /** Resolves once no tool-fingerprint save is in progress. */
+  async settled(): Promise<void> {
+    while (this.saving.size) await Promise.all([...this.saving]);
+  }
+
   async close(): Promise<void> {
+    await Promise.all([...this.saving]);
     await Promise.all([...this.upstreams.values()].map((u) => u.close()));
   }
 
@@ -166,8 +201,10 @@ export class McpGateway {
 
   /** The server's tools with the policy each runs under. */
   async tools(id: string, refresh = false): Promise<ToolView[]> {
-    const { config, upstream } = this.require(id);
+    const { upstream } = this.require(id);
     const tools = await upstream.tools(refresh);
+    // After listing: a changed tool was just reset (plan §9.4); use the config as it is now.
+    const config = this.require(id).config;
     return tools.map((t) => ({
       name: t.name,
       ...(t.title ? { title: t.title } : {}),
@@ -191,6 +228,30 @@ export class McpGateway {
   /** A tool as the server describes it (with its annotations), from the cached list. */
   async rawTool(id: string, name: string): Promise<Tool | undefined> {
     return (await this.require(id).upstream.tools()).find((t) => t.name === name);
+  }
+
+  /** Every integration with its live status (for the mirror the app sees). */
+  parts(): Array<{ config: IntegrationConfig; status: UpstreamStatus }> {
+    return [...this.configs.values()].map((config) => ({
+      config,
+      status: this.upstreams.get(config.id)?.status() ?? { state: 'idle' as const },
+    }));
+  }
+
+  /** A tool as last listed (no connection); undefined if unknown or never listed. */
+  cachedTool(id: string, name: string): Tool | undefined {
+    return this.upstreams
+      .get(id)
+      ?.status()
+      .tools?.find((t) => t.name === name);
+  }
+
+  /** Drops the connection so the next use reconnects (a secret or sign-in changed). */
+  async reconnect(id: string): Promise<void> {
+    const config = this.configs.get(id);
+    const up = this.upstreams.get(id);
+    if (!config || !up) return;
+    await up.restart();
   }
 
   async test(id: string): Promise<UpstreamStatus> {
@@ -243,8 +304,11 @@ export class McpGateway {
       return toolError(errorText(err));
     }
     if (!tool) return toolError(`${config.name} has no tool "${name}".`);
-    const policy = effectivePolicy(config, tool);
-    const sensitive = isSensitive(config, tool);
+    // The listing may have just reset a changed tool to Ask (plan §9.4): decide on the config as it is now.
+    const now = this.configs.get(id);
+    if (!now?.enabled) return toolError(`${config.name} is turned off on this PC.`);
+    const policy = effectivePolicy(now, tool);
+    const sensitive = isSensitive(now, tool);
     if (policy === 'off') {
       this.audit(id, name, agent, 'refused (off)');
       return toolError(`The tool "${name}" is turned off for ${config.name} on this PC.`);
@@ -333,9 +397,10 @@ export class McpGateway {
         if (!config.enabled) return reply({ tools: [] });
         try {
           const tools = await this.require(id).upstream.tools();
+          const current = this.configs.get(id) ?? config;
           return reply({
             tools: tools
-              .filter((t) => effectivePolicy(config, t) !== 'off')
+              .filter((t) => effectivePolicy(current, t) !== 'off')
               .map((t) => ({
                 name: t.name,
                 ...(t.title ? { title: t.title } : {}),
@@ -442,6 +507,7 @@ export class McpGateway {
         ? { accessToken: () => tokens.accessToken(), invalidateToken: () => tokens.invalidate() }
         : {}),
       onElicitation: (prompt, call) => this.onElicitation(config.id, prompt, call),
+      onTools: (tools) => this.onTools(config.id, tools),
       ...(this.opts.fetch ? { fetch: this.opts.fetch } : {}),
       ...(this.opts.log ? { log: this.opts.log } : {}),
       ...(this.opts.version ? { clientVersion: this.opts.version } : {}),

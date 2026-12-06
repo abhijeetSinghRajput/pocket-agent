@@ -12,6 +12,7 @@ import {
 import { getDefaultEnvironment, StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import type { IntegrationConfig } from './config.js';
 import { NeedsAuthError, type FetchFn } from './google-oauth.js';
+import { guardedFetch, type Resolver } from './net-guard.js';
 
 /**
  * One connection from the gateway to one upstream MCP server (stdio, Streamable HTTP or legacy
@@ -62,6 +63,10 @@ export interface UpstreamDeps {
   /** Called when the server rejected the bearer token, before one retry. */
   invalidateToken?: () => Promise<void>;
   onElicitation: ElicitationHandler;
+  /** Tests: the DNS resolver of the network guard. */
+  resolver?: Resolver;
+  /** Every fresh tool list, before it is used (tool fingerprints, plan §9.4). */
+  onTools?: (tools: Tool[]) => void;
   fetch?: FetchFn;
   log?: (level: 'info' | 'warn', msg: string) => void;
   now?: () => number;
@@ -90,6 +95,7 @@ export class Upstream {
   /** Calls in progress, for prompts that arrive outside the call's async context (2025-era servers). */
   private readonly active = new Set<CallContext>();
   private secretValues: string[] = [];
+  private guarded: FetchFn | null = null;
   /** Set when sign-in failed inside the transport (the SDK wraps that error). */
   private authFailure: Error | null = null;
 
@@ -143,6 +149,7 @@ export class Upstream {
         if (!cursor) break;
       }
       this.status_.tools = tools;
+      this.deps.onTools?.(tools);
       return tools;
     });
   }
@@ -183,6 +190,13 @@ export class Upstream {
     } finally {
       this.active.delete(ctx);
     }
+  }
+
+  /** Forgets earlier failures (new credentials): the next use connects at once. */
+  async restart(): Promise<void> {
+    await this.close();
+    this.failures = 0;
+    this.status_ = { state: this.config.enabled ? 'idle' : 'disabled' };
   }
 
   /** Connects now (for `mcp test`); resolves with the status. */
@@ -367,7 +381,10 @@ export class Upstream {
     }
     const staticHeaders: Record<string, string> = { ...t.headers };
     for (const s of config.secrets) staticHeaders[s.name] = secretFor(s.name, s.prefix);
-    const baseFetch = this.deps.fetch ?? fetch;
+    // Remote servers only ever reach public addresses (plan §9.2), unless the CLI allowed private ones.
+    const baseFetch =
+      this.deps.fetch ??
+      (config.allowPrivateNetwork ? fetch : (this.guarded ??= guardedFetch(this.deps.resolver)));
     const authed: FetchFn = async (input, init) => {
       const send = async () => {
         const headers = new Headers(init?.headers);

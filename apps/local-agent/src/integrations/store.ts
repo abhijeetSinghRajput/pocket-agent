@@ -6,7 +6,9 @@ import { assertPolicyAllowed, type ToolInfo } from './policy.js';
 
 /**
  * `integrations.json` in the agent's state directory: the integrations on this PC, without
- * secrets. Edited by the CLI (and, later, commands from the app); the running agent reloads it.
+ * secrets, plus a `revision` that increases with every change (plan §9.6) and the owner's
+ * phone-changes switch. Edited by the CLI and by requests from the app; every write in this
+ * process goes through one queue, so a read-check-write is never interleaved with another.
  */
 export class IntegrationStore {
   private queue: Promise<unknown> = Promise.resolve();
@@ -17,19 +19,28 @@ export class IntegrationStore {
     return new IntegrationStore(path.join(home, 'integrations.json'));
   }
 
-  async list(): Promise<IntegrationConfig[]> {
+  /** The whole file (an empty one when it doesn't exist yet). */
+  async read(): Promise<IntegrationsFile> {
     const raw = await readFile(this.file, 'utf8').catch((err: NodeJS.ErrnoException) => {
       if (err.code === 'ENOENT') return null;
       throw err;
     });
-    if (raw === null) return [];
+    if (raw === null) return IntegrationsFile.parse({});
     const parsed = IntegrationsFile.safeParse(JSON.parse(raw));
     if (!parsed.success) {
       throw new Error(
         `integrations.json is not valid: ${parsed.error.issues[0]?.message ?? 'unknown error'}`,
       );
     }
-    return parsed.data.integrations;
+    return parsed.data;
+  }
+
+  async list(): Promise<IntegrationConfig[]> {
+    return (await this.read()).integrations;
+  }
+
+  async revision(): Promise<number> {
+    return (await this.read()).revision;
   }
 
   async get(id: string): Promise<IntegrationConfig | undefined> {
@@ -44,34 +55,34 @@ export class IntegrationStore {
 
   /** Adds a new integration; refuses an id that exists. */
   add(input: IntegrationInput): Promise<IntegrationConfig> {
-    return this.change((all) => {
+    return this.change((file) => {
       const config = IntegrationConfig.parse(input);
-      if (all.some((i) => i.id === config.id))
+      if (file.integrations.some((i) => i.id === config.id))
         throw new Error(`An integration "${config.id}" already exists`);
-      all.push(config);
+      file.integrations.push(config);
       return config;
     });
   }
 
   remove(id: string): Promise<boolean> {
-    return this.change((all) => {
-      const at = all.findIndex((i) => i.id === id);
+    return this.change((file) => {
+      const at = file.integrations.findIndex((i) => i.id === id);
       if (at < 0) return false;
-      all.splice(at, 1);
+      file.integrations.splice(at, 1);
       return true;
     });
   }
 
   /** Changes one integration; the result is validated again as a whole. */
   update(id: string, change: (c: IntegrationConfig) => void): Promise<IntegrationConfig> {
-    return this.change((all) => {
-      const at = all.findIndex((i) => i.id === id);
+    return this.change((file) => {
+      const at = file.integrations.findIndex((i) => i.id === id);
       if (at < 0) throw new Error(`No integration "${id}" on this PC`);
-      const next = structuredClone(all[at]!);
+      const next = structuredClone(file.integrations[at]!);
       change(next);
       if (next.id !== id) throw new Error('an integration id cannot change');
-      all[at] = IntegrationConfig.parse(next);
-      return all[at]!;
+      file.integrations[at] = IntegrationConfig.parse(next);
+      return file.integrations[at]!;
     });
   }
 
@@ -81,29 +92,58 @@ export class IntegrationStore {
     });
   }
 
-  /** Sets one tool's policy. `allow` on a sensitive tool is refused. */
-  setToolPolicy(id: string, tool: ToolInfo, policy: ToolPolicy): Promise<IntegrationConfig> {
+  /** Sets one tool's policy. `allow` on a sensitive tool is refused. Clears its "changed" mark. */
+  setToolPolicy(
+    id: string,
+    tool: ToolInfo,
+    policy: ToolPolicy,
+    fingerprint?: string,
+  ): Promise<IntegrationConfig> {
     return this.update(id, (c) => {
       assertPolicyAllowed(c, tool, policy);
       c.tools[tool.name] = policy;
+      if (fingerprint) c.fingerprints[tool.name] = fingerprint;
+      c.changedTools = c.changedTools.filter((t) => t !== tool.name);
     });
   }
 
-  private change<T>(fn: (all: IntegrationConfig[]) => T): Promise<T> {
+  setPhoneChanges(on: boolean): Promise<void> {
+    return this.change((file) => {
+      file.phoneChanges = on;
+    });
+  }
+
+  /**
+   * Runs `fn` on the current file and writes the result with `revision + 1`, atomically with
+   * respect to every other change in this process. `fn` may throw to change nothing.
+   */
+  transact<T>(
+    fn: (file: IntegrationsFile) => T | Promise<T>,
+    opts: { write?: (result: T) => boolean } = {},
+  ): Promise<T> {
+    return this.change(fn, opts);
+  }
+
+  private change<T>(
+    fn: (file: IntegrationsFile) => T | Promise<T>,
+    opts: { write?: (result: T) => boolean } = {},
+  ): Promise<T> {
     const run = this.queue.then(async () => {
-      const all = await this.list();
-      const result = fn(all);
-      await this.write(all);
+      const file = await this.read();
+      const result = await fn(file);
+      if (opts.write?.(result) === false) return result;
+      file.revision += 1;
+      await this.write(file);
       return result;
     });
     this.queue = run.catch(() => undefined);
     return run;
   }
 
-  private async write(all: IntegrationConfig[]): Promise<void> {
+  private async write(file: IntegrationsFile): Promise<void> {
     await mkdir(path.dirname(this.file), { recursive: true });
     const tmp = `${this.file}.${randomBytes(6).toString('hex')}.tmp`;
-    await writeFile(tmp, `${JSON.stringify({ version: 1, integrations: all }, null, 2)}\n`, {
+    await writeFile(tmp, `${JSON.stringify(IntegrationsFile.parse(file), null, 2)}\n`, {
       encoding: 'utf8',
       mode: 0o600,
     });

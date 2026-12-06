@@ -92,6 +92,19 @@ export const IntegrationConfig = z
     /** Extra tools the owner marked sensitive (on top of the built-in rules). */
     sensitive: z.array(z.string().max(128)).max(256).default([]),
     createdAt: z.string().default(() => new Date().toISOString()),
+    /** Added with the CLI on this PC, or from the phone (connection settings read-only there). */
+    origin: z.enum(['cli', 'phone']).default('cli'),
+    /** Remote servers added from the phone start untrusted: every tool asks (plan §13). */
+    trust: z.enum(['trusted', 'untrusted']).default('trusted'),
+    /**
+     * Connect to private / loopback / link-local addresses (a server on this PC or the LAN). Only
+     * settable with the CLI (`--allow-private`); never from the phone (plan §9.2).
+     */
+    allowPrivateNetwork: z.boolean().default(false),
+    /** Tool-definition fingerprints (plan §9.4), by tool name. */
+    fingerprints: z.record(z.string().max(128), z.string().regex(/^[0-9a-f]{64}$/)).default({}),
+    /** Tools whose definition changed since last seen (reset to Ask until the owner sets them). */
+    changedTools: z.array(z.string().max(128)).max(300).default([]),
   })
   .refine((c) => c.transport.type !== 'stdio' || c.secrets.every((s) => s.target === 'env'), {
     message: 'a stdio server takes secrets as environment variables only',
@@ -107,6 +120,10 @@ export type IntegrationInput = z.input<typeof IntegrationConfig>;
 
 export const IntegrationsFile = z.object({
   version: z.literal(1).default(1),
+  /** Increases with every change (plan §9.6); the phone's `ifRevision` is checked against it. */
+  revision: z.number().int().nonnegative().default(0),
+  /** The owner allows changes from the app (`pocket-agent mcp phone-changes`); on by default. */
+  phoneChanges: z.boolean().default(true),
   integrations: z.array(IntegrationConfig).default([]),
 });
 export type IntegrationsFile = z.infer<typeof IntegrationsFile>;

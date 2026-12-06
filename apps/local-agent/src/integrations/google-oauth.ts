@@ -36,9 +36,11 @@ export function buildAuthUrl(
   client: GoogleClient,
   scopes: string[],
   redirectUri = client.redirectUri ?? DEFAULT_REDIRECT_URI,
+  /** The server's state for a sign-in started from the phone (plan §9.3); otherwise random. */
+  givenState?: string,
 ): PendingSignIn {
   const verifier = b64url(randomBytes(32));
-  const state = b64url(randomBytes(16));
+  const state = givenState ?? b64url(randomBytes(16));
   const url = new URL(GOOGLE_AUTH_URL);
   url.search = new URLSearchParams({
     client_id: client.clientId,
@@ -128,7 +130,101 @@ export async function exchangeCode(
     ...(typeof j['expires_in'] === 'number' ? { expiresAt: now + j['expires_in'] * 1000 } : {}),
     ...(typeof j['scope'] === 'string' ? { scope: j['scope'] } : {}),
     obtainedAt: new Date(now).toISOString(),
+    ...(typeof j['id_token'] === 'string' ? emailOf(j['id_token'], client.clientId, now) : {}),
   };
+}
+
+/**
+ * The account email from an ID token received directly from Google's token endpoint over TLS
+ * (OpenID Connect allows skipping the signature check in that case). Issuer, audience, expiry
+ * and email_verified are still checked; anything off means no email is shown.
+ */
+export function emailOf(idToken: string, clientId: string, now = Date.now()): { email?: string } {
+  try {
+    const payload = JSON.parse(
+      Buffer.from(idToken.split('.')[1] ?? '', 'base64url').toString('utf8'),
+    ) as Record<string, unknown>;
+    const issOk =
+      payload['iss'] === 'https://accounts.google.com' || payload['iss'] === 'accounts.google.com';
+    const audOk = payload['aud'] === clientId;
+    const fresh = typeof payload['exp'] === 'number' && payload['exp'] * 1000 > now - 300_000;
+    const email = payload['email'];
+    if (
+      issOk &&
+      audOk &&
+      fresh &&
+      payload['email_verified'] === true &&
+      typeof email === 'string' &&
+      email.length <= 200
+    ) {
+      return { email };
+    }
+  } catch {
+    // no email
+  }
+  return {};
+}
+
+/** Scopes asked for at sign-in: the integration's, plus `openid email` to show the account (plan §13). */
+export function signInScopes(scopes: string[]): string[] {
+  return [...new Set([...scopes, 'openid', 'email'])];
+}
+
+interface Pending {
+  state: string;
+  verifier: string;
+  pendingRequestId: string;
+  redirectUri: string;
+  expiresAt: number;
+}
+
+/**
+ * Sign-ins started from the phone (plan §9.3). The verifier stays here, in memory, for 10
+ * minutes; a code is accepted only for the matching state and pending request of that
+ * integration, once, before it expires. One pending sign-in per integration: a new start replaces it.
+ */
+export class PhoneSignIns {
+  private readonly pending = new Map<string, Pending>();
+
+  constructor(private readonly now: () => number = Date.now) {}
+
+  start(
+    integrationId: string,
+    client: GoogleClient,
+    scopes: string[],
+    opts: { state: string; pendingRequestId: string; redirectUri: string },
+  ): string {
+    const p = buildAuthUrl(client, signInScopes(scopes), opts.redirectUri, opts.state);
+    this.pending.set(integrationId, {
+      state: opts.state,
+      verifier: p.verifier,
+      pendingRequestId: opts.pendingRequestId,
+      redirectUri: opts.redirectUri,
+      expiresAt: this.now() + 10 * 60_000,
+    });
+    return p.url;
+  }
+
+  /** Takes the pending sign-in if the code belongs to it (single use); null otherwise. */
+  take(
+    integrationId: string,
+    state: string,
+    pendingRequestId: string,
+  ): Pick<PendingSignIn, 'verifier' | 'redirectUri'> | null {
+    const p = this.pending.get(integrationId);
+    if (!p) return null;
+    const a = Buffer.from(state);
+    const b = Buffer.from(p.state);
+    const stateOk = a.length === b.length && a.equals(b);
+    if (!stateOk || p.pendingRequestId !== pendingRequestId) return null;
+    this.pending.delete(integrationId);
+    if (p.expiresAt <= this.now()) return null;
+    return { verifier: p.verifier, redirectUri: p.redirectUri };
+  }
+
+  cancel(integrationId: string): void {
+    this.pending.delete(integrationId);
+  }
 }
 
 /**

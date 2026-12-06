@@ -58,6 +58,8 @@ import { findCodex, spawnAppServer } from './providers/codex/rpc.js';
 import { createSecretStore } from './secret-store.js';
 import { AgentService } from './service.js';
 import { registerMcpCommands } from './integrations/cli.js';
+import { ensurePcKey } from './integrations/pc-key.js';
+import { Vault } from './integrations/vault.js';
 import { bridgeLauncher } from './integrations/agent-servers.js';
 import {
   autostartCurrent,
@@ -131,6 +133,12 @@ async function savePairing(apiUrl: string, name: string, res: { deviceId: string
     pairedAt: new Date().toISOString(),
   });
   await createSecretStore(home).save(res.deviceSecret);
+  // The integration key's fingerprint (plan §9.1): the app asks the user to compare it with this.
+  const key = await ensurePcKey(Vault.inHome(home)).catch(() => null);
+  if (key) {
+    console.log(`Integration key of this PC: ${bold(key.fingerprint)}`);
+    console.log(dim('When the app asks you to verify this PC, check that it shows exactly this code.'));
+  }
 }
 
 /**

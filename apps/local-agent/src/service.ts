@@ -1,4 +1,4 @@
-import { createEvent, type Platform } from '@pocket-agent/protocol';
+import { createEvent, INTEGRATIONS_FEATURE, type Platform } from '@pocket-agent/protocol';
 import path from 'node:path';
 import { ApprovalBroker } from './approvals.js';
 import { Handover } from './sessions/handover.js';
@@ -12,6 +12,10 @@ import { IntegrationStore } from './integrations/store.js';
 import { Vault } from './integrations/vault.js';
 import { AgentIntegrations, type BridgeLauncher } from './integrations/agent-servers.js';
 import { PhoneApprover, SessionRefs } from './integrations/phone-approver.js';
+import { PhoneSignIns } from './integrations/google-oauth.js';
+import { ensurePcKey } from './integrations/pc-key.js';
+import { IntegrationRemote } from './integrations/remote.js';
+import { buildSnapshot } from './integrations/snapshot.js';
 import { AgentLink, type LinkEvents } from './link.js';
 import { Outbox } from './outbox.js';
 import { loadPolicy, type Policy } from './policy.js';
@@ -115,6 +119,13 @@ export class AgentService {
   readonly ingest: IngestServer;
   /** MCP integrations on this PC, used by agents through the stdio bridge. */
   readonly integrations: McpGateway;
+  private readonly integrationRemote: IntegrationRemote;
+  private readonly integrationSnapshot: { store: IntegrationStore; vault: Vault };
+  private integrationsOnServer = false;
+  private lastSnapshot = '';
+  private snapshotTimer: NodeJS.Timeout | null = null;
+  /** Connection states change without a request: the mirror is checked every minute. */
+  private snapshotPoll: NodeJS.Timeout | null = setInterval(() => this.scheduleSnapshot(0), 60_000).unref();
   private readonly hooks: ClaudeHookHandler;
   private readonly discovery: ClaudeDiscovery;
   /** Codex chats the user runs in the terminal or VS Code, followed from Codex's session files. */
@@ -293,12 +304,28 @@ export class AgentService {
       activeSessions: () => this.registry.live().length,
       ...(opts.heartbeatMs ? { heartbeatMs: opts.heartbeatMs } : {}),
     });
+    const integrationStore = IntegrationStore.inHome(opts.home);
+    const integrationVault = Vault.inHome(opts.home);
     this.integrations = new McpGateway({
-      store: IntegrationStore.inHome(opts.home),
-      vault: Vault.inHome(opts.home),
+      store: integrationStore,
+      vault: integrationVault,
       log: opts.log,
       version: opts.agentVersion,
     });
+    // Managing integrations from the app (Milestone 4): requests are checked and applied here.
+    this.integrationSnapshot = { store: integrationStore, vault: integrationVault };
+    this.integrationRemote = new IntegrationRemote({
+      home: opts.home,
+      store: integrationStore,
+      vault: integrationVault,
+      gateway: this.integrations,
+      signIns: new PhoneSignIns(),
+      deviceId: opts.deviceId,
+      callbackUrl: new URL('/integrations/google/callback', opts.apiUrl).toString(),
+      onChanged: () => this.scheduleSnapshot(),
+      log: opts.log,
+    });
+    this.integrations.onChanged = () => this.scheduleSnapshot();
     // Integration approvals go to the phone through the same path as every other approval.
     const refs = new SessionRefs();
     this.integrations.approver = new PhoneApprover({
@@ -336,12 +363,33 @@ export class AgentService {
       status: () => ({ connected: this.link.isOpen, version: opts.agentVersion }),
       mcp: (id, agent, message, signal, sessionRef) =>
         this.integrations.handleBridge(id, agent, message, signal, sessionRef),
-      reloadIntegrations: () => this.integrations.reload(),
+      reloadIntegrations: async () => {
+        await this.integrations.reload();
+        this.scheduleSnapshot();
+      },
       listIntegrations: () => this.integrations.list(),
     });
 
     this.link.on('connected', () => this.flush());
+    // The server says again after every connect whether it supports integrations.
+    this.link.on('disconnected', () => {
+      this.integrationsOnServer = false;
+      this.lastSnapshot = '';
+    });
     this.link.on('message', (msg) => {
+      if (msg.eventType === 'server.features') {
+        this.integrationsOnServer = msg.payload.features.includes(INTEGRATIONS_FEATURE);
+        if (this.integrationsOnServer) {
+          void ensurePcKey(this.integrationSnapshot.vault)
+            .catch((err: Error) => opts.log('warn', `integration key: ${err.message}`))
+            .then(() => this.scheduleSnapshot(0));
+        }
+      }
+      if (msg.eventType === 'integration.request') {
+        void this.integrationRemote
+          .handle(msg.payload)
+          .then((answer) => this.link.send(createEvent('integration.result', answer)));
+      }
       if (msg.eventType === 'ack') this.outbox.ack(msg.payload.ackEventId);
       if (msg.eventType === 'command.execute') void this.router.handle(msg);
       if (msg.eventType === 'folder.list') {
@@ -635,7 +683,26 @@ export class AgentService {
   }
 
   /** Managed sessions end with the agent; give their final events a moment to be acknowledged. */
+  /** Sends the integrations mirror soon (debounced), if the server supports it and it changed. */
+  private scheduleSnapshot(delayMs = 1000): void {
+    if (this.snapshotTimer) clearTimeout(this.snapshotTimer);
+    this.snapshotTimer = setTimeout(() => {
+      this.snapshotTimer = null;
+      if (!this.integrationsOnServer || !this.link.isOpen) return;
+      void buildSnapshot({ ...this.integrationSnapshot, gateway: this.integrations })
+        .then((snap) => {
+          const text = JSON.stringify(snap);
+          if (text === this.lastSnapshot) return;
+          if (this.link.send(createEvent('integrations.snapshot', snap))) this.lastSnapshot = text;
+        })
+        .catch((err: Error) => this.opts.log('warn', `integrations snapshot: ${err.message}`));
+    }, delayMs);
+    this.snapshotTimer.unref?.();
+  }
+
   async stop(): Promise<void> {
+    if (this.snapshotTimer) clearTimeout(this.snapshotTimer);
+    if (this.snapshotPoll) clearInterval(this.snapshotPoll);
     this.handover.freeze();
     this.discovery.stop();
     this.codexWatch.stop();

@@ -30,6 +30,8 @@ export function platformProtector(platform: NodeJS.Platform = process.platform):
 
 const GoogleTokens = z.object({
   refreshToken: z.string(),
+  /** The signed-in account, from the ID token (openid email). */
+  email: z.string().max(200).optional(),
   accessToken: z.string().optional(),
   /** ms since epoch */
   expiresAt: z.number().optional(),
@@ -50,6 +52,14 @@ const VaultData = z.object({
   version: z.literal(1).default(1),
   /** This PC's Google OAuth client (the owner's personal-mode client). */
   googleClient: GoogleClient.optional(),
+  /**
+   * The PC's integration key (X25519, plan §9.1): the phone seals secrets to it. base64url.
+   * `retired`: key ids of earlier keys; sealed secrets for them are refused.
+   */
+  integrationKey: z
+    .object({ privateKey: z.string(), publicKey: z.string(), createdAt: z.string() })
+    .optional(),
+  retiredKeyIds: z.array(z.string()).default([]),
   integrations: z
     .record(
       z.string(),

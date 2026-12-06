@@ -91,7 +91,7 @@ export function isSensitive(config: Pick<IntegrationConfig, 'sensitive'>, tool: 
 
 /** The policy a tool runs under. Unknown tools: read-only ones are allowed, everything else asks. */
 export function effectivePolicy(
-  config: Pick<IntegrationConfig, 'sensitive' | 'tools'>,
+  config: Pick<IntegrationConfig, 'sensitive' | 'tools'> & { trust?: IntegrationConfig['trust'] },
   tool: ToolInfo,
 ): ToolPolicy {
   const set = config.tools[tool.name];
@@ -100,6 +100,8 @@ export function effectivePolicy(
   if (set === 'ask') return 'ask';
   if (set === 'allow') return sensitive ? 'ask' : 'allow';
   if (sensitive) return 'ask';
+  // An untrusted server's own hints are not believed: every tool asks until the owner allows it.
+  if (config.trust === 'untrusted') return 'ask';
   return tool.annotations?.readOnlyHint === true ? 'allow' : 'ask';
 }
 

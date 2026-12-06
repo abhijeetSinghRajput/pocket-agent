@@ -33,12 +33,39 @@ export const NOTIFICATION_CATEGORIES = {
     label: 'Session started',
     description: 'A new Claude Code session appeared on one of your PCs.',
   },
+  integration_changed: {
+    priority: 'low',
+    defaultEnabled: true,
+    label: 'Integration changes',
+    description:
+      'An integration on one of your PCs was changed, signed in or out, or needs its key verified (in the app only).',
+    /** Shown in the app's notification list only: never pushed (owner decision, Milestone 4). */
+    inAppOnly: true,
+  },
 } as const;
+
+/** Whether a category is never pushed (only listed in the app). */
+export const isInAppOnly = (category: string): boolean =>
+  Boolean((NOTIFICATION_CATEGORIES as Record<string, { inAppOnly?: boolean }>)[category]?.inAppOnly);
 
 export type NotificationCategory = keyof typeof NOTIFICATION_CATEGORIES;
 export const NotificationCategory = z.enum(
   Object.keys(NOTIFICATION_CATEGORIES) as [NotificationCategory, ...NotificationCategory[]],
 );
+/**
+ * Categories the user can switch in the notification settings: every category except the in-app-only
+ * ones (always on). Kept to the set existing apps know, so their settings screen keeps working.
+ */
+export const SETTINGS_CATEGORIES = [
+  'permission_required',
+  'agent_failed',
+  'device_disconnected',
+  'task_completed',
+  'agent_started',
+] as const satisfies readonly NotificationCategory[];
+export const SettingsCategory = z.enum(SETTINGS_CATEGORIES);
+export type SettingsCategory = z.infer<typeof SettingsCategory>;
+
 export const NotificationPriority = z.enum(['critical', 'high', 'normal', 'low']);
 export type NotificationPriority = z.infer<typeof NotificationPriority>;
 
@@ -80,7 +107,7 @@ export const QuietHours = z.object({
 export type QuietHours = z.infer<typeof QuietHours>;
 
 export const NotificationSettingsDto = z.object({
-  categories: z.record(NotificationCategory, z.boolean()),
+  categories: z.record(SettingsCategory, z.boolean()),
   quietHours: QuietHours.nullable(),
   push: z.object({
     /** The server can send push (Firebase configured). */
@@ -92,7 +119,7 @@ export const NotificationSettingsDto = z.object({
 export type NotificationSettingsDto = z.infer<typeof NotificationSettingsDto>;
 
 export const UpdateNotificationSettings = z.object({
-  categories: z.partialRecord(NotificationCategory, z.boolean()).optional(),
+  categories: z.partialRecord(SettingsCategory, z.boolean()).optional(),
   quietHours: QuietHours.nullable().optional(),
 });
 export type UpdateNotificationSettings = z.infer<typeof UpdateNotificationSettings>;

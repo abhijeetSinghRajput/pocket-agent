@@ -6,7 +6,15 @@ import { ask, bold, dim, green, interactive, line, red, yellow } from '../ui.js'
 import { TEMPLATES } from './catalog.js';
 import { IntegrationId, type IntegrationInput, type ToolPolicy } from './config.js';
 import { McpGateway, type ApprovalRequest, type Approver } from './gateway.js';
-import { buildAuthUrl, exchangeCode, parseRedirect, waitForLoopbackCode } from './google-oauth.js';
+import {
+  buildAuthUrl,
+  exchangeCode,
+  parseRedirect,
+  signInScopes,
+  waitForLoopbackCode,
+} from './google-oauth.js';
+import { ensurePcKey, rotatePcKey } from './pc-key.js';
+import { loadConfig } from '../config.js';
 import { IntegrationStore } from './store.js';
 import { Vault } from './vault.js';
 
@@ -209,6 +217,10 @@ export function registerMcpCommands(program: Command): void {
       'all, or a comma list: claude-code,codex,antigravity,opencode,copilot,cursor',
       'all',
     )
+    .option(
+      '--allow-private',
+      'HTTP: let it reach private / local network addresses (a server on this PC or LAN)',
+    )
     .action(async (id: string, o: Record<string, string | string[] | boolean | undefined>) => {
       if (!IntegrationId.safeParse(id).success)
         fail('The id must be 2-32 lowercase letters, digits or _, starting with a letter.');
@@ -245,7 +257,14 @@ export function registerMcpCommands(program: Command): void {
               return { name: name!, target: 'header' as const, ...(prefix ? { prefix: `${prefix} ` } : {}) };
             }),
             agents: agents as IntegrationInput['agents'],
+            // A server on this PC (http://localhost) needs it; anything else only when asked.
+            allowPrivateNetwork:
+              Boolean(o['allowPrivate']) ||
+              /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/)/.test(o['url'] as string),
           };
+      if (input.transport.type !== 'stdio' && input.allowPrivateNetwork) {
+        console.log(yellow('This server may reach private and local network addresses (CLI only).'));
+      }
       const home = agentHome();
       const added = await IntegrationStore.inHome(home)
         .add(input)
@@ -458,6 +477,13 @@ export function registerMcpCommands(program: Command): void {
         ...(redirectUri ? { redirectUri } : {}),
       });
       line('ok', 'Google client stored', `${clientId.slice(0, 16)}… (encrypted on this PC)`);
+      const config = await loadConfig(agentHome()).catch(() => null);
+      if (config) {
+        console.log(
+          `To sign in from the phone, add this redirect URI to the client in Google Cloud (once):
+  ${bold(new URL('/integrations/google/callback', config.apiUrl).toString())}`,
+        );
+      }
       if (!redirectUri)
         console.log(
           yellow('No loopback redirect URI found: sign-in will ask you to paste the address instead.'),
@@ -480,7 +506,7 @@ export function registerMcpCommands(program: Command): void {
       const client = await vault.getGoogleClient();
       if (!client)
         fail('No Google client on this PC yet: pocket-agent mcp google client --file <client_secret.json>');
-      const pending = buildAuthUrl(client, config.auth.scopes);
+      const pending = buildAuthUrl(client, signInScopes(config.auth.scopes));
       console.log(`Open this address and approve:\n\n${pending.url}\n`);
       let code: string;
       if (!o.paste && /^http:\/\/(localhost|127\.0\.0\.1)/.test(pending.redirectUri)) {
@@ -518,6 +544,55 @@ export function registerMcpCommands(program: Command): void {
         `${id} (to revoke it at Google too: Google Account → Security → Third-party connections)`,
       );
       await reloadAgent(home);
+    });
+
+  const key = mcp
+    .command('key')
+    .description("This PC's integration key fingerprint: compare it with the one the app shows")
+    .action(async () => {
+      const k = await ensurePcKey(Vault.inHome(agentHome()));
+      console.log(`Integration key of this PC:
+
+  ${bold(k.fingerprint)}
+
+The app shows the same code under Integrations → Verify this PC. Only confirm there if they match exactly.`);
+    });
+  key
+    .command('rotate')
+    .description('Replace the integration key (the app must verify the new one before sending secrets)')
+    .action(async () => {
+      if (interactive()) {
+        const answer = await ask(
+          'Replace the key? Secrets already on this PC stay; the app must verify the new key (yes/no)',
+          'no',
+        );
+        if (answer.trim().toLowerCase() !== 'yes') return void console.log('Nothing changed.');
+      }
+      const k = await rotatePcKey(Vault.inHome(agentHome()));
+      line('ok', 'New key', k.fingerprint);
+      console.log(
+        'Verify it in the app (Integrations → Verify this PC) before setting secrets from the phone.',
+      );
+      await reloadAgent(agentHome());
+    });
+
+  mcp
+    .command('phone-changes')
+    .argument('<state>', 'enable | disable | status')
+    .description('Allow or refuse integration changes from the app (default: allowed)')
+    .action(async (state: string) => {
+      const store = IntegrationStore.inHome(agentHome());
+      if (state === 'status') {
+        return void console.log(
+          (await store.read()).phoneChanges
+            ? 'Changes from the app: allowed'
+            : 'Changes from the app: refused',
+        );
+      }
+      if (state !== 'enable' && state !== 'disable') fail('Use enable, disable or status.');
+      await store.setPhoneChanges(state === 'enable');
+      line('ok', 'Changes from the app', state === 'enable' ? 'allowed' : 'refused');
+      await reloadAgent(agentHome());
     });
 
   mcp

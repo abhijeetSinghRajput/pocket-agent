@@ -113,7 +113,7 @@ describe('legacy SSE upstream', () => {
   it('falls back from 2026-07-28 to the 2024 handshake and runs tools over SSE', async () => {
     const sse = await sseServer();
     const { gateway } = await gatewayWith([
-      { id: 'legacy', name: 'Legacy', transport: { type: 'sse', url: sse.url } },
+      { id: 'legacy', name: 'Legacy', transport: { type: 'sse', url: sse.url }, allowPrivateNetwork: true },
     ]);
     const status = await gateway.test('legacy');
     expect(status).toMatchObject({

@@ -12,3 +12,4 @@ export * from './sessions.js';
 export * from './state-machines.js';
 export * from './versions.js';
 export * from './subagents.js';
+export * from './integrations.js';

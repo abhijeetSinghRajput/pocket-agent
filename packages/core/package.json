@@ -12,6 +12,10 @@
     "./sealed-secret": {
       "types": "./dist/sealed-secret.d.ts",
       "default": "./dist/sealed-secret.js"
+    },
+    "./seal-guard": {
+      "types": "./dist/seal-guard.d.ts",
+      "default": "./dist/seal-guard.js"
     }
   },
   "files": [

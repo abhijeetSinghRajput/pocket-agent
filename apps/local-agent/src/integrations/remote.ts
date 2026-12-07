@@ -218,6 +218,12 @@ export class IntegrationRemote {
         : undefined;
     const need = (): IntegrationConfig => existing ?? refuse('not_found', 'No such integration on this PC');
 
+    // Milestone 7 fields this PC agent doesn't handle yet: refuse rather than ignore them (no silent duplicates).
+    if ((r.action === 'add' || r.action === 'add_remote') && r.connection)
+      refuse('not_supported', 'Several accounts per integration need a newer Pocket Agent on the PC');
+    if (p.ifConnectionRevision !== undefined)
+      refuse('not_supported', 'This needs a newer Pocket Agent on the PC');
+
     switch (r.action) {
       case 'add': {
         const template = TEMPLATES[r.template]!;
@@ -467,6 +473,12 @@ export class IntegrationRemote {
         await gateway.reconnect(config.id);
         return { changed: true, integrationId: config.id };
       }
+      // Milestone 7 (several accounts per provider) is not built into this PC agent yet (plan M7.2). The server
+      // sends these only to 3.4.0+ PCs; anything else is refused, never half-applied.
+      case 'copy_policies':
+      case 'complete_setup':
+      case 'set_default':
+        return refuse('not_supported', 'This needs a newer Pocket Agent on the PC');
     }
   }
 

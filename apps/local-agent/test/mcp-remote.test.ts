@@ -1033,3 +1033,36 @@ describe('PC logs hold no secrets (owner check before release)', () => {
     }
   });
 });
+
+describe('Milestone 7 requests on a PC agent without multi-account support', () => {
+  // The server sends these only to 3.4.0+ PCs; if one arrives anyway it is refused and nothing changes.
+  const CID = '0193a8f2-7c1e-7d4a-9b2f-3c5d6e7f8a01';
+  it('add another account, copy, finish setup, default and per-connection revisions are refused', async () => {
+    const p = await pc();
+    await p.vault.setGoogleClient(client);
+    const before = await p.store.read();
+    const answers = [
+      await p.ask({ action: 'add', template: 'gmail', connection: { label: 'Work' } }),
+      await p.ask({
+        action: 'copy_policies',
+        integrationId: 'gmail',
+        connectionId: CID,
+        fromIntegrationId: 'github',
+        fromConnectionId: CID,
+      }),
+      await p.ask({ action: 'complete_setup', integrationId: 'gmail', label: 'Work' }),
+      await p.ask({ action: 'set_default', provider: 'gmail', connectionId: null, ifDefaultsRevision: 0 }),
+      await p.remote.handle(
+        IntegrationRequestPayload.parse({
+          requestId: randomUUID(),
+          deviceId: DEVICE,
+          ifConnectionRevision: 0,
+          request: { action: 'test', integrationId: 'gmail' },
+        }),
+      ),
+    ];
+    for (const a of answers) expect(err(a)).toBe('not_supported');
+    expect(await p.store.read()).toEqual(before);
+    expect(p.changes()).toBe(0);
+  });
+});

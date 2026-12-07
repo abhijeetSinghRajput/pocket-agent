@@ -143,6 +143,29 @@ export const AgentWorkerUpdated = defineEvent(
   }),
 );
 /**
+ * Chat approvals ("Allow for this session" on an MCP integration prompt, PC 3.4.0+): what the chat
+ * may do without asking again. Display only; the PC enforces them. Sent only to servers that
+ * announce CHAT_GRANTS_FEATURE.
+ */
+export const ChatGrantView = z.object({
+  id: z.uuid(),
+  /** Integration handle on the PC (gmail) and its display name (Gmail · Work). */
+  integration: z.string().min(1).max(64),
+  name: z.string().min(1).max(80),
+  /** read | organise | drafts | trash | tool:<name> */
+  group: z.string().min(1).max(140),
+  used: z.number().int().nonnegative(),
+  /** Counted approvals (trash): calls still covered. */
+  remaining: z.number().int().nonnegative().optional(),
+  expiresAt: z.iso.datetime({ offset: true }),
+});
+export type ChatGrantView = z.infer<typeof ChatGrantView>;
+/** The chat's live chat approvals, complete (empty: none left). */
+export const AgentGrantsUpdated = defineEvent(
+  'agent.grants.updated',
+  z.object({ grants: z.array(ChatGrantView).max(20) }),
+);
+/**
  * Sent after every (re)connect: the complete set of sessions the PC currently knows are live.
  * The backend restores their status and ends any other open session of this device.
  */
@@ -374,6 +397,7 @@ export const AgentToBackend = z.discriminatedUnion('eventType', [
   AgentError,
   AgentTurnUsage,
   AgentWorkerUpdated,
+  AgentGrantsUpdated,
   AgentSessionsSnapshot,
   CommandAck,
   DeviceSettings,
@@ -401,6 +425,7 @@ export const SESSION_SCOPED_EVENTS = new Set<AgentToBackend['eventType']>([
   'agent.error',
   'agent.turn.usage',
   'agent.worker.updated',
+  'agent.grants.updated',
 ]);
 
 // ───────────────────────────── Backend → Local Agent ─────────────────────────────
@@ -466,6 +491,13 @@ export const CommandExecute = defineEvent(
     }),
     z.object({ commandId: z.uuid(), commandType: z.literal('interrupt'), expiresAt }),
     z.object({ commandId: z.uuid(), commandType: z.literal('session.stop'), expiresAt }),
+    /** Ends this chat's MCP chat approvals: one (grantId) or all (PC agents from GRANTS_AGENT_VERSION). */
+    z.object({
+      commandId: z.uuid(),
+      commandType: z.literal('grants.revoke'),
+      grantId: z.uuid().optional(),
+      expiresAt,
+    }),
   ]),
 );
 export type CommandType = z.infer<typeof CommandExecute>['payload']['commandType'];

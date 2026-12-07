@@ -14,6 +14,8 @@ export const CommandKind = z.enum([
   'session.configure',
   // Install a coding agent on the PC with its own installer (PC agents from INSTALL_AGENT_VERSION).
   'agent.install',
+  // End a chat's MCP chat approvals (PC agents from GRANTS_AGENT_VERSION).
+  'grants.revoke',
 ]);
 export type CommandKind = z.infer<typeof CommandKind>;
 
@@ -179,6 +181,13 @@ export const RESUME_FILES_AGENT_VERSION = '0.1.6';
 
 export const SessionControlRequest = z.object({ idempotencyKey });
 
+/** First Local Agent version with MCP chat approvals (docs/mcp-chat-grants-plan.md). */
+export const GRANTS_AGENT_VERSION = '3.4.0';
+/** Servers that store `agent.grants.updated` announce this (`server.features`) to 3.4.0+ PCs. */
+export const CHAT_GRANTS_FEATURE = 'chat-grants';
+/** End one chat approval (`grantId`) or all of this chat's. */
+export const RevokeGrantsRequest = z.object({ idempotencyKey, grantId: z.uuid().optional() });
+
 /**
  * Change how a running session works, at once: its mode (how Claude asks before acting) or its
  * model. The turn that is running uses it from its next step.
@@ -212,6 +221,8 @@ export const COMMAND_TTL_MS: Record<CommandKind, number> = {
   'session.configure': 60 * 1000,
   // Delivered at once (or not at all); the time is for the install itself, which downloads.
   'agent.install': 15 * 60 * 1000,
+  // Revoking is only worth it right away; the approval ends on its own within the hour.
+  'grants.revoke': 60 * 1000,
 };
 
 /** A folder path in one form for comparing: forward slashes, no trailing slash, Windows case-folded. */

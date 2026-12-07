@@ -1,6 +1,6 @@
 # Pocket Agent — MCP chat grants: one approval per kind of work, not per email (plan)
 
-Status: **revision 1 (2026-12-07). Approved by the owner 2026-12-07; G1 + G1-app built and tested locally (§8), not committed or released.**
+Status: **revision 1 (2026-12-07). Approved by the owner 2026-12-07; G1 + G1-app (§8) and G2 (§9) built, tested and committed locally; not released.**
 Builds on: [mcp-integrations.md](mcp-integrations.md) (gateway, bridge, approvals),
 [mcp-integrations-m7-multi-account-plan.md](mcp-integrations-m7-multi-account-plan.md) (connections, write gate).
 
@@ -254,3 +254,22 @@ Checks: local agent 530 tests (21 new in `test/mcp-chat-grants.test.ts`; Gmail f
 `trash_thread`), typecheck, lint, prettier; web typecheck, lint, 82 tests; mobile tsc + eslint (approvals).
 
 Not done yet: a live phone check (needs PC 3.4.0 running here, i.e. the M7 release steps) and G2.
+
+## 9. As built — G2: review and revoke from the phone (2026-12-07)
+
+- Protocol: `agent.grants.updated` (session event, the chat's complete list of `ChatGrantView`), command
+  `grants.revoke` (optional `grantId`), `GRANTS_AGENT_VERSION` 3.4.0, `CHAT_GRANTS_FEATURE` (`chat-grants`),
+  `RevokeGrantsRequest`.
+- Server: `POST /sessions/:id/grants/revoke` (409 `agent_outdated` below 3.4.0; no interrupt capability needed — it
+  only takes access away); the event is stored like any chat event; `grants.revoke` commands are left out of a
+  chat's command list (older apps can't read the kind); `chat-grants` announced to 3.4.0+ PCs. No migration.
+- PC: sends `agent.grants.updated` only when the server announced `chat-grants` (an older server would count it as
+  an invalid frame), on every add / end / progress; the revoke command is handled before the per-agent dispatch, so
+  it works for every agent and after a restart (nothing left: Completed).
+- Core: `liveChatGrants` (newest list, minus expired, nothing after the chat ended), `grantWhat`, `grantTimeLeft`.
+- App + web: an "Approved in this chat" strip under the chat header; it opens a sheet with each approval (what,
+  how many done, minutes left) and Revoke / Revoke all.
+- Checks: repo typecheck + lint; unit tests (protocol 57, core 100, web 82, API 45, PC 532); API integration suite
+  197; mobile tsc + eslint. Web at phone size with a stand-in PC, light and dark: strip, sheet, and Revoke reaching
+  the PC as `grants.revoke` with the approval's id (gist 9d20f8c9c9276078de1f64a4a7a2a6c0). The phone app itself was
+  not screenshotted here.

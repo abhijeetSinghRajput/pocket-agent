@@ -11,13 +11,24 @@ import {
 import { versionBelow, type IntegrationMirror } from '@pocket-agent/protocol';
 import * as Clipboard from 'expo-clipboard';
 import * as WebBrowser from 'expo-web-browser';
-import { CircleCheck, Copy, ExternalLink, KeyRound, RefreshCw, ShieldAlert } from 'lucide-react-native';
+import {
+  Check,
+  CircleCheck,
+  Copy,
+  ExternalLink,
+  KeyRound,
+  RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
+} from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { View } from 'react-native';
+import Animated, { useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 import { Banner, Section } from '@/features/integrations/parts';
 import type { DeviceStart } from '@/lib/integrations';
-import { radius, useTheme } from '@/lib/theme';
-import { Button, T, buzz, tap } from '@/ui/core';
+import { ease } from '@/lib/motion';
+import { fonts, radius, useTheme } from '@/lib/theme';
+import { Button, Press, T, buzz, tap } from '@/ui/core';
 import { Notice } from '@/ui/feedback';
 import { Sheet } from '@/ui/sheet';
 
@@ -295,12 +306,29 @@ export function DeviceSignInSheet({
     }
   }, [start, signedIn, onClose]);
 
+  useEffect(() => {
+    if (!copied) return;
+    const t = setTimeout(() => setCopied(false), 2000);
+    return () => clearTimeout(t);
+  }, [copied]);
+
   const left = start ? remaining(start.expiresAt, now) : 0;
+  const copy = async () => {
+    if (!start || left === 0) return;
+    tap();
+    await Clipboard.setStringAsync(formatUserCode(start.userCode));
+    setCopied(true);
+  };
   const trusted = start ? deviceVerificationAllowed(connectorId, start.verificationUri) : false;
   const host = start ? mcpHost(start.verificationUri) : null;
 
   return (
-    <Sheet open={!!start} onClose={onCancel} title={`Sign in to ${service}`}>
+    <Sheet
+      open={!!start}
+      onClose={onCancel}
+      title={`Sign in to ${service}`}
+      description={start && trusted ? `For ${pcName}` : undefined}
+    >
       {start && !trusted ? (
         <View style={{ gap: 12, paddingBottom: 8 }}>
           <Notice>
@@ -310,75 +338,144 @@ export function DeviceSignInSheet({
           <Button label="Close" variant="outline" size="lg" full onPress={onCancel} />
         </View>
       ) : start ? (
-        <View style={{ gap: 14, paddingBottom: 8 }}>
-          <T variant="small" tone="muted">
-            {`Signing in for ${pcName}`}
-          </T>
-          <View style={{ alignItems: 'center', gap: 4 }}>
-            <T variant="small">Enter this code at</T>
-            <T variant="title" testID="device-host">
-              {host}
+        <View style={{ gap: 16, paddingBottom: 8 }}>
+          <View style={{ alignItems: 'center', gap: 6 }}>
+            <T variant="small" tone="muted" center>
+              Enter this code at{' '}
+              <T variant="smallMedium" testID="device-host">
+                {host}
+              </T>
             </T>
-          </View>
-          <View
-            style={{
-              backgroundColor: c.muted,
-              borderRadius: radius.lg,
-              paddingVertical: 16,
-              alignItems: 'center',
-              gap: 10,
-            }}
-          >
-            <T
-              variant="mono"
-              selectable
-              style={{ fontSize: 34, letterSpacing: 4, opacity: left > 0 ? 1 : 0.35 }}
-              testID="device-code"
-              accessibilityLabel={`Code ${formatUserCode(start.userCode).split('').join(' ')}`}
-            >
-              {formatUserCode(start.userCode)}
-            </T>
-            <Button
-              label={copied ? 'Copied' : 'Copy code'}
-              icon={Copy}
-              variant="outline"
-              size="sm"
+            <Press
+              accessibilityRole="button"
+              accessibilityLabel={`Code ${formatUserCode(start.userCode).split('').join(' ')}. Tap to copy`}
               disabled={left === 0}
-              onPress={async () => {
-                tap();
-                await Clipboard.setStringAsync(formatUserCode(start.userCode));
-                setCopied(true);
-              }}
-            />
+              onPress={() => void copy()}
+              scale={0.98}
+              testID="device-code"
+              style={{ alignItems: 'center', gap: 10, paddingVertical: 8 }}
+            >
+              <CodeTiles code={formatUserCode(start.userCode)} faded={left === 0} />
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 20 }}>
+                {copied ? (
+                  <Check size={14} color={c.success} strokeWidth={2.6} />
+                ) : (
+                  <Copy size={14} color={c.mutedForeground} strokeWidth={2.2} />
+                )}
+                <T variant="caption" tone={copied ? 'success' : 'muted'}>
+                  {copied ? 'Copied' : 'Tap to copy'}
+                </T>
+              </View>
+            </Press>
           </View>
           {left > 0 ? (
             <>
               <Button
-                label={`Open ${host}`}
+                label={`Copy & open ${host}`}
                 icon={ExternalLink}
                 size="lg"
                 full
                 testID="device-open"
-                onPress={() => void WebBrowser.openBrowserAsync(start.verificationUri)}
+                style={{ borderRadius: radius.full }}
+                onPress={async () => {
+                  await copy();
+                  void WebBrowser.openBrowserAsync(start.verificationUri);
+                }}
               />
-              <T variant="caption" tone="muted" center>
-                {`Code expires in ${mmss(left)}. Waiting for you to approve…`}
-              </T>
+              <View
+                style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}
+                accessibilityLiveRegion="polite"
+              >
+                <PulseDot />
+                <T variant="caption" tone="muted">
+                  {`Waiting for you to approve · ${mmss(left)}`}
+                </T>
+              </View>
             </>
           ) : (
             <>
               <Notice tone="warning">This code expired.</Notice>
-              <Button label="Get a new code" size="lg" full onPress={onNewCode} />
+              <Button
+                label="Get a new code"
+                size="lg"
+                full
+                style={{ borderRadius: radius.full }}
+                onPress={onNewCode}
+              />
             </>
           )}
-          <View style={{ backgroundColor: c.muted, borderRadius: radius.md, padding: 12 }}>
-            <T variant="caption">
-              {`Only enter this code on ${host}, in the page that opens from here. Pocket Agent never asks for it by email, chat or phone. If you didn’t start this sign-in, tap Cancel.`}
+          <View
+            style={{
+              flexDirection: 'row',
+              gap: 10,
+              padding: 12,
+              borderRadius: radius.md,
+              borderWidth: 1,
+              borderColor: c.border,
+            }}
+          >
+            <ShieldCheck size={16} color={c.mutedForeground} strokeWidth={2.2} style={{ marginTop: 1 }} />
+            <T variant="caption" tone="muted" style={{ flex: 1 }}>
+              {`Only enter it on ${host}. Pocket Agent never asks for this code by email, chat or phone. Didn’t start this? Tap Cancel.`}
             </T>
           </View>
-          <Button label="Cancel" variant="outline" size="lg" full onPress={onCancel} />
+          <Button label="Cancel" variant="ghost" size="lg" full onPress={onCancel} />
         </View>
       ) : null}
     </Sheet>
+  );
+}
+
+/** The code as one tile per character (the dash stays a plain dash), like a one-time-code field. */
+function CodeTiles({ code, faded }: { code: string; faded: boolean }) {
+  const { c } = useTheme();
+  // Long codes wouldn't fit as tiles on a phone: show them as plain text.
+  if (code.replace(/[-\s]/g, '').length > 9) {
+    return (
+      <T variant="mono" selectable style={{ fontSize: 28, letterSpacing: 3, opacity: faded ? 0.35 : 1 }}>
+        {code}
+      </T>
+    );
+  }
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, opacity: faded ? 0.35 : 1 }}>
+      {code.split('').map((ch, n) =>
+        ch === '-' || ch === ' ' ? (
+          <View
+            key={n}
+            style={{ width: 10, height: 3, borderRadius: 2, backgroundColor: c.mutedForeground }}
+          />
+        ) : (
+          <View
+            key={n}
+            style={{
+              width: 32,
+              height: 44,
+              borderRadius: radius.md,
+              backgroundColor: c.muted,
+              borderWidth: 1,
+              borderColor: c.border,
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <T style={{ fontFamily: fonts.monoMedium, fontSize: 22, color: c.foreground }}>{ch}</T>
+          </View>
+        ),
+      )}
+    </View>
+  );
+}
+
+/** Breathes while the phone waits for the approval. */
+function PulseDot() {
+  const { c } = useTheme();
+  const o = useSharedValue(1);
+  useEffect(() => {
+    o.set(withRepeat(withTiming(0.3, { duration: 800, easing: ease.move }), -1, true));
+  }, [o]);
+  const style = useAnimatedStyle(() => ({ opacity: o.value }));
+  return (
+    <Animated.View style={[{ width: 7, height: 7, borderRadius: 4, backgroundColor: c.primary }, style]} />
   );
 }

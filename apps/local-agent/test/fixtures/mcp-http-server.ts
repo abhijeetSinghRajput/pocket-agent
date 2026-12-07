@@ -122,6 +122,26 @@ export function httpFixture(): HttpFixture {
           () => ({ content: [{ type: 'text', text: `sent to ${to}` }] }),
         ),
     );
+    // Single-item tools like Google's (one thread per call): chat-approval tests.
+    server.registerTool(
+      'label_thread',
+      {
+        description: 'Label a thread',
+        inputSchema: z.object({ threadId: z.string(), labelIds: z.array(z.string()) }),
+      },
+      async ({ threadId }) => {
+        fx.executed.push('label_thread');
+        return { content: [{ type: 'text', text: `labelled ${threadId}` }] };
+      },
+    );
+    server.registerTool(
+      'trash_thread',
+      { description: 'Trash a thread', inputSchema: z.object({ threadId: z.string() }) },
+      async ({ threadId }) => {
+        fx.executed.push('trash_thread');
+        return { content: [{ type: 'text', text: `trashed ${threadId}` }] };
+      },
+    );
     server.registerTool(
       'create_draft',
       { description: fx.draftDescription, inputSchema: z.object({ to: z.string() }) },

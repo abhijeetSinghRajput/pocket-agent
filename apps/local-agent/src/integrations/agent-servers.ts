@@ -50,7 +50,9 @@ export const BRIDGE_PREFIX = 'pa_';
 
 export class AgentIntegrations {
   constructor(
-    private readonly gateway: Pick<McpGateway, 'forAgent' | 'cachedToolNames'>,
+    private readonly gateway: Pick<McpGateway, 'forAgent' | 'cachedToolNames'> & {
+      grants?: Pick<McpGateway['grants'], 'releaseRef'>;
+    },
     readonly refs: SessionRefs,
     private readonly launcher: BridgeLauncher | null,
     private readonly home: string,
@@ -88,8 +90,10 @@ export class AgentIntegrations {
     this.refs.bind(ref, sessionId);
   }
 
+  /** The chat ended: its reference and its chat approvals go. */
   release(ref: string): void {
     this.refs.release(ref);
+    this.gateway.grants?.releaseRef(ref);
   }
 
   /**

@@ -20,6 +20,18 @@ import {
   type ApprovalChoice,
 } from './policy.js';
 import type { IntegrationStore } from './store.js';
+import { ChatGrants, type GrantKey } from './chat-grants.js';
+import {
+  DEFAULT_TRASH_COUNT,
+  GRANT_GROUPS,
+  MAX_TRASH_COUNT,
+  grantKeyOf,
+  grantText,
+  hasGroups,
+  isCounted,
+  rememberText,
+  type GrantGroup,
+} from './grant-groups.js';
 import { reconcileTools } from './tool-fingerprint.js';
 import { Upstream, type CallContext, type UpstreamDeps, type UpstreamStatus } from './upstream.js';
 import type { Vault } from './vault.js';
@@ -59,6 +71,13 @@ export interface ApprovalRequest {
   };
   /** Aborted when the agent gives up on the call: stop asking; the answer no longer counts. */
   signal?: AbortSignal;
+  /**
+   * Chat approvals: what "Allow for this chat" would cover. `accept` is called only when the user
+   * chose it (the decision carried `remember`); the call itself still runs once either way.
+   */
+  grant?: { remember: string; accept: () => void };
+  /** Shown instead of the fields built from the arguments (the gateway's own request_access card). */
+  fields?: Array<{ label: string; value: string }>;
 }
 
 export interface Approver {
@@ -71,6 +90,40 @@ export const DENY_ALL: Approver = { decide: async () => null };
 
 export const ALLOW_ONCE = 'allow_once';
 export const DENY = 'deny';
+/** The gateway's own tool on grouped providers: one approval up front for a chat's work. */
+export const REQUEST_ACCESS = 'pocket_agent_request_access';
+
+const REQUEST_ACCESS_TOOL: Tool = {
+  name: REQUEST_ACCESS,
+  title: 'Ask the user for access for this chat',
+  description:
+    'Pocket Agent tool (not from the provider). Before working on many items, ask once for the kinds of work this task needs, so the user approves them together on their phone instead of every single action. Groups: "read" (search and read), "organise" (create and apply labels, archive), "drafts" (write drafts, never sends), "trash" (move to Trash or Spam; give "count", the most items you will trash or mark as spam). Approved groups last for this chat, at most 1 hour. Sending, replying, forwarding and filters are never covered: each one always asks.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      groups: {
+        type: 'array',
+        minItems: 1,
+        maxItems: 4,
+        items: {
+          type: 'object',
+          properties: {
+            group: { type: 'string', enum: [...GRANT_GROUPS] },
+            count: { type: 'integer', minimum: 1, maximum: MAX_TRASH_COUNT },
+          },
+          required: ['group'],
+        },
+      },
+      reason: {
+        type: 'string',
+        maxLength: 200,
+        description: 'What the task is, in a few words, for the user.',
+      },
+    },
+    required: ['groups'],
+  },
+};
+
 const TOOL_CHOICES: ApprovalChoice[] = [
   { value: ALLOW_ONCE, label: 'Allow once' },
   { value: DENY, label: "Don't allow" },
@@ -122,6 +175,8 @@ export interface GatewayOptions {
    * connection's verified account. Without it (older tests) every integration stands alone.
    */
   accounts?: Accounts;
+  /** Chat approvals (tests: a clock / report sink). */
+  grants?: ChatGrants;
 }
 
 /** What the gateway knows about a connection's account (Milestone 7). */
@@ -157,6 +212,8 @@ export class McpGateway {
   private providerSettings: IntegrationsFile['providers'] = {};
   private identities = new Map<string, { display: string | null; kind: string; verified: boolean }>();
   approver: Approver;
+  /** Chat approvals ("Allow for this chat"), in memory only. */
+  readonly grants: ChatGrants;
 
   /** Fingerprint saves in progress (awaited by close). */
   private readonly saving = new Set<Promise<void>>();
@@ -166,6 +223,7 @@ export class McpGateway {
 
   constructor(private readonly opts: GatewayOptions) {
     this.approver = opts.approver ?? DENY_ALL;
+    this.grants = opts.grants ?? new ChatGrants(opts.log ? { log: opts.log } : {});
   }
 
   /**
@@ -226,6 +284,7 @@ export class McpGateway {
   }
 
   async close(): Promise<void> {
+    this.grants.close();
     await Promise.all([...this.saving]);
     await Promise.all([...this.upstreams.values()].map((u) => u.close()));
   }
@@ -305,7 +364,10 @@ export class McpGateway {
   }
 
   private instructionsFor(config: IntegrationConfig): string {
-    const base = `${config.name}, connected through Pocket Agent on this PC. Some actions need the user's approval on their phone; a refused action returns an error saying so.`;
+    const access = hasGroups(providerFor(config))
+      ? ` Before working on many emails (labelling, archiving, trashing several), call ${REQUEST_ACCESS} once with the groups the task needs (and for trash the most items you will trash) plus a short reason: the user approves them together for this chat instead of every single action. Sending, replying, forwarding and filters always ask each time.`
+      : '';
+    const base = `${config.name}, connected through Pocket Agent on this PC. Some actions need the user's approval on their phone; a refused action returns an error saying so.${access}`;
     const a = this.accountView(config.id);
     if (!a || a.providerConnections < 2) return base;
     const me = `${a.providerName} account ${a.label ? `"${a.label}"` : '(not named yet)'}${a.identity ? ` (${a.identity})` : ''}${a.isDefault ? ', the default for reading' : ''}`;
@@ -319,7 +381,7 @@ export class McpGateway {
       `${me}, connected through Pocket Agent on this PC.`,
       others ? `Other ${a.providerName} accounts here are separate servers: ${others}.` : '',
       `Which account: use the one the user names. If they don't say and the request only reads, you may use the default for reading${a.siblings.some((s) => s.isDefault) || a.isDefault ? '' : ' (none is set)'} and must say which account you used; for "all accounts" use each one. If there is no default or it is unclear, ask the user. Never send, reply, forward, change or delete anything from an account the user didn't clearly choose.`,
-      `Every action that changes something asks the user on their phone first; a refused action returns an error saying so.`,
+      `Every action that changes something asks the user on their phone first; a refused action returns an error saying so.${access}`,
     ]
       .filter(Boolean)
       .join(' ');
@@ -379,12 +441,14 @@ export class McpGateway {
 
   /** Names of an integration's tools from the last list (no connection; empty if never listed). */
   cachedToolNames(id: string): string[] {
-    return (
+    const names =
       this.upstreams
         .get(id)
         ?.status()
-        .tools?.map((t) => t.name) ?? []
-    );
+        .tools?.map((t) => t.name) ?? [];
+    const config = this.configs.get(id);
+    // The gateway's own request_access tool is a bridge tool too (agents pre-approve it; the gateway asks).
+    return names.length && config && hasGroups(providerFor(config)) ? [...names, REQUEST_ACCESS] : names;
   }
 
   /** A tool as the server describes it (with its annotations), from the cached list. */
@@ -494,24 +558,33 @@ export class McpGateway {
       return toolError(`The tool "${name}" is turned off for ${config.name} on this PC.`);
     }
     let approvedByUser = false;
+    let via = '';
     if (policy === 'ask') {
-      const choice = await this.ask({
-        kind: 'tool',
-        integrationId: id,
-        integrationName: displayName,
-        agent,
-        tool: name,
-        args,
-        choices: TOOL_CHOICES,
-        sensitive,
-        template: config.template,
-        ...approvalAccount,
-        ...(sessionRef ? { sessionRef } : {}),
-        ...(signal ? { signal } : {}),
-      });
-      if (choice !== ALLOW_ONCE) {
-        this.audit(id, name, agent, 'denied by the user');
-        return toolError('The user did not allow this action.');
+      // Chat approvals (plan §3.2): a live "Allow for this chat" of this chat, agent, account and group.
+      const key = 'agent' in caller ? this.grantKey(now, name, sensitive, caller.agent, sessionRef) : null;
+      const covered = key ? this.grants.use(key) : null;
+      if (covered) {
+        via = ` under chat approval "${covered.group}"${covered.remaining !== undefined ? ` (${covered.remaining} left)` : ''}`;
+      } else {
+        const choice = await this.ask({
+          kind: 'tool',
+          integrationId: id,
+          integrationName: displayName,
+          agent,
+          tool: name,
+          args,
+          choices: TOOL_CHOICES,
+          sensitive,
+          template: config.template,
+          ...approvalAccount,
+          ...(sessionRef ? { sessionRef } : {}),
+          ...(signal ? { signal } : {}),
+          ...(key ? { grant: this.grantOffer(key, id, displayName) } : {}),
+        });
+        if (choice !== ALLOW_ONCE) {
+          this.audit(id, name, agent, 'denied by the user');
+          return toolError('The user did not allow this action.');
+        }
       }
       approvedByUser = true;
     }
@@ -526,7 +599,7 @@ export class McpGateway {
         agent,
         ...(sessionRef ? { sessionRef } : {}),
       });
-      this.audit(id, name, agent, result.isError ? 'ran (tool error)' : 'ran');
+      this.audit(id, name, agent, `${result.isError ? 'ran (tool error)' : 'ran'}${via}`);
       return this.withAccountNote(id, result);
     } catch (err) {
       this.audit(id, name, agent, 'failed');
@@ -592,19 +665,19 @@ export class McpGateway {
           const tools = await this.require(id).upstream.tools();
           const current = this.configs.get(id) ?? config;
           const tag = this.accountTag(id);
+          const offered = tools.filter((t) => this.policyFor(current, t) !== 'off');
+          const access = offered.length > 0 && hasGroups(providerFor(current)) ? [REQUEST_ACCESS_TOOL] : [];
           return reply({
-            tools: tools
-              .filter((t) => this.policyFor(current, t) !== 'off')
-              .map((t) => ({
-                name: t.name,
-                ...(t.title ? { title: t.title } : {}),
-                ...(t.description || tag
-                  ? { description: [tag, t.description].filter(Boolean).join(' ') }
-                  : {}),
-                inputSchema: t.inputSchema,
-                ...(t.outputSchema ? { outputSchema: t.outputSchema } : {}),
-                ...(t.annotations ? { annotations: t.annotations } : {}),
-              })),
+            tools: [...offered, ...access].map((t) => ({
+              name: t.name,
+              ...(t.title ? { title: t.title } : {}),
+              ...(t.description || tag
+                ? { description: [tag, t.description].filter(Boolean).join(' ') }
+                : {}),
+              inputSchema: t.inputSchema,
+              ...(t.outputSchema ? { outputSchema: t.outputSchema } : {}),
+              ...(t.annotations ? { annotations: t.annotations } : {}),
+            })),
           });
         } catch (err) {
           return fail(-32002, errorText(err));
@@ -615,6 +688,11 @@ export class McpGateway {
         const args = msg.params?.['arguments'] ?? {};
         if (typeof name !== 'string' || typeof args !== 'object' || args === null || Array.isArray(args)) {
           return fail(-32602, 'tools/call needs a name and an arguments object');
+        }
+        if (name === REQUEST_ACCESS && hasGroups(providerFor(config))) {
+          return reply(
+            await this.requestAccess(id, agent, args as Record<string, unknown>, signal, sessionRef),
+          );
         }
         return reply(
           await this.callTool(id, agent, name, args as Record<string, unknown>, signal, sessionRef),
@@ -630,6 +708,111 @@ export class McpGateway {
     const upstream = this.upstreams.get(id);
     if (!config || !upstream) throw new Error(`No integration "${id}" on this PC`);
     return { config, upstream };
+  }
+
+  /** The chat-approval key of a call, or null when no chat approval can cover it. */
+  private grantKey(
+    config: IntegrationConfig,
+    tool: string,
+    sensitive: boolean,
+    agent: string | undefined,
+    sessionRef: string | undefined,
+  ): GrantKey | null {
+    if (!sessionRef || !agent) return null;
+    const group = grantKeyOf(providerFor(config), tool, {
+      sensitive,
+      changed: config.changedTools.includes(tool),
+    });
+    return group ? { ref: sessionRef, agent, connection: config.connectionId ?? config.id, group } : null;
+  }
+
+  /** "Allow for this chat" on a prompt: what it covers, and the grant it makes when chosen. */
+  private grantOffer(
+    key: GrantKey,
+    integrationId: string,
+    name: string,
+  ): NonNullable<ApprovalRequest['grant']> {
+    const count = isCounted(key.group) ? DEFAULT_TRASH_COUNT : undefined;
+    return {
+      remember: rememberText(key.group, name, count),
+      accept: () => void this.grants.add(key, { integrationId, name, ...(count ? { count } : {}) }),
+    };
+  }
+
+  /**
+   * The gateway's own request_access tool (plan §3.3 b): one approval up front for the groups a task
+   * needs. The card's text is the gateway's; the agent's reason is shown apart, as its words.
+   */
+  private async requestAccess(
+    id: string,
+    agent: string,
+    args: Record<string, unknown>,
+    signal?: AbortSignal,
+    sessionRef?: string,
+  ): Promise<CallToolResult> {
+    const config = this.configs.get(id);
+    if (!config?.enabled || isPending(config)) return toolError('This integration is turned off on this PC.');
+    if (!sessionRef) return toolError('Access can only be approved from a Pocket Agent chat.');
+    const parsed = parseAccess(args);
+    if ('error' in parsed) return toolError(parsed.error);
+    const a = this.accountView(id);
+    const name = a ? composeName(a.providerName, a.label) : config.name;
+    const lines = parsed.groups.map((g) => grantText(g.group, name, g.count));
+    const choice = await this.ask({
+      kind: 'tool',
+      integrationId: id,
+      integrationName: name,
+      agent,
+      tool: REQUEST_ACCESS,
+      choices: TOOL_CHOICES,
+      sensitive: parsed.groups.some((g) => isCounted(g.group)),
+      template: config.template,
+      sessionRef,
+      ...(signal ? { signal } : {}),
+      ...(a?.connectionId
+        ? {
+            account: {
+              connectionId: a.connectionId,
+              label: a.label,
+              identity: a.identity,
+              isDefault: a.isDefault,
+              providerConnections: Math.max(1, a.providerConnections),
+            },
+          }
+        : {}),
+      fields: [
+        { label: 'Allow in this chat', value: lines.join('; ') },
+        { label: 'For', value: 'This chat only, at most 1 hour' },
+        { label: 'Still asks every time', value: 'Sending, replying, forwarding, filters' },
+        ...(parsed.reason ? [{ label: 'Agent says', value: parsed.reason }] : []),
+      ],
+    });
+    if (choice !== ALLOW_ONCE) {
+      this.audit(id, REQUEST_ACCESS, agent, 'denied by the user');
+      return toolError('The user did not approve this access. Each action will ask on its own.');
+    }
+    if (signal?.aborted) return toolError('Cancelled: the agent stopped waiting for this call.');
+    const connection = config.connectionId ?? config.id;
+    for (const g of parsed.groups) {
+      this.grants.add(
+        { ref: sessionRef, agent, connection, group: g.group },
+        { integrationId: id, name, ...(g.count ? { count: g.count } : {}) },
+      );
+    }
+    this.audit(
+      id,
+      REQUEST_ACCESS,
+      agent,
+      `approved for the chat: ${parsed.groups.map((g) => (g.count ? `${g.group} (${g.count})` : g.group)).join(', ')}`,
+    );
+    return {
+      content: [
+        {
+          type: 'text',
+          text: `Approved for this chat (at most 1 hour): ${lines.join('; ')}. Sending, replying, forwarding and filters still ask each time; anything outside these groups asks on its own.`,
+        },
+      ],
+    };
   }
 
   private async ask(req: ApprovalRequest): Promise<string | null> {
@@ -673,10 +856,20 @@ export class McpGateway {
       if (once) return { action: 'accept', content: { [form.field]: once.value } };
     }
     const a = this.accountView(id);
+    const name = a ? composeName(a.providerName, a.label) : config.name;
+    // A call the gateway let run (a read) that the server asks about anyway: this chat's approval for
+    // the group answers "once" (never "always").
+    const key = call ? this.grantKey(config, call.tool, sensitive, call.agent, call.sessionRef) : null;
+    const once = onceChoice(choices);
+    if (key && once && this.grants.use(key)) {
+      this.audit(id, call?.tool ?? '?', '-', `server prompt: ${once.value} (chat approval "${key.group}")`);
+      return { action: 'accept', content: { [form.field]: once.value } };
+    }
     const choice = await this.ask({
       kind: 'server',
       integrationId: id,
-      integrationName: a ? composeName(a.providerName, a.label) : config.name,
+      integrationName: name,
+      ...(key && once ? { grant: this.grantOffer(key, id, name) } : {}),
       ...(a?.connectionId
         ? {
             account: {
@@ -790,4 +983,36 @@ export function choiceField(
     };
   }
   return null;
+}
+
+/** request_access arguments, checked: 1–4 known groups, each once; trash needs a count (1–500). */
+export function parseAccess(
+  args: Record<string, unknown>,
+): { groups: Array<{ group: GrantGroup; count?: number }>; reason: string } | { error: string } {
+  const raw = args['groups'];
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > GRANT_GROUPS.length)
+    return { error: `"groups" must list 1 to ${GRANT_GROUPS.length} of: ${GRANT_GROUPS.join(', ')}.` };
+  const groups: Array<{ group: GrantGroup; count?: number }> = [];
+  for (const item of raw) {
+    const g = item && typeof item === 'object' ? (item as { group?: unknown; count?: unknown }) : {};
+    if (typeof g.group !== 'string' || !(GRANT_GROUPS as readonly string[]).includes(g.group))
+      return {
+        error: `Unknown group ${JSON.stringify(g.group ?? null)}. Use: ${GRANT_GROUPS.join(', ')}. Sending, replying and forwarding can't be approved for a chat.`,
+      };
+    const group = g.group as GrantGroup;
+    if (groups.some((x) => x.group === group)) return { error: `"${group}" is listed twice.` };
+    if (isCounted(group)) {
+      if (
+        typeof g.count !== 'number' ||
+        !Number.isInteger(g.count) ||
+        g.count < 1 ||
+        g.count > MAX_TRASH_COUNT
+      )
+        return { error: `"trash" needs "count": how many items at most (1 to ${MAX_TRASH_COUNT}).` };
+      groups.push({ group, count: g.count });
+    } else groups.push({ group });
+  }
+  const reason =
+    typeof args['reason'] === 'string' ? args['reason'].replace(/\s+/g, ' ').trim().slice(0, 200) : '';
+  return { groups, reason };
 }

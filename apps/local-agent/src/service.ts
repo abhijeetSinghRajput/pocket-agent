@@ -22,6 +22,7 @@ import { providerFor, type Accounts } from './integrations/accounts.js';
 import { openIntegrations } from './integrations/open.js';
 import { AgentIntegrations, type BridgeLauncher } from './integrations/agent-servers.js';
 import { PhoneApprover, SessionRefs } from './integrations/phone-approver.js';
+import { ChatGrants } from './integrations/chat-grants.js';
 import { PhoneSignIns } from './integrations/google-oauth.js';
 import { IconStore, IconTracker } from './integrations/icon-fetch.js';
 import { guardedFetch } from './integrations/net-guard.js';
@@ -332,10 +333,19 @@ export class AgentService {
     const integrationStore = opened.store;
     const integrationVault = opened.vault;
     this.accounts = opened.accounts;
+    const refs = new SessionRefs();
     this.integrations = new McpGateway({
       store: integrationStore,
       vault: integrationVault,
       log: opts.log,
+      // Chat approvals: progress and end lines go to the chat the approval belongs to.
+      grants: new ChatGrants({
+        log: opts.log,
+        report: (ref, agent, text) => {
+          const sessionId = refs.resolve(ref, agent);
+          if (sessionId) this.registry.event(sessionId, 'agent.output', { role: 'system', text });
+        },
+      }),
       version: opts.agentVersion,
       // Expired setups are removed and older files migrated before anything is loaded (Milestone 7).
       accounts: opened.accounts,
@@ -390,7 +400,6 @@ export class AgentService {
     });
     this.integrations.onChanged = () => this.scheduleSnapshot();
     // Integration approvals go to the phone through the same path as every other approval.
-    const refs = new SessionRefs();
     this.integrations.approver = new PhoneApprover({
       refs,
       broker: this.approvals,
@@ -431,6 +440,8 @@ export class AgentService {
         this.scheduleSnapshot();
       },
       listIntegrations: () => this.integrations.list(),
+      listGrants: () => this.integrations.grants.list(),
+      revokeGrants: (id) => this.integrations.grants.revoke(id),
     });
 
     this.link.on('connected', () => this.flush());

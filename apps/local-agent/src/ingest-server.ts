@@ -31,6 +31,9 @@ export interface IngestHandlers {
   ): Promise<object | null>;
   reloadIntegrations?(): Promise<void>;
   listIntegrations?(): Promise<unknown>;
+  /** Chat approvals for `pocket-agent mcp grants` (memory of the running agent only). */
+  listGrants?(): unknown;
+  revokeGrants?(id?: string): number;
 }
 
 export class HttpError extends Error {
@@ -162,6 +165,18 @@ export class IngestServer {
       }
       if (req.method === 'GET' && url.pathname === '/integrations' && this.handlers.listIntegrations) {
         return send(200, await this.handlers.listIntegrations());
+      }
+      if (req.method === 'GET' && url.pathname === '/integrations/grants' && this.handlers.listGrants) {
+        return send(200, { grants: this.handlers.listGrants() });
+      }
+      if (
+        req.method === 'POST' &&
+        url.pathname === '/integrations/grants/revoke' &&
+        this.handlers.revokeGrants
+      ) {
+        const body = (await readJson(req).catch(() => ({}))) as { id?: unknown };
+        const id = typeof body.id === 'string' && body.id.length <= 64 ? body.id : undefined;
+        return send(200, { revoked: this.handlers.revokeGrants(id) });
       }
       const stop = /^\/sessions\/([\w-]{1,200})\/stop$/.exec(url.pathname);
       if (req.method === 'POST' && stop) {

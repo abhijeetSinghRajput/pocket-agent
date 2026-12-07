@@ -51,6 +51,8 @@ function humanize(tool: string): string {
 }
 
 export function actionOf(template: string, tool: string): string {
+  // The gateway's own tool (chat approvals, plan §3.3 b).
+  if (tool === 'pocket_agent_request_access') return 'get your approval for this chat';
   return (template === 'gmail' ? GMAIL_ACTIONS[tool] : undefined) ?? `use ${humanize(tool) || 'a tool'}`;
 }
 
@@ -96,11 +98,17 @@ export function buildPreview(req: {
     isDefault: boolean;
     providerConnections: number;
   };
+  /** The gateway's own card text (request_access): used instead of fields from the arguments. */
+  fields?: Array<{ label: string; value: string }>;
 }): IntegrationPreview {
   const tool = req.tool ?? 'confirm';
   const message = req.message ? clip(req.message.replace(/\*\*/g, '')) : '';
   const email = req.template === 'gmail' && EMAIL_COMPOSE.has(tool);
-  const fields = email && req.args ? emailFields(req.args) : [];
+  const fields = req.fields
+    ? req.fields.map((f) => ({ label: clip(f.label, 40), value: clip(f.value) }))
+    : email && req.args
+      ? emailFields(req.args)
+      : [];
   // "From" is the connection's verified address: an agent can't make an email look like it comes from elsewhere.
   if (email && req.account?.identity) fields.unshift({ label: 'From', value: clip(req.account.identity) });
   return {

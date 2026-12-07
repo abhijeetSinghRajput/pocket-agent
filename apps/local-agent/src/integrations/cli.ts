@@ -9,6 +9,7 @@ import { bearerOf, credentialAccount, githubAccount, googleAccount } from './acc
 import { credentialMaterial, freshIds, providerFor } from './accounts.js';
 import { TEMPLATES } from './catalog.js';
 import { IntegrationId, isPending, type IntegrationInput, type ToolPolicy } from './config.js';
+import type { GrantInfo } from './chat-grants.js';
 import { McpGateway, type ApprovalRequest, type Approver } from './gateway.js';
 import {
   buildAuthUrl,
@@ -192,6 +193,48 @@ export function registerMcpCommands(program: Command): void {
           .join(' · ');
         line(v.enabled ? STATE_MARK[v.status.state] : 'info', `${v.id} (${v.name})`, detail);
       }
+    });
+
+  const grants = mcp
+    .command('grants')
+    .description(
+      'Chat approvals ("Allow for this chat") the running agent holds; they end with the chat or after 1 hour',
+    )
+    .action(async () => {
+      const r = await callLocalAgent(agentHome(), 'GET', '/integrations/grants').catch(() => null);
+      if (r?.status !== 200) return line('info', 'The agent is not running, so there are no chat approvals.');
+      const list = ((r.body as { grants?: GrantInfo[] }).grants ?? []) as GrantInfo[];
+      if (!list.length) return console.log('No chat approvals.');
+      for (const g of list) {
+        const mins = Math.max(0, Math.round((g.expiresAt - Date.now()) / 60_000));
+        line(
+          'ok',
+          `${g.name} · ${g.group}`,
+          [
+            `${g.agent}`,
+            `${g.used} done`,
+            g.remaining !== undefined ? `${g.remaining} left` : '',
+            `${mins} min left`,
+            `id ${g.id}`,
+          ]
+            .filter(Boolean)
+            .join(' · '),
+        );
+      }
+    });
+  grants
+    .command('revoke [id]')
+    .description('End one chat approval (by id) or all of them')
+    .action(async (id?: string) => {
+      const r = await callLocalAgent(
+        agentHome(),
+        'POST',
+        '/integrations/grants/revoke',
+        id ? { id } : {},
+      ).catch(() => null);
+      if (r?.status !== 200) return line('info', 'The agent is not running, so there are no chat approvals.');
+      const n = (r.body as { revoked?: number }).revoked ?? 0;
+      line(n ? 'ok' : 'info', n ? `Revoked ${n} chat approval${n === 1 ? '' : 's'}` : 'Nothing to revoke');
     });
 
   mcp

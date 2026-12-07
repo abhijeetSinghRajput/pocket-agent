@@ -93,6 +93,8 @@ export class PhoneApprover implements Approver {
       awaitingRemote: true,
       expiresAt: new Date(now + waitMs).toISOString(),
       preview: buildPreview({ ...req, template: req.template ?? 'custom' }),
+      // Chat approvals: the phone's "Allow for session" button covers this group in this chat.
+      ...(req.grant ? { remember: req.grant.remember } : {}),
     });
     // The agent gave up (its own timeout, chat stopped): stop waiting; a later answer is stale.
     const onAbort = () => this.deps.broker.cancel(requestId);
@@ -111,6 +113,8 @@ export class PhoneApprover implements Approver {
       });
     }
     if (aborted || decision?.behavior !== 'allow') return null;
+    // Only when it was offered for this request (the API refuses `remember` otherwise, too).
+    if (decision.remember === true && req.grant) req.grant.accept();
     // Allow once only: for the gateway's own ask, and for a server's question (never "always").
     return req.kind === 'tool' ? ALLOW_ONCE : (onceChoice(req.choices)?.value ?? null);
   }

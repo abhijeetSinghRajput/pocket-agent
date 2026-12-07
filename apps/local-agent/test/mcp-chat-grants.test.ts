@@ -2,7 +2,10 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { createEvent } from '@pocket-agent/protocol';
 import { ApprovalBroker } from '../src/approvals.js';
+import { CommandRouter } from '../src/command-router.js';
+import { SessionRegistry } from '../src/sessions/registry.js';
 import { ChatGrants, type GrantKey } from '../src/integrations/chat-grants.js';
 import type { IntegrationInput } from '../src/integrations/config.js';
 import {
@@ -397,5 +400,79 @@ describe('PhoneApprover: "Allow for this chat"', () => {
     const r = await run(true, false);
     expect(r.req['remember']).toBeUndefined();
     expect(r).toMatchObject({ choice: ALLOW_ONCE, accepted: 0 });
+  });
+});
+
+describe("G2: the phone sees and revokes a chat's approvals", () => {
+  it("reports the chat's complete list on every change", () => {
+    const seen: Array<{ ref: string; ids: string[] }> = [];
+    const g = new ChatGrants({
+      onChange: (ref, _a, list) => seen.push({ ref, ids: list.map((x) => x.group) }),
+    });
+    const k = (group: string, ref = 'r1'): GrantKey => ({ ref, agent: 'opencode', connection: 'c', group });
+    g.add(k('organise'), { integrationId: 'gmail', name: 'Gmail' });
+    g.add(k('trash'), { integrationId: 'gmail', name: 'Gmail', count: 1 });
+    g.add(k('read', 'r2'), { integrationId: 'gmail', name: 'Gmail' });
+    g.use(k('trash')); // used up: ends
+    expect(seen).toEqual([
+      { ref: 'r1', ids: ['organise'] },
+      { ref: 'r1', ids: ['organise', 'trash'] },
+      { ref: 'r2', ids: ['read'] },
+      { ref: 'r1', ids: ['organise'] },
+    ]);
+    expect(g.revokeWhere((x) => x.ref === 'r1')).toBe(1);
+    expect(seen.at(-1)).toEqual({ ref: 'r1', ids: [] });
+    expect(g.forRef('r2')).toHaveLength(1);
+    g.close();
+  });
+
+  it("a revoke command ends only that chat's approvals, for any agent, even with no runtime for it", async () => {
+    const refs = new SessionRefs();
+    const mine = refs.create('opencode', 'sess-a');
+    const other = refs.create('opencode', 'sess-b');
+    const grants = new ChatGrants();
+    const key = (ref: string, group = 'organise'): GrantKey => ({
+      ref,
+      agent: 'opencode',
+      connection: 'c',
+      group,
+    });
+    grants.add(key(mine), { integrationId: 'gmail', name: 'Gmail' });
+    const read = grants.add(key(mine, 'read'), { integrationId: 'gmail', name: 'Gmail' });
+    grants.add(key(other), { integrationId: 'gmail', name: 'Gmail' });
+    expect(refs.refsOf('sess-a')).toEqual([mine]);
+
+    const acks: Array<{ id: string; status: string }> = [];
+    const registry = new SessionRegistry(() => undefined);
+    const router = new CommandRouter({
+      registry,
+      managed: {} as never,
+      observed: {} as never,
+      policy: () => ({}) as never,
+      ack: ((id: string, status: string) => acks.push({ id, status })) as never,
+      revokeGrants: (sid, grantId) =>
+        grants.revokeWhere((g) => refs.refsOf(sid).includes(g.ref) && (!grantId || g.id === grantId)),
+    });
+    const exec = (payload: Record<string, unknown>) =>
+      createEvent(
+        'command.execute',
+        {
+          commandId: crypto.randomUUID(),
+          commandType: 'grants.revoke',
+          expiresAt: new Date(Date.now() + 60_000).toISOString(),
+          ...payload,
+        },
+        { sessionId: 'sess-a' },
+      ) as never;
+    const one = exec({ grantId: read.id });
+    await router.handle(one);
+    expect(grants.list().map((g) => `${g.ref === mine ? 'a' : 'b'}:${g.group}`)).toEqual([
+      'a:organise',
+      'b:organise',
+    ]);
+    await router.handle(exec({}));
+    expect(grants.list().map((g) => g.ref)).toEqual([other]);
+    expect(acks.filter((a) => a.status === 'Completed')).toHaveLength(2);
+    expect(acks.some((a) => a.status === 'Failed')).toBe(false);
   });
 });

@@ -38,6 +38,11 @@ export class SessionRefs {
     this.refs.delete(ref);
   }
 
+  /** The references of a chat (its bridges' chat approvals are keyed by them). */
+  refsOf(sessionId: string): string[] {
+    return [...this.refs].filter(([, r]) => r.sessionId === sessionId).map(([ref]) => ref);
+  }
+
   /** Forgets every reference of a chat that ended. */
   releaseSession(sessionId: string): void {
     for (const [ref, r] of this.refs) if (r.sessionId === sessionId) this.refs.delete(ref);

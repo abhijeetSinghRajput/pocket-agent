@@ -3,6 +3,7 @@ import {
   createEvent,
   INTEGRATIONS_FEATURE,
   INTEGRATIONS_V2_FEATURE,
+  CHAT_GRANTS_FEATURE,
   type Platform,
 } from '@pocket-agent/protocol';
 import path from 'node:path';
@@ -138,6 +139,10 @@ export class AgentService {
   private integrationsOnServer = false;
   /** The server announced Milestone 6 support (icon uploads, generic sign-in). */
   private integrationsV2 = false;
+  /** The server stores a chat's chat approvals (agent.grants.updated). */
+  private chatGrantsOnServer = false;
+  /** Chats' bridge references (their chat approvals are keyed by them). */
+  private chatRefs: SessionRefs | null = null;
   private readonly deviceSignIns: DeviceSignIns;
   private readonly iconTracker: IconTracker;
   private lastSnapshot = '';
@@ -319,6 +324,12 @@ export class AgentService {
       ack,
       log: opts.log,
       install: (provider) => this.installAgent(provider),
+      revokeGrants: (sessionId, grantId) => {
+        const refs = this.chatRefs?.refsOf(sessionId) ?? [];
+        return this.integrations.grants.revokeWhere(
+          (g) => refs.includes(g.ref) && (grantId === undefined || g.id === grantId),
+        );
+      },
     });
     this.link = new AgentLink({
       apiUrl: opts.apiUrl,
@@ -334,6 +345,7 @@ export class AgentService {
     const integrationVault = opened.vault;
     this.accounts = opened.accounts;
     const refs = new SessionRefs();
+    this.chatRefs = refs;
     this.integrations = new McpGateway({
       store: integrationStore,
       vault: integrationVault,
@@ -344,6 +356,22 @@ export class AgentService {
         report: (ref, agent, text) => {
           const sessionId = refs.resolve(ref, agent);
           if (sessionId) this.registry.event(sessionId, 'agent.output', { role: 'system', text });
+        },
+        // The phone's "Approved in this chat" row (G2); only servers that store it get it.
+        onChange: (ref, agent, grants) => {
+          const sessionId = refs.resolve(ref, agent);
+          if (!sessionId || !this.chatGrantsOnServer) return;
+          this.registry.event(sessionId, 'agent.grants.updated', {
+            grants: grants.slice(0, 20).map((g) => ({
+              id: g.id,
+              integration: g.integrationId.slice(0, 64),
+              name: g.name.slice(0, 80),
+              group: g.group.slice(0, 140),
+              used: g.used,
+              ...(g.remaining !== undefined ? { remaining: g.remaining } : {}),
+              expiresAt: new Date(g.expiresAt).toISOString(),
+            })),
+          });
         },
       }),
       version: opts.agentVersion,
@@ -449,12 +477,14 @@ export class AgentService {
     this.link.on('disconnected', () => {
       this.integrationsOnServer = false;
       this.integrationsV2 = false;
+      this.chatGrantsOnServer = false;
       this.lastSnapshot = '';
     });
     this.link.on('message', (msg) => {
       if (msg.eventType === 'server.features') {
         this.integrationsOnServer = msg.payload.features.includes(INTEGRATIONS_FEATURE);
         this.integrationsV2 = msg.payload.features.includes(INTEGRATIONS_V2_FEATURE);
+        this.chatGrantsOnServer = msg.payload.features.includes(CHAT_GRANTS_FEATURE);
         this.iconTracker.resetUploads();
         if (this.integrationsOnServer) {
           void ensurePcKey(this.integrationSnapshot.vault)

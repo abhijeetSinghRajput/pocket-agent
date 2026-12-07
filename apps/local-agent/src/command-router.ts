@@ -58,6 +58,8 @@ export class CommandRouter {
       now?: () => number;
       /** Chats the last run of this PC agent left behind, waiting for their next message. */
       handover?: Pick<Handover, 'dormantChat' | 'take'>;
+      /** Ends a chat's MCP chat approvals (one, or all); how many ended. */
+      revokeGrants?: (sessionId: string, grantId?: string) => number;
       /** Installs a coding agent (its installer, then its detection): null error when it's there. */
       install?: (provider: ProviderId) => Promise<{ ok: true } | { ok: false; error: string }>;
     },
@@ -148,6 +150,14 @@ export class CommandRouter {
       } catch (err) {
         return fail(`install_failed: ${(err as Error).message}`.slice(0, 300));
       }
+    }
+    // Chat approvals live in this PC's MCP gateway, whichever agent runs the chat (and a restart
+    // forgot them all). Only takes access away: done whether or not anything was left.
+    if (p.commandType === 'grants.revoke') {
+      if (!msg.sessionId) return fail('session_not_found');
+      const n = this.deps.revokeGrants?.(msg.sessionId, p.grantId) ?? 0;
+      this.deps.log?.('info', `chat approvals of ${msg.sessionId}: ${n} revoked from the phone`);
+      return ack(p.commandId, 'Completed');
     }
     try {
       // Only models this PC's Claude Code lists itself.

@@ -46,6 +46,8 @@ export interface ChatGrantsOptions {
   reportEveryMs?: number;
   /** A line for the chat (agent.output, role system). */
   report?: (ref: string, agent: string, text: string) => void;
+  /** The chat's live grants changed (added, ended, progress): what the phone shows (G2). */
+  onChange?: (ref: string, agent: string, grants: GrantInfo[]) => void;
   log?: (level: 'info' | 'warn', msg: string) => void;
 }
 
@@ -90,6 +92,7 @@ export class ChatGrants {
       lastReport: now,
     };
     this.grants.push(g);
+    this.changed(g);
     this.opts.log?.(
       'info',
       `mcp ${g.integrationId}: chat approval "${g.group}" for ${g.agent}${g.remaining !== undefined ? ` (${g.remaining})` : ''}`,
@@ -121,10 +124,20 @@ export class ChatGrants {
 
   /** Ends one grant (by id) or all of them. Returns how many ended. */
   revoke(id?: string): number {
+    return this.revokeWhere((g) => id === undefined || g.id === id);
+  }
+
+  /** Ends the grants that match (the phone's Revoke: a chat's, or one of them). */
+  revokeWhere(match: (g: GrantInfo) => boolean): number {
     this.sweep();
-    const hit = this.grants.filter((g) => id === undefined || g.id === id);
+    const hit = this.grants.filter((g) => match(this.info(g)));
     for (const g of hit) this.end(g, 'revoked');
     return hit.length;
+  }
+
+  /** A chat's live grants. */
+  forRef(ref: string): GrantInfo[] {
+    return this.grants.filter((g) => g.ref === ref).map((g) => this.info(g));
   }
 
   /** The chat ended: its grants go, without a line (nobody reads that chat any more). */
@@ -159,8 +172,13 @@ export class ChatGrants {
     this.grants = this.grants.filter((x) => x !== g);
   }
 
+  private changed(g: Pick<GrantKey, 'ref' | 'agent'>): void {
+    this.opts.onChange?.(g.ref, g.agent, this.forRef(g.ref));
+  }
+
   private end(g: Grant, why: EndReason): void {
     this.drop(g);
+    this.changed(g);
     this.opts.log?.(
       'info',
       `mcp ${g.integrationId}: chat approval "${g.group}" ended (${why}, ${g.used} used)`,
@@ -198,6 +216,7 @@ export class ChatGrants {
     g.lastReport = this.now();
     const left = Math.max(0, Math.round((g.expiresAt - g.lastReport) / 60_000));
     const count = g.remaining !== undefined ? `, ${g.remaining} more allowed` : '';
+    this.changed(g);
     this.opts.report?.(
       g.ref,
       g.agent,

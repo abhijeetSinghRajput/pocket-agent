@@ -1,7 +1,6 @@
 import { CircleCheck } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { useWindowDimensions, View } from 'react-native';
-import { ScrollView } from 'react-native-gesture-handler';
 import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ConnectStatus, ConnectSteps, type ConnectMode } from '@/features/devices/connect-steps';
@@ -10,7 +9,7 @@ import { enter } from '@/lib/motion';
 import { alpha, radius, useTheme } from '@/lib/theme';
 import { playSound } from '@/lib/sound';
 import { Button, buzz, T } from '@/ui/core';
-import { Sheet } from '@/ui/sheet';
+import { Sheet, SheetScrollView } from '@/ui/sheet';
 
 /** "Add device": the two commands in a sheet, following the PC live until it is paired. */
 export function AddDeviceSheet({
@@ -72,8 +71,8 @@ export function AddDeviceSheet({
           <Button label="Done" onPress={onClose} style={{ alignSelf: 'flex-end' }} />
         </Animated.View>
       ) : (
-        // A gesture-handler ScrollView: scrolling the steps does not drag the sheet; the handle does.
-        <ScrollView
+        // Scrolls the steps; pulled down at the top, the sheet follows instead.
+        <SheetScrollView
           style={{ maxHeight: height - insets.top - insets.bottom - 200 }}
           contentContainerStyle={{ paddingBottom: 4 }}
           showsVerticalScrollIndicator={false}
@@ -88,7 +87,7 @@ export function AddDeviceSheet({
             />
             <ConnectStatus step={step} mode={mode} />
           </View>
-        </ScrollView>
+        </SheetScrollView>
       )}
     </Sheet>
   );

@@ -13,7 +13,7 @@ import {
   type LucideIcon,
 } from 'lucide-react-native';
 import { useEffect, useState, type ReactNode } from 'react';
-import { ScrollView, useWindowDimensions, View } from 'react-native';
+import { useWindowDimensions, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { guessMime, nameFromUri, sizeOf, type PickedFile } from '@/features/chat/upload';
 import { dur, ease } from '@/lib/motion';
@@ -21,7 +21,7 @@ import { alpha, radius, useTheme } from '@/lib/theme';
 import { Divider, IconTile, Press, T, tap } from '@/ui/core';
 import { Notice } from '@/ui/feedback';
 import { Segmented } from '@/ui/form';
-import { Sheet } from '@/ui/sheet';
+import { Sheet, SheetScrollView } from '@/ui/sheet';
 
 // ── Pieces ───────────────────────────────────────────────────────────────────
 
@@ -153,14 +153,14 @@ function Label({ children }: { children: ReactNode }) {
 function Body({ children, ratio = 0.62 }: { children: ReactNode; ratio?: number }) {
   const { height } = useWindowDimensions();
   return (
-    <ScrollView
+    <SheetScrollView
       style={{ maxHeight: height * ratio }}
       showsVerticalScrollIndicator={false}
       keyboardShouldPersistTaps="handled"
       contentContainerStyle={{ paddingBottom: 4 }}
     >
       {children}
-    </ScrollView>
+    </SheetScrollView>
   );
 }
 

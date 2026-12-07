@@ -2,7 +2,7 @@ import { formatDate, timeAgo } from '@pocket-agent/core';
 import type { AgentSessionDto } from '@pocket-agent/protocol';
 import { FolderOpen, Laptop } from 'lucide-react-native';
 import type { ReactNode } from 'react';
-import { ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { CapabilityList } from '@/features/chat/capabilities';
 import { SessionControls } from '@/features/chat/composer';
@@ -17,7 +17,7 @@ import { enter } from '@/lib/motion';
 import { useTheme } from '@/lib/theme';
 import { Divider, T } from '@/ui/core';
 import { CopyIconButton } from '@/ui/copy';
-import { Sheet } from '@/ui/sheet';
+import { Sheet, SheetScrollView } from '@/ui/sheet';
 
 function Section({ children, index }: { children: ReactNode; index: number }) {
   return (
@@ -79,7 +79,7 @@ export function SessionInfo({
   const { height } = useWindowDimensions();
   return (
     <Sheet open={open} onClose={onClose} title="Session info">
-      <ScrollView
+      <SheetScrollView
         testID="session-info"
         accessibilityLabel="Details and what you can do in this session."
         style={{ maxHeight: height * 0.6 }}
@@ -137,7 +137,7 @@ export function SessionInfo({
           </View>
           <CapabilityList session={s} />
         </Section>
-      </ScrollView>
+      </SheetScrollView>
       {/* What you can do to it stays in reach below the details, however far they scroll. */}
       {s.capabilities.interrupt && !s.endedAt && (
         <View

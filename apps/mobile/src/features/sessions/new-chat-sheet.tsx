@@ -11,7 +11,7 @@ import {
   Info,
 } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
-import { ScrollView, useWindowDimensions, View } from 'react-native';
+import { useWindowDimensions, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { apiRequest } from '@/lib/api';
 import { useDevices, useSessions } from '@/lib/data';
@@ -19,7 +19,7 @@ import { enter, exit } from '@/lib/motion';
 import { alpha, fonts, radius, useTheme } from '@/lib/theme';
 import { Button, IconButton, Press, T } from '@/ui/core';
 import { EmptyState, Notice, Skeleton } from '@/ui/feedback';
-import { Sheet } from '@/ui/sheet';
+import { Sheet, SheetScrollView } from '@/ui/sheet';
 import { TerminalGuide } from '@/ui/terminal-guide';
 
 type Folder = { name: string; path: string };
@@ -177,7 +177,7 @@ export function NewChatSheet({
           </Animated.View>
         )}
         <View>
-          <ScrollView
+          <SheetScrollView
             key={here?.path ?? 'top'}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
@@ -266,7 +266,7 @@ export function NewChatSheet({
                 ))}
               </>
             )}
-          </ScrollView>
+          </SheetScrollView>
           {here && (
             // The last folders fade out under the button.
             <LinearGradient

@@ -2,7 +2,9 @@
 
 import {
   agentsSummary,
+  connectionTitle,
   connectorIcon,
+  groupConnections,
   integrationStatus,
   type IntegrationStatusView,
 } from '@pocket-agent/core';
@@ -119,23 +121,67 @@ function List({ device }: { device: DeviceDto }) {
     );
   return (
     <ul className="flex flex-col gap-2" data-testid="device-integrations">
-      {data.integrations.map((i) => {
-        const status = integrationStatus(i, { pcOnline: data.online });
-        const account = i.connection?.signIn?.signedIn ? i.connection.signIn.account : i.google?.email;
+      {/* One entry per service; several accounts of it are listed under it (Milestone 7). */}
+      {groupConnections(data.integrations, {
+        ...(data.providers ? { providers: data.providers } : {}),
+        pcOnline: data.online,
+      }).map((g) => {
+        const single = g.connections.length === 1 ? g.connections[0]! : null;
+        const line = (i: IntegrationMirror) => {
+          const status = integrationStatus(i, { pcOnline: data.online });
+          const account =
+            i.identity?.display ??
+            (i.connection?.signIn?.signedIn ? i.connection.signIn.account : i.google?.email);
+          return { status, account };
+        };
+        if (single) {
+          const { status, account } = line(single);
+          return (
+            <li key={g.provider} className="flex items-center gap-3">
+              <ConnectorIcon integration={single} />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-medium">{single.name}</p>
+                <p className="flex items-center gap-1.5 truncate text-xs text-muted-foreground">
+                  <span
+                    className={cn('inline-block size-2 shrink-0 rounded-full', TONE[status.tone])}
+                    aria-hidden
+                  />
+                  <span data-testid="integration-status">{status.label}</span>
+                  {account ? <span className="truncate">· {account}</span> : null}
+                  <span>· {agentsSummary(single.agents)}</span>
+                </p>
+              </div>
+            </li>
+          );
+        }
         return (
-          <li key={i.id} className="flex items-center gap-3">
-            <ConnectorIcon integration={i} />
+          <li key={g.provider} className="flex items-start gap-3" data-testid="integration-group">
+            <ConnectorIcon integration={g.connections[0]!} />
             <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-medium">{i.name}</p>
-              <p className="flex items-center gap-1.5 truncate text-xs text-muted-foreground">
-                <span
-                  className={cn('inline-block size-2 shrink-0 rounded-full', TONE[status.tone])}
-                  aria-hidden
-                />
-                <span data-testid="integration-status">{status.label}</span>
-                {account ? <span className="truncate">· {account}</span> : null}
-                <span>· {agentsSummary(i.agents)}</span>
+              <p className="truncate text-sm font-medium">
+                {g.name} <span className="font-normal text-muted-foreground">· {g.countText}</span>
               </p>
+              <ul className="mt-1 flex flex-col gap-0.5">
+                {g.connections.map((i) => {
+                  const { status, account } = line(i);
+                  const isDefault = Boolean(i.connectionId) && i.connectionId === g.defaultConnectionId;
+                  return (
+                    <li
+                      key={i.id}
+                      className="flex items-center gap-1.5 truncate text-xs text-muted-foreground"
+                    >
+                      <span
+                        className={cn('inline-block size-2 shrink-0 rounded-full', TONE[status.tone])}
+                        aria-hidden
+                      />
+                      <span className="font-medium text-foreground">{connectionTitle(i)}</span>
+                      {i.label && account ? <span className="truncate">· {account}</span> : null}
+                      <span data-testid="integration-status">· {status.label}</span>
+                      {isDefault ? <span>· default for reading</span> : null}
+                    </li>
+                  );
+                })}
+              </ul>
             </div>
           </li>
         );

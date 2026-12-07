@@ -17,7 +17,20 @@ export function IntegrationDetails({ preview }: { preview: IntegrationPreview })
             Sensitive action
           </span>
         )}
+        {preview.connection?.isDefault && (
+          <span className="rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium">Default account</span>
+        )}
       </div>
+      {preview.connection && (
+        <div data-testid="integration-account">
+          <p className="text-xs font-medium text-muted-foreground">Account</p>
+          <p className={preview.connection.providerConnections > 1 ? 'text-sm font-medium' : 'text-sm'}>
+            {[preview.connection.label ?? 'Not named yet', preview.connection.identity]
+              .filter(Boolean)
+              .join(' · ')}
+          </p>
+        </div>
+      )}
       {preview.message ? <p className="text-sm text-foreground/85">{preview.message}</p> : null}
       {preview.fields.length > 0 && (
         <dl className="max-h-56 overflow-auto rounded-lg border bg-muted/40 px-3 py-2.5 text-sm">

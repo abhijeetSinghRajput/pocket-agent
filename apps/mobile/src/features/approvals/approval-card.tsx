@@ -128,11 +128,7 @@ function QuestionForm({
           }
         };
         return (
-          <View
-            key={qi}
-            accessibilityLabel={q.question}
-            style={{ gap: 10 }}
-          >
+          <View key={qi} accessibilityLabel={q.question} style={{ gap: 10 }}>
             {q.header ? (
               <View
                 style={{
@@ -330,23 +326,25 @@ export function ApprovalCard({
                   {agentName(approval.provider)} · {approval.deviceName} · {timeAgo(approval.createdAt)}
                 </T>
               ) : (
-              <>
-              <Pressable
-                accessibilityRole="link"
-                accessibilityLabel={`Open chat ${approval.projectName}`}
-                hitSlop={6}
-                onPress={() => router.push({ pathname: '/chat/[id]', params: { id: approval.sessionId } })}
-                style={{ flexShrink: 1 }}
-              >
-                <T variant="captionMedium" numberOfLines={1}>
-                  {approval.projectName}
-                </T>
-              </Pressable>
-              <T variant="caption" tone="muted" numberOfLines={1} style={{ flexShrink: 1 }}>
-                {' '}
-                · {approval.deviceName} · {timeAgo(approval.createdAt)}
-              </T>
-              </>
+                <>
+                  <Pressable
+                    accessibilityRole="link"
+                    accessibilityLabel={`Open chat ${approval.projectName}`}
+                    hitSlop={6}
+                    onPress={() =>
+                      router.push({ pathname: '/chat/[id]', params: { id: approval.sessionId } })
+                    }
+                    style={{ flexShrink: 1 }}
+                  >
+                    <T variant="captionMedium" numberOfLines={1}>
+                      {approval.projectName}
+                    </T>
+                  </Pressable>
+                  <T variant="caption" tone="muted" numberOfLines={1} style={{ flexShrink: 1 }}>
+                    {' '}
+                    · {approval.deviceName} · {timeAgo(approval.createdAt)}
+                  </T>
+                </>
               )}
             </View>
           </View>
@@ -433,6 +431,7 @@ export function ApprovalCard({
             {approval.preview ? (
               <IntegrationDetails
                 preview={approval.preview}
+                remember={approval.remember}
                 maxHeight={inSheet ? Math.round(height * 0.3) : 224}
               />
             ) : asking ? (

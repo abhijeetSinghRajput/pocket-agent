@@ -81,7 +81,7 @@ export function PermissionSheet({
         </p>
         {approval.preview ? (
           <div className="mt-3">
-            <IntegrationDetails preview={approval.preview} />
+            <IntegrationDetails preview={approval.preview} remember={approval.remember} />
           </div>
         ) : null}
         {/* Exactly what will run: the decision applies to this, unchanged. */}

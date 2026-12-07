@@ -70,7 +70,11 @@ export function PermissionSheet({
         )}
         {approval.preview ? (
           <View style={{ marginTop: 12 }}>
-            <IntegrationDetails preview={approval.preview} maxHeight={Math.round(height * 0.3)} />
+            <IntegrationDetails
+              preview={approval.preview}
+              remember={approval.remember}
+              maxHeight={Math.round(height * 0.3)}
+            />
           </View>
         ) : (
           // Exactly what will run: the decision applies to this, unchanged.

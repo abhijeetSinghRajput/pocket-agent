@@ -6,14 +6,18 @@ import { Badge, T } from '@/ui/core';
 /**
  * What an integration action does (an MCP tool through Pocket Agent's gateway): the server's own
  * question when it asked, and for email the To / Subject / start of the body. Integration
- * approvals are Allow once / Deny only.
+ * approvals are Allow once / Deny, plus "Allow for this session" when the PC offers a chat approval
+ * (PC 3.4.0+: one kind of work in this chat, at most an hour; never sending).
  */
 export function IntegrationDetails({
   preview,
   maxHeight,
+  remember,
 }: {
   preview: IntegrationPreview;
   maxHeight?: number;
+  /** What the PC's chat approval would cover, when offered. */
+  remember?: string | null;
 }) {
   const { c } = useTheme();
   return (
@@ -72,7 +76,9 @@ export function IntegrationDetails({
         </ScrollView>
       )}
       <T variant="caption" tone="muted">
-        Allow runs this once. Pocket Agent never remembers it for next time.
+        {remember
+          ? 'Allow runs this once. “Allow for this session” covers only what it names, in this chat, for up to 1 hour.'
+          : 'Allow runs this once. Pocket Agent never remembers it for next time.'}
       </T>
     </View>
   );

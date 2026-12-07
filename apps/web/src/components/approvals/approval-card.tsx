@@ -397,7 +397,7 @@ export function ApprovalCard({
             {what.label} · {approval.preview ? approval.preview.tool : approval.toolName}
           </p>
           {approval.preview ? (
-            <IntegrationDetails preview={approval.preview} />
+            <IntegrationDetails preview={approval.preview} remember={approval.remember} />
           ) : asking ? (
             <p
               className="rounded-lg border bg-muted/40 px-3 py-2.5 text-sm text-muted-foreground"

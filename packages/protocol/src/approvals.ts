@@ -28,6 +28,21 @@ export const IntegrationPreview = z.object({
     )
     .max(6)
     .default([]),
+  /**
+   * Milestone 7: which account acts (PCs from 3.4.0). `identity` (email / login) is shown in the app only and is
+   * never put in a push notification; the lock screen shows the label.
+   */
+  connection: z
+    .object({
+      connectionId: z.uuid(),
+      label: z.string().max(40).nullable(),
+      identity: z.string().max(200).nullable(),
+      /** The agent used this provider's default account for reading. */
+      isDefault: z.boolean(),
+      /** How many connections the provider has on the PC (2+: the app stresses the account). */
+      providerConnections: z.number().int().min(1).max(50),
+    })
+    .optional(),
 });
 export type IntegrationPreview = z.infer<typeof IntegrationPreview>;
 

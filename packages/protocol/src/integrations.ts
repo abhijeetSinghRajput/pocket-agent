@@ -18,10 +18,44 @@ export const INTEGRATIONS_FEATURE = 'integrations.v1';
 export const INTEGRATIONS_V2_AGENT_VERSION = '3.2.0';
 /** Announced to 3.2.0+ PCs: connection probing, generic sign-in, icon upload (docs/mcp-integrations-m6-plan.md). */
 export const INTEGRATIONS_V2_FEATURE = 'integrations.v2';
+/** First PC agent with several connections (accounts) per provider (docs/mcp-integrations-m7-multi-account-plan.md). */
+export const INTEGRATIONS_V3_AGENT_VERSION = '3.4.0';
+/** Announced to 3.4.0+ PCs only: connection ids, labels, pending setup, defaults (plan M7 §3.4). */
+export const INTEGRATIONS_V3_FEATURE = 'integrations.v3';
 
 export const IntegrationKeyId = z.string().regex(/^[0-9a-f]{32}$/);
 const Id = z.string().regex(/^[a-z][a-z0-9_]{1,31}$/);
 const ToolName = z.string().min(1).max(128);
+
+/**
+ * A connection's canonical id (plan M7 §3.1): a UUID the PC generates once, never changes and never reuses.
+ * The agent-facing handle (`id`) is a separate routing alias; neither ever contains a label or an email.
+ */
+export const ConnectionId = z.uuid();
+export type ConnectionId = z.infer<typeof ConnectionId>;
+
+/** A registry connector id (`gmail`), `remote:<host>` for a custom server, or `filesystem`. */
+export const ProviderKey = z
+  .string()
+  .max(260)
+  .regex(/^(?:[a-z][a-z0-9-]{0,39}|remote:[a-z0-9.-]{1,253})$/);
+export type ProviderKey = z.infer<typeof ProviderKey>;
+
+/**
+ * The user's name for a connection ("Work"). Untrusted text that reaches agent prompts and notifications, so
+ * only letters, digits, spaces and - _ . ' & (no "@": a label can never carry an email address).
+ */
+export const CONNECTION_LABEL_MAX = 40;
+export const ConnectionLabel = z
+  .string()
+  .trim()
+  .min(1)
+  .max(CONNECTION_LABEL_MAX)
+  .regex(
+    /^[\p{L}\p{N}](?:[\p{L}\p{N} _.'&-]*[\p{L}\p{N}.'])?$/u,
+    "use letters, digits, spaces and - _ . ' &",
+  );
+export type ConnectionLabel = z.infer<typeof ConnectionLabel>;
 export const ToolPolicyValue = z.enum(['allow', 'ask', 'off']);
 export type ToolPolicyValue = z.infer<typeof ToolPolicyValue>;
 
@@ -137,8 +171,47 @@ export const IntegrationMirror = z.object({
   connection: ConnectionInfo.optional(),
   /** Validated server icons (light / dark / any), PCs from 3.2.0. */
   icons: z.array(IntegrationIconRef).max(3).optional(),
+  // Milestone 7 (PCs from 3.4.0; all optional: older PCs send none, app 2.7.0 ignores them).
+  /** Canonical connection id (§3.1). `id` stays the handle (vault key, agent server name `pa_<id>`). */
+  connectionId: ConnectionId.optional(),
+  /** Which provider this connection belongs to (grouping in the app). */
+  provider: ProviderKey.optional(),
+  /** The user's name for it; `name` is then "<provider> · <label>" for older apps. */
+  label: ConnectionLabel.nullable().optional(),
+  /** The signed-in account as verified by the PC: shown only, never an id. */
+  identity: z
+    .object({
+      display: z.string().max(200).nullable(),
+      kind: z.enum(['email', 'login', 'workspace', 'folders', 'server', 'none']),
+      verified: z.boolean(),
+    })
+    .optional(),
+  /** `pending`: added from "Add account" and not finished; never available to agents; removed at `expiresAt`. */
+  setup: z
+    .object({
+      state: z.enum(['pending', 'complete']),
+      expiresAt: z.iso.datetime({ offset: true }).nullable(),
+    })
+    .optional(),
+  /** Increases with every change to this connection (per-connection compare-and-set). */
+  connectionRevision: z.number().int().nonnegative().optional(),
+  /** Last successful connection or test. */
+  lastOkAt: z.iso.datetime({ offset: true }).nullable().optional(),
+  /** This provider's default account for reading. */
+  isDefault: z.boolean().optional(),
 });
 export type IntegrationMirror = z.infer<typeof IntegrationMirror>;
+
+/** Per-provider settings the PC reports (Milestone 7): default account for reading, multi-account write gate. */
+export const ProviderSettings = z.object({
+  defaultConnectionId: ConnectionId.nullable(),
+  /** On by default; with 2+ connections every non-read-only tool asks. Only changeable on the PC. */
+  writesAsk: z.boolean(),
+});
+export type ProviderSettings = z.infer<typeof ProviderSettings>;
+const ProviderSettingsMap = z
+  .record(ProviderKey, ProviderSettings)
+  .refine((m) => Object.keys(m).length <= 50, 'too many providers');
 
 export const IntegrationsSnapshotPayload = z.object({
   /** Increases with every change on the PC; the server keeps only the newest. */
@@ -147,6 +220,9 @@ export const IntegrationsSnapshotPayload = z.object({
   key: IntegrationKeyInfo.nullable(),
   /** The PC owner allows changes from the app (`pocket-agent mcp phone-changes`). */
   phoneChanges: z.boolean(),
+  /** PCs from 3.4.0. */
+  providers: ProviderSettingsMap.optional(),
+  defaultsRevision: z.number().int().nonnegative().optional(),
 });
 export type IntegrationsSnapshotPayload = z.infer<typeof IntegrationsSnapshotPayload>;
 
@@ -162,65 +238,102 @@ export const RemoteServerUrl = z
     );
   }, 'must be an https:// address on port 443, without credentials');
 
+/**
+ * "Add another account" (Milestone 7, 3.4.0+ PCs): the PC creates a new pending connection with fresh ids
+ * instead of refusing with `exists`. Without it, adding behaves as before (old apps never create duplicates).
+ */
+const NewConnection = z.object({ label: ConnectionLabel.optional() });
+
+/**
+ * Every action on one connection names it by handle (`integrationId`, understood by every PC) and, for
+ * 3.4.0+ PCs, also by `connectionId`; the PC refuses the request when the two don't name the same connection.
+ */
+const target = { integrationId: Id, connectionId: ConnectionId.optional() };
+
 /** What the app asks a PC to do (plan §4). `requestId` is the app's idempotency key. */
 export const IntegrationAction = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('add'), template: z.enum(['gmail', 'github']), integrationId: Id.optional() }),
+  z.object({
+    action: z.literal('add'),
+    template: z.enum(['gmail', 'github']),
+    integrationId: Id.optional(),
+    connection: NewConnection.optional(),
+  }),
   z.object({
     action: z.literal('add_remote'),
     name: z.string().trim().min(1).max(80),
     url: RemoteServerUrl,
     integrationId: Id.optional(),
     agents: z.union([z.literal('all'), z.array(ProviderId).max(16)]).optional(),
+    connection: NewConnection.optional(),
   }),
   z.object({
     action: z.literal('update'),
-    integrationId: Id,
+    ...target,
     enabled: z.boolean().optional(),
     agents: z.union([z.literal('all'), z.array(ProviderId).max(16)]).optional(),
     tools: z.record(ToolName, ToolPolicyValue).optional(),
+    /** 3.4.0+; refused (`cli_only`) for connections added on the PC. */
+    label: ConnectionLabel.optional(),
   }),
-  z.object({ action: z.literal('remove'), integrationId: Id }),
-  z.object({ action: z.literal('test'), integrationId: Id }),
+  z.object({ action: z.literal('remove'), ...target }),
+  z.object({ action: z.literal('test'), ...target }),
   z.object({
     action: z.literal('google_start'),
-    integrationId: Id,
+    ...target,
     state: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
     pendingRequestId: z.uuid(),
     redirectUri: z.url(),
   }),
   z.object({
     action: z.literal('google_code'),
-    integrationId: Id,
+    ...target,
     state: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
     pendingRequestId: z.uuid(),
     code: z.string().min(1).max(2048),
   }),
-  z.object({ action: z.literal('google_signout'), integrationId: Id }),
+  z.object({ action: z.literal('google_signout'), ...target }),
   // Milestone 6 (PCs from 3.2.0; sent only after `integrations.v2` is announced):
-  z.object({ action: z.literal('probe'), integrationId: Id }),
-  z.object({ action: z.literal('oauth_device_start'), integrationId: Id }),
+  z.object({ action: z.literal('probe'), ...target }),
+  z.object({ action: z.literal('oauth_device_start'), ...target }),
   z.object({
     action: z.literal('oauth_start'),
-    integrationId: Id,
+    ...target,
     state: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
     pendingRequestId: z.uuid(),
     redirectUri: z.url(),
   }),
   z.object({
     action: z.literal('oauth_code'),
-    integrationId: Id,
+    ...target,
     state: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
     pendingRequestId: z.uuid(),
     code: z.string().min(1).max(2048),
     iss: z.string().max(300).optional(),
   }),
-  z.object({ action: z.literal('oauth_cancel'), integrationId: Id }),
-  z.object({ action: z.literal('oauth_signout'), integrationId: Id }),
+  z.object({ action: z.literal('oauth_cancel'), ...target }),
+  z.object({ action: z.literal('oauth_signout'), ...target }),
   z.object({
     action: z.literal('secret_set'),
-    integrationId: Id,
+    ...target,
     secretName: z.string().min(1).max(128),
     sealed: SealedSecretEnvelope,
+  }),
+  // Milestone 7 (PCs from 3.4.0; sent only after `integrations.v3` is announced):
+  /** One-time copy of tool policies (and agents) from another connection of the same provider, while pending. */
+  z.object({
+    action: z.literal('copy_policies'),
+    ...target,
+    fromIntegrationId: Id,
+    fromConnectionId: ConnectionId,
+  }),
+  /** Finishes "Add account": signed in (when needed), identity verified, label set. */
+  z.object({ action: z.literal('complete_setup'), ...target, label: ConnectionLabel }),
+  /** The provider's default account for reading (null: none). Compare-and-set on `ifDefaultsRevision`. */
+  z.object({
+    action: z.literal('set_default'),
+    provider: ProviderKey,
+    connectionId: ConnectionId.nullable(),
+    ifDefaultsRevision: z.number().int().nonnegative(),
   }),
 ]);
 export type IntegrationAction = z.infer<typeof IntegrationAction>;
@@ -229,6 +342,8 @@ export const IntegrationRequestPayload = z.object({
   requestId: z.uuid(),
   /** For remove / secret_set / google_signout: refused as `stale` unless it is the PC's revision. */
   ifRevision: z.number().int().nonnegative().optional(),
+  /** 3.4.0+: refused as `stale` unless it is that connection's revision (other connections don't matter). */
+  ifConnectionRevision: z.number().int().nonnegative().optional(),
   /** The device the request is for (part of a sealed secret's binding). */
   deviceId: z.uuid(),
   request: IntegrationAction,
@@ -252,6 +367,12 @@ export const IntegrationErrorCode = z.enum([
   'unexpected_host',
   'not_supported',
   'failed',
+  // Milestone 7
+  'duplicate_account',
+  'account_mismatch',
+  'label_taken',
+  'setup_expired',
+  'setup_incomplete',
 ]);
 export type IntegrationErrorCode = z.infer<typeof IntegrationErrorCode>;
 
@@ -277,6 +398,18 @@ export const IntegrationResultPayload = z.object({
 });
 export type IntegrationResultPayload = z.infer<typeof IntegrationResultPayload>;
 
+/** What a provider supports (plan M7 §7); shared registry in packages/core. */
+export const ProviderCapabilities = z.object({
+  multiple: z.boolean(),
+  identity: z.enum(['oidc', 'github', 'registry', 'credential', 'folders', 'none']),
+  reconnect: z.boolean(),
+  independentPermissions: z.literal(true),
+  defaultForReading: z.boolean(),
+  noun: z.object({ one: z.string().max(40), many: z.string().max(40) }),
+  addFromPhone: z.boolean(),
+});
+export type ProviderCapabilities = z.infer<typeof ProviderCapabilities>;
+
 /** What the app reads: the mirror, the catalog, the PC key and its verification (plan §4). */
 export const IntegrationsResponse = z.object({
   supported: z.boolean(),
@@ -296,8 +429,14 @@ export const IntegrationsResponse = z.object({
       description: z.string(),
       /** Filesystem is set up on the PC only. */
       fromPhone: z.boolean(),
+      /** Milestone 7: what this provider supports (the app adapts its wording and actions). */
+      capabilities: ProviderCapabilities.optional(),
     }),
   ),
+  /** Milestone 7: the PC can hold several connections per provider (3.4.0+, `integrations.v3`). */
+  multiAccount: z.boolean().optional(),
+  providers: ProviderSettingsMap.optional(),
+  defaultsRevision: z.number().int().nonnegative().optional(),
 });
 export type IntegrationsResponse = z.infer<typeof IntegrationsResponse>;
 
@@ -310,7 +449,13 @@ export type IntegrationChangeResponse = z.infer<typeof IntegrationChangeResponse
 
 const idempotencyKey = z.uuid();
 export const AddIntegrationRequest = z.discriminatedUnion('template', [
-  z.object({ idempotencyKey, template: z.enum(['gmail', 'github']), integrationId: Id.optional() }),
+  z.object({
+    idempotencyKey,
+    template: z.enum(['gmail', 'github']),
+    integrationId: Id.optional(),
+    /** Milestone 7: add another account (PCs from 3.4.0). */
+    connection: NewConnection.optional(),
+  }),
   z.object({
     idempotencyKey,
     template: z.literal('remote'),
@@ -320,6 +465,7 @@ export const AddIntegrationRequest = z.discriminatedUnion('template', [
     agents: z.union([z.literal('all'), z.array(ProviderId).max(16)]).optional(),
     /** The user saw the untrusted-server warning (plan §13). */
     acknowledgedUntrusted: z.literal(true),
+    connection: NewConnection.optional(),
   }),
 ]);
 export const UpdateIntegrationRequest = z
@@ -328,19 +474,49 @@ export const UpdateIntegrationRequest = z
     enabled: z.boolean().optional(),
     agents: z.union([z.literal('all'), z.array(ProviderId).max(16)]).optional(),
     tools: z.record(ToolName, ToolPolicyValue).optional(),
+    /** Milestone 7 (PCs from 3.4.0). */
+    label: ConnectionLabel.optional(),
+    ifConnectionRevision: z.number().int().nonnegative().optional(),
   })
   .refine(
-    (r) => r.enabled !== undefined || r.agents !== undefined || r.tools !== undefined,
+    (r) =>
+      r.enabled !== undefined || r.agents !== undefined || r.tools !== undefined || r.label !== undefined,
     'Nothing to change',
   );
 export const IntegrationActionRequest = z.object({
   idempotencyKey,
   ifRevision: z.number().int().nonnegative().optional(),
+  ifConnectionRevision: z.number().int().nonnegative().optional(),
 });
-export const SetSecretRequest = z.object({
+/** `ifRevision` (PC-wide, every PC) or, for 3.4.0+ PCs, `ifConnectionRevision` is required. */
+export const SetSecretRequest = z
+  .object({
+    idempotencyKey,
+    ifRevision: z.number().int().nonnegative().optional(),
+    ifConnectionRevision: z.number().int().nonnegative().optional(),
+    sealed: SealedSecretEnvelope,
+  })
+  .refine(
+    (r) => r.ifRevision !== undefined || r.ifConnectionRevision !== undefined,
+    'ifRevision is required',
+  );
+/** Milestone 7: copy tool settings once from another connection (`from`: its connection id). */
+export const CopyPoliciesRequest = z.object({
   idempotencyKey,
-  ifRevision: z.number().int().nonnegative(),
-  sealed: SealedSecretEnvelope,
+  from: ConnectionId,
+  ifConnectionRevision: z.number().int().nonnegative().optional(),
+});
+/** Milestone 7: finish "Add account". */
+export const CompleteSetupRequest = z.object({
+  idempotencyKey,
+  label: ConnectionLabel,
+  ifConnectionRevision: z.number().int().nonnegative().optional(),
+});
+/** Milestone 7: a provider's default account for reading (null: none). */
+export const SetDefaultRequest = z.object({
+  idempotencyKey,
+  connectionId: ConnectionId.nullable(),
+  ifDefaultsRevision: z.number().int().nonnegative(),
 });
 export const VerifyKeyRequest = z.object({
   keyId: IntegrationKeyId,

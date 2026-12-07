@@ -42,6 +42,12 @@ export const INTEGRATION_ERROR_CODES = [
   'unexpected_host',
   'not_supported',
   'failed',
+  // Milestone 7 (several accounts per provider)
+  'duplicate_account',
+  'account_mismatch',
+  'label_taken',
+  'setup_expired',
+  'setup_incomplete',
   // the app's network
   'unreachable',
   'bad_response',
@@ -87,6 +93,12 @@ const MESSAGES: Record<IntegrationErrorKey, string> = {
     'The sign-in page is on an unexpected address, so Pocket Agent didn’t open it. Nothing was sent.',
   not_supported: 'This needs a newer Pocket Agent on the PC: run `pocket-agent update` there.',
   failed: 'The PC couldn’t do this. Try again, or check the PC.',
+  duplicate_account: 'This account is already connected on this PC. Sign in with a different account.',
+  account_mismatch:
+    'You signed in with a different account than this connection uses. Nothing changed; sign in with the same account.',
+  label_taken: 'Another account here already has this name. Pick a different one.',
+  setup_expired: 'This setup took longer than 24 hours and was removed. Add the account again.',
+  setup_incomplete: 'Finish setting this up first (sign in, then name it).',
   unreachable: 'Can’t reach Pocket Agent. Check your connection.',
   bad_response: 'Unexpected answer from the server. Update the app and try again.',
   http_429: 'Too many tries. Wait a minute and try again.',

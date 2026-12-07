@@ -30,7 +30,7 @@ describe('install adapters', () => {
     });
     expect(INSTALLERS.opencode.step('linux')).toEqual({
       program: 'npm',
-      args: ['install', '-g', 'opencode-ai'],
+      args: ['install', '-g', '@opencode/cli'],
     });
     expect(INSTALLERS.copilot.step('darwin').args).toContain('@github/copilot');
     expect(INSTALLERS.cursor.step('win32').program).toBe('powershell.exe');

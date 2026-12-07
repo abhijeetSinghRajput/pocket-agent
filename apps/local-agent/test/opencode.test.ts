@@ -1,6 +1,10 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   detectOpencode,
+  opencodeCommand,
   parseModels,
   toAppModel,
   toOpencodeModel,
@@ -8,6 +12,18 @@ import {
 import { OPENCODE_PROFILE } from '../src/providers/opencode/sessions.js';
 
 describe('OpenCode on the PC', () => {
+  it('finds the real program of the 2.x npm package (@opencode/cli), and of 1.x (opencode-ai)', () => {
+    const exe = process.platform === 'win32' ? 'opencode.exe' : 'opencode';
+    const home = mkdtempSync(path.join(os.tmpdir(), 'pa-oc-home-'));
+    for (const pkg of [['@opencode', 'cli'], ['opencode-ai']]) {
+      const npmDir = mkdtempSync(path.join(os.tmpdir(), 'pa-oc-npm-'));
+      const bin = path.join(npmDir, 'node_modules', ...pkg, 'bin');
+      mkdirSync(bin, { recursive: true });
+      writeFileSync(path.join(bin, exe), '');
+      expect(opencodeCommand(home, npmDir)).toBe(path.join(bin, exe));
+    }
+  });
+
   it('reads its models; ids with "/" travel as "::" and come back', () => {
     expect(parseModels('opencode/big-pickle\nopenrouter/meta/llama-4\nnot a model\n')).toEqual([
       { id: 'opencode::big-pickle', name: 'Big Pickle (OpenCode)', description: '' },

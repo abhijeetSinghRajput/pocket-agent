@@ -32,7 +32,8 @@ const npmGlobal =
 
 export const INSTALLERS: Record<InstallableAgent, InstallAdapter> = {
   codex: { provider: 'codex', step: npmGlobal('@openai/codex') },
-  opencode: { provider: 'opencode', step: npmGlobal('opencode-ai') },
+  // OpenCode moved from `opencode-ai` (1.x) to `@opencode/cli` (2.x, same maintainers).
+  opencode: { provider: 'opencode', step: npmGlobal('@opencode/cli') },
   copilot: { provider: 'copilot', step: npmGlobal('@github/copilot') },
   // Cursor's own installer script, as its docs give it for each system.
   cursor: {

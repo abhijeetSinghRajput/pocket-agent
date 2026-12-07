@@ -20,7 +20,9 @@ export function opencodeCommand(home = os.homedir(), pathEnv = process.env['PATH
   const candidates = [path.join(home, '.opencode', 'bin', exe)];
   for (const dir of pathEnv.split(path.delimiter).filter(Boolean)) {
     candidates.push(path.join(dir, exe));
-    // npm's shim folder: the package (and its real program) sits next to it.
+    // npm's shim folder: the package (and its real program) sits next to it. 2.x is `@opencode/cli`,
+    // 1.x was `opencode-ai`.
+    candidates.push(path.join(dir, 'node_modules', '@opencode', 'cli', 'bin', exe));
     candidates.push(path.join(dir, 'node_modules', 'opencode-ai', 'bin', exe));
   }
   return candidates.find((c) => existsSync(c)) ?? 'opencode';

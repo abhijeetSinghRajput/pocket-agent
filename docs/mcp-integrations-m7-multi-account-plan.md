@@ -1,6 +1,6 @@
 # Pocket Agent — Milestone 7: several accounts per MCP integration (plan)
 
-Status: **revision 2.2 (2026-12-07). M7.1 committed locally (not pushed or deployed, §15). M7.2 built and tested locally, not committed or published (§16). M7.3 not started (needs separate approval).**
+Status: **revision 2.2 (2026-12-07). M7.1 committed locally (not pushed or deployed, §15). M7.2 built and tested locally, not committed or published (§16). M7.3 built and committed locally (§17), not released; phone verification waits for the release steps.**
 Builds on: [mcp-integrations.md](mcp-integrations.md) (M1–M3), [mcp-integrations-ui-plan.md](mcp-integrations-ui-plan.md)
 (M4/M5), [mcp-integrations-m5-plan.md](mcp-integrations-m5-plan.md), [mcp-integrations-m6-plan.md](mcp-integrations-m6-plan.md).
 
@@ -704,3 +704,26 @@ DPAPI): two connections of one server with labels, tokens and a default → 3.3.
 (fields dropped) → 3.3.1 stored a different token on one → back on 3.4.0: the unchanged one came back with its id,
 label and default; the changed one waited, then (after the account check) became a new connection with a new id and
 no label, its old id retired. Putting one account's token on the other was refused.
+
+---
+
+## 17. M7.3 as built: app and web (2026-12-07, committed locally, not released)
+
+- **MCP list:** one card per service (`groupConnections`): worst status, "3 accounts", chips for untrusted, changed
+  tools, unfinished setup, added on the PC. The MCP tab shows one icon per service and ignores unfinished setups.
+- **Provider screen** (`/devices/[id]/integrations/p/[provider]`, opened for every service, owner D3): the write-gate
+  note with 2+ accounts, "Default for reading" (sheet: an account or none), one row per account (label, verified
+  account, status; unfinished ones "Finish within N hours"), "Add another <service> account" for 3.4.0 PCs, an
+  "update the PC" hint otherwise.
+- **Account screen** (the existing detail screen): for an unfinished account a "Finish adding this account" card
+  (sign-in hint per provider, "Signed in as …", refused sign-in text, name with Personal / Work / College chips,
+  one-time "Copy settings from …", Finish); for a finished one an ACCOUNT section (name, verified account, last
+  worked, Rename — read-only with the CLI command for PC-added ones — and default for reading). Remove says the
+  other accounts stay; for an unfinished one it is "Cancel adding this account".
+- **Approvals** (app and web): an "Account" line (label · verified address, emphasised with 2+ accounts) and a
+  "Default account" badge.
+- **Requests:** the list asks for `?include=pending`; remove / sign-out / token send the connection's own revision
+  to 3.4.0 PCs (PC-wide revision otherwise).
+- **Web** (read-only): one entry per service, accounts listed under it.
+- **Checks:** app typecheck + lint, a full Android bundle (`expo export`), web typecheck + lint + tests (82), core
+  tests (97). Not phone-verified yet: that needs the M7.1 server, PC agent 3.4.0 and an app build on the phone.

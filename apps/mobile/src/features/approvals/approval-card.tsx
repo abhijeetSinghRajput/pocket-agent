@@ -1,7 +1,7 @@
 import { agentName, parseQuestions, requestTarget, timeAgo, type AskedQuestion } from '@pocket-agent/core';
 import type { ApprovalDto } from '@pocket-agent/protocol';
 import { useRouter } from 'expo-router';
-import { ChevronLeft, ChevronRight, MessageCircleQuestion, Send, ShieldAlert } from 'lucide-react-native';
+import { ChevronLeft, ChevronRight, Send } from 'lucide-react-native';
 import { useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 import Animated, {
@@ -16,6 +16,7 @@ import { alpha, fonts, radius, useTheme } from '@/lib/theme';
 import { buzz, Card, Press, T } from '@/ui/core';
 import { Notice } from '@/ui/feedback';
 import { CodeBlock } from '@/ui/code-block';
+import { AgentLogo, agentBackdrop } from '@/features/sessions/badges';
 import { IntegrationDetails } from './integration-details';
 import { AnswerButtons, BigButton, CountdownPill, OptionMark, PermissionDecision, SentNote } from './parts';
 import {
@@ -130,14 +131,7 @@ function QuestionForm({
           <View
             key={qi}
             accessibilityLabel={q.question}
-            style={{
-              borderRadius: radius.lg,
-              borderWidth: StyleSheet.hairlineWidth,
-              borderColor: c.border,
-              backgroundColor: alpha(c.muted, 0.3),
-              padding: 12,
-              gap: 8,
-            }}
+            style={{ gap: 10 }}
           >
             {q.header ? (
               <View
@@ -232,7 +226,7 @@ export function ApprovalCard({
   onDecided: () => void;
   inSheet?: boolean;
 }) {
-  const { c } = useTheme();
+  const { c, dark } = useTheme();
   const { height } = useWindowDimensions();
   const router = useRouter();
   const left = useCountdown(approval.expiresAt);
@@ -274,7 +268,6 @@ export function ApprovalCard({
     void decide('allow', { answers });
   };
   const accent = answering ? c.primary : c.warning;
-  const HeaderIcon = answering ? MessageCircleQuestion : ShieldAlert;
 
   // The header fades from warning to its settled state once the decision is out.
   const headerTint = useAnimatedStyle(() => ({
@@ -308,17 +301,20 @@ export function ApprovalCard({
                 ],
           ]}
         >
+          {/* The agent asking, by its own mark. */}
           <View
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
             style={{
-              width: 36,
-              height: 36,
-              borderRadius: 18,
-              backgroundColor: alpha(accent, answering ? 0.15 : 0.2),
+              width: 40,
+              height: 40,
+              borderRadius: 20,
+              backgroundColor: agentBackdrop(approval.provider, dark),
               alignItems: 'center',
               justifyContent: 'center',
             }}
           >
-            <HeaderIcon size={18} color={accent} strokeWidth={2.1} />
+            <AgentLogo provider={approval.provider} size={22} />
           </View>
           <View style={{ flex: 1, minWidth: 0 }}>
             <T
@@ -326,11 +322,15 @@ export function ApprovalCard({
               accessibilityRole={inSheet ? 'header' : undefined}
               style={inSheet ? undefined : { fontSize: 15, lineHeight: 20 }}
             >
-              {answering
-                ? `${agentName(approval.provider)} is asking you`
-                : `${agentName(approval.provider)} wants to ${what.verb}`}
+              {answering ? approval.projectName : `${agentName(approval.provider)} wants to ${what.verb}`}
             </T>
             <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 2, minWidth: 0 }}>
+              {answering ? (
+                <T variant="caption" tone="muted" numberOfLines={1} style={{ flexShrink: 1 }}>
+                  {agentName(approval.provider)} · {approval.deviceName} · {timeAgo(approval.createdAt)}
+                </T>
+              ) : (
+              <>
               <Pressable
                 accessibilityRole="link"
                 accessibilityLabel={`Open chat ${approval.projectName}`}
@@ -346,6 +346,8 @@ export function ApprovalCard({
                 {' '}
                 · {approval.deviceName} · {timeAgo(approval.createdAt)}
               </T>
+              </>
+              )}
             </View>
           </View>
           <CountdownPill left={left} />

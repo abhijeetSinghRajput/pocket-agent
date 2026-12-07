@@ -1,12 +1,24 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { checkIconBytes } from '@pocket-agent/core';
+import {
+  capabilitiesFor,
+  checkIconBytes,
+  findConnection,
+  isPendingSetup,
+  providerOf,
+  REMOTE_PROVIDER,
+  setupExpired,
+} from '@pocket-agent/core';
 import {
   BackendToAgent,
+  ConnectionId,
   createEvent,
   IntegrationKeyInfo,
   IntegrationMirror,
   INTEGRATIONS_AGENT_VERSION,
   INTEGRATIONS_V2_AGENT_VERSION,
+  INTEGRATIONS_V3_AGENT_VERSION,
+  ProviderKey,
+  ProviderSettings,
   versionBelow,
   type IntegrationAction,
   type IntegrationResultPayload,
@@ -35,12 +47,19 @@ const PC_INTEGRATION_WAIT_MS = 40_000;
 const OAUTH_TTL_S = 600;
 
 export const CATALOG: IntegrationsResponse['catalog'] = [
-  { template: 'gmail', title: 'Gmail', description: "Google's official Gmail MCP server.", fromPhone: true },
+  {
+    template: 'gmail',
+    title: 'Gmail',
+    description: "Google's official Gmail MCP server.",
+    fromPhone: true,
+    capabilities: capabilitiesFor('gmail'),
+  },
   {
     template: 'github',
     title: 'GitHub',
     description: "GitHub's official remote MCP server: sign in with GitHub, or use a token.",
     fromPhone: true,
+    capabilities: capabilitiesFor('github'),
   },
   {
     template: 'filesystem',
@@ -48,14 +67,34 @@ export const CATALOG: IntegrationsResponse['catalog'] = [
     description:
       'Folders on your PC. Set up on the PC: pocket-agent mcp add-template filesystem --folder <path>',
     fromPhone: false,
+    capabilities: capabilitiesFor('filesystem'),
   },
   {
     template: 'remote',
     title: 'Custom remote MCP',
     description: 'Any https MCP server. Not checked by Pocket Agent: every tool asks you first.',
     fromPhone: true,
+    capabilities: REMOTE_PROVIDER,
   },
 ];
+
+/** What the server keeps of a PC's snapshot (Device.integrations). Never secrets. */
+const StoredMirror = z.object({
+  phoneChanges: z.boolean(),
+  integrations: z.array(IntegrationMirror),
+  /** Milestone 7 (PCs from 3.4.0). */
+  providers: z.record(ProviderKey, ProviderSettings).optional(),
+  defaultsRevision: z.number().int().nonnegative().optional(),
+});
+type StoredMirror = z.infer<typeof StoredMirror>;
+
+export function storedMirror(device: Pick<Device, 'integrations'>): StoredMirror {
+  return StoredMirror.catch({ phoneChanges: true, integrations: [] }).parse(device.integrations ?? {});
+}
+
+/** Milestone 7: the PC can hold several connections per provider. */
+export const supportsMultiAccount = (device: Pick<Device, 'agentVersion'>) =>
+  !versionBelow(device.agentVersion, INTEGRATIONS_V3_AGENT_VERSION);
 
 const StoredKey = IntegrationKeyInfo.extend({ firstSeenAt: z.string() });
 
@@ -110,6 +149,8 @@ export async function storeSnapshot(
     integrations: {
       phoneChanges: snap.phoneChanges,
       integrations: snap.integrations,
+      ...(snap.providers ? { providers: snap.providers } : {}),
+      ...(snap.defaultsRevision !== undefined ? { defaultsRevision: snap.defaultsRevision } : {}),
     } as Prisma.InputJsonValue,
     integrationsRevision: snap.revision,
     integrationsUpdatedAt: new Date(),
@@ -150,12 +191,24 @@ export async function storeSnapshot(
   await changed(ctx, device, snap.revision);
 }
 
-export function integrationsView(device: Device, online: boolean): IntegrationsResponse {
+/**
+ * The app's view of a PC's integrations. Pending connections ("Add account" not finished, Milestone 7) are
+ * listed only for apps that ask for them (`includePending`; older apps would show them as ordinary
+ * integrations), and never once their 24 hours are over — even while the PC is offline and hasn't removed
+ * them yet.
+ */
+export function integrationsView(
+  device: Device,
+  online: boolean,
+  opts: { includePending?: boolean; now?: number } = {},
+): IntegrationsResponse {
   const supported = !versionBelow(device.agentVersion, INTEGRATIONS_AGENT_VERSION);
-  const mirror = z
-    .object({ phoneChanges: z.boolean(), integrations: z.array(IntegrationMirror) })
-    .catch({ phoneChanges: true, integrations: [] })
-    .parse(device.integrations ?? {});
+  const mirror = storedMirror(device);
+  const now = opts.now ?? Date.now();
+  const integrations = mirror.integrations.filter(
+    (i) => !setupExpired(i, now) && (opts.includePending === true || !isPendingSetup(i)),
+  );
+  const multiAccount = supportsMultiAccount(device);
   const key = StoredKey.safeParse(device.integrationKey);
   return {
     supported,
@@ -163,7 +216,12 @@ export function integrationsView(device: Device, online: boolean): IntegrationsR
     revision: device.integrationsRevision,
     updatedAt: device.integrationsUpdatedAt?.toISOString() ?? null,
     phoneChanges: mirror.phoneChanges,
-    integrations: mirror.integrations,
+    integrations,
+    multiAccount,
+    ...(multiAccount && mirror.providers ? { providers: mirror.providers } : {}),
+    ...(multiAccount && mirror.defaultsRevision !== undefined
+      ? { defaultsRevision: mirror.defaultsRevision }
+      : {}),
     key: key.success
       ? {
           keyId: key.data.keyId,
@@ -201,7 +259,68 @@ const PC_ERRORS: Record<string, [number, string]> = {
   unexpected_host: [422, 'unexpected_host'],
   not_supported: [409, 'not_supported'],
   failed: [502, 'failed'],
+  duplicate_account: [409, 'duplicate_account'],
+  account_mismatch: [409, 'account_mismatch'],
+  label_taken: [409, 'label_taken'],
+  setup_expired: [410, 'setup_expired'],
+  setup_incomplete: [409, 'setup_incomplete'],
 };
+
+/** Milestone 7 actions need PC agent 3.4.0+. */
+export function requireV3(device: Device): void {
+  if (!supportsMultiAccount(device)) {
+    throw new IntegrationError(
+      409,
+      'not_supported',
+      `Several accounts per integration need Pocket Agent ${INTEGRATIONS_V3_AGENT_VERSION} or newer on the PC. Run \`pocket-agent update\` there.`,
+    );
+  }
+}
+
+/** One connection a request is about: its handle (every PC) and, for 3.4.0+ PCs, its connection id. */
+export interface ConnectionTarget {
+  integrationId: string;
+  connectionId?: string;
+  /** The server's mirror of it, when known. */
+  mirror?: IntegrationMirror;
+}
+
+/**
+ * Resolves the `:iid` of a route: a connection id (UUID, Milestone 7 apps) or a handle (every app). A UUID must
+ * be in the mirror; a handle not in it is passed on so the PC answers as before. A pending connection past its
+ * 24 hours is refused here too (the PC removes it when it is back online).
+ */
+export function connectionTarget(device: Device, ref: string, now = Date.now()): ConnectionTarget {
+  const mirror = storedMirror(device);
+  const found = findConnection(mirror.integrations, ref);
+  if (!found) {
+    if (ConnectionId.safeParse(ref).success) throw new IntegrationError(404, 'not_found', 'Not found');
+    return { integrationId: ref };
+  }
+  if (setupExpired(found, now))
+    throw new IntegrationError(410, 'setup_expired', 'This setup took longer than 24 hours and was removed.');
+  return {
+    integrationId: found.id,
+    ...(supportsMultiAccount(device) && found.connectionId ? { connectionId: found.connectionId } : {}),
+    mirror: found,
+  };
+}
+
+/** The `integrationId` (+ `connectionId` for 3.4.0+ PCs) fields of an action for a target. */
+export const targetFields = (t: ConnectionTarget) => ({
+  integrationId: t.integrationId,
+  ...(t.connectionId ? { connectionId: t.connectionId } : {}),
+});
+
+/** The provider of a known connection (Milestone 7 pre-checks; the PC decides). */
+export const providerOfTarget = (t: ConnectionTarget) => (t.mirror ? providerOf(t.mirror) : null);
+
+export interface Revisions {
+  /** PC-wide revision (every PC). */
+  ifRevision?: number;
+  /** One connection's revision (3.4.0+ PCs; ignored by older ones, which then need `ifRevision`). */
+  ifConnectionRevision?: number;
+}
 
 /** Sends one request to the PC and waits for its answer (the PC checks and applies it). */
 export async function askPcIntegration(
@@ -209,8 +328,11 @@ export async function askPcIntegration(
   device: Device,
   requestId: string,
   request: IntegrationAction,
-  ifRevision?: number,
+  revisions: Revisions = {},
 ): Promise<IntegrationResultPayload & { ok: true }> {
+  const { ifRevision } = revisions;
+  // Only 3.4.0+ PCs compare a connection's own revision; an older PC must not get a request it can't check.
+  const ifConnectionRevision = supportsMultiAccount(device) ? revisions.ifConnectionRevision : undefined;
   if (versionBelow(device.agentVersion, INTEGRATIONS_AGENT_VERSION)) {
     throw new IntegrationError(
       409,
@@ -223,7 +345,13 @@ export async function askPcIntegration(
   const frame = BackendToAgent.parse(
     createEvent(
       'integration.request',
-      { requestId, deviceId: device.id, ...(ifRevision !== undefined ? { ifRevision } : {}), request },
+      {
+        requestId,
+        deviceId: device.id,
+        ...(ifRevision !== undefined ? { ifRevision } : {}),
+        ...(ifConnectionRevision !== undefined ? { ifConnectionRevision } : {}),
+        request,
+      },
       { deviceId: device.id },
     ),
   );
@@ -249,24 +377,49 @@ export async function askPcIntegration(
   return answer as IntegrationResultPayload & { ok: true };
 }
 
-/** What an audit entry may record of a request: names and switches, never values. */
-function auditMetadata(request: IntegrationAction): Prisma.InputJsonValue {
+/**
+ * What an audit entry may record of a request: names, switches, connection ids and labels — never values,
+ * and never an account's email or login (plan M7 §5.2).
+ */
+export function auditMetadata(request: IntegrationAction): Prisma.InputJsonValue {
+  const conn =
+    'connectionId' in request && request.connectionId ? { connectionId: request.connectionId } : {};
   switch (request.action) {
     case 'add':
-      return { template: request.template };
+      return {
+        template: request.template,
+        ...(request.connection ? { newConnection: true, label: request.connection.label ?? null } : {}),
+      };
     case 'add_remote':
-      return { template: 'remote', origin: new URL(request.url).origin };
+      return {
+        template: 'remote',
+        origin: new URL(request.url).origin,
+        ...(request.connection ? { newConnection: true, label: request.connection.label ?? null } : {}),
+      };
     case 'update':
       return {
         integrationId: request.integrationId,
+        ...conn,
         ...(request.enabled !== undefined ? { enabled: request.enabled } : {}),
         ...(request.agents !== undefined ? { agents: request.agents } : {}),
         ...(request.tools ? { tools: request.tools } : {}),
+        ...(request.label !== undefined ? { label: request.label } : {}),
       };
     case 'secret_set':
-      return { integrationId: request.integrationId, secretName: request.secretName };
+      return { integrationId: request.integrationId, ...conn, secretName: request.secretName };
+    case 'copy_policies':
+      return {
+        integrationId: request.integrationId,
+        ...conn,
+        fromIntegrationId: request.fromIntegrationId,
+        fromConnectionId: request.fromConnectionId,
+      };
+    case 'complete_setup':
+      return { integrationId: request.integrationId, ...conn, label: request.label };
+    case 'set_default':
+      return { provider: request.provider, connectionId: request.connectionId };
     default:
-      return 'integrationId' in request ? { integrationId: request.integrationId } : {};
+      return 'integrationId' in request ? { integrationId: request.integrationId, ...conn } : {};
   }
 }
 
@@ -286,6 +439,9 @@ const AUDIT_ACTION: Record<IntegrationAction['action'], AuditAction> = {
   oauth_code: 'integration.signin_completed',
   oauth_cancel: 'integration.signin_cancelled',
   oauth_signout: 'integration.signed_out',
+  copy_policies: 'integration.changed',
+  complete_setup: 'integration.setup_completed',
+  set_default: 'integration.default_changed',
 };
 
 const NOTICE: Partial<Record<IntegrationAction['action'], string>> = {
@@ -298,6 +454,8 @@ const NOTICE: Partial<Record<IntegrationAction['action'], string>> = {
   secret_set: 'A token was set for an integration from the app.',
   oauth_code: 'Signed in for an integration.',
   oauth_signout: 'Signed out of an integration.',
+  complete_setup: 'An account was added to an integration from the app.',
+  set_default: 'The default account for reading was changed from the app.',
 };
 
 /** Runs a request for the user: PC answer, audit entry, in-app notice. */
@@ -307,10 +465,10 @@ export async function runIntegrationRequest(
   device: Device,
   requestId: string,
   request: IntegrationAction,
-  ifRevision?: number,
+  revisions: Revisions = {},
 ) {
   try {
-    const answer = await askPcIntegration(ctx, device, requestId, request, ifRevision);
+    const answer = await askPcIntegration(ctx, device, requestId, request, revisions);
     await audit(ctx.prisma, {
       userId: user.id,
       actorType: 'user',
@@ -412,14 +570,19 @@ interface OAuthState {
   userId: string;
   deviceId: string;
   integrationId: string;
+  /** Milestone 7 (3.4.0+ PCs): the connection the sign-in is for. */
+  connectionId?: string;
   pendingRequestId: string;
   createdAt: number;
   expiresAt: number;
 }
 
 const stateKey = (ctx: Pick<AppContext, 'env'>, state: string) => redisKey(ctx, 'oauth-state', state);
-const pendingKey = (ctx: Pick<AppContext, 'env'>, deviceId: string, integrationId: string) =>
-  redisKey(ctx, 'oauth-pending', `${deviceId}:${integrationId}`);
+/** One pending sign-in per connection: by connection id where known (3.4.0+), else by handle. */
+const pendingKey = (ctx: Pick<AppContext, 'env'>, deviceId: string, connection: string) =>
+  redisKey(ctx, 'oauth-pending', `${deviceId}:${connection}`);
+const pendingRef = (t: Pick<ConnectionTarget, 'integrationId' | 'connectionId'>) =>
+  t.connectionId ?? t.integrationId;
 
 export function callbackUrl(
   ctx: Pick<AppContext, 'env'>,
@@ -446,13 +609,13 @@ export async function startDeviceSignIn(
   ctx: Services,
   user: { id: string },
   device: Device,
-  integrationId: string,
+  target: ConnectionTarget,
   requestId: string,
 ) {
   requireV2(device);
   const answer = await runIntegrationRequest(ctx, user, device, requestId, {
     action: 'oauth_device_start',
-    integrationId,
+    ...targetFields(target),
   });
   if (!answer.device) throw new IntegrationError(502, 'failed', 'The PC did not return a sign-in code.');
   return { revision: answer.revision, integration: answer.integration ?? null, device: answer.device };
@@ -463,28 +626,28 @@ export function startOAuthSignIn(
   ctx: Services,
   user: { id: string },
   device: Device,
-  integrationId: string,
+  target: ConnectionTarget,
   requestId: string,
 ): Promise<{ authUrl: string; expiresAt: string }> {
   requireV2(device);
-  return startSignIn(ctx, user, device, integrationId, requestId, 'oauth');
+  return startSignIn(ctx, user, device, target, requestId, 'oauth');
 }
 
 export function startGoogleSignIn(
   ctx: Services,
   user: { id: string },
   device: Device,
-  integrationId: string,
+  target: ConnectionTarget,
   requestId: string,
 ): Promise<{ authUrl: string; expiresAt: string }> {
-  return startSignIn(ctx, user, device, integrationId, requestId, 'google');
+  return startSignIn(ctx, user, device, target, requestId, 'google');
 }
 
 async function startSignIn(
   ctx: Services,
   user: { id: string },
   device: Device,
-  integrationId: string,
+  target: ConnectionTarget,
   requestId: string,
   kind: 'google' | 'oauth',
 ): Promise<{ authUrl: string; expiresAt: string }> {
@@ -504,20 +667,21 @@ async function startSignIn(
     kind,
     userId: user.id,
     deviceId: device.id,
-    integrationId,
+    integrationId: target.integrationId,
+    ...(target.connectionId ? { connectionId: target.connectionId } : {}),
     pendingRequestId,
     createdAt: now,
     expiresAt: now + OAUTH_TTL_S * 1000,
   };
-  // One pending sign-in per integration: a new start invalidates the previous state.
-  const previous = await ctx.redis.getset(pendingKey(ctx, device.id, integrationId), state);
+  // One pending sign-in per connection: a new start invalidates the previous state (of that connection only).
+  const previous = await ctx.redis.getset(pendingKey(ctx, device.id, pendingRef(target)), state);
   if (previous) await ctx.redis.del(stateKey(ctx, previous));
-  await ctx.redis.expire(pendingKey(ctx, device.id, integrationId), OAUTH_TTL_S);
+  await ctx.redis.expire(pendingKey(ctx, device.id, pendingRef(target)), OAUTH_TTL_S);
   await ctx.redis.set(stateKey(ctx, state), JSON.stringify(record), 'EX', OAUTH_TTL_S);
   try {
     const answer = await runIntegrationRequest(ctx, user, device, requestId, {
       action: kind === 'google' ? 'google_start' : 'oauth_start',
-      integrationId,
+      ...targetFields(target),
       state,
       pendingRequestId,
       redirectUri,
@@ -563,7 +727,7 @@ async function completeSignIn(
       message: 'This sign-in link has expired or was already used. Start again from the app.',
     };
   const s = JSON.parse(raw) as OAuthState;
-  await ctx.redis.del(pendingKey(ctx, s.deviceId, s.integrationId));
+  await ctx.redis.del(pendingKey(ctx, s.deviceId, pendingRef(s)));
   // A state is only valid on the callback of the flow that made it.
   if ((s.kind ?? 'google') !== kind) return { ok: false, message: 'This sign-in link is not valid.' };
   if (s.expiresAt <= Date.now())
@@ -596,14 +760,14 @@ async function completeSignIn(
       kind === 'google'
         ? {
             action: 'google_code',
-            integrationId: s.integrationId,
+            ...targetFields(s),
             state: q.state,
             pendingRequestId: s.pendingRequestId,
             code: q.code,
           }
         : {
             action: 'oauth_code',
-            integrationId: s.integrationId,
+            ...targetFields(s),
             state: q.state,
             pendingRequestId: s.pendingRequestId,
             code: q.code,

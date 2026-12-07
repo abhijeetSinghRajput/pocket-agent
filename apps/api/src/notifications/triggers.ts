@@ -1,4 +1,4 @@
-import { agentName } from '@pocket-agent/core';
+import { agentName, pushIntegrationName, scrubEmails } from '@pocket-agent/core';
 import { INTEGRATION_TOOL_PREFIX, type BackendToWeb } from '@pocket-agent/protocol';
 import type { FastifyInstance } from 'fastify';
 import type { PushAction } from './push.js';
@@ -64,15 +64,26 @@ export function wantsTo(
   toolName: string,
   deviceName: string,
   /** An integration approval's own words (never its email fields or message). */
-  preview?: { action?: unknown; integrationName?: unknown },
+  preview?: { action?: unknown; integrationName?: unknown; connection?: unknown },
 ): string {
   const on = `on ${deviceName}`;
   if (toolName.startsWith(INTEGRATION_TOOL_PREFIX)) {
+    // Lock screen (Milestone 7, D9): the account's label at most, never its email or login.
+    const connection =
+      preview?.connection && typeof preview.connection === 'object'
+        ? {
+            label:
+              typeof (preview.connection as { label?: unknown }).label === 'string'
+                ? (preview.connection as { label: string }).label
+                : null,
+          }
+        : undefined;
     const integration =
       typeof preview?.integrationName === 'string'
-        ? preview.integrationName
+        ? pushIntegrationName({ integrationName: preview.integrationName, connection })
         : (toolName.slice(INTEGRATION_TOOL_PREFIX.length).split('__')[0] ?? 'an integration');
-    const action = typeof preview?.action === 'string' ? preview.action : 'use a tool';
+    const action =
+      typeof preview?.action === 'string' ? scrubEmails(preview.action) || 'use a tool' : 'use a tool';
     return `Wants to ${action} with ${integration}`.slice(0, 160);
   }
   switch (toolName) {
@@ -117,8 +128,11 @@ export async function notifyFromEvents(ctx: NotifyServices, events: BackendToWeb
           : wantsTo(
               a.toolName,
               a.device.name,
-              (a.requestPayload as { preview?: { action?: unknown; integrationName?: unknown } } | null)
-                ?.preview,
+              (
+                a.requestPayload as {
+                  preview?: { action?: unknown; integrationName?: unknown; connection?: unknown };
+                } | null
+              )?.preview,
             ),
         subtitle: a.session.projectName,
         group: a.sessionId,

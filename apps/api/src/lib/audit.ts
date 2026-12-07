@@ -35,7 +35,9 @@ export type AuditAction =
   | 'integration.key_seen'
   | 'integration.key_changed'
   | 'integration.key_verified'
-  | 'integration.key_rejected';
+  | 'integration.key_rejected'
+  | 'integration.setup_completed'
+  | 'integration.default_changed';
 
 export interface AuditEntry {
   userId: string;

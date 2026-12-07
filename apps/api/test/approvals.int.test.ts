@@ -371,7 +371,11 @@ describe('MCP integration approvals (preview, owner decision option A)', () => {
     ],
   };
 
-  async function mcpRequest(s: Awaited<ReturnType<typeof setup>>, expiresIn = 60_000) {
+  async function mcpRequest(
+    s: Awaited<ReturnType<typeof setup>>,
+    expiresIn = 60_000,
+    p: Record<string, unknown> = preview,
+  ) {
     const requestId = `mcp-${randomUUID()}`;
     await s.agent.send(
       createEvent(
@@ -383,7 +387,7 @@ describe('MCP integration approvals (preview, owner decision option A)', () => {
           requestId,
           awaitingRemote: true,
           expiresAt: new Date(Date.now() + expiresIn).toISOString(),
-          preview,
+          preview: p,
         },
         { sessionId: s.ext },
       ),
@@ -425,6 +429,45 @@ describe('MCP integration approvals (preview, owner decision option A)', () => {
     });
     expect(n.body).toBe('Wants to send an email with Gmail');
     noContent(JSON.stringify(n));
+  });
+
+  it('Milestone 7: the app sees which account; the lock screen shows the label only, never the email', async () => {
+    const pushOf = async (approvalId: string) => {
+      await waitFor(
+        async () =>
+          !!(await t.ctx.prisma.notification.findFirst({ where: { dedupeKey: `approval:${approvalId}` } })),
+      );
+      return t.ctx.prisma.notification.findFirstOrThrow({ where: { dedupeKey: `approval:${approvalId}` } });
+    };
+    const connection = {
+      connectionId: '0193a8f2-7c1e-7d4a-9b2f-3c5d6e7f8a02',
+      label: 'Work',
+      identity: 'work.account@example.com',
+      isDefault: false,
+      providerConnections: 2,
+    };
+    const s = await setup();
+    const withLabel = await mcpRequest(s, 60_000, {
+      ...preview,
+      integration: 'gmail_7k2m9q4x',
+      integrationName: 'Gmail · Work',
+      fields: [{ label: 'From', value: 'work.account@example.com' }, ...preview.fields],
+      connection,
+    });
+    expect(withLabel.approval.preview?.connection).toEqual(connection);
+    const n1 = await pushOf(withLabel.approval.id);
+    expect(n1.body).toBe('Wants to send an email with Gmail · Work');
+    expect(JSON.stringify(n1)).not.toContain('work.account@example.com');
+
+    // No label yet, and a PC that put the address into the name anyway: provider name only.
+    const noLabel = await mcpRequest(s, 60_000, {
+      ...preview,
+      integrationName: 'Gmail · work.account@example.com',
+      connection: { ...connection, label: null },
+    });
+    const n2 = await pushOf(noLabel.approval.id);
+    expect(n2.body).toBe('Wants to send an email with Gmail');
+    expect(JSON.stringify(n2)).not.toContain('@example.com');
   });
 
   it('clears the preview once approved (after the PC applied it)', async () => {

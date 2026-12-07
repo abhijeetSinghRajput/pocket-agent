@@ -3,6 +3,8 @@ import {
   INTEGRATIONS_FEATURE,
   INTEGRATIONS_V2_AGENT_VERSION,
   INTEGRATIONS_V2_FEATURE,
+  INTEGRATIONS_V3_AGENT_VERSION,
+  INTEGRATIONS_V3_FEATURE,
   versionBelow,
   AgentToBackend,
   BackendToAgent,
@@ -228,10 +230,16 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
             if (!versionBelow(msg.payload.agentVersion, INTEGRATIONS_AGENT_VERSION)) {
               // 3.2.0+ also learn about Milestone 6 (sign-in, icon uploads); older PCs never get v2.
               const v2 = !versionBelow(msg.payload.agentVersion, INTEGRATIONS_V2_AGENT_VERSION);
+              // 3.4.0+ learn about Milestone 7 (several accounts per provider); no released PC is 3.4.0 yet.
+              const v3 = !versionBelow(msg.payload.agentVersion, INTEGRATIONS_V3_AGENT_VERSION);
               send(
                 socket,
                 createEvent('server.features', {
-                  features: v2 ? [INTEGRATIONS_FEATURE, INTEGRATIONS_V2_FEATURE] : [INTEGRATIONS_FEATURE],
+                  features: [
+                    INTEGRATIONS_FEATURE,
+                    ...(v2 ? [INTEGRATIONS_V2_FEATURE] : []),
+                    ...(v3 ? [INTEGRATIONS_V3_FEATURE] : []),
+                  ],
                 }),
               );
             }

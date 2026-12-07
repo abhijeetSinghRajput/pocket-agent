@@ -1,11 +1,25 @@
 import {
+  capabilitiesFor,
+  isPendingSetup,
+  labelProblem,
+  providerOf,
+  REMOTE_PROVIDER,
+  setupExpired,
+} from '@pocket-agent/core';
+import {
   AddIntegrationRequest,
+  CompleteSetupRequest,
+  ConnectionId,
+  CopyPoliciesRequest,
   IntegrationActionRequest,
+  ProviderKey,
+  SetDefaultRequest,
   SetSecretRequest,
   UpdateIntegrationRequest,
   VerifyKeyRequest,
   type IntegrationChangeResponse,
 } from '@pocket-agent/protocol';
+import type { Device } from '../generated/prisma/client.js';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { requireTrustedOrigin, requireUser } from '../auth/session.js';
@@ -14,11 +28,18 @@ import { pcOnline } from '../devices/ask-pc.js';
 import {
   completeGoogleSignIn,
   completeOAuthSignIn,
+  connectionTarget,
   iconFor,
   integrationsView,
   IntegrationError,
   ownedDevice,
+  providerOfTarget,
   requireV2,
+  requireV3,
+  storedMirror,
+  supportsMultiAccount,
+  targetFields,
+  type Revisions,
   requireVerifiedKey,
   runIntegrationRequest,
   startDeviceSignIn,
@@ -34,9 +55,30 @@ import type { NotifyServices } from '../notifications/service.js';
  */
 
 const Params = z.object({ id: z.uuid() });
-const ItemParams = z.object({ id: z.uuid(), iid: z.string().regex(/^[a-z][a-z0-9_]{1,31}$/) });
+/** A connection: its handle (every app) or, from Milestone 7 apps, its connection id. */
+const ItemParams = z.object({
+  id: z.uuid(),
+  iid: z.union([z.string().regex(/^[a-z][a-z0-9_]{1,31}$/), ConnectionId]),
+});
 const SecretParams = ItemParams.extend({ name: z.string().min(1).max(128) });
-const RemoveQuery = z.object({ idempotencyKey: z.uuid(), ifRevision: z.coerce.number().int().nonnegative() });
+const ListQuery = z.object({ include: z.literal('pending').optional() });
+const RemoveQuery = z.object({
+  idempotencyKey: z.uuid(),
+  ifRevision: z.coerce.number().int().nonnegative().optional(),
+  ifConnectionRevision: z.coerce.number().int().nonnegative().optional(),
+});
+const DefaultParams = z.object({ id: z.uuid(), provider: ProviderKey });
+
+/**
+ * Changes that must not race (remove, sign-out, setting a token) need the PC-wide `ifRevision` (every PC) or,
+ * for a 3.4.0+ PC, the connection's own `ifConnectionRevision`. Null when neither usable one was given.
+ */
+function requiredRevisions(device: Device, r: Revisions): Revisions | null {
+  if (r.ifRevision !== undefined) return r;
+  if (r.ifConnectionRevision !== undefined && supportsMultiAccount(device)) return r;
+  return null;
+}
+const REVISION_REQUIRED = 'idempotencyKey and ifRevision are required';
 const CallbackQuery = z.object({
   state: z.string().max(200).optional(),
   code: z.string().max(4096).optional(),
@@ -64,9 +106,11 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
   app.get('/devices/:id/integrations', { preHandler: user, config: limit(ctx, 120) }, async (req, reply) => {
     const p = Params.safeParse(req.params);
     if (!p.success) return reply.code(404).send({ error: 'not_found' });
+    // Pending connections only for apps that know what they are (Milestone 7); older apps never see them.
+    const includePending = ListQuery.safeParse(req.query).data?.include === 'pending';
     try {
       const device = await ownedDevice(ctx, req.user!.id, p.data.id);
-      return integrationsView(device, await pcOnline(ctx, device));
+      return integrationsView(device, await pcOnline(ctx, device), { includePending });
     } catch (err) {
       return sendError(reply, err);
     }
@@ -79,6 +123,14 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
     if (!b.success) return invalid(reply, b.error.issues[0]?.message);
     try {
       const device = await ownedDevice(ctx, req.user!.id, p.data.id);
+      // "Add another account" (Milestone 7): 3.4.0+ PCs only, and only for providers that allow it.
+      if (b.data.connection) {
+        requireV3(device);
+        const caps = b.data.template === 'remote' ? REMOTE_PROVIDER : capabilitiesFor(b.data.template);
+        if (!caps.multiple || !caps.addFromPhone)
+          throw new IntegrationError(409, 'not_supported', 'This integration has one connection per PC.');
+      }
+      const connection = b.data.connection ? { connection: b.data.connection } : {};
       const request =
         b.data.template === 'remote'
           ? {
@@ -87,11 +139,13 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
               url: b.data.url,
               ...(b.data.integrationId ? { integrationId: b.data.integrationId } : {}),
               ...(b.data.agents ? { agents: b.data.agents } : {}),
+              ...connection,
             }
           : {
               action: 'add' as const,
               template: b.data.template,
               ...(b.data.integrationId ? { integrationId: b.data.integrationId } : {}),
+              ...connection,
             };
       const a = await runIntegrationRequest(ctx, req.user!, device, b.data.idempotencyKey, request);
       return reply.code(201).send({
@@ -110,13 +164,28 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
     if (!b.success) return invalid(reply, b.error.issues[0]?.message);
     try {
       const device = await ownedDevice(ctx, req.user!.id, p.data.id);
-      const a = await runIntegrationRequest(ctx, req.user!, device, b.data.idempotencyKey, {
-        action: 'update',
-        integrationId: p.data.iid,
-        ...(b.data.enabled !== undefined ? { enabled: b.data.enabled } : {}),
-        ...(b.data.agents !== undefined ? { agents: b.data.agents } : {}),
-        ...(b.data.tools !== undefined ? { tools: b.data.tools } : {}),
-      });
+      const t = connectionTarget(device, p.data.iid);
+      if (b.data.label !== undefined) {
+        requireV3(device);
+        // The PC is the source of truth for connections added on it (D7); it refuses too.
+        if (t.mirror?.origin === 'cli')
+          throw new IntegrationError(403, 'cli_only', 'This name can only be changed on the PC.');
+      }
+      const a = await runIntegrationRequest(
+        ctx,
+        req.user!,
+        device,
+        b.data.idempotencyKey,
+        {
+          action: 'update',
+          ...targetFields(t),
+          ...(b.data.enabled !== undefined ? { enabled: b.data.enabled } : {}),
+          ...(b.data.agents !== undefined ? { agents: b.data.agents } : {}),
+          ...(b.data.tools !== undefined ? { tools: b.data.tools } : {}),
+          ...(b.data.label !== undefined ? { label: b.data.label } : {}),
+        },
+        { ifConnectionRevision: b.data.ifConnectionRevision },
+      );
       return { revision: a.revision, integration: a.integration ?? null } satisfies IntegrationChangeResponse;
     } catch (err) {
       return sendError(reply, err);
@@ -127,16 +196,19 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
     const p = ItemParams.safeParse(req.params);
     const q = RemoveQuery.safeParse(req.query);
     if (!p.success) return reply.code(404).send({ error: 'not_found' });
-    if (!q.success) return invalid(reply, 'idempotencyKey and ifRevision are required');
+    if (!q.success) return invalid(reply, REVISION_REQUIRED);
     try {
       const device = await ownedDevice(ctx, req.user!.id, p.data.id);
+      const revisions = requiredRevisions(device, q.data);
+      if (!revisions) return invalid(reply, REVISION_REQUIRED);
+      const t = connectionTarget(device, p.data.iid);
       const a = await runIntegrationRequest(
         ctx,
         req.user!,
         device,
         q.data.idempotencyKey,
-        { action: 'remove', integrationId: p.data.iid },
-        q.data.ifRevision,
+        { action: 'remove', ...targetFields(t) },
+        revisions,
       );
       return { revision: a.revision, integration: null } satisfies IntegrationChangeResponse;
     } catch (err) {
@@ -151,9 +223,10 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
     if (!b.success) return invalid(reply);
     try {
       const device = await ownedDevice(ctx, req.user!.id, p.data.id);
+      const t = connectionTarget(device, p.data.iid);
       const a = await runIntegrationRequest(ctx, req.user!, device, b.data.idempotencyKey, {
         action: 'test',
-        integrationId: p.data.iid,
+        ...targetFields(t),
       });
       return { revision: a.revision, integration: a.integration ?? null } satisfies IntegrationChangeResponse;
     } catch (err) {
@@ -171,7 +244,13 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
       if (!b.success) return invalid(reply);
       try {
         const device = await ownedDevice(ctx, req.user!.id, p.data.id);
-        return await startGoogleSignIn(ctx, req.user!, device, p.data.iid, b.data.idempotencyKey);
+        return await startGoogleSignIn(
+          ctx,
+          req.user!,
+          device,
+          connectionTarget(device, p.data.iid),
+          b.data.idempotencyKey,
+        );
       } catch (err) {
         return sendError(reply, err);
       }
@@ -182,17 +261,19 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
     const p = ItemParams.safeParse(req.params);
     const b = IntegrationActionRequest.safeParse(req.body);
     if (!p.success) return reply.code(404).send({ error: 'not_found' });
-    if (!b.success || b.data.ifRevision === undefined)
-      return invalid(reply, 'idempotencyKey and ifRevision are required');
+    if (!b.success) return invalid(reply, REVISION_REQUIRED);
     try {
       const device = await ownedDevice(ctx, req.user!.id, p.data.id);
+      const revisions = requiredRevisions(device, b.data);
+      if (!revisions) return invalid(reply, REVISION_REQUIRED);
+      const t = connectionTarget(device, p.data.iid);
       const a = await runIntegrationRequest(
         ctx,
         req.user!,
         device,
         b.data.idempotencyKey,
-        { action: 'google_signout', integrationId: p.data.iid },
-        b.data.ifRevision,
+        { action: 'google_signout', ...targetFields(t) },
+        revisions,
       );
       return { revision: a.revision, integration: a.integration ?? null } satisfies IntegrationChangeResponse;
     } catch (err) {
@@ -212,13 +293,16 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
         const device = await ownedDevice(ctx, req.user!.id, p.data.id);
         // Only to the PC key the user verified on the PC's screen (plan §9.1).
         requireVerifiedKey(device, b.data.sealed.keyId);
+        const revisions = requiredRevisions(device, b.data);
+        if (!revisions) return invalid(reply, 'A sealed secret, idempotencyKey and ifRevision are required');
+        const t = connectionTarget(device, p.data.iid);
         const a = await runIntegrationRequest(
           ctx,
           req.user!,
           device,
           b.data.idempotencyKey,
-          { action: 'secret_set', integrationId: p.data.iid, secretName: p.data.name, sealed: b.data.sealed },
-          b.data.ifRevision,
+          { action: 'secret_set', ...targetFields(t), secretName: p.data.name, sealed: b.data.sealed },
+          revisions,
         );
         return {
           revision: a.revision,
@@ -255,18 +339,20 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
       const p = ItemParams.safeParse(req.params);
       const b = IntegrationActionRequest.safeParse(req.body);
       if (!p.success) return reply.code(404).send({ error: 'not_found' });
-      if (!b.success || (needsRevision && b.data.ifRevision === undefined))
-        return invalid(reply, needsRevision ? 'idempotencyKey and ifRevision are required' : undefined);
+      if (!b.success) return invalid(reply, needsRevision ? REVISION_REQUIRED : undefined);
       try {
         const device = await ownedDevice(ctx, req.user!.id, p.data.id);
         requireV2(device);
+        const revisions = needsRevision ? requiredRevisions(device, b.data) : b.data;
+        if (!revisions) return invalid(reply, REVISION_REQUIRED);
+        const t = connectionTarget(device, p.data.iid);
         const a = await runIntegrationRequest(
           ctx,
           req.user!,
           device,
           b.data.idempotencyKey,
-          { action, integrationId: p.data.iid },
-          b.data.ifRevision,
+          { action, ...targetFields(t) },
+          revisions,
         );
         return {
           revision: a.revision,
@@ -292,7 +378,13 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
       try {
         const device = await ownedDevice(ctx, req.user!.id, p.data.id);
         reply.header('cache-control', 'no-store');
-        return await startDeviceSignIn(ctx, req.user!, device, p.data.iid, b.data.idempotencyKey);
+        return await startDeviceSignIn(
+          ctx,
+          req.user!,
+          device,
+          connectionTarget(device, p.data.iid),
+          b.data.idempotencyKey,
+        );
       } catch (err) {
         return sendError(reply, err);
       }
@@ -310,12 +402,121 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
       if (!b.success) return invalid(reply);
       try {
         const device = await ownedDevice(ctx, req.user!.id, p.data.id);
-        return await startOAuthSignIn(ctx, req.user!, device, p.data.iid, b.data.idempotencyKey);
+        return await startOAuthSignIn(
+          ctx,
+          req.user!,
+          device,
+          connectionTarget(device, p.data.iid),
+          b.data.idempotencyKey,
+        );
       } catch (err) {
         return sendError(reply, err);
       }
     },
   );
+
+  // ---------------------------------------------------------------- Milestone 7 (PCs from 3.4.0)
+
+  // Copy tool settings once from another connection of the same provider, while adding an account (D8).
+  // A one-time copy: nothing links the two afterwards. Sensitive tools stay Ask/Off (the PC clamps them).
+  app.post('/devices/:id/integrations/:iid/copy-policies', change, async (req, reply) => {
+    const p = ItemParams.safeParse(req.params);
+    const b = CopyPoliciesRequest.safeParse(req.body);
+    if (!p.success) return reply.code(404).send({ error: 'not_found' });
+    if (!b.success) return invalid(reply, b.error.issues[0]?.message);
+    try {
+      const device = await ownedDevice(ctx, req.user!.id, p.data.id);
+      requireV3(device);
+      const t = connectionTarget(device, p.data.iid);
+      const from = connectionTarget(device, b.data.from);
+      if (!t.mirror || !from.mirror) throw new IntegrationError(404, 'not_found', 'Not found');
+      if (t.integrationId === from.integrationId)
+        return invalid(reply, 'Choose another account to copy from.');
+      if (!isPendingSetup(t.mirror))
+        return invalid(reply, 'Settings can be copied only while adding the account.');
+      if (isPendingSetup(from.mirror)) return invalid(reply, 'Copy from an account that is set up.');
+      if (providerOfTarget(t) !== providerOfTarget(from))
+        return invalid(reply, 'Settings can be copied only between accounts of the same integration.');
+      const a = await runIntegrationRequest(
+        ctx,
+        req.user!,
+        device,
+        b.data.idempotencyKey,
+        {
+          action: 'copy_policies',
+          ...targetFields(t),
+          fromIntegrationId: from.integrationId,
+          fromConnectionId: from.mirror.connectionId!,
+        },
+        { ifConnectionRevision: b.data.ifConnectionRevision },
+      );
+      return { revision: a.revision, integration: a.integration ?? null } satisfies IntegrationChangeResponse;
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  // Finish "Add account": the PC checks sign-in, verified identity and the label, then makes it usable.
+  app.post('/devices/:id/integrations/:iid/complete', change, async (req, reply) => {
+    const p = ItemParams.safeParse(req.params);
+    const b = CompleteSetupRequest.safeParse(req.body);
+    if (!p.success) return reply.code(404).send({ error: 'not_found' });
+    if (!b.success) return invalid(reply, b.error.issues[0]?.message);
+    try {
+      const device = await ownedDevice(ctx, req.user!.id, p.data.id);
+      requireV3(device);
+      const t = connectionTarget(device, p.data.iid);
+      if (t.mirror) {
+        const provider = providerOf(t.mirror);
+        const taken = storedMirror(device)
+          .integrations.filter((m) => m.id !== t.integrationId && providerOf(m) === provider)
+          .map((m) => m.label);
+        if (labelProblem(b.data.label, taken))
+          throw new IntegrationError(409, 'label_taken', 'Another account here already has this name.');
+      }
+      const a = await runIntegrationRequest(
+        ctx,
+        req.user!,
+        device,
+        b.data.idempotencyKey,
+        { action: 'complete_setup', ...targetFields(t), label: b.data.label },
+        { ifConnectionRevision: b.data.ifConnectionRevision },
+      );
+      return { revision: a.revision, integration: a.integration ?? null } satisfies IntegrationChangeResponse;
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  // A provider's default account for reading (D10), or none. Writes never use a default.
+  app.put('/devices/:id/integration-defaults/:provider', change, async (req, reply) => {
+    const p = DefaultParams.safeParse(req.params);
+    const b = SetDefaultRequest.safeParse(req.body);
+    if (!p.success) return reply.code(404).send({ error: 'not_found' });
+    if (!b.success) return invalid(reply, b.error.issues[0]?.message);
+    try {
+      const device = await ownedDevice(ctx, req.user!.id, p.data.id);
+      requireV3(device);
+      if (!capabilitiesFor(p.data.provider).defaultForReading)
+        throw new IntegrationError(409, 'not_supported', 'This integration has no default account.');
+      if (b.data.connectionId) {
+        const m = storedMirror(device).integrations.find((i) => i.connectionId === b.data.connectionId);
+        if (!m || providerOf(m) !== p.data.provider)
+          throw new IntegrationError(404, 'not_found', 'Not found');
+        if (isPendingSetup(m) || setupExpired(m))
+          throw new IntegrationError(409, 'setup_incomplete', 'Finish setting this account up first.');
+      }
+      const a = await runIntegrationRequest(ctx, req.user!, device, b.data.idempotencyKey, {
+        action: 'set_default',
+        provider: p.data.provider,
+        connectionId: b.data.connectionId,
+        ifDefaultsRevision: b.data.ifDefaultsRevision,
+      });
+      return { revision: a.revision, integration: a.integration ?? null } satisfies IntegrationChangeResponse;
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
 
   // A validated server icon, for the owner of a PC that uploaded it (fixed image headers, no sniffing).
   app.get('/integration-icons/:sha256', { preHandler: user, config: limit(ctx, 300) }, async (req, reply) => {

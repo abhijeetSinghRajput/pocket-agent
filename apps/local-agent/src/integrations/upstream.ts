@@ -204,11 +204,18 @@ export class Upstream {
   async restart(): Promise<void> {
     await this.close();
     this.failures = 0;
+    // What the server said about the old credentials no longer applies.
+    this.authSignal = null;
+    this.authFailure = null;
     this.status_ = { state: this.config.enabled ? 'idle' : 'disabled' };
   }
 
-  /** Connects now (for `mcp test`); resolves with the status. */
+  /** Connects now (for `mcp test` and the app's Test button, even during a back-off); resolves with the status. */
   async test(): Promise<UpstreamStatus> {
+    if (!this.client && this.status_.retryAt) {
+      const { retryAt: _skip, ...rest } = this.status_;
+      this.status_ = rest;
+    }
     try {
       await this.tools(true);
     } catch {

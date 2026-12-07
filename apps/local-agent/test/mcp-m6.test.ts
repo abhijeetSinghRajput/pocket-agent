@@ -5,7 +5,7 @@ import path from 'node:path';
 import { IntegrationRequestPayload, type IntegrationAction } from '@pocket-agent/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import { probeServer } from '../src/integrations/auth-probe.js';
-import type { OAuthSettings } from '../src/integrations/config.js';
+import { IntegrationConfig, type OAuthSettings } from '../src/integrations/config.js';
 import { McpGateway } from '../src/integrations/gateway.js';
 import { PhoneSignIns } from '../src/integrations/google-oauth.js';
 import { collectIcons, IconStore } from '../src/integrations/icon-fetch.js';
@@ -18,6 +18,7 @@ import {
 } from '../src/integrations/oauth-flows.js';
 import { IntegrationRemote } from '../src/integrations/remote.js';
 import { mirrorOf } from '../src/integrations/snapshot.js';
+import { Upstream } from '../src/integrations/upstream.js';
 import { IntegrationStore } from '../src/integrations/store.js';
 import { Vault } from '../src/integrations/vault.js';
 import { testProtector } from './fixtures/test-protector.js';
@@ -781,5 +782,57 @@ describe('mirror and requests (plan §2.7)', () => {
     expect(ok.ok).toBe(true);
     expect(await vault.getOAuthTokens('github')).toBeUndefined();
     expect(devices.isPending('github')).toBe(false);
+  });
+});
+
+describe('after signing in (found in the live test)', () => {
+  const config = () =>
+    IntegrationConfig.parse({
+      id: 'gh',
+      name: 'GitHub',
+      template: 'github',
+      transport: { type: 'http', url: 'https://api.githubcopilot.com/mcp/' },
+    });
+  const counting = (status: number) => {
+    const seen = { n: 0 };
+    const fetch = async () => {
+      seen.n++;
+      return new Response('bad credentials', {
+        status,
+        headers: status === 401 ? { 'www-authenticate': 'Bearer error="invalid_token"' } : {},
+      });
+    };
+    return { seen, fetch };
+  };
+
+  it('a reconnect for new credentials forgets the old 401, so the app no longer says "Sign in again"', async () => {
+    const net = counting(401);
+    const up = new Upstream(config(), {
+      secrets: async () => ({}),
+      onElicitation: async () => ({ action: 'decline' }),
+      fetch: net.fetch,
+    });
+    await up.test();
+    expect(up.status().authSignal?.status).toBe(401);
+    await up.restart();
+    expect(up.status().authSignal).toBeUndefined();
+    expect(up.status().state).toBe('idle');
+    await up.close();
+  });
+
+  it('Test connection tries the server now, even while an earlier failure is backing off', async () => {
+    const net = counting(503);
+    const up = new Upstream(config(), {
+      secrets: async () => ({}),
+      onElicitation: async () => ({ action: 'decline' }),
+      fetch: net.fetch,
+    });
+    const first = await up.test();
+    expect(first.retryAt).toBeGreaterThan(Date.now());
+    const before = net.seen.n;
+    const second = await up.test();
+    expect(net.seen.n).toBeGreaterThan(before);
+    expect(second.error ?? '').not.toMatch(/retrying in/);
+    await up.close();
   });
 });

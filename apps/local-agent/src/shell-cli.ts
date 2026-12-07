@@ -1,0 +1,135 @@
+import { spawn } from 'node:child_process';
+import type { Command } from 'commander';
+import { callLocalAgent } from './local-client.js';
+import { agentHome } from './paths.js';
+import type { ShellInfo } from './shells.js';
+
+/**
+ * `pocket-agent shell`: runs a long command through the running agent, so the user can watch its
+ * live output on their phone (and stop it there). Agents are told to use it for long commands.
+ *
+ *   pocket-agent shell -- npm test            # runs it here, prints its output, exits with its code
+ *   pocket-agent shell --detach -- <command>  # starts it and returns at once (prints its id)
+ *   pocket-agent shell --tail <id>            # its latest output and status
+ *   pocket-agent shell --stop <id>
+ *   pocket-agent shell --list
+ *
+ * Without the agent running it still works: the command just runs here (not shown on the phone).
+ */
+
+type Read = { info: ShellInfo; offset: number; text: string; next: number };
+
+const POLL_MS = 300;
+
+/** One string from what came after `--`: a single argument as is, several joined (quoted if needed). */
+export function commandFrom(words: string[]): string {
+  if (words.length === 1) return words[0]!;
+  return words.map((w) => (/[\s"]/.test(w) ? `"${w.replace(/"/g, '\\"')}"` : w)).join(' ');
+}
+
+function note(text: string): void {
+  process.stderr.write(`[pocket-agent] ${text}\n`);
+}
+
+function describe(i: ShellInfo): string {
+  const state =
+    i.status === 'running'
+      ? 'running'
+      : i.status === 'exited'
+        ? `exited${i.exitCode === null ? '' : ` (${i.exitCode})`}`
+        : i.status;
+  return `${i.shellId}  ${state.padEnd(12)} ${i.command.slice(0, 80)}`;
+}
+
+/** Runs the command here, without the agent (it isn't running). */
+function runHere(command: string, detach: boolean): void {
+  if (detach) {
+    const child = spawn(command, { shell: true, detached: true, stdio: 'ignore', windowsHide: true });
+    child.unref();
+    note(`Pocket Agent isn't running, so this won't show on the phone. Started (PID ${child.pid ?? '?'}).`);
+    return;
+  }
+  note("Pocket Agent isn't running, so this won't show on the phone.");
+  const child = spawn(command, { shell: true, stdio: 'inherit' });
+  child.on('close', (code) => process.exit(code ?? 1));
+}
+
+async function follow(home: string, id: string): Promise<never> {
+  let from = 0;
+  for (;;) {
+    const r = await callLocalAgent(home, 'GET', `/shells/${id}?from=${from}`).catch(() => null);
+    if (!r || r.status !== 200) {
+      note('Lost the connection to Pocket Agent; the command keeps running there.');
+      process.exit(1);
+    }
+    const out = r.body as Read;
+    if (out.text) process.stdout.write(out.text);
+    from = out.next;
+    if (out.info.status !== 'running' && out.next >= out.info.size) {
+      process.exit(out.info.exitCode ?? (out.info.status === 'stopped' ? 130 : 0));
+    }
+    await new Promise((res) => setTimeout(res, POLL_MS));
+  }
+}
+
+export function registerShellCommand(program: Command): void {
+  program
+    .command('shell')
+    .description(
+      'Run a long command so its live output shows on your phone: pocket-agent shell [--detach] -- <command>',
+    )
+    .argument('[command...]', 'the command (after --)')
+    .option('--detach', 'start it and return at once (prints its id)')
+    .option('--tail <id>', 'show a shell’s latest output and status')
+    .option('--stop <id>', 'stop a running shell')
+    .option('--list', 'list the shells')
+    .allowUnknownOption()
+    .action(
+      async (words: string[], opts: { detach?: boolean; tail?: string; stop?: string; list?: boolean }) => {
+        const home = agentHome();
+        if (opts.list) {
+          const r = await callLocalAgent(home, 'GET', '/shells');
+          const list = (r.body ?? []) as ShellInfo[];
+          if (!list.length) return console.log('No shells.');
+          for (const i of list) console.log(describe(i));
+          return;
+        }
+        if (opts.tail) {
+          const r = await callLocalAgent(home, 'GET', `/shells/${opts.tail}?from=0`);
+          if (r.status !== 200) return note(`No shell ${opts.tail}.`);
+          const out = r.body as Read;
+          process.stdout.write(out.text.slice(-8000));
+          if (!out.text.endsWith('\n')) process.stdout.write('\n');
+          console.log(describe(out.info));
+          return;
+        }
+        if (opts.stop) {
+          const r = await callLocalAgent(home, 'POST', `/shells/${opts.stop}/stop`);
+          console.log(r.status === 204 ? `Stopped ${opts.stop}.` : `${opts.stop} is not running.`);
+          return;
+        }
+        const command = commandFrom(words);
+        if (!command.trim()) {
+          note('Give the command after --, e.g. pocket-agent shell --detach -- npm run build');
+          process.exit(2);
+        }
+        const r = await callLocalAgent(home, 'POST', '/shells', { command, cwd: process.cwd() }).catch(
+          () => null,
+        );
+        if (!r || r.status !== 201) return runHere(command, !!opts.detach);
+        const info = r.body as ShellInfo;
+        if (opts.detach) {
+          console.log(
+            `Started ${info.shellId}; its live output is on the user's phone.\n` +
+              `Output so far: pocket-agent shell --tail ${info.shellId}\n` +
+              `Stop it: pocket-agent shell --stop ${info.shellId}`,
+          );
+          return;
+        }
+        note(
+          `Live on the user's phone as ${info.shellId}. If this is interrupted the command keeps running; stop it with: pocket-agent shell --stop ${info.shellId}`,
+        );
+        await follow(home, info.shellId);
+      },
+    );
+}

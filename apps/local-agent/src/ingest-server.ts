@@ -2,6 +2,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { rm, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import path from 'node:path';
+import type { ShellInfo } from './shells.js';
 
 const MAX_BODY = 1024 * 1024;
 
@@ -34,6 +35,13 @@ export interface IngestHandlers {
   /** Chat approvals for `pocket-agent mcp grants` (memory of the running agent only). */
   listGrants?(): unknown;
   revokeGrants?(id?: string): number;
+  /** Live shells, for `pocket-agent shell` (see shells.ts). */
+  shells?: {
+    start(command: string, cwd: string): ShellInfo;
+    list(): ShellInfo[];
+    read(id: string, from: number): { info: ShellInfo; offset: number; text: string; next: number } | null;
+    stop(id: string): Promise<boolean>;
+  };
 }
 
 export class HttpError extends Error {
@@ -177,6 +185,27 @@ export class IngestServer {
         const body = (await readJson(req).catch(() => ({}))) as { id?: unknown };
         const id = typeof body.id === 'string' && body.id.length <= 64 ? body.id : undefined;
         return send(200, { revoked: this.handlers.revokeGrants(id) });
+      }
+      const shells = this.handlers.shells;
+      if (shells && url.pathname === '/shells') {
+        if (req.method === 'GET') return send(200, shells.list());
+        if (req.method === 'POST') {
+          const b = await readJson(req);
+          const command = typeof b['command'] === 'string' ? b['command'].trim() : '';
+          const cwd = typeof b['cwd'] === 'string' ? b['cwd'] : '';
+          if (!command || command.length > 2000 || !cwd || !path.isAbsolute(cwd))
+            return send(400, { error: 'command and an absolute cwd are required' });
+          return send(201, shells.start(command, cwd));
+        }
+      }
+      const shell = /^\/shells\/(sh_[\w-]{6,40})(\/stop)?$/.exec(url.pathname);
+      if (shells && shell) {
+        if (req.method === 'POST' && shell[2]) return send((await shells.stop(shell[1]!)) ? 204 : 409);
+        if (req.method === 'GET' && !shell[2]) {
+          const from = Number(url.searchParams.get('from') ?? 0);
+          const out = shells.read(shell[1]!, Number.isFinite(from) && from >= 0 ? from : 0);
+          return out ? send(200, out) : send(404, { error: 'not_found' });
+        }
       }
       const stop = /^\/sessions\/([\w-]{1,200})\/stop$/.exec(url.pathname);
       if (req.method === 'POST' && stop) {

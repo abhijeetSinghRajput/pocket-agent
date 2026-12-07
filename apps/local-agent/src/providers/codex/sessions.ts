@@ -17,6 +17,7 @@ import { codexAnswer, isCodexApproval, readCodexRequest } from './approvals.js';
 import { AppServerClient, type Transport } from './rpc.js';
 import { codexConfig, type AgentIntegrations, type ChatServers } from '../../integrations/agent-servers.js';
 import { addTokens, reportTurnUsage, type TurnTokens } from '../../sessions/turn-usage.js';
+import { SHELL_TIP } from '../claude-code/app-context.js';
 
 /**
  * Chats with Codex that this PC runs for Pocket Agent, through one `codex app-server` process
@@ -44,7 +45,8 @@ export const CODEX_APP_CONTEXT = `The user is talking to you through Pocket Agen
 - They can't see this PC: not its screen, editor, browser or terminal, and they can't click a dialog on it. Don't ask them to open, run or look at something here. Do it yourself, or say plainly what is blocked.
 - They read your replies on a phone. Lead with the outcome, keep it short, and avoid wide tables and long code dumps unless they ask.
 - They can attach photos and files to a message; those arrive with it.
-- They can't open files on this PC from the phone. When you produce something to look at, say what it is and where you saved it.`;
+- They can't open files on this PC from the phone. When you produce something to look at, say what it is and where you saved it.
+${SHELL_TIP}`;
 
 type Json = Record<string, unknown>;
 

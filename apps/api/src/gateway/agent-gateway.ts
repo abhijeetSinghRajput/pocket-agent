@@ -10,6 +10,7 @@ import {
   versionBelow,
   AgentToBackend,
   BackendToAgent,
+  BackendToWeb,
   createEvent,
   OFFLINE_AFTER_MS,
   WS_CLOSE,
@@ -331,10 +332,24 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
           return;
         }
 
+        if (msg.eventType === 'shell.updated' || msg.eventType === 'shell.output') {
+          // Live shells: relayed to the user's apps as they come, never stored.
+          await notifyUser(
+            ctx.bus,
+            device.userId,
+            BackendToWeb.parse(
+              createEvent(msg.eventType, { ...msg.payload, deviceId: device.id }, { deviceId: device.id }),
+            ),
+          );
+          return;
+        }
+
         if (
           msg.eventType === 'folder.listed' ||
           msg.eventType === 'agents.read.result' ||
-          msg.eventType === 'command.withdrawn'
+          msg.eventType === 'command.withdrawn' ||
+          msg.eventType === 'shell.read.result' ||
+          msg.eventType === 'shell.stopped'
         ) {
           // An answer to something the app asked; the request may be waiting on another instance.
           const { requestId, ...answer } = msg.payload;

@@ -58,6 +58,7 @@ import { findCodex, spawnAppServer } from './providers/codex/rpc.js';
 import { createSecretStore } from './secret-store.js';
 import { AgentService } from './service.js';
 import { registerMcpCommands } from './integrations/cli.js';
+import { registerShellCommand } from './shell-cli.js';
 import { ensurePcKey } from './integrations/pc-key.js';
 import { Vault } from './integrations/vault.js';
 import { bridgeLauncher } from './integrations/agent-servers.js';
@@ -1370,6 +1371,7 @@ export function buildCli(): Command {
     });
 
   registerMcpCommands(program);
+  registerShellCommand(program);
 
   return program;
 }

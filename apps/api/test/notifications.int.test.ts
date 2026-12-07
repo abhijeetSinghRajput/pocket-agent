@@ -96,9 +96,13 @@ describe('notifications', () => {
     const page = await list(u.cookie);
     const perm = page.notifications.filter((n) => n.category === 'permission_required');
     expect(perm).toHaveLength(1);
+    const chat = await t.ctx.prisma.agentSession.findFirstOrThrow({
+      where: { deviceId: d.deviceId, externalSessionId: ext },
+    });
+    const chatLink = `/agents/${chat.id}`;
     expect(perm[0]).toMatchObject({
       priority: 'critical',
-      link: '/approvals',
+      link: chatLink,
       readAt: null,
       push: { sent: 1 },
     });
@@ -106,10 +110,9 @@ describe('notifications', () => {
 
     const msg = sentTo(token)[0]!.message;
     // Plain words: what Claude wants, the chat's name in the header, grouped under the chat.
-    expect(msg).toMatchObject({ title: 'Claude needs your OK' });
+    expect(msg).toMatchObject({ title: 'Claude needs your OK', link: chatLink, group: chat.id });
     expect(msg.body).toMatch(/^Wants to run a command on /);
     expect(msg.subtitle).toBeTruthy();
-    expect(msg.group).toBeTruthy();
     expect(JSON.stringify(msg)).not.toContain('npm publish');
     expect(JSON.stringify(msg)).not.toContain('SECRET');
     expect(sentTo(token)).toHaveLength(1);

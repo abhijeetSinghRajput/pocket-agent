@@ -136,7 +136,7 @@ export async function notifyFromEvents(ctx: NotifyServices, events: BackendToWeb
             ),
         subtitle: a.session.projectName,
         group: a.sessionId,
-        link: asking ? `/agents/${a.sessionId}` : '/approvals',
+        link: `/agents/${a.sessionId}`,
         dedupeKey: `approval:${a.id}`,
         ...yesNoActions(a),
       });

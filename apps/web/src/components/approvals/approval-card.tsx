@@ -13,6 +13,7 @@ import { shellTokens } from '@/components/ui/command-line';
 import { apiRequest } from '@/lib/api';
 import { mmss, timeAgo } from '@/lib/format';
 import { cn } from '@/lib/utils';
+import { Linked } from '@/components/ui/linked-text';
 
 export const APPROVAL_STATUS: Record<
   ApprovalDto['status'],
@@ -151,7 +152,7 @@ function QuestionForm({
                 plain ? 'text-[15px] leading-snug' : 'text-sm',
               )}
             >
-              {q.question}
+              <Linked text={q.question} />
             </p>
             {q.multiSelect && <p className="mt-0.5 text-xs text-muted-foreground">Pick any</p>}
             <div

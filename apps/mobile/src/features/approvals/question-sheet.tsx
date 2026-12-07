@@ -11,6 +11,7 @@ import { dur, ease, enter, exit, layout } from '@/lib/motion';
 import { alpha, fonts, radius, useTheme } from '@/lib/theme';
 import { buzz, Divider, Press, T, tap } from '@/ui/core';
 import { Notice } from '@/ui/feedback';
+import { Linked } from '@/ui/linked-text';
 import { AnswerButtons, BigButton, CountdownInline, OptionMark, SentNote, SheetFrame } from './parts';
 import {
   answerText,
@@ -189,7 +190,7 @@ function QuestionBlock({
       </View>
       {/* Body-sized, not a heading: a long question still leaves the options in view. */}
       <T variant="subheading" style={{ marginTop: 6, fontSize: 16, lineHeight: 22 }}>
-        {q.question}
+        <Linked text={q.question} />
       </T>
       {q.multiSelect && (
         <T variant="small" tone="muted" style={{ marginTop: 2 }}>

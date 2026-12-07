@@ -16,6 +16,7 @@ import { alpha, fonts, radius, useTheme } from '@/lib/theme';
 import { buzz, Card, Press, T } from '@/ui/core';
 import { Notice } from '@/ui/feedback';
 import { CodeBlock } from '@/ui/code-block';
+import { Linked } from '@/ui/linked-text';
 import { AgentLogo, agentBackdrop } from '@/features/sessions/badges';
 import { IntegrationDetails } from './integration-details';
 import { AnswerButtons, BigButton, CountdownPill, OptionMark, PermissionDecision, SentNote } from './parts';
@@ -148,7 +149,9 @@ function QuestionForm({
               </View>
             ) : null}
             <View>
-              <T variant="smallMedium">{q.question}</T>
+              <T variant="smallMedium">
+                <Linked text={q.question} />
+              </T>
               {q.multiSelect && (
                 <T variant="caption" tone="muted" style={{ marginTop: 2 }}>
                   Pick any

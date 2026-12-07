@@ -10,6 +10,7 @@ import { apiRequest } from '@/lib/api';
 import type { AskedQuestion } from '@/lib/chat';
 import { mmss } from '@/lib/format';
 import { cn } from '@/lib/utils';
+import { Linked } from '@/components/ui/linked-text';
 
 const NO_PICK: Pick = { labels: [], other: '' };
 const OTHER = '\u0000other';
@@ -98,7 +99,7 @@ function QuestionBlock({
         {timer}
       </div>
       <p className="mt-1.5 text-lg leading-snug font-semibold text-pretty [overflow-wrap:anywhere]">
-        {q.question}
+        <Linked text={q.question} />
       </p>
       {q.multiSelect && <p className="mt-0.5 text-sm text-muted-foreground">Pick any</p>}
       <ul

@@ -38,6 +38,7 @@ import {
 import { commandError, controlText, STATUS_LABEL } from '@/lib/commands';
 import { clockTime, dayLabel, daysAgo } from '@/lib/format';
 import { cn } from '@/lib/utils';
+import { Linked } from '@/components/ui/linked-text';
 
 type Of<K extends ChatItem['kind']> = Extract<ChatItem, { kind: K }>;
 
@@ -277,7 +278,9 @@ export function AskedQuestions({
                 {q.header}
               </span>
             )}
-            <p className="text-sm font-medium text-pretty [overflow-wrap:anywhere]">{q.question}</p>
+            <p className="text-sm font-medium text-pretty [overflow-wrap:anywhere]">
+              <Linked text={q.question} />
+            </p>
             {q.multiSelect && <p className="mt-0.5 text-xs text-muted-foreground">Pick any</p>}
             <ul className="mt-1 divide-y">
               {q.options.map((o) => {

@@ -199,6 +199,8 @@ export const IntegrationMirror = z.object({
   lastOkAt: z.iso.datetime({ offset: true }).nullable().optional(),
   /** This provider's default account for reading. */
   isDefault: z.boolean().optional(),
+  /** The last sign-in for this connection was refused: the account is already connected, or it isn't this one. */
+  accountError: z.enum(['duplicate_account', 'account_mismatch']).nullable().optional(),
 });
 export type IntegrationMirror = z.infer<typeof IntegrationMirror>;
 

@@ -147,9 +147,9 @@ function TopView() {
       <div className="pa-f-over">
         Folders on Studio-PC <Info size={14} strokeWidth={2.2} aria-hidden />
       </div>
-      <FolderRow name="Home" path={String.raw`C:\Users\you`} sub="Browse folders inside" />
-      <FolderRow name="C:" path={'C:\\'} sub="Browse folders inside" />
-      <FolderRow name="D:" path={'D:\\'} sub="Browse folders inside" target="row-d" />
+      <FolderRow name="Home" path={String.raw`C:\Users\you`} />
+      <FolderRow name="C:" path={'C:\\'} />
+      <FolderRow name="D:" path={'D:\\'} target="row-d" />
     </div>
   );
 }

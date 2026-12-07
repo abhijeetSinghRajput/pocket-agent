@@ -270,14 +270,7 @@ export function NewSessionDialog({
                   <section key={d.id} className="mb-2">
                     <WorkspacesHeader device={d} />
                     {d.projects.map((p, i) => (
-                      <FolderRow
-                        key={p.path}
-                        folder={p}
-                        index={i}
-                        chevron
-                        subtitle="Browse folders inside"
-                        onClick={() => into(d.id, p)}
-                      />
+                      <FolderRow key={p.path} folder={p} index={i} chevron onClick={() => into(d.id, p)} />
                     ))}
                   </section>
                 ))}

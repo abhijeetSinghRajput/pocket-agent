@@ -260,14 +260,7 @@ export function NewChatSheet({
                   <View key={d.id} style={{ marginBottom: 8 }}>
                     <WorkspacesHeader device={d} />
                     {d.projects.map((p, i) => (
-                      <FolderRow
-                        key={p.path}
-                        folder={p}
-                        index={i}
-                        chevron
-                        subtitle="Browse folders inside"
-                        onPress={() => into(d.id, p)}
-                      />
+                      <FolderRow key={p.path} folder={p} index={i} chevron onPress={() => into(d.id, p)} />
                     ))}
                   </View>
                 ))}

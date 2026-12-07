@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { capabilitiesFor, labelProblem } from '@pocket-agent/core';
 import { openSealedSecret, SealError } from '@pocket-agent/core/sealed-secret';
 import type {
   IntegrationAction,
@@ -8,10 +9,22 @@ import type {
   IntegrationRequestPayload,
   IntegrationResultPayload,
 } from '@pocket-agent/protocol';
+import { bearerOf, credentialAccount, githubAccount, googleAccount, oidcAccount } from './account-verify.js';
+import {
+  AccountRefusal,
+  credentialMaterial,
+  freshIds,
+  handleFor,
+  providerFor,
+  setupExpired,
+  SETUP_TTL_MS,
+  type Accounts,
+  type VerifiedAccount,
+} from './accounts.js';
 import { TEMPLATES } from './catalog.js';
-import type { IntegrationConfig, IntegrationInput } from './config.js';
+import { isPending, type IntegrationConfig, type IntegrationInput } from './config.js';
 import type { McpGateway } from './gateway.js';
-import { exchangeCode, type FetchFn, type PhoneSignIns } from './google-oauth.js';
+import { exchangeCodeWithIdentity, type FetchFn, type PhoneSignIns } from './google-oauth.js';
 import { probeServer } from './auth-probe.js';
 import { BlockedAddressError, guardedFetch, resolveChecked, type Resolver } from './net-guard.js';
 import {
@@ -22,11 +35,11 @@ import {
   type DeviceStart,
 } from './oauth-flows.js';
 import { ensurePcKey } from './pc-key.js';
-import { assertPolicyAllowed } from './policy.js';
+import { assertPolicyAllowed, isSensitive } from './policy.js';
 import { mirrorOf, type MirrorExtras } from './snapshot.js';
 import type { IntegrationStore } from './store.js';
 import { toolFingerprint } from './tool-fingerprint.js';
-import type { Vault } from './vault.js';
+import type { OAuthTokens, Vault } from './vault.js';
 
 /**
  * Changes to this PC's integrations asked from the app (docs/mcp-integrations-ui-plan.md §6).
@@ -111,6 +124,8 @@ export interface RemoteDeps {
   resolver?: Resolver;
   log?: (level: 'info' | 'warn', msg: string) => void;
   now?: () => number;
+  /** Milestone 7: several accounts per provider (ids, identities, setup, backup). */
+  accounts?: Accounts;
 }
 
 class Refusal extends Error {
@@ -169,7 +184,9 @@ export class IntegrationRemote {
       const r =
         err instanceof Refusal
           ? err
-          : new Refusal('failed', err instanceof Error ? err.message.slice(0, 300) : 'failed');
+          : err instanceof AccountRefusal
+            ? new Refusal(err.code, err.message)
+            : new Refusal('failed', err instanceof Error ? err.message.slice(0, 300) : 'failed');
       answer = {
         requestId: p.requestId,
         ok: false,
@@ -207,22 +224,32 @@ export class IntegrationRemote {
         'Changes from the app are turned off on this PC (pocket-agent mcp phone-changes enable)',
       );
     }
-    if (NEEDS_REVISION.has(r.action)) {
-      if (p.ifRevision === undefined) refuse('invalid', 'This change needs the current revision');
-      if (p.ifRevision !== file.revision)
-        refuse('stale', 'The integrations changed meanwhile; reload and try again');
-    }
     const existing =
       'integrationId' in r && r.integrationId
         ? file.integrations.find((i) => i.id === r.integrationId)
         : undefined;
+    // Milestone 7: a request may name the connection by its id too; both must name the same one.
+    if ('connectionId' in r && r.connectionId && r.action !== 'set_default') {
+      if (!existing || existing.connectionId !== r.connectionId)
+        refuse(existing ? 'invalid' : 'not_found', 'This request is for another connection');
+    }
+    // Revisions: one connection's own (3.4.0+ apps) or the PC-wide one (every app).
+    if (p.ifConnectionRevision !== undefined && existing) {
+      if (p.ifConnectionRevision !== (existing.connectionRevision ?? 0))
+        refuse('stale', 'This account changed meanwhile; reload and try again');
+    } else if (NEEDS_REVISION.has(r.action)) {
+      if (p.ifRevision === undefined) refuse('invalid', 'This change needs the current revision');
+      if (p.ifRevision !== file.revision)
+        refuse('stale', 'The integrations changed meanwhile; reload and try again');
+    }
+    // An unfinished setup past its 24 hours can't be used or changed: it is removed now.
+    if (existing && setupExpired(existing, this.now())) {
+      await this.deps.accounts?.prepare();
+      await gateway.reload();
+      this.deps.onChanged();
+      refuse('setup_expired', 'This setup took longer than 24 hours and was removed');
+    }
     const need = (): IntegrationConfig => existing ?? refuse('not_found', 'No such integration on this PC');
-
-    // Milestone 7 fields this PC agent doesn't handle yet: refuse rather than ignore them (no silent duplicates).
-    if ((r.action === 'add' || r.action === 'add_remote') && r.connection)
-      refuse('not_supported', 'Several accounts per integration need a newer Pocket Agent on the PC');
-    if (p.ifConnectionRevision !== undefined)
-      refuse('not_supported', 'This needs a newer Pocket Agent on the PC');
 
     switch (r.action) {
       case 'add': {
@@ -233,11 +260,37 @@ export class IntegrationRemote {
             'Set up the Google client on the PC first: pocket-agent mcp google client --file <client.json>',
           );
         }
-        const input: IntegrationInput = {
-          ...template.build(r.integrationId ? { id: r.integrationId } : {}),
-          origin: 'phone',
-          trust: 'trusted',
-        };
+        const provider = r.template;
+        let input: IntegrationInput;
+        if (r.connection) {
+          // "Add another account" (Milestone 7): fresh ids, pending until finished, never usable before that.
+          if (!this.deps.accounts) refuse('not_supported', 'Not supported by this PC');
+          this.checkLabel(r.connection.label, provider, file.integrations);
+          const ids = freshIds(provider, file, this.now());
+          input = {
+            ...template.build({ id: ids.handle }),
+            connectionId: ids.connectionId,
+            provider,
+            label: r.connection.label ?? null,
+            ...this.pendingSetup(),
+            origin: 'phone',
+            trust: 'trusted',
+          };
+        } else {
+          input = {
+            // Without "add another account" a second one is refused (`exists`), as for older apps; only a usual
+            // handle that was used before and removed is replaced by a fresh one (handles are never reused).
+            ...template.build({
+              id:
+                r.integrationId ??
+                (file.integrations.some((i) => i.id === template.build({}).id)
+                  ? template.build({}).id
+                  : handleFor(template.build({}).id, provider, file)),
+            }),
+            origin: 'phone',
+            trust: 'trusted',
+          };
+        }
         await this.add(input);
         await this.probeAndStore(input.id);
         return { changed: true, integrationId: input.id };
@@ -253,7 +306,16 @@ export class IntegrationRemote {
           if (err instanceof BlockedAddressError) refuse('blocked_address', err.message);
           refuse('invalid', `Could not find ${url.hostname}`);
         }
-        const id = r.integrationId ?? this.freeId(slug(r.name), file.integrations);
+        const provider = `remote:${url.hostname.toLowerCase().replace(/\.$/, '')}`;
+        if (r.connection) {
+          if (!this.deps.accounts) refuse('not_supported', 'Not supported by this PC');
+          this.checkLabel(r.connection.label, provider, file.integrations);
+        }
+        const ids = r.connection ? freshIds(provider, file, this.now()) : null;
+        const id =
+          ids?.handle ??
+          r.integrationId ??
+          this.freeId(slug(r.name), file.integrations, file.retired.handles);
         const input: IntegrationInput = {
           id,
           name: r.name,
@@ -263,6 +325,14 @@ export class IntegrationRemote {
           trust: 'untrusted',
           allowPrivateNetwork: false,
           agents: r.agents ?? 'all',
+          ...(ids
+            ? {
+                connectionId: ids.connectionId,
+                provider,
+                label: r.connection?.label ?? null,
+                ...this.pendingSetup(),
+              }
+            : {}),
         };
         await this.add(input);
         await this.probeAndStore(id);
@@ -270,6 +340,11 @@ export class IntegrationRemote {
       }
       case 'update': {
         const config = need();
+        if (r.label !== undefined) {
+          // The PC is the source of truth for connections added on it (D7).
+          if (config.origin === 'cli') refuse('cli_only', 'This name can only be changed on the PC');
+          this.checkLabel(r.label, providerFor(config), file.integrations, config.id);
+        }
         const toolChanges = Object.entries(r.tools ?? {});
         // Validate everything before changing anything.
         const checked = toolChanges.map(([name, policy]) => {
@@ -282,9 +357,13 @@ export class IntegrationRemote {
           }
           return { name, policy, fp: toolFingerprint(tool!) };
         });
+        // An unfinished setup stays off until it is finished.
+        if (r.enabled === true && isPending(config))
+          refuse('setup_incomplete', 'Finish setting this account up first');
         await store.update(config.id, (c) => {
           if (r.enabled !== undefined) c.enabled = r.enabled;
           if (r.agents !== undefined) c.agents = r.agents;
+          if (r.label !== undefined) c.label = r.label;
           for (const t of checked) {
             c.tools[t.name] = t.policy;
             c.fingerprints[t.name] = t.fp;
@@ -296,8 +375,12 @@ export class IntegrationRemote {
       }
       case 'remove': {
         const config = need();
-        await store.remove(config.id);
-        await vault.removeIntegration(config.id);
+        // Only this connection: its ids are never handed out again, and it stops being anyone's default.
+        if (this.deps.accounts) await this.deps.accounts.remove(config.id);
+        else {
+          await store.remove(config.id);
+          await vault.removeIntegration(config.id);
+        }
         this.deps.signIns.cancel(config.id);
         this.deps.devices?.cancel(config.id);
         this.deps.codes?.cancel(config.id);
@@ -306,7 +389,14 @@ export class IntegrationRemote {
       }
       case 'test': {
         const config = need();
-        await gateway.test(config.id);
+        const status = await gateway.test(config.id);
+        // After a rollback: the account is verified again here, so withheld labels can come back (§9.5).
+        if (config.pendingRestore) await this.deps.accounts?.verify(config).catch(() => undefined);
+        if (status.state === 'ready')
+          await store.update(config.id, (c) => {
+            c.lastOkAt = new Date(this.now()).toISOString();
+          });
+        if (config.pendingRestore) await gateway.reload();
         return { changed: true, integrationId: config.id };
       }
       case 'google_start': {
@@ -334,21 +424,25 @@ export class IntegrationRemote {
           refuse('oauth_failed', 'This sign-in was not started here, already used, or expired');
         const client =
           (await vault.getGoogleClient()) ?? refuse('not_configured', 'No Google client on this PC');
-        let tokens;
+        let signedIn: Awaited<ReturnType<typeof exchangeCodeWithIdentity>> | undefined;
         try {
-          tokens = await exchangeCode(client, pending, r.code, this.deps.fetch);
+          signedIn = await exchangeCodeWithIdentity(client, pending, r.code, this.deps.fetch);
         } catch (err) {
           refuse('oauth_failed', (err as Error).message);
         }
-        await vault.setGoogleTokens(config.id, tokens!);
-        await store.transact(() => undefined);
+        // Who signed in, before anything is stored (Milestone 7 §4.3): refused tokens are dropped, not revoked.
+        await this.acceptAccount(config, googleAccount(signedIn!.identity));
+        await vault.setGoogleTokens(config.id, signedIn!.tokens);
+        await store.touch(config.id);
+        await gateway.reload();
         await gateway.reconnect(config.id);
         return { changed: true, integrationId: config.id };
       }
       case 'google_signout': {
         const config = need();
+        // The verified account stays bound: signing in again must be the same account.
         await vault.setGoogleTokens(config.id, undefined);
-        await store.transact(() => undefined);
+        await store.touch(config.id);
         await gateway.reconnect(config.id);
         return { changed: true, integrationId: config.id };
       }
@@ -401,9 +495,9 @@ export class IntegrationRemote {
       case 'oauth_code': {
         const config = need();
         if (!this.deps.codes || config.oauth?.method !== 'code') refuse('not_supported', 'Not supported');
-        let tokens;
+        let result: { tokens: OAuthTokens; idToken?: string } | undefined;
         try {
-          tokens = await this.deps.codes!.finish(config.id, config.oauth!, {
+          result = await this.deps.codes!.finishWithIdToken(config.id, config.oauth!, {
             state: r.state,
             pendingRequestId: r.pendingRequestId,
             code: r.code,
@@ -413,8 +507,15 @@ export class IntegrationRemote {
           if (err instanceof OAuthFlowError) refuse(err.code, err.message);
           throw err;
         }
-        await vault.setOAuthTokens(config.id, tokens!);
-        await store.transact(() => undefined);
+        await this.acceptAccount(
+          config,
+          providerFor(config) === 'github'
+            ? await githubAccount(this.fetchFor(config), result!.tokens.accessToken)
+            : oidcAccount(result!.idToken, config.oauth!.issuer, result!.tokens.clientId, this.now()),
+        );
+        await vault.setOAuthTokens(config.id, result!.tokens);
+        await store.touch(config.id);
+        await gateway.reload();
         await gateway.reconnect(config.id);
         return { changed: true, integrationId: config.id };
       }
@@ -465,20 +566,84 @@ export class IntegrationRemote {
               : 'Could not open the secret',
           );
         }
+        // Whose token it is, before it is stored (Milestone 7 §4.3).
+        const stored = (await vault.read()).integrations[config.id];
+        const nextSecrets = { ...(stored?.secrets ?? {}), [r.secretName]: value! };
+        const provider = providerFor(config);
+        const bearer = bearerOf(nextSecrets);
+        await this.acceptAccount(
+          config,
+          provider === 'github' && bearer
+            ? await githubAccount(this.fetchFor(config), bearer)
+            : credentialAccount(provider, credentialMaterial({ secrets: nextSecrets })!),
+        );
         await vault.setSecret(config.id, r.secretName, value!);
         await store.update(config.id, (c) => {
           if (remoteToken) c.secrets.push({ name: 'Authorization', target: 'header', prefix: 'Bearer ' });
         });
         await gateway.reload();
+        await gateway.reload();
         await gateway.reconnect(config.id);
         return { changed: true, integrationId: config.id };
       }
-      // Milestone 7 (several accounts per provider) is not built into this PC agent yet (plan M7.2). The server
-      // sends these only to 3.4.0+ PCs; anything else is refused, never half-applied.
-      case 'copy_policies':
-      case 'complete_setup':
-      case 'set_default':
-        return refuse('not_supported', 'This needs a newer Pocket Agent on the PC');
+      // ---- Milestone 7: several accounts per provider
+      case 'copy_policies': {
+        const config = need();
+        if (!isPending(config)) refuse('invalid', 'Settings can be copied only while adding the account');
+        if (config.copiedFrom) refuse('invalid', 'Settings were already copied for this account');
+        const from = file.integrations.find((i) => i.id === r.fromIntegrationId);
+        if (!from || from.connectionId !== r.fromConnectionId)
+          refuse('not_found', 'No such account to copy from');
+        if (from!.id === config.id || isPending(from!))
+          refuse('invalid', 'Copy from an account that is set up');
+        if (providerFor(from!) !== providerFor(config))
+          refuse('invalid', 'Settings can be copied only between accounts of the same integration');
+        // A one-time copy (D8): nothing stays linked. Sensitive tools stay Ask/Off (Allow is clamped to Ask).
+        await store.update(config.id, (c) => {
+          for (const [name, policy] of Object.entries(from!.tools)) {
+            const tool = gateway.cachedTool(from!.id, name) ??
+              gateway.cachedTool(config.id, name) ?? { name };
+            c.tools[name] = policy === 'allow' && isSensitive(c, tool) ? 'ask' : policy;
+          }
+          c.agents = structuredClone(from!.agents);
+          c.copiedFrom = { connectionId: from!.connectionId!, at: new Date(this.now()).toISOString() };
+        });
+        await gateway.reload();
+        return { changed: true, integrationId: config.id };
+      }
+      case 'complete_setup': {
+        const config = need();
+        if (!isPending(config)) refuse('invalid', 'This account is already set up');
+        this.checkLabel(r.label, providerFor(config), file.integrations, config.id);
+        await this.requireSignedInAndVerified(config);
+        await store.update(config.id, (c) => {
+          c.label = r.label;
+          c.setup = { state: 'complete', createdAt: c.setup!.createdAt, expiresAt: null };
+          c.enabled = true;
+          c.accountError = null;
+        });
+        await gateway.reload();
+        return { changed: true, integrationId: config.id };
+      }
+      case 'set_default': {
+        if (r.ifDefaultsRevision !== file.defaultsRevision)
+          refuse('stale', 'The default account changed meanwhile; reload and try again');
+        if (!capabilitiesFor(r.provider).defaultForReading)
+          refuse('not_supported', 'This integration has no default account');
+        if (r.connectionId) {
+          const target = file.integrations.find((i) => i.connectionId === r.connectionId);
+          if (!target || providerFor(target) !== r.provider) refuse('not_found', 'No such account');
+          if (isPending(target!) || target!.pendingRestore)
+            refuse('setup_incomplete', 'Finish setting this account up first');
+        }
+        await store.transact((f) => {
+          const p = (f.providers[r.provider] ??= { defaultConnectionId: null, writesAsk: true });
+          p.defaultConnectionId = r.connectionId;
+          f.defaultsRevision += 1;
+        });
+        await gateway.reload();
+        return { changed: true };
+      }
     }
   }
 
@@ -517,10 +682,65 @@ export class IntegrationRemote {
     await this.deps.gateway.reload();
   }
 
-  private freeId(base: string, all: IntegrationConfig[]): string {
+  private freeId(base: string, all: IntegrationConfig[], retired: string[] = []): string {
     let id = base;
-    for (let n = 2; all.some((i) => i.id === id); n++) id = `${base.slice(0, 28)}_${n}`;
+    for (let n = 2; all.some((i) => i.id === id) || retired.includes(id); n++)
+      id = `${base.slice(0, 28)}_${n}`;
     return id;
+  }
+
+  private now(): number {
+    return (this.deps.now ?? Date.now)();
+  }
+
+  private pendingSetup(): Pick<IntegrationInput, 'setup' | 'enabled'> {
+    const now = this.now();
+    return {
+      // Stored off: a rolled-back older agent must not use an unfinished account either.
+      enabled: false,
+      setup: {
+        state: 'pending',
+        createdAt: new Date(now).toISOString(),
+        expiresAt: new Date(now + SETUP_TTL_MS).toISOString(),
+      },
+    };
+  }
+
+  /** A label must be valid and unique among the provider's connections (case-insensitive). */
+  private checkLabel(
+    label: string | null | undefined,
+    provider: string,
+    all: IntegrationConfig[],
+    self?: string,
+  ): void {
+    if (label === undefined || label === null) return;
+    const taken = all.filter((i) => i.id !== self && providerFor(i) === provider).map((i) => i.label);
+    const problem = labelProblem(label, taken);
+    if (problem) refuse(/already/.test(problem) ? 'label_taken' : 'invalid', problem);
+  }
+
+  /** The account check for a sign-in on this PC (no-op without the accounts layer, e.g. older tests). */
+  private async acceptAccount(config: IntegrationConfig, account: VerifiedAccount): Promise<void> {
+    await this.deps.accounts?.accept(config, account);
+  }
+
+  /** Finishing a setup needs the credentials it uses and, where the provider can, a verified account. */
+  private async requireSignedInAndVerified(config: IntegrationConfig): Promise<void> {
+    const stored = (await this.deps.vault.read()).integrations[config.id];
+    const needsSignIn =
+      config.auth.kind === 'google' ||
+      Boolean(config.oauth) ||
+      config.secrets.length > 0 ||
+      config.probe?.kind === 'oauth' ||
+      config.probe?.kind === 'manual';
+    if (needsSignIn && credentialMaterial(stored) === null)
+      refuse('setup_incomplete', 'Sign in to this account first');
+    const caps = capabilitiesFor(providerFor(config));
+    if (['oidc', 'github'].includes(caps.identity)) {
+      const id = await this.deps.accounts?.identityOf(config);
+      if (!id?.subjectKey)
+        refuse('setup_incomplete', "Pocket Agent couldn't verify which account this is; sign in again");
+    }
   }
 }
 

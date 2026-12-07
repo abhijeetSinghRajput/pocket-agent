@@ -1,8 +1,10 @@
 import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { IntegrationConfig, IntegrationsFile, type IntegrationInput, type ToolPolicy } from './config.js';
+import { newConnectionId, providerFor } from './accounts.js';
 import { assertPolicyAllowed, type ToolInfo } from './policy.js';
+import { renameRetrying } from './atomic-rename.js';
 
 /**
  * `integrations.json` in the agent's state directory: the integrations on this PC, without
@@ -12,6 +14,12 @@ import { assertPolicyAllowed, type ToolInfo } from './policy.js';
  */
 export class IntegrationStore {
   private queue: Promise<unknown> = Promise.resolve();
+  /**
+   * Called after every write, inside the write queue (Milestone 7: the rollback backup). A failure is reported
+   * through `onAfterWriteError` and never undoes or fails the write itself.
+   */
+  afterWrite: ((file: IntegrationsFile) => Promise<void>) | null = null;
+  onAfterWriteError: ((err: Error) => void) | null = null;
 
   constructor(readonly file: string) {}
 
@@ -59,6 +67,12 @@ export class IntegrationStore {
       const config = IntegrationConfig.parse(input);
       if (file.integrations.some((i) => i.id === config.id))
         throw new Error(`An integration "${config.id}" already exists`);
+      // A handle is never handed out twice (Milestone 7 §3.1), and every new record gets its connection id.
+      if (file.retired.handles.includes(config.id))
+        throw new Error(`The name "${config.id}" was used before on this PC; choose another`);
+      config.connectionId ??= newConnectionId(file);
+      config.provider ??= providerFor(config);
+      config.connectionRevision ??= 0;
       file.integrations.push(config);
       return config;
     });
@@ -78,12 +92,22 @@ export class IntegrationStore {
     return this.change((file) => {
       const at = file.integrations.findIndex((i) => i.id === id);
       if (at < 0) throw new Error(`No integration "${id}" on this PC`);
-      const next = structuredClone(file.integrations[at]!);
+      const prev = file.integrations[at]!;
+      const next = structuredClone(prev);
       change(next);
       if (next.id !== id) throw new Error('an integration id cannot change');
+      // A connection id never changes here (only the accounts layer's reconciliation replaces one, §9.5).
+      if (prev.connectionId && next.connectionId !== prev.connectionId)
+        throw new Error('a connection id cannot change');
+      next.connectionRevision = (prev.connectionRevision ?? 0) + 1;
       file.integrations[at] = IntegrationConfig.parse(next);
       return file.integrations[at]!;
     });
+  }
+
+  /** Records that a connection changed outside this file (sign-in, secret): its revision goes up. */
+  touch(id: string): Promise<IntegrationConfig> {
+    return this.update(id, () => undefined);
   }
 
   setEnabled(id: string, enabled: boolean): Promise<IntegrationConfig> {
@@ -134,6 +158,11 @@ export class IntegrationStore {
       if (opts.write?.(result) === false) return result;
       file.revision += 1;
       await this.write(file);
+      if (this.afterWrite) {
+        await this.afterWrite(IntegrationsFile.parse(file)).catch((err: Error) =>
+          this.onAfterWriteError?.(err),
+        );
+      }
       return result;
     });
     this.queue = run.catch(() => undefined);
@@ -147,6 +176,6 @@ export class IntegrationStore {
       encoding: 'utf8',
       mode: 0o600,
     });
-    await rename(tmp, this.file);
+    await renameRetrying(tmp, this.file);
   }
 }

@@ -1,8 +1,9 @@
 import { randomBytes } from 'node:crypto';
-import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { dpapiProtect, dpapiUnprotect } from '../secret-store.js';
+import { renameRetrying } from './atomic-rename.js';
 
 /**
  * The integration vault: every secret an integration needs (API keys, header values, the Google
@@ -150,7 +151,7 @@ export class Vault {
     const tmp = `${this.file}.${randomBytes(6).toString('hex')}.tmp`;
     await writeFile(tmp, blob, { encoding: 'utf8', mode: 0o600 });
     await chmod(tmp, 0o600).catch(() => undefined);
-    await rename(tmp, this.file);
+    await renameRetrying(tmp, this.file);
     const st = await stat(this.file);
     this.cache = { data: structuredClone(data), mtimeMs: st.mtimeMs, size: st.size };
   }

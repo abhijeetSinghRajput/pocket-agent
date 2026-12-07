@@ -1,7 +1,12 @@
-import { authFailureFrom, type IconRef } from '@pocket-agent/core';
-import type { ConnectionInfo, IntegrationMirror, IntegrationsSnapshotPayload } from '@pocket-agent/protocol';
-import { MAX_FRAME_BYTES } from '@pocket-agent/protocol';
-import type { IntegrationConfig } from './config.js';
+import { authFailureFrom, baseName, composeName, providerName, type IconRef } from '@pocket-agent/core';
+import {
+  IntegrationMirror,
+  MAX_FRAME_BYTES,
+  type ConnectionInfo,
+  type IntegrationsSnapshotPayload,
+} from '@pocket-agent/protocol';
+import { identityKindFor, providerFor } from './accounts.js';
+import type { IntegrationConfig, IntegrationsFile } from './config.js';
 import type { McpGateway } from './gateway.js';
 import { pcKeyInfo } from './pc-key.js';
 import { effectivePolicy, isSensitive } from './policy.js';
@@ -31,6 +36,80 @@ export interface MirrorExtras {
   pendingDevice?: (id: string) => boolean;
   /** Validated server icons. */
   icons?: (id: string) => IconRef[] | undefined;
+  /** Milestone 7: the verified account of a connection (display only). */
+  identity?: (id: string) => { display: string | null; kind: string; verified: boolean } | undefined;
+  /** Milestone 7: per-provider settings (default account for reading, write gate). */
+  providers?: IntegrationsFile['providers'];
+}
+
+const IDENTITY_KINDS = ['email', 'login', 'workspace', 'folders', 'server', 'none'] as const;
+
+/** The Milestone 7 fields of a connection's mirror (all optional in the protocol). */
+function accountFields(config: IntegrationConfig, extras: MirrorExtras): Partial<IntegrationMirror> {
+  if (!config.connectionId) return {};
+  const provider = providerFor(config);
+  const id = extras.identity?.(config.id);
+  const kind = (IDENTITY_KINDS as readonly string[]).includes(id?.kind ?? '')
+    ? (id!.kind as (typeof IDENTITY_KINDS)[number])
+    : identityKindFor(provider);
+  const defaultId = extras.providers?.[provider]?.defaultConnectionId ?? null;
+  return {
+    connectionId: config.connectionId,
+    provider,
+    label: config.label ?? null,
+    // The composed name lets older apps tell accounts apart; it carries the label, never the email.
+    name: composeName(providerName(provider, baseName(config.name)), config.label ?? null).slice(0, 80),
+    identity: { display: id?.display ?? null, kind, verified: id?.verified ?? false },
+    setup: config.setup
+      ? { state: config.setup.state, expiresAt: config.setup.expiresAt }
+      : { state: 'complete', expiresAt: null },
+    connectionRevision: config.connectionRevision ?? 0,
+    lastOkAt: config.lastOkAt ?? null,
+    isDefault: defaultId !== null && defaultId === config.connectionId,
+    ...(config.accountError !== undefined ? { accountError: config.accountError } : {}),
+  };
+}
+
+/** The fields the protocol added in Milestone 7, to drop when an entry with them doesn't validate. */
+const M7_FIELDS = [
+  'connectionId',
+  'provider',
+  'label',
+  'identity',
+  'setup',
+  'connectionRevision',
+  'lastOkAt',
+  'isDefault',
+  'accountError',
+] as const;
+
+/**
+ * Every entry is checked against the protocol before it is sent (Milestone 7): one malformed entry must never
+ * make the server's schema reject — and the app show nothing of — the whole list. An entry that fails is sent
+ * without its Milestone 7 fields; if it still fails, it is left out (and logged).
+ */
+export function validMirrors(
+  mirrors: IntegrationMirror[],
+  log?: (level: 'info' | 'warn', msg: string) => void,
+): IntegrationMirror[] {
+  const out: IntegrationMirror[] = [];
+  for (const m of mirrors) {
+    const full = IntegrationMirror.safeParse(m);
+    if (full.success) {
+      out.push(full.data);
+      continue;
+    }
+    const reduced: Record<string, unknown> = { ...m };
+    for (const f of M7_FIELDS) delete reduced[f];
+    const fallback = IntegrationMirror.safeParse(reduced);
+    if (fallback.success) {
+      log?.('warn', `integration ${m.id}: account details left out of the mirror (did not validate)`);
+      out.push(fallback.data);
+    } else {
+      log?.('warn', `integration ${String(m.id).slice(0, 40)}: left out of the mirror (did not validate)`);
+    }
+  }
+  return out;
 }
 
 const hostOf = (url: string | undefined) => {
@@ -136,6 +215,7 @@ export function mirrorOf(
         ...(icons?.length ? { icons: icons.slice(0, 3) } : {}),
       };
     })(),
+    ...accountFields(config, extras),
   };
 }
 
@@ -147,17 +227,36 @@ export async function buildSnapshot(deps: {
   vault: Vault;
   gateway: McpGateway;
   extras?: MirrorExtras;
+  log?: (level: 'info' | 'warn', msg: string) => void;
 }): Promise<IntegrationsSnapshotPayload> {
   const file = await deps.store.read();
   const vault = await deps.vault.read().catch(() => null);
-  const integrations = deps.gateway
-    .parts()
-    .map(({ config, status }) => mirrorOf(config, status, vault, deps.extras));
+  const extras: MirrorExtras = {
+    identity: (id) => deps.gateway.identityInfo(id),
+    providers: file.providers,
+    ...deps.extras,
+  };
+  const integrations = validMirrors(
+    deps.gateway.parts().map(({ config, status }) => mirrorOf(config, status, vault, extras)),
+    deps.log,
+  ).slice(0, 50);
+  const migrated = file.integrations.some((c) => c.connectionId);
   const snapshot: IntegrationsSnapshotPayload = {
     revision: file.revision,
     integrations,
     key: await pcKeyInfo(deps.vault),
     phoneChanges: file.phoneChanges,
+    ...(migrated
+      ? {
+          providers: Object.fromEntries(
+            Object.entries(file.providers).map(([k, v]) => [
+              k,
+              { defaultConnectionId: v.defaultConnectionId, writesAsk: v.writesAsk },
+            ]),
+          ),
+          defaultsRevision: file.defaultsRevision,
+        }
+      : {}),
   };
   // Too big for one message: drop tool descriptions, then cap the tool lists.
   if (JSON.stringify(snapshot).length > BUDGET) {

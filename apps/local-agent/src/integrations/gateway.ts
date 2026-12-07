@@ -1,5 +1,13 @@
 import type { CallToolResult, ElicitRequest, ElicitResult, Tool } from '@modelcontextprotocol/client';
-import { allowsAgent, type IntegrationConfig, type ToolPolicy } from './config.js';
+import { baseName, composeName, gatedPolicy, isReadOnlyTool, providerName } from '@pocket-agent/core';
+import { completeOf, providerFor, type Accounts } from './accounts.js';
+import {
+  allowsAgent,
+  isPending,
+  type IntegrationConfig,
+  type IntegrationsFile,
+  type ToolPolicy,
+} from './config.js';
 import { GoogleTokenSource, NeedsAuthError, type FetchFn } from './google-oauth.js';
 import { guardedFetch } from './net-guard.js';
 import { OAuthTokenSource } from './oauth-flows.js';
@@ -41,6 +49,14 @@ export interface ApprovalRequest {
   template?: string;
   /** The chat the call came from (the bridge's reference), so the approval shows in that chat. */
   sessionRef?: string;
+  /** Milestone 7: which account acts (shown on the approval; the identity never goes into a push). */
+  account?: {
+    connectionId: string;
+    label: string | null;
+    identity: string | null;
+    isDefault: boolean;
+    providerConnections: number;
+  };
   /** Aborted when the agent gives up on the call: stop asking; the answer no longer counts. */
   signal?: AbortSignal;
 }
@@ -84,6 +100,12 @@ export interface IntegrationView {
   signedIn?: boolean;
   status: Omit<UpstreamStatus, 'tools'>;
   toolCount?: number;
+  /** Milestone 7: the connection's provider, label, verified account and setup state. */
+  provider?: string;
+  label?: string | null;
+  identity?: string | null;
+  pending?: boolean;
+  isDefault?: boolean;
 }
 
 export interface GatewayOptions {
@@ -95,6 +117,27 @@ export interface GatewayOptions {
   version?: string;
   /** Tests: replace upstream construction. */
   upstreamDeps?: Partial<UpstreamDeps>;
+  /**
+   * Milestone 7: migrates, reconciles and removes expired setups before anything is loaded, and knows each
+   * connection's verified account. Without it (older tests) every integration stands alone.
+   */
+  accounts?: Accounts;
+}
+
+/** What the gateway knows about a connection's account (Milestone 7). */
+export interface AccountView {
+  provider: string;
+  providerName: string;
+  connectionId: string | null;
+  label: string | null;
+  identity: string | null;
+  isDefault: boolean;
+  /** Finished connections of the provider on this PC. */
+  providerConnections: number;
+  /** The multi-account write gate is on for the provider (default). */
+  writesAsk: boolean;
+  /** The other finished connections of the provider: their server names and labels. */
+  siblings: Array<{ server: string; label: string | null; identity: string | null; isDefault: boolean }>;
 }
 
 /** Protocol versions the bridge-facing server speaks (all 2025-era, request/response only). */
@@ -110,6 +153,9 @@ type JsonRpc = {
 export class McpGateway {
   private readonly upstreams = new Map<string, Upstream>();
   private configs = new Map<string, IntegrationConfig>();
+  /** Per provider settings and verified identities, as of the last reload (Milestone 7). */
+  private providerSettings: IntegrationsFile['providers'] = {};
+  private identities = new Map<string, { display: string | null; kind: string; verified: boolean }>();
   approver: Approver;
 
   /** Fingerprint saves in progress (awaited by close). */
@@ -146,7 +192,19 @@ export class McpGateway {
 
   /** Re-reads integrations.json: new integrations appear, changed ones reconnect, removed ones close. */
   async reload(): Promise<void> {
-    const list = await this.opts.store.list();
+    // Expired setups are removed and older files migrated before anything is loaded (Milestone 7 §4.4).
+    if (this.opts.accounts) await this.opts.accounts.prepare();
+    const file = await this.opts.store.read();
+    const list = file.integrations;
+    this.providerSettings = file.providers;
+    const identities = new Map<string, { display: string | null; kind: string; verified: boolean }>();
+    if (this.opts.accounts) {
+      for (const c of list) {
+        const e = await this.opts.accounts.identityOf(c).catch(() => undefined);
+        if (e) identities.set(c.id, { display: e.display, kind: e.kind, verified: e.subjectKey !== null });
+      }
+    }
+    this.identities = identities;
     const next = new Map(list.map((c) => [c.id, c]));
     for (const [id, up] of this.upstreams) {
       if (!next.has(id)) {
@@ -172,9 +230,99 @@ export class McpGateway {
     await Promise.all([...this.upstreams.values()].map((u) => u.close()));
   }
 
-  /** Integrations ready to offer to an agent (enabled and allowed for it). Used by adapters (Milestone 3). */
+  /**
+   * Integrations ready to offer to an agent (enabled, allowed for it, and — Milestone 7 — not an unfinished
+   * account setup). Used by adapters (Milestone 3).
+   */
   forAgent(agent: string): IntegrationConfig[] {
-    return [...this.configs.values()].filter((c) => c.enabled && allowsAgent(c, agent));
+    return [...this.configs.values()].filter((c) => c.enabled && !isPending(c) && allowsAgent(c, agent));
+  }
+
+  /** A connection's account, its provider's other connections and the provider's settings (Milestone 7). */
+  accountView(id: string): AccountView | null {
+    const config = this.configs.get(id);
+    if (!config) return null;
+    const provider = providerFor(config);
+    const complete = completeOf({ integrations: [...this.configs.values()] }, provider);
+    const settings = this.providerSettings[provider];
+    const defaultId = settings?.defaultConnectionId ?? null;
+    const view = (c: IntegrationConfig) => ({
+      label: c.label ?? null,
+      identity: this.identities.get(c.id)?.display ?? null,
+      isDefault: Boolean(c.connectionId) && c.connectionId === defaultId,
+    });
+    return {
+      provider,
+      providerName: providerName(provider, baseName(config.name)),
+      connectionId: config.connectionId ?? null,
+      ...view(config),
+      providerConnections: complete.length,
+      writesAsk: settings?.writesAsk ?? true,
+      siblings: complete
+        .filter((c) => c.id !== id && c.enabled)
+        .map((c) => ({ server: `pa_${c.id}`, ...view(c) })),
+    };
+  }
+
+  /**
+   * The policy a call runs under: the stored one (sensitive tools never Allow), then the multi-account write
+   * gate (plan M7 §8.4) — with 2+ finished connections of the provider, every tool that isn't read-only asks,
+   * whatever is configured. Enforced here, for every agent; not an instruction to the agent.
+   */
+  private policyFor(config: IntegrationConfig, tool: Tool): ToolPolicy {
+    const stored = effectivePolicy(config, tool);
+    const account = this.accountView(config.id);
+    if (!account) return stored;
+    return gatedPolicy({
+      stored,
+      sensitive: isSensitive(config, tool),
+      readOnly: isReadOnlyTool(
+        account.provider,
+        { name: tool.name, readOnly: tool.annotations?.readOnlyHint === true },
+        config.trust,
+      ),
+      providerConnections: account.providerConnections,
+      writesAsk: account.writesAsk,
+    });
+  }
+
+  /** The verified account of a connection as last loaded (display only). */
+  identityInfo(id: string): { display: string | null; kind: string; verified: boolean } | undefined {
+    return this.identities.get(id);
+  }
+
+  /** Per-provider settings as last loaded. */
+  providers(): IntegrationsFile['providers'] {
+    return this.providerSettings;
+  }
+
+  /** "[Gmail · Work · work@example.com]" for tool descriptions when a provider has several accounts. */
+  private accountTag(id: string): string | null {
+    const a = this.accountView(id);
+    if (!a || a.providerConnections < 2) return null;
+    const parts = [a.providerName, a.label ?? 'account not named yet', ...(a.identity ? [a.identity] : [])];
+    return `[${parts.join(' · ')}${a.isDefault ? ' — default for reading' : ''}]`;
+  }
+
+  private instructionsFor(config: IntegrationConfig): string {
+    const base = `${config.name}, connected through Pocket Agent on this PC. Some actions need the user's approval on their phone; a refused action returns an error saying so.`;
+    const a = this.accountView(config.id);
+    if (!a || a.providerConnections < 2) return base;
+    const me = `${a.providerName} account ${a.label ? `"${a.label}"` : '(not named yet)'}${a.identity ? ` (${a.identity})` : ''}${a.isDefault ? ', the default for reading' : ''}`;
+    const others = a.siblings
+      .map(
+        (s) =>
+          `${s.server} (${s.label ? `"${s.label}"` : 'not named'}${s.identity ? `, ${s.identity}` : ''}${s.isDefault ? ', default for reading' : ''})`,
+      )
+      .join('; ');
+    return [
+      `${me}, connected through Pocket Agent on this PC.`,
+      others ? `Other ${a.providerName} accounts here are separate servers: ${others}.` : '',
+      `Which account: use the one the user names. If they don't say and the request only reads, you may use the default for reading${a.siblings.some((s) => s.isDefault) || a.isDefault ? '' : ' (none is set)'} and must say which account you used; for "all accounts" use each one. If there is no default or it is unclear, ask the user. Never send, reply, forward, change or delete anything from an account the user didn't clearly choose.`,
+      `Every action that changes something asks the user on their phone first; a refused action returns an error saying so.`,
+    ]
+      .filter(Boolean)
+      .join(' ');
   }
 
   async list(): Promise<IntegrationView[]> {
@@ -197,6 +345,18 @@ export class McpGateway {
         ...(c.auth.kind === 'google' ? { signedIn: Boolean(stored?.google) } : {}),
         status: rest,
         ...(tools ? { toolCount: tools.length } : {}),
+        ...((): Partial<IntegrationView> => {
+          const a = this.accountView(c.id);
+          return a
+            ? {
+                provider: a.provider,
+                label: a.label,
+                identity: a.identity,
+                pending: isPending(c),
+                isDefault: a.isDefault,
+              }
+            : {};
+        })(),
       };
     });
   }
@@ -294,6 +454,10 @@ export class McpGateway {
   ): Promise<CallToolResult> {
     const agent = 'agent' in caller ? caller.agent : 'terminal';
     const { config, upstream } = this.require(id);
+    if (isPending(config)) {
+      this.audit(id, name, agent, 'refused (account setup not finished)');
+      return toolError(`${config.name} is not set up yet on this PC.`);
+    }
     if (!config.enabled) return toolError(`${config.name} is turned off on this PC.`);
     if ('agent' in caller && !allowsAgent(config, caller.agent))
       return toolError(`${config.name} is not enabled for this agent.`);
@@ -308,9 +472,23 @@ export class McpGateway {
     if (!tool) return toolError(`${config.name} has no tool "${name}".`);
     // The listing may have just reset a changed tool to Ask (plan §9.4): decide on the config as it is now.
     const now = this.configs.get(id);
-    if (!now?.enabled) return toolError(`${config.name} is turned off on this PC.`);
-    const policy = effectivePolicy(now, tool);
+    if (!now?.enabled || isPending(now)) return toolError(`${config.name} is turned off on this PC.`);
+    const policy = this.policyFor(now, tool);
     const sensitive = isSensitive(now, tool);
+    const account = this.accountView(id);
+    const approvalAccount =
+      account?.connectionId && account.providerConnections >= 1
+        ? {
+            account: {
+              connectionId: account.connectionId,
+              label: account.label,
+              identity: account.identity,
+              isDefault: account.isDefault,
+              providerConnections: Math.max(1, account.providerConnections),
+            },
+          }
+        : {};
+    const displayName = account ? composeName(account.providerName, account.label) : config.name;
     if (policy === 'off') {
       this.audit(id, name, agent, 'refused (off)');
       return toolError(`The tool "${name}" is turned off for ${config.name} on this PC.`);
@@ -320,13 +498,14 @@ export class McpGateway {
       const choice = await this.ask({
         kind: 'tool',
         integrationId: id,
-        integrationName: config.name,
+        integrationName: displayName,
         agent,
         tool: name,
         args,
         choices: TOOL_CHOICES,
         sensitive,
         template: config.template,
+        ...approvalAccount,
         ...(sessionRef ? { sessionRef } : {}),
         ...(signal ? { signal } : {}),
       });
@@ -348,11 +527,22 @@ export class McpGateway {
         ...(sessionRef ? { sessionRef } : {}),
       });
       this.audit(id, name, agent, result.isError ? 'ran (tool error)' : 'ran');
-      return result;
+      return this.withAccountNote(id, result);
     } catch (err) {
       this.audit(id, name, agent, 'failed');
       return toolError(errorText(err));
     }
+  }
+
+  /** With several accounts, a result says which account answered (structured content untouched). */
+  private withAccountNote(id: string, result: CallToolResult): CallToolResult {
+    const a = this.accountView(id);
+    if (!a || a.providerConnections < 2 || !Array.isArray(result.content)) return result;
+    const who = `${a.label ?? 'account not named yet'}${a.identity ? `, ${a.identity}` : ''}`;
+    return {
+      ...result,
+      content: [...result.content, { type: 'text', text: `(${a.providerName} account: ${who})` }],
+    };
   }
 
   /**
@@ -377,6 +567,7 @@ export class McpGateway {
     });
     const config = this.configs.get(id);
     if (!config) return fail(-32001, `No integration "${id}" on this PC`);
+    if (isPending(config)) return fail(-32001, `${config.name} is not set up yet on this PC`);
     if (!allowsAgent(config, agent)) return fail(-32001, `${config.name} is not enabled for this agent`);
     switch (msg.method) {
       case 'initialize': {
@@ -390,7 +581,7 @@ export class McpGateway {
             title: `${config.name} (Pocket Agent)`,
             version: this.opts.version ?? '0',
           },
-          instructions: `${config.name}, connected through Pocket Agent on this PC. Some actions need the user's approval on their phone; a refused action returns an error saying so.`,
+          instructions: this.instructionsFor(config),
         });
       }
       case 'ping':
@@ -400,13 +591,16 @@ export class McpGateway {
         try {
           const tools = await this.require(id).upstream.tools();
           const current = this.configs.get(id) ?? config;
+          const tag = this.accountTag(id);
           return reply({
             tools: tools
-              .filter((t) => effectivePolicy(current, t) !== 'off')
+              .filter((t) => this.policyFor(current, t) !== 'off')
               .map((t) => ({
                 name: t.name,
                 ...(t.title ? { title: t.title } : {}),
-                ...(t.description ? { description: t.description } : {}),
+                ...(t.description || tag
+                  ? { description: [tag, t.description].filter(Boolean).join(' ') }
+                  : {}),
                 inputSchema: t.inputSchema,
                 ...(t.outputSchema ? { outputSchema: t.outputSchema } : {}),
                 ...(t.annotations ? { annotations: t.annotations } : {}),
@@ -478,10 +672,22 @@ export class McpGateway {
       const once = onceChoice(choices);
       if (once) return { action: 'accept', content: { [form.field]: once.value } };
     }
+    const a = this.accountView(id);
     const choice = await this.ask({
       kind: 'server',
       integrationId: id,
-      integrationName: config.name,
+      integrationName: a ? composeName(a.providerName, a.label) : config.name,
+      ...(a?.connectionId
+        ? {
+            account: {
+              connectionId: a.connectionId,
+              label: a.label,
+              identity: a.identity,
+              isDefault: a.isDefault,
+              providerConnections: Math.max(1, a.providerConnections),
+            },
+          }
+        : {}),
       ...(call ? { tool: call.tool, args: call.args, agent: call.agent } : {}),
       message: 'message' in prompt && typeof prompt.message === 'string' ? prompt.message : '',
       choices,

@@ -49,7 +49,8 @@ export function buildAuthUrl(
     scope: scopes.join(' '),
     // A refresh token, and a fresh consent so Google issues one even if it did before.
     access_type: 'offline',
-    prompt: 'consent',
+    // The account chooser first (Milestone 7: add another account), then a fresh consent for a refresh token.
+    prompt: 'select_account consent',
     state,
     code_challenge: b64url(createHash('sha256').update(verifier).digest()),
     code_challenge_method: 'S256',
@@ -106,12 +107,28 @@ async function tokenRequest(
   return json;
 }
 
+/** Exchanges the code and returns the tokens plus the verified account (null if Google sent no usable ID token). */
+export async function exchangeCodeWithIdentity(
+  client: GoogleClient,
+  pending: Pick<PendingSignIn, 'verifier' | 'redirectUri'>,
+  code: string,
+  fetchFn: FetchFn = fetch,
+  now = Date.now(),
+): Promise<{ tokens: GoogleTokens; identity: { subject: string; email: string | null } | null }> {
+  let idToken: string | undefined;
+  const tokens = await exchangeCode(client, pending, code, fetchFn, now, (t) => {
+    idToken = t;
+  });
+  return { tokens, identity: idToken ? googleIdentityOf(idToken, client.clientId, now) : null };
+}
+
 export async function exchangeCode(
   client: GoogleClient,
   pending: Pick<PendingSignIn, 'verifier' | 'redirectUri'>,
   code: string,
   fetchFn: FetchFn = fetch,
   now = Date.now(),
+  onIdToken?: (idToken: string) => void,
 ): Promise<GoogleTokens> {
   const j = await tokenRequest(fetchFn, {
     grant_type: 'authorization_code',
@@ -124,6 +141,7 @@ export async function exchangeCode(
   if (typeof j['refresh_token'] !== 'string') {
     throw new Error('Google did not return a refresh token (was offline access granted?)');
   }
+  if (typeof j['id_token'] === 'string') onIdToken?.(j['id_token']);
   return {
     refreshToken: j['refresh_token'],
     ...(typeof j['access_token'] === 'string' ? { accessToken: j['access_token'] } : {}),
@@ -139,6 +157,38 @@ export async function exchangeCode(
  * (OpenID Connect allows skipping the signature check in that case). Issuer, audience, expiry
  * and email_verified are still checked; anything off means no email is shown.
  */
+/**
+ * The Google account an ID token is for (Milestone 7, §4.3): its stable `sub` plus the verified email for display.
+ * Same checks as for the email (issuer, audience = this PC's client, not expired); `sub` is required, the email
+ * only shown when verified. The token comes straight from Google's token endpoint over TLS.
+ */
+export function googleIdentityOf(
+  idToken: string,
+  clientId: string,
+  now = Date.now(),
+): { subject: string; email: string | null } | null {
+  try {
+    const payload = JSON.parse(
+      Buffer.from(idToken.split('.')[1] ?? '', 'base64url').toString('utf8'),
+    ) as Record<string, unknown>;
+    const issOk =
+      payload['iss'] === 'https://accounts.google.com' || payload['iss'] === 'accounts.google.com';
+    const audOk = payload['aud'] === clientId;
+    const fresh = typeof payload['exp'] === 'number' && payload['exp'] * 1000 > now - 300_000;
+    const sub = payload['sub'];
+    if (!issOk || !audOk || !fresh || typeof sub !== 'string' || !sub || sub.length > 255) return null;
+    const email = payload['email'];
+    return {
+      subject: sub,
+      email:
+        payload['email_verified'] === true && typeof email === 'string' && email.length <= 200 ? email : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** The verified email only (display); `sub` not required. */
 export function emailOf(idToken: string, clientId: string, now = Date.now()): { email?: string } {
   try {
     const payload = JSON.parse(
@@ -241,6 +291,18 @@ export class GoogleTokenSource {
     private readonly now: () => number = Date.now,
   ) {}
 
+  /** Refreshes now and returns the account Google vouches for (re-verification, Milestone 7 §9.5). */
+  async verifyAccount(): Promise<{ subject: string; email: string | null } | null> {
+    const tokens = await this.vault.getGoogleTokens(this.integrationId);
+    if (!tokens) return null;
+    let idToken: string | undefined;
+    await this.refresh(tokens, (t) => {
+      idToken = t;
+    });
+    const client = await this.vault.getGoogleClient();
+    return idToken && client ? googleIdentityOf(idToken, client.clientId, this.now()) : null;
+  }
+
   async accessToken(): Promise<string> {
     const tokens = await this.vault.getGoogleTokens(this.integrationId);
     if (!tokens) throw new NeedsAuthError('Not signed in to Google yet');
@@ -262,7 +324,7 @@ export class GoogleTokenSource {
     }
   }
 
-  private async refresh(tokens: GoogleTokens): Promise<string> {
+  private async refresh(tokens: GoogleTokens, onIdToken?: (idToken: string) => void): Promise<string> {
     const client = await this.vault.getGoogleClient();
     if (!client) throw new NeedsAuthError('No Google client on this PC (pocket-agent mcp google client)');
     const j = await tokenRequest(this.fetchFn, {
@@ -272,6 +334,7 @@ export class GoogleTokenSource {
       client_secret: client.clientSecret,
     });
     if (typeof j['access_token'] !== 'string') throw new Error('Google returned no access token');
+    if (typeof j['id_token'] === 'string') onIdToken?.(j['id_token']);
     const next: GoogleTokens = {
       ...tokens,
       accessToken: j['access_token'],

@@ -405,6 +405,33 @@ describe('device flow (plan §2.6.1)', () => {
   });
 });
 
+describe('device flow: the account is checked before tokens are stored (Milestone 7)', () => {
+  it('a refused account (duplicate / other account) ends the sign-in with nothing stored or revoked', async () => {
+    const vault = Vault.inHome(await home(), testProtector);
+    const net = deviceNet([{ access_token: 'gho_DUP', token_type: 'bearer', refresh_token: 'ghr_DUP' }]);
+    const events: string[] = [];
+    let t = 1_000_000;
+    const devices = new DeviceSignIns({
+      vault,
+      fetch: net.fetch,
+      onSignedIn: (id) => events.push(`signed-in ${id}`),
+      onEnded: (id, why) => events.push(`ended ${id} ${why}`),
+      now: () => t,
+      sleep: async (ms) => {
+        t += ms;
+      },
+      accept: async () => {
+        throw new Error('This account is already connected here as Personal');
+      },
+    });
+    await devices.start('github', GH);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(events).toEqual(['ended github refused']);
+    expect(await vault.getOAuthTokens('github')).toBeUndefined();
+    expect(net.calls.some((c) => /revoke/i.test(c.url))).toBe(false);
+  });
+});
+
 // ---------------------------------------------------------------- code flow + registration
 
 const CODE: OAuthSettings = {

@@ -1,4 +1,4 @@
-import { ProviderId } from '@pocket-agent/protocol';
+import { ConnectionId, ConnectionLabel, ProviderId, ProviderKey } from '@pocket-agent/protocol';
 import { z } from 'zod';
 
 /**
@@ -142,6 +142,38 @@ export const IntegrationConfig = z
     oauth: OAuthSettings.optional(),
     /** The last connection probe (3.2.0+). */
     probe: ProbeInfo.optional(),
+    // ---- Milestone 7 (3.4.0+): several connections (accounts) per provider. Unknown to 3.3.x, which drops
+    // them when it rewrites the file; integration-meta.{a,b}.json restores them (docs/…-m7-…-plan.md §9.5).
+    /** Canonical id (UUID): never changes, never reused. `id` stays the handle (vault key, `pa_<id>`). */
+    connectionId: ConnectionId.optional(),
+    /** Registry connector id, `remote:<host>`, `filesystem` or `custom-…` (grouping, defaults, write gate). */
+    provider: ProviderKey.optional(),
+    /** The owner's name for this connection ("Work"); never part of routing. */
+    label: ConnectionLabel.nullable().optional(),
+    /** Increases with every change to this connection (the phone's per-connection compare-and-set). */
+    connectionRevision: z.number().int().nonnegative().optional(),
+    /**
+     * "Add account" not finished: never offered to agents, stored disabled (so a rolled-back 3.3.x can't use
+     * it either) and removed by the PC once `expiresAt` has passed.
+     */
+    setup: z
+      .object({
+        state: z.enum(['pending', 'complete']),
+        createdAt: z.string(),
+        expiresAt: z.string().nullable(),
+      })
+      .optional(),
+    /** The last sign-in for this connection was refused (another account / already connected). */
+    accountError: z.enum(['duplicate_account', 'account_mismatch']).nullable().optional(),
+    /**
+     * After a rollback and re-upgrade, metadata waiting for the account to be re-verified (plan §9.5): the
+     * label and default are withheld until the signed-in account is proven to be the same one.
+     */
+    pendingRestore: z.object({ label: ConnectionLabel.nullable(), wasDefault: z.boolean() }).optional(),
+    /** Last successful connection or test. */
+    lastOkAt: z.string().nullable().optional(),
+    /** The one-time copy of tool settings made during setup (audit only; nothing stays linked). */
+    copiedFrom: z.object({ connectionId: ConnectionId, at: z.string() }).optional(),
   })
   .refine((c) => c.transport.type !== 'stdio' || c.secrets.every((s) => s.target === 'env'), {
     message: 'a stdio server takes secrets as environment variables only',
@@ -162,8 +194,37 @@ export const IntegrationsFile = z.object({
   /** The owner allows changes from the app (`pocket-agent mcp phone-changes`); on by default. */
   phoneChanges: z.boolean().default(true),
   integrations: z.array(IntegrationConfig).default([]),
+  // ---- Milestone 7 (3.4.0+)
+  /** Per provider: the default account for reading and the multi-account write gate (on unless turned off here). */
+  providers: z
+    .record(
+      ProviderKey,
+      z.object({
+        defaultConnectionId: ConnectionId.nullable().default(null),
+        writesAsk: z.boolean().default(true),
+      }),
+    )
+    // A fresh object per parse: a shared default would leak changes between reads of different files.
+    .default(() => ({})),
+  defaultsRevision: z.number().int().nonnegative().default(0),
+  /** Connection ids and handles ever used here: never handed out again. */
+  retired: z
+    .object({
+      connectionIds: z
+        .array(ConnectionId)
+        .max(10_000)
+        .default(() => []),
+      handles: z
+        .array(z.string().max(32))
+        .max(10_000)
+        .default(() => []),
+    })
+    .default(() => ({ connectionIds: [], handles: [] })),
 });
 export type IntegrationsFile = z.infer<typeof IntegrationsFile>;
+
+/** Unfinished "Add account" (never usable by agents). */
+export const isPending = (c: Pick<IntegrationConfig, 'setup'>) => c.setup?.state === 'pending';
 
 /** Whether an agent may use an integration. */
 export function allowsAgent(config: IntegrationConfig, agent: string): boolean {

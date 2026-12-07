@@ -88,9 +88,21 @@ export function buildPreview(req: {
   message?: string;
   kind: 'tool' | 'server';
   sensitive: boolean;
+  /** Milestone 7: the account that acts (from the PC's verified identity, never from the call's arguments). */
+  account?: {
+    connectionId: string;
+    label: string | null;
+    identity: string | null;
+    isDefault: boolean;
+    providerConnections: number;
+  };
 }): IntegrationPreview {
   const tool = req.tool ?? 'confirm';
   const message = req.message ? clip(req.message.replace(/\*\*/g, '')) : '';
+  const email = req.template === 'gmail' && EMAIL_COMPOSE.has(tool);
+  const fields = email && req.args ? emailFields(req.args) : [];
+  // "From" is the connection's verified address: an agent can't make an email look like it comes from elsewhere.
+  if (email && req.account?.identity) fields.unshift({ label: 'From', value: clip(req.account.identity) });
   return {
     integration: req.integrationId,
     integrationName: clip(req.integrationName, 80),
@@ -99,6 +111,17 @@ export function buildPreview(req: {
     sensitive: req.sensitive,
     kind: req.kind,
     ...(message ? { message } : {}),
-    fields: req.template === 'gmail' && EMAIL_COMPOSE.has(tool) && req.args ? emailFields(req.args) : [],
+    fields: fields.slice(0, 6),
+    ...(req.account
+      ? {
+          connection: {
+            connectionId: req.account.connectionId,
+            label: req.account.label,
+            identity: req.account.identity ? clip(req.account.identity, 200) : null,
+            isDefault: req.account.isDefault,
+            providerConnections: Math.min(50, Math.max(1, req.account.providerConnections)),
+          },
+        }
+      : {}),
   };
 }

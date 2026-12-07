@@ -98,8 +98,13 @@ export interface DeviceDeps {
   fetch: FetchFn;
   /** Called when tokens were stored (the PC reconnects and reports). */
   onSignedIn: (integrationId: string) => void;
-  /** Called when a pending sign-in ends without tokens (declined, expired, failed). */
-  onEnded: (integrationId: string, why: 'declined' | 'expired' | 'failed' | 'cancelled') => void;
+  /** Called when a pending sign-in ends without tokens (declined, expired, failed, refused). */
+  onEnded: (integrationId: string, why: 'declined' | 'expired' | 'failed' | 'cancelled' | 'refused') => void;
+  /**
+   * Milestone 7: checks the signed-in account before the tokens are stored (same account on reconnect, not
+   * already connected). Throwing refuses the sign-in: the tokens are dropped, never stored or revoked.
+   */
+  accept?: (integrationId: string, tokens: OAuthTokens) => Promise<void>;
   now?: () => number;
   sleep?: (ms: number, p: Pending) => Promise<void>;
   log?: (level: 'info' | 'warn', msg: string) => void;
@@ -214,7 +219,19 @@ export class DeviceSignIns {
         const tokens = tokensFrom(json, clientId, now());
         const account = await this.accountOf(settings, tokens.accessToken);
         if (p.cancelled) return;
-        await this.deps.vault.setOAuthTokens(id, { ...tokens, ...(account ? { account } : {}) });
+        const signedIn = { ...tokens, ...(account ? { account } : {}) };
+        if (this.deps.accept) {
+          try {
+            await this.deps.accept(id, signedIn);
+          } catch (err) {
+            this.deps.log?.('info', `device sign-in for ${id} refused: ${(err as Error).message}`);
+            if (this.pending.get(id) === p) this.pending.delete(id);
+            this.deps.onEnded(id, 'refused');
+            return;
+          }
+        }
+        if (p.cancelled) return;
+        await this.deps.vault.setOAuthTokens(id, signedIn);
         if (this.pending.get(id) === p) this.pending.delete(id);
         this.deps.onSignedIn(id);
         return;
@@ -336,6 +353,15 @@ export class CodeSignIns {
     settings: OAuthSettings,
     given: { state: string; pendingRequestId: string; code: string; iss?: string },
   ): Promise<OAuthTokens> {
+    return (await this.finishWithIdToken(integrationId, settings, given)).tokens;
+  }
+
+  /** As `finish`, plus the OpenID ID token if the server sent one (Milestone 7 identity check). */
+  async finishWithIdToken(
+    integrationId: string,
+    settings: OAuthSettings,
+    given: { state: string; pendingRequestId: string; code: string; iss?: string },
+  ): Promise<{ tokens: OAuthTokens; idToken?: string }> {
     const p = this.pending.get(integrationId);
     if (
       !p ||
@@ -358,7 +384,10 @@ export class CodeSignIns {
       code_verifier: p.verifier,
       ...(settings.resource ? { resource: settings.resource } : {}),
     });
-    return tokensFrom(json, p.clientId, this.now());
+    return {
+      tokens: tokensFrom(json, p.clientId, this.now()),
+      ...(typeof json['id_token'] === 'string' ? { idToken: json['id_token'] } : {}),
+    };
   }
 }
 

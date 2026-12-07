@@ -15,8 +15,11 @@ import { folderRoots } from './folder-access.js';
 import { listFolders } from './folders.js';
 import { IngestServer } from './ingest-server.js';
 import { McpGateway } from './integrations/gateway.js';
-import { IntegrationStore } from './integrations/store.js';
-import { Vault } from './integrations/vault.js';
+import type { IntegrationStore } from './integrations/store.js';
+import type { Vault } from './integrations/vault.js';
+import { githubAccount, oidcAccount } from './integrations/account-verify.js';
+import { providerFor, type Accounts } from './integrations/accounts.js';
+import { openIntegrations } from './integrations/open.js';
 import { AgentIntegrations, type BridgeLauncher } from './integrations/agent-servers.js';
 import { PhoneApprover, SessionRefs } from './integrations/phone-approver.js';
 import { PhoneSignIns } from './integrations/google-oauth.js';
@@ -140,6 +143,9 @@ export class AgentService {
   private snapshotTimer: NodeJS.Timeout | null = null;
   /** Connection states change without a request: the mirror is checked every minute. */
   private snapshotPoll: NodeJS.Timeout | null = setInterval(() => this.scheduleSnapshot(0), 60_000).unref();
+  /** Milestone 7: removes unfinished account setups older than 24 hours and re-verifies restored accounts. */
+  private accountsTimer: NodeJS.Timeout | null = null;
+  private accounts!: Accounts;
   private readonly hooks: ClaudeHookHandler;
   private readonly discovery: ClaudeDiscovery;
   /** Codex chats the user runs in the terminal or VS Code, followed from Codex's session files. */
@@ -322,13 +328,17 @@ export class AgentService {
       activeSessions: () => this.registry.live().length,
       ...(opts.heartbeatMs ? { heartbeatMs: opts.heartbeatMs } : {}),
     });
-    const integrationStore = IntegrationStore.inHome(opts.home);
-    const integrationVault = Vault.inHome(opts.home);
+    const opened = openIntegrations(opts.home, { log: opts.log });
+    const integrationStore = opened.store;
+    const integrationVault = opened.vault;
+    this.accounts = opened.accounts;
     this.integrations = new McpGateway({
       store: integrationStore,
       vault: integrationVault,
       log: opts.log,
       version: opts.agentVersion,
+      // Expired setups are removed and older files migrated before anything is loaded (Milestone 7).
+      accounts: opened.accounts,
     });
     // Managing integrations from the app (Milestone 4): requests are checked and applied here.
     this.integrationSnapshot = { store: integrationStore, vault: integrationVault };
@@ -344,6 +354,16 @@ export class AgentService {
           .finally(() => this.scheduleSnapshot(0));
       },
       onEnded: () => this.scheduleSnapshot(0),
+      // Milestone 7: the signed-in account is checked before its tokens are stored.
+      accept: async (id, tokens) => {
+        const config = await integrationStore.require(id);
+        await this.accounts.accept(
+          config,
+          providerFor(config) === 'github'
+            ? await githubAccount(netFetch, tokens.accessToken)
+            : oidcAccount(undefined, config.oauth?.issuer ?? '', tokens.clientId),
+        );
+      },
       log: opts.log,
     });
     this.iconTracker = new IconTracker(
@@ -366,6 +386,7 @@ export class AgentService {
       mirrorExtras: this.mirrorExtras(),
       onChanged: () => this.scheduleSnapshot(),
       log: opts.log,
+      accounts: opened.accounts,
     });
     this.integrations.onChanged = () => this.scheduleSnapshot();
     // Integration approvals go to the phone through the same path as every other approval.
@@ -702,9 +723,24 @@ export class AgentService {
     this.policy = await loadPolicy(this.opts.home);
     this.folderRoots = await folderRoots().catch(() => []);
     // A broken integrations file must not stop the agent: integrations stay off until it is fixed.
+    // (reload() first migrates older files and removes unfinished setups older than 24 hours.)
     await this.integrations
       .reload()
       .catch((err: Error) => this.opts.log('warn', `MCP integrations not loaded: ${err.message}`));
+    // Accounts restored after a rollback get their labels back once verified again (Milestone 7 §9.5).
+    void this.accounts
+      .verifyWaiting()
+      .then(() => this.integrations.reload())
+      .then(() => this.scheduleSnapshot())
+      .catch(() => undefined);
+    this.accountsTimer = setInterval(() => {
+      void this.integrations
+        .reload()
+        .then(() => this.accounts.verifyWaiting())
+        .then(() => this.scheduleSnapshot())
+        .catch((err: Error) => this.opts.log('warn', `MCP integrations: ${err.message}`));
+    }, 60 * 60_000);
+    this.accountsTimer.unref?.();
     await this.ingest.start();
     this.discovery.start();
     this.codexWatch.start();
@@ -757,6 +793,7 @@ export class AgentService {
             ...this.integrationSnapshot,
             gateway: this.integrations,
             extras: this.mirrorExtras(),
+            log: this.opts.log,
           }),
         )
         .then((snap) => {
@@ -789,6 +826,7 @@ export class AgentService {
     this.deviceSignIns.cancelAll();
     if (this.snapshotTimer) clearTimeout(this.snapshotTimer);
     if (this.snapshotPoll) clearInterval(this.snapshotPoll);
+    if (this.accountsTimer) clearInterval(this.accountsTimer);
     this.handover.freeze();
     this.discovery.stop();
     this.codexWatch.stop();

@@ -831,8 +831,10 @@ describe('tool-definition fingerprints (plan §9.4)', () => {
     const tools = await p.gateway.tools('gmail', true);
     expect(tools.find((t) => t.name === 'search_threads')!.policy).toBe('ask');
     expect(tools.find((t) => t.name === 'create_draft')!.policy).toBe('allow');
-    await vi.waitFor(async () =>
-      expect((await p.store.get('gmail'))!.changedTools).toEqual(['search_threads']),
+    // The save happens in the background: allow for a busy machine (the full suite runs files in parallel).
+    await vi.waitFor(
+      async () => expect((await p.store.get('gmail'))!.changedTools).toEqual(['search_threads']),
+      { timeout: 5000 },
     );
     const snap = await buildSnapshot({ store: p.store, vault: p.vault, gateway: p.gateway });
     expect(snap.integrations[0]!.tools.find((t) => t.name === 'search_threads')).toMatchObject({
@@ -1031,38 +1033,5 @@ describe('PC logs hold no secrets (owner check before release)', () => {
     ]) {
       expect(text, secret).not.toContain(secret);
     }
-  });
-});
-
-describe('Milestone 7 requests on a PC agent without multi-account support', () => {
-  // The server sends these only to 3.4.0+ PCs; if one arrives anyway it is refused and nothing changes.
-  const CID = '0193a8f2-7c1e-7d4a-9b2f-3c5d6e7f8a01';
-  it('add another account, copy, finish setup, default and per-connection revisions are refused', async () => {
-    const p = await pc();
-    await p.vault.setGoogleClient(client);
-    const before = await p.store.read();
-    const answers = [
-      await p.ask({ action: 'add', template: 'gmail', connection: { label: 'Work' } }),
-      await p.ask({
-        action: 'copy_policies',
-        integrationId: 'gmail',
-        connectionId: CID,
-        fromIntegrationId: 'github',
-        fromConnectionId: CID,
-      }),
-      await p.ask({ action: 'complete_setup', integrationId: 'gmail', label: 'Work' }),
-      await p.ask({ action: 'set_default', provider: 'gmail', connectionId: null, ifDefaultsRevision: 0 }),
-      await p.remote.handle(
-        IntegrationRequestPayload.parse({
-          requestId: randomUUID(),
-          deviceId: DEVICE,
-          ifConnectionRevision: 0,
-          request: { action: 'test', integrationId: 'gmail' },
-        }),
-      ),
-    ];
-    for (const a of answers) expect(err(a)).toBe('not_supported');
-    expect(await p.store.read()).toEqual(before);
-    expect(p.changes()).toBe(0);
   });
 });

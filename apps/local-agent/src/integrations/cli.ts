@@ -3,20 +3,24 @@ import { readFile } from 'node:fs/promises';
 import { callLocalAgent } from '../local-client.js';
 import { agentHome } from '../paths.js';
 import { ask, bold, dim, green, interactive, line, red, yellow } from '../ui.js';
+import { ConnectionLabel, ProviderKey } from '@pocket-agent/protocol';
+import { capabilitiesFor, labelProblem } from '@pocket-agent/core';
+import { bearerOf, credentialAccount, githubAccount, googleAccount } from './account-verify.js';
+import { credentialMaterial, freshIds, providerFor } from './accounts.js';
 import { TEMPLATES } from './catalog.js';
-import { IntegrationId, type IntegrationInput, type ToolPolicy } from './config.js';
+import { IntegrationId, isPending, type IntegrationInput, type ToolPolicy } from './config.js';
 import { McpGateway, type ApprovalRequest, type Approver } from './gateway.js';
 import {
   buildAuthUrl,
-  exchangeCode,
+  exchangeCodeWithIdentity,
   parseRedirect,
   signInScopes,
   waitForLoopbackCode,
 } from './google-oauth.js';
+import { guardedFetch } from './net-guard.js';
+import { openIntegrations, type OpenedIntegrations } from './open.js';
 import { ensurePcKey, rotatePcKey } from './pc-key.js';
 import { loadConfig } from '../config.js';
-import { IntegrationStore } from './store.js';
-import { Vault } from './vault.js';
 
 /**
  * `pocket-agent mcp …`: manage this PC's MCP integrations. Configuration changes are written to
@@ -26,6 +30,29 @@ import { Vault } from './vault.js';
  * Secrets are never taken from the command line (other programs can read it): they are read
  * from stdin, or typed at a hidden prompt.
  */
+
+/** This home's integration files, wired together (one set per process; Milestone 7). */
+const openedByHome = new Map<string, OpenedIntegrations>();
+function opened(home: string): OpenedIntegrations {
+  let o = openedByHome.get(home);
+  if (!o)
+    openedByHome.set(
+      home,
+      (o = openIntegrations(home, {
+        log: (level, msg) => {
+          if (level === 'warn') console.error(dim(msg));
+        },
+      })),
+    );
+  return o;
+}
+
+/** Opened, with older files migrated and expired setups removed first. */
+async function ready(home: string): Promise<OpenedIntegrations> {
+  const o = opened(home);
+  await o.accounts.prepare().catch((err: Error) => fail(err.message));
+  return o;
+}
 
 function fail(msg: string): never {
   console.error(red(msg));
@@ -102,9 +129,11 @@ export const terminalApprover: Approver = {
 };
 
 function localGateway(home: string, approver?: Approver): McpGateway {
+  const o = opened(home);
   return new McpGateway({
-    store: IntegrationStore.inHome(home),
-    vault: Vault.inHome(home),
+    store: o.store,
+    vault: o.vault,
+    accounts: o.accounts,
     ...(approver ? { approver } : {}),
     log: (level, msg) => {
       if (level === 'warn') console.error(dim(msg));
@@ -133,6 +162,11 @@ export function registerMcpCommands(program: Command): void {
       const live = await callLocalAgent(home, 'GET', '/integrations').catch(() => null);
       const g = localGateway(home);
       await g.reload();
+      // After a rollback: accounts whose labels wait for a fresh account check get it now (Milestone 7 §9.5).
+      if ((await opened(home).store.list()).some((c) => c.pendingRestore)) {
+        await opened(home).accounts.verifyWaiting();
+        await g.reload();
+      }
       const views =
         live?.status === 200 && Array.isArray(live.body)
           ? (live.body as Awaited<ReturnType<McpGateway['list']>>)
@@ -146,6 +180,10 @@ export function registerMcpCommands(program: Command): void {
           v.transport,
           v.target,
           v.agents === 'all' ? 'all agents' : v.agents.join(', '),
+          v.label ? `"${v.label}"` : '',
+          v.identity ?? '',
+          v.isDefault ? 'default for reading' : '',
+          v.pending ? 'setup not finished' : '',
           v.signedIn === false ? 'not signed in' : '',
           missing.length ? `missing secret: ${missing.join(', ')}` : '',
           v.status.error ? `— ${v.status.error}` : '',
@@ -167,21 +205,37 @@ export function registerMcpCommands(program: Command): void {
     .command('add-template')
     .description('Add a ready-made integration (gmail, github, filesystem)')
     .argument('<template>')
-    .option('--id <id>', 'integration id (default: the template name)')
+    .option('--id <id>', 'integration id (default: the template name, or a new one for another account)')
+    .option('--label <label>', 'a name for this account, e.g. Work (several accounts of one service)')
     .option('--folder <path>', 'filesystem: a folder it may access (repeat for more)', collect)
-    .action(async (template: string, o: { id?: string; folder?: string[] }) => {
+    .action(async (template: string, o: { id?: string; label?: string; folder?: string[] }) => {
       const t = TEMPLATES[template];
       if (!t) fail(`Unknown template "${template}". See: pocket-agent mcp catalog`);
       const home = agentHome();
+      const { store } = await ready(home);
+      const file = await store.read();
       let input: IntegrationInput;
       try {
         input = t.build({ ...(o.id ? { id: o.id } : {}), ...(o.folder ? { folders: o.folder } : {}) });
       } catch (err) {
         fail((err as Error).message);
       }
-      const added = await IntegrationStore.inHome(home)
-        .add(input)
-        .catch((err: Error) => fail(err.message));
+      const provider = providerFor(input as Parameters<typeof providerFor>[0]);
+      // Another account of a service already here: a new, never-used id (Milestone 7).
+      if (
+        !o.id &&
+        (file.integrations.some((i) => i.id === input.id) || file.retired.handles.includes(input.id))
+      ) {
+        if (!capabilitiesFor(provider).multiple) fail(`${t.title} is already added.`);
+        input.id = freshIds(provider, file).handle;
+      }
+      if (o.label !== undefined) {
+        const taken = file.integrations.filter((i) => providerFor(i) === provider).map((i) => i.label);
+        const problem = labelProblem(o.label, taken);
+        if (problem) fail(problem);
+        input.label = ConnectionLabel.parse(o.label);
+      }
+      const added = await store.add(input).catch((err: Error) => fail(err.message));
       line('ok', 'Added', `${added.id} (${added.name})`);
       if (t.needs === 'google-sign-in') {
         console.log(
@@ -266,9 +320,7 @@ export function registerMcpCommands(program: Command): void {
         console.log(yellow('This server may reach private and local network addresses (CLI only).'));
       }
       const home = agentHome();
-      const added = await IntegrationStore.inHome(home)
-        .add(input)
-        .catch((err: Error) => fail(err.message));
+      const added = await (await ready(home)).store.add(input).catch((err: Error) => fail(err.message));
       line('ok', 'Added', `${added.id} (${added.transport.type})`);
       for (const s of added.secrets)
         console.log(`Next: ${bold(`pocket-agent mcp secret set ${added.id} ${s.name}`)}`);
@@ -281,8 +333,8 @@ export function registerMcpCommands(program: Command): void {
     .description('Remove an integration and forget its secrets and sign-in')
     .action(async (id: string) => {
       const home = agentHome();
-      if (!(await IntegrationStore.inHome(home).remove(id))) fail(`No integration "${id}".`);
-      await Vault.inHome(home).removeIntegration(id);
+      // Only this connection: its credentials and verified account go; other accounts are not touched.
+      if (!(await (await ready(home)).accounts.remove(id))) fail(`No integration "${id}".`);
       line('ok', 'Removed', id);
       await reloadAgent(home);
     });
@@ -297,9 +349,10 @@ export function registerMcpCommands(program: Command): void {
       .description(on ? 'Turn an integration on' : 'Turn an integration off (agents stop seeing it)')
       .action(async (id: string) => {
         const home = agentHome();
-        await IntegrationStore.inHome(home)
-          .setEnabled(id, on)
-          .catch((err: Error) => fail(err.message));
+        const { store } = await ready(home);
+        if (on && isPending(await store.require(id).catch((err: Error) => fail(err.message))))
+          fail(`${id} is not set up yet: finish adding it first (sign in, then name it).`);
+        await store.setEnabled(id, on).catch((err: Error) => fail(err.message));
         line('ok', on ? 'On' : 'Off', id);
         await reloadAgent(home);
       });
@@ -313,7 +366,9 @@ export function registerMcpCommands(program: Command): void {
     .action(async (id: string, list: string) => {
       const home = agentHome();
       const agents = list === 'all' ? 'all' : list.split(',').map((s) => s.trim());
-      await IntegrationStore.inHome(home)
+      await (
+        await ready(home)
+      ).store
         .update(id, (c) => {
           c.agents = agents as typeof c.agents;
         })
@@ -330,9 +385,8 @@ export function registerMcpCommands(program: Command): void {
     .description('Store a secret: typed at a hidden prompt, or piped on stdin')
     .action(async (id: string, name: string) => {
       const home = agentHome();
-      const config = await IntegrationStore.inHome(home)
-        .require(id)
-        .catch((err: Error) => fail(err.message));
+      const { store, vault, accounts } = await ready(home);
+      const config = await store.require(id).catch((err: Error) => fail(err.message));
       if (!config.secrets.some((s) => s.name === name)) {
         fail(
           `${id} has no secret "${name}" (it has: ${config.secrets.map((s) => s.name).join(', ') || 'none'})`,
@@ -340,7 +394,20 @@ export function registerMcpCommands(program: Command): void {
       }
       const value = await readSecret(`${name}: `);
       if (!value) fail('Nothing entered.');
-      await Vault.inHome(home).setSecret(id, name, value);
+      // Whose token it is, before it is stored: the same account can't be connected twice (Milestone 7).
+      const secrets = { ...((await vault.read()).integrations[id]?.secrets ?? {}), [name]: value };
+      const provider = providerFor(config);
+      const bearer = bearerOf(secrets);
+      await accounts
+        .accept(
+          config,
+          provider === 'github' && bearer
+            ? await githubAccount(config.allowPrivateNetwork ? fetch : guardedFetch(), bearer)
+            : credentialAccount(provider, credentialMaterial({ secrets })!),
+        )
+        .catch((err: Error) => fail(err.message));
+      await vault.setSecret(id, name, value);
+      await store.touch(id);
       line('ok', 'Stored', `${id} ${name} (encrypted on this PC)`);
       await reloadAgent(home);
     });
@@ -385,7 +452,7 @@ export function registerMcpCommands(program: Command): void {
         if (!known) fail(`${id} has no tool "${tool}".`);
         // Annotations come from the server's live list, so a sensitive tool is recognised.
         const live = await g.rawTool(id, tool);
-        await IntegrationStore.inHome(home).setToolPolicy(id, live ?? { name: tool }, policy as ToolPolicy);
+        await opened(home).store.setToolPolicy(id, live ?? { name: tool }, policy as ToolPolicy);
         line('ok', `${id}/${tool}`, policy);
       } catch (err) {
         fail((err as Error).message);
@@ -401,6 +468,8 @@ export function registerMcpCommands(program: Command): void {
     .description('Connect and list the tools')
     .action(async (id: string) => {
       const g = localGateway(agentHome());
+      await g.reload();
+      await opened(agentHome()).accounts.verifyWaiting();
       await g.reload();
       try {
         const s = await g.test(id);
@@ -471,7 +540,7 @@ export function registerMcpCommands(program: Command): void {
         fail('The JSON has no client_id / client_secret.');
       const redirectUri =
         o.redirectUri ?? registered.find((u) => /^http:\/\/(localhost|127\.0\.0\.1):\d+\//.test(u));
-      await Vault.inHome(agentHome()).setGoogleClient({
+      await opened(agentHome()).vault.setGoogleClient({
         clientId,
         clientSecret,
         ...(redirectUri ? { redirectUri } : {}),
@@ -498,11 +567,9 @@ export function registerMcpCommands(program: Command): void {
     .description('Sign in to Google for an integration (consent in any browser)')
     .action(async (id: string, o: { paste?: boolean }) => {
       const home = agentHome();
-      const config = await IntegrationStore.inHome(home)
-        .require(id)
-        .catch((err: Error) => fail(err.message));
+      const { store, vault, accounts } = await ready(home);
+      const config = await store.require(id).catch((err: Error) => fail(err.message));
       if (config.auth.kind !== 'google') fail(`${id} does not use Google sign-in.`);
-      const vault = Vault.inHome(home);
       const client = await vault.getGoogleClient();
       if (!client)
         fail('No Google client on this PC yet: pocket-agent mcp google client --file <client_secret.json>');
@@ -525,9 +592,20 @@ export function registerMcpCommands(program: Command): void {
           fail((err as Error).message);
         }
       }
-      const tokens = await exchangeCode(client, pending, code).catch((err: Error) => fail(err.message));
-      await vault.setGoogleTokens(id, tokens);
-      line('ok', 'Signed in', `${id} (tokens encrypted on this PC; refreshed directly with Google)`);
+      const signedIn = await exchangeCodeWithIdentity(client, pending, code).catch((err: Error) =>
+        fail(err.message),
+      );
+      // Same account on reconnect, never the same account twice (Milestone 7); refused tokens are dropped.
+      await accounts
+        .accept(config, googleAccount(signedIn.identity))
+        .catch((err: Error) => fail(err.message));
+      await vault.setGoogleTokens(id, signedIn.tokens);
+      await store.touch(id);
+      line(
+        'ok',
+        'Signed in',
+        `${id}${signedIn.identity?.email ? ` as ${signedIn.identity.email}` : ''} (tokens encrypted on this PC; refreshed directly with Google)`,
+      );
       await reloadAgent(home);
     });
 
@@ -537,7 +615,9 @@ export function registerMcpCommands(program: Command): void {
     .description('Forget the Google sign-in of an integration on this PC')
     .action(async (id: string) => {
       const home = agentHome();
-      await Vault.inHome(home).setGoogleTokens(id, undefined);
+      const { vault, store } = await ready(home);
+      await vault.setGoogleTokens(id, undefined);
+      await store.touch(id).catch(() => undefined);
       line(
         'ok',
         'Signed out',
@@ -550,7 +630,7 @@ export function registerMcpCommands(program: Command): void {
     .command('key')
     .description("This PC's integration key fingerprint: compare it with the one the app shows")
     .action(async () => {
-      const k = await ensurePcKey(Vault.inHome(agentHome()));
+      const k = await ensurePcKey(opened(agentHome()).vault);
       console.log(`Integration key of this PC:
 
   ${bold(k.fingerprint)}
@@ -568,7 +648,7 @@ The app shows the same code under Integrations → Verify this PC. Only confirm 
         );
         if (answer.trim().toLowerCase() !== 'yes') return void console.log('Nothing changed.');
       }
-      const k = await rotatePcKey(Vault.inHome(agentHome()));
+      const k = await rotatePcKey(opened(agentHome()).vault);
       line('ok', 'New key', k.fingerprint);
       console.log(
         'Verify it in the app (Integrations → Verify this PC) before setting secrets from the phone.',
@@ -581,7 +661,7 @@ The app shows the same code under Integrations → Verify this PC. Only confirm 
     .argument('<state>', 'enable | disable | status')
     .description('Allow or refuse integration changes from the app (default: allowed)')
     .action(async (state: string) => {
-      const store = IntegrationStore.inHome(agentHome());
+      const store = opened(agentHome()).store;
       if (state === 'status') {
         return void console.log(
           (await store.read()).phoneChanges
@@ -595,11 +675,99 @@ The app shows the same code under Integrations → Verify this PC. Only confirm 
       await reloadAgent(agentHome());
     });
 
+  // ---- Milestone 7: several accounts per service
+  mcp
+    .command('label')
+    .argument('<id>')
+    .argument('[label]', 'a name such as Work (leave out with --clear)')
+    .option('--clear', 'remove the name')
+    .description('Name an account, e.g. Work (shown in the app and to agents; never used as an id)')
+    .action(async (id: string, label: string | undefined, o: { clear?: boolean }) => {
+      const home = agentHome();
+      const { store } = await ready(home);
+      const config = await store.require(id).catch((err: Error) => fail(err.message));
+      if (!o.clear) {
+        if (!label) fail('Give a name, or --clear.');
+        const provider = providerFor(config);
+        const taken = (await store.list())
+          .filter((i) => i.id !== id && providerFor(i) === provider)
+          .map((i) => i.label);
+        const problem = labelProblem(label, taken);
+        if (problem) fail(problem);
+      }
+      await store
+        .update(id, (c) => {
+          c.label = o.clear ? null : ConnectionLabel.parse(label);
+        })
+        .catch((err: Error) => fail(err.message));
+      line('ok', id, o.clear ? 'no name' : `"${label}"`);
+      await reloadAgent(home);
+    });
+
+  mcp
+    .command('default')
+    .argument('<provider>', 'gmail, github, … (see: pocket-agent mcp list)')
+    .argument('<id>', 'the account to read from by default, or none')
+    .description('The account agents may use for reading when you do not name one (never for writing)')
+    .action(async (provider: string, id: string) => {
+      if (!ProviderKey.safeParse(provider).success) fail(`"${provider}" is not a provider name.`);
+      if (!capabilitiesFor(provider).defaultForReading) fail(`${provider} has no default account.`);
+      const home = agentHome();
+      const { store } = await ready(home);
+      let connectionId: string | null = null;
+      if (id !== 'none') {
+        const c = await store.require(id).catch((err: Error) => fail(err.message));
+        if (providerFor(c) !== provider) fail(`${id} is not a ${provider} account.`);
+        if (isPending(c) || c.pendingRestore) fail(`${id} is not set up yet.`);
+        connectionId = c.connectionId ?? null;
+      }
+      await store.transact((f) => {
+        const p = (f.providers[provider] ??= { defaultConnectionId: null, writesAsk: true });
+        p.defaultConnectionId = connectionId;
+        f.defaultsRevision += 1;
+      });
+      line('ok', `${provider} default for reading`, id === 'none' ? 'none' : id);
+      await reloadAgent(home);
+    });
+
+  mcp
+    .command('writes-ask')
+    .argument('<provider>')
+    .argument('<state>', 'on | off | status')
+    .description(
+      'With 2+ accounts of a service every action that changes something asks first (on by default). Sensitive actions always ask.',
+    )
+    .action(async (provider: string, state: string) => {
+      if (!ProviderKey.safeParse(provider).success) fail(`"${provider}" is not a provider name.`);
+      const home = agentHome();
+      const { store } = await ready(home);
+      if (state === 'status')
+        return void console.log(
+          (await store.read()).providers[provider]?.writesAsk === false
+            ? `${provider}: writes follow each tool's setting`
+            : `${provider}: with 2+ accounts, every write asks first`,
+        );
+      if (state !== 'on' && state !== 'off') fail('Use on, off or status.');
+      if (state === 'off' && interactive()) {
+        const answer = await ask(
+          `With several ${provider} accounts, tools set to Allow could then change things in an account without asking. Sensitive actions still ask. Continue? (yes/no)`,
+          'no',
+        );
+        if (answer.trim().toLowerCase() !== 'yes') return void console.log('Nothing changed.');
+      }
+      await store.transact((f) => {
+        const p = (f.providers[provider] ??= { defaultConnectionId: null, writesAsk: true });
+        p.writesAsk = state === 'on';
+      });
+      line('ok', provider, state === 'on' ? 'writes ask first (2+ accounts)' : 'writes follow tool settings');
+      await reloadAgent(home);
+    });
+
   mcp
     .command('reset-vault')
     .description('Delete every stored integration secret and sign-in on this PC')
     .action(async () => {
-      await Vault.inHome(agentHome()).reset();
+      await opened(agentHome()).vault.reset();
       line(
         'ok',
         'Vault deleted',

@@ -11,3 +11,4 @@ export * from './integration-accounts.js';
 export * from './connectors.js';
 export * from './connection-guide.js';
 export * from './connector-icons.js';
+export * from './shells.js';

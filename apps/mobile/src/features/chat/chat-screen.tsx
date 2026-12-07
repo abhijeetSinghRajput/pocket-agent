@@ -1,3 +1,4 @@
+import { ShellsChip } from '@/features/chat/shells';
 import {
   agentName,
   buildChat,
@@ -651,6 +652,7 @@ export function ChatScreen({ id }: { id: string }) {
                 paddingBottom: 12 + insets.bottom,
               }}
             >
+              <ShellsChip deviceId={s.deviceId} sessionId={s.externalSessionId} />
               <Composer
                 session={s}
                 onSending={() => {

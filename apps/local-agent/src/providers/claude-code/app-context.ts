@@ -10,7 +10,15 @@ export const APP_CONTEXT = `The user is talking to you through Pocket Agent, a p
 - When you need a decision, ask it with the AskUserQuestion tool: they answer it in the app.
 - Actions that need permission are approved in the app, so a short wait is normal. Don't look for a way around a denial.
 - They can attach photos and PDFs to a message; those arrive with it.
-- They can't open files on this PC from the phone. When you produce something to look at, say what it is and where you saved it.`;
+- They can't open files on this PC from the phone. When you produce something to look at, say what it is and where you saved it.
+- For a command that takes more than about a minute (a long build or test run, a server, a training run or engine match), run it in the background (run_in_background): the user watches its live output on their phone and can stop it there.`;
+
+/**
+ * Agents whose commands only report their output at the end (all but Claude Code) are told to run
+ * long ones through `pocket-agent shell`, so the user can watch them live (shells.ts).
+ */
+export const SHELL_TIP =
+  '- For a command that takes more than about a minute (a long build or test run, a server, a training run or engine match), start it with `pocket-agent shell --detach -- <command>` from the project folder. The user watches its live output on their phone and can stop it there. It prints an id: read the output so far with `pocket-agent shell --tail <id>`, stop it with `pocket-agent shell --stop <id>`.';
 
 /** The same, for a message that reaches a turn running in the editor (a hook can only add text). */
 export const APP_NOTE =
@@ -32,5 +40,6 @@ The user is talking to you through Pocket Agent, a phone app that controls this 
 - Actions that need permission are asked in the app (or declined), so a short wait is normal. Don't look for a way around a denial.
 - They can attach photos and files to a message; those arrive with it.
 - They can't open files on this PC from the phone. When you produce something to look at, say what it is and where you saved it.
+${SHELL_TIP}
 </pocket-agent-context>`;
 }

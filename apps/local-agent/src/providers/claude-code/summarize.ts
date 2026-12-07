@@ -147,7 +147,10 @@ export function summarizeToolOutput(toolName: string, raw: unknown): string {
       const r = raw as Json;
       const stdout = typeof r['stdout'] === 'string' ? r['stdout'] : '';
       const stderr = typeof r['stderr'] === 'string' ? r['stderr'] : '';
-      return truncate([stdout, stderr && `[stderr]\n${stderr}`].filter(Boolean).join('\n'), 4000);
+      // A background command: its id lets the PC follow its output (a live shell).
+      const task = typeof r['backgroundTaskId'] === 'string' ? r['backgroundTaskId'] : '';
+      const bg = /^[\w-]{1,64}$/.test(task) ? `Running in the background (task ${task}).` : '';
+      return truncate([bg, stdout, stderr && `[stderr]\n${stderr}`].filter(Boolean).join('\n'), 4000);
     }
     if (typeof raw === 'string') return truncate(raw, 4000);
   }

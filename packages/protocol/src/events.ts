@@ -8,6 +8,7 @@ import {
 import { AttachmentRefs } from './attachments.js';
 import { SessionCapabilities } from './capabilities.js';
 import { defineEvent } from './envelope.js';
+import { ShellChunk, ShellInfo, ShellReadRequest, ShellReadResultPayload } from './shells.js';
 import { SUBAGENT_EVENTS_MAX, SUBAGENTS_MAX, SubagentEvent, SubagentInfo } from './subagents.js';
 import {
   AgentStatus,
@@ -359,6 +360,18 @@ export const IntegrationIcon = defineEvent(
   }),
 );
 
+/** A live shell started, changed or ended (always sent; the app's list and timers follow it). */
+export const ShellUpdated = defineEvent('shell.updated', ShellInfo);
+/** New output of a shell a phone is watching. */
+export const ShellOutputChunk = defineEvent('shell.output', ShellChunk);
+/** The PC's answer to `shell.read`. */
+export const ShellReadResult = defineEvent('shell.read.result', ShellReadResultPayload);
+/** The PC's answer to `shell.stop`. */
+export const ShellStopped = defineEvent(
+  'shell.stopped',
+  z.object({ requestId: z.uuid(), stopped: z.boolean(), error: z.string().max(100).optional() }),
+);
+
 export const AgentToBackend = z.discriminatedUnion('eventType', [
   DeviceConnected,
   DeviceHeartbeat,
@@ -384,6 +397,10 @@ export const AgentToBackend = z.discriminatedUnion('eventType', [
   IntegrationsSnapshot,
   IntegrationResult,
   IntegrationIcon,
+  ShellUpdated,
+  ShellOutputChunk,
+  ShellReadResult,
+  ShellStopped,
 ]);
 export type AgentToBackend = z.infer<typeof AgentToBackend>;
 
@@ -524,6 +541,14 @@ export const ServerFeatures = defineEvent(
 /** A change to the PC's integrations, asked from the app (answered with `integration.result`). */
 export const IntegrationRequest = defineEvent('integration.request', IntegrationRequestPayload);
 
+/** Asks the PC for a chat's live shells and/or one shell's output (answered with `shell.read.result`). */
+export const ShellRead = defineEvent('shell.read', ShellReadRequest);
+/** Stops a live shell (answered with `shell.stopped`). */
+export const ShellStop = defineEvent(
+  'shell.stop',
+  z.object({ requestId: z.uuid(), shellId: ShellInfo.shape.shellId }),
+);
+
 export const BackendToAgent = z.discriminatedUnion('eventType', [
   CommandExecute,
   ApprovalDecision,
@@ -535,6 +560,8 @@ export const BackendToAgent = z.discriminatedUnion('eventType', [
   Ack,
   ServerFeatures,
   IntegrationRequest,
+  ShellRead,
+  ShellStop,
 ]);
 export type BackendToAgent = z.infer<typeof BackendToAgent>;
 
@@ -573,6 +600,11 @@ export const NotificationCreated = defineEvent(
   z.object({ notificationId: z.uuid() }),
 );
 
+/** A PC's live shell changed (relayed, not stored). */
+export const ShellChanged = defineEvent('shell.updated', ShellInfo.extend({ deviceId: z.uuid() }));
+/** New output of a watched shell (relayed, not stored). */
+export const ShellOutputLive = defineEvent('shell.output', ShellChunk.extend({ deviceId: z.uuid() }));
+
 export const BackendToWeb = z.discriminatedUnion('eventType', [
   DeviceStatusChanged,
   AgentStatusChanged,
@@ -583,5 +615,7 @@ export const BackendToWeb = z.discriminatedUnion('eventType', [
   NotificationCreated,
   WorkspaceFocus,
   IntegrationsChanged,
+  ShellChanged,
+  ShellOutputLive,
 ]);
 export type BackendToWeb = z.infer<typeof BackendToWeb>;

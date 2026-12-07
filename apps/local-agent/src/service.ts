@@ -70,6 +70,8 @@ import { readClaudeAccount } from './providers/claude-code/account.js';
 import os from 'node:os';
 import { watch as watch_, type FSWatcher } from 'node:fs';
 import { SessionRegistry, type SessionEventOut } from './sessions/registry.js';
+import { claudeBackgroundFile, claudeBackgroundTask, findClaudeTaskFile, Shells } from './shells.js';
+import { normalizeProjectPath } from './policy.js';
 
 export interface ServiceOptions {
   home: string;
@@ -127,6 +129,8 @@ export class AgentService {
   readonly wake: IdleWake;
   readonly link: AgentLink;
   readonly ingest: IngestServer;
+  /** Live shells the phone can watch (see shells.ts). */
+  readonly shells: Shells;
   /** MCP integrations on this PC, used by agents through the stdio bridge. */
   readonly integrations: McpGateway;
   private readonly integrationRemote: IntegrationRemote;
@@ -389,6 +393,14 @@ export class AgentService {
     ]) {
       runtime.integrations = chatServers;
     }
+    this.shells = new Shells({
+      // Live data: sent straight away, never queued (a lost chunk is asked for again).
+      send: (type, payload) => {
+        this.link.send(createEvent(type, payload));
+      },
+      log: opts.log,
+      sessionFor: (cwd) => this.sessionFor(cwd),
+    });
     this.ingest = new IngestServer(opts.home, {
       hook: (p) => this.hooks.handle(p),
       listSessions: () =>
@@ -410,9 +422,18 @@ export class AgentService {
         this.scheduleSnapshot();
       },
       listIntegrations: () => this.integrations.list(),
+      shells: {
+        start: (command, cwd) => this.shells.start(command, cwd),
+        list: () => this.shells.list(),
+        read: (id, from) => this.shells.read(id, from),
+        stop: (id) => this.shells.stop(id),
+      },
     });
 
-    this.link.on('connected', () => this.flush());
+    this.link.on('connected', () => {
+      this.flush();
+      this.shells.resend();
+    });
     // The server says again after every connect whether it supports integrations.
     this.link.on('disconnected', () => {
       this.integrationsOnServer = false;
@@ -443,6 +464,38 @@ export class AgentService {
         void listFolders(this.policy, folder).then((r) =>
           this.link.send(createEvent('folder.listed', { requestId, ...r })),
         );
+      }
+      if (msg.eventType === 'shell.read') {
+        // Answered straight away; the phone asks again for anything lost.
+        const { requestId, sessionId, shellId, from, watch } = msg.payload;
+        const shells = this.shells.list(sessionId);
+        if (shellId) {
+          const out = this.shells.read(shellId, from ?? 0);
+          if (!out) {
+            this.link.send(createEvent('shell.read.result', { requestId, shells, error: 'shell_not_found' }));
+          } else {
+            if (watch) this.shells.watch(shellId);
+            const { offset, text, next } = out;
+            this.link.send(
+              createEvent('shell.read.result', { requestId, shells, output: { offset, text, next } }),
+            );
+          }
+        } else this.link.send(createEvent('shell.read.result', { requestId, shells }));
+      }
+      if (msg.eventType === 'shell.stop') {
+        const { requestId, shellId } = msg.payload;
+        void this.shells
+          .stop(shellId)
+          .catch(() => false)
+          .then((stopped) =>
+            this.link.send(
+              createEvent('shell.stopped', {
+                requestId,
+                stopped,
+                ...(stopped ? {} : { error: 'not_running' }),
+              }),
+            ),
+          );
       }
       if (msg.eventType === 'command.withdraw') {
         // Take a waiting message back (to edit it in the app), wherever it waits.
@@ -532,9 +585,52 @@ export class AgentService {
   }
 
   private enqueue(event: SessionEventOut): void {
+    this.followBackgroundShell(event);
     this.handover.track(event);
     this.outbox.push(event);
     this.link.send(event);
+  }
+
+  /** A Claude Code background command started: follow its output file (a live shell). */
+  private followBackgroundShell(event: SessionEventOut): void {
+    if (event.eventType !== 'agent.tool.completed' || !event.sessionId) return;
+    const sessionId = event.sessionId;
+    const p = event.payload as { toolName?: string; input?: string; output?: string };
+    if (p.toolName !== 'Bash' || typeof p.output !== 'string') return;
+    // Managed chats see the file in the result's text; hooks give only the task id.
+    const named = claudeBackgroundFile(p.output);
+    const task = named ? undefined : claudeBackgroundTask(p.output);
+    if (!named && !task) return;
+    let command = '';
+    try {
+      command = String((JSON.parse(p.input ?? '{}') as { command?: unknown }).command ?? '');
+    } catch {
+      /* input not JSON */
+    }
+    if (!command) return;
+    void (named ? Promise.resolve(named) : findClaudeTaskFile(sessionId, task!)).then((file) => {
+      if (!file) return this.opts.log('warn', `background task ${task ?? ''}: output file not found`);
+      const session = this.registry.get(sessionId);
+      this.shells.followClaude({
+        sessionId,
+        command,
+        file,
+        ...(session ? { cwd: session.projectPath } : {}),
+      });
+    });
+  }
+
+  /** The chat a command started in `cwd` belongs to: the newest one whose folder holds it. */
+  private sessionFor(cwd: string): string | undefined {
+    const want = normalizeProjectPath(cwd);
+    const inside = (folder: string) => {
+      const f = normalizeProjectPath(folder);
+      return want === f || want.startsWith(f + path.sep);
+    };
+    const matches = this.registry.live().filter((s) => s.projectPath && inside(s.projectPath));
+    // Newest last (registration order); the deepest folder wins over a parent.
+    matches.sort((a, b) => a.projectPath.length - b.projectPath.length);
+    return matches.at(-1)?.externalSessionId;
   }
 
   private settingsEvent() {
@@ -786,6 +882,7 @@ export class AgentService {
   }
 
   async stop(): Promise<void> {
+    this.shells.dispose();
     this.deviceSignIns.cancelAll();
     if (this.snapshotTimer) clearTimeout(this.snapshotTimer);
     if (this.snapshotPoll) clearInterval(this.snapshotPoll);

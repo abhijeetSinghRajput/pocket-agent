@@ -26,7 +26,11 @@ type SessionEvent = Exclude<
       | 'command.withdrawn'
       | 'integrations.snapshot'
       | 'integration.result'
-      | 'integration.icon';
+      | 'integration.icon'
+      | 'shell.updated'
+      | 'shell.output'
+      | 'shell.read.result'
+      | 'shell.stopped';
   }
 >;
 

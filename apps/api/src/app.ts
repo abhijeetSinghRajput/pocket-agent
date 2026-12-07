@@ -29,6 +29,7 @@ import { limit } from './context.js';
 import { notificationRoutes } from './routes/notifications.js';
 import { sessionRoutes } from './routes/sessions.js';
 import { subagentRoutes } from './routes/subagents.js';
+import { shellRoutes } from './routes/shells.js';
 
 export interface AppDeps {
   env: Pick<Env, 'WEB_ORIGINS' | 'NODE_ENV'>;
@@ -119,6 +120,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     await app.register(pairingUserRoutes, services);
     await app.register(sessionRoutes, services);
     await app.register(subagentRoutes, services);
+    await app.register(shellRoutes, services);
     await app.register(agentGateway, services);
     await app.register(clientGateway, services);
     await app.register(retentionJob, services);

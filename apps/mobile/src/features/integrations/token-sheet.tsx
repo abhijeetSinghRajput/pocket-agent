@@ -4,13 +4,13 @@ import type { IntegrationMirror } from '@pocket-agent/protocol';
 import * as WebBrowser from 'expo-web-browser';
 import { ExternalLink } from 'lucide-react-native';
 import { useState } from 'react';
-import { useWindowDimensions, View } from 'react-native';
+import { ScrollView, useWindowDimensions, View } from 'react-native';
 import { Chip } from '@/features/integrations/parts';
 import { radius, useTheme } from '@/lib/theme';
 import { Button, Divider, T, buzz } from '@/ui/core';
 import { Notice } from '@/ui/feedback';
 import { Field } from '@/ui/form';
-import { Sheet, SheetScrollView } from '@/ui/sheet';
+import { Sheet } from '@/ui/sheet';
 
 const KIND_TITLE: Record<CredentialGuide['kind'], string> = {
   personal_access_token: 'Personal access token',
@@ -130,7 +130,7 @@ export function TokenSheet({
       }
       description="Encrypted on this phone so that only this PC can read it. It isn’t stored on the phone or the server."
     >
-      <SheetScrollView style={{ maxHeight: height * 0.62 }} keyboardShouldPersistTaps="handled">
+      <ScrollView style={{ maxHeight: height * 0.62 }} keyboardShouldPersistTaps="handled">
         <View style={{ gap: 12, paddingTop: 4, paddingBottom: 4 }}>
           {guide && <GuideBody guide={guide} />}
           {!ready ? (
@@ -198,7 +198,7 @@ export function TokenSheet({
             </>
           )}
         </View>
-      </SheetScrollView>
+      </ScrollView>
       <View style={{ gap: 8, paddingTop: 12 }}>
         <Button label="Cancel" variant="outline" size="lg" full disabled={pending} onPress={close} />
         <T variant="caption" tone="muted" center>

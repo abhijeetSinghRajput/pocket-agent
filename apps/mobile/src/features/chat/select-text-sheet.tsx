@@ -36,13 +36,7 @@ export function SelectTextSheet({
   const { height } = useWindowDimensions();
   const plain = plainText(text);
   return (
-    <Sheet
-      open={open}
-      onClose={onClose}
-      dragFromBody={false}
-      title="Select text"
-      description="Long-press to select, then copy."
-    >
+    <Sheet open={open} onClose={onClose} title="Select text" description="Long-press to select, then copy.">
       <ScrollView
         style={{ maxHeight: height * 0.55 }}
         contentContainerStyle={{ paddingBottom: 12 }}

@@ -12,7 +12,9 @@ import {
   pushIntegrationName,
   rollupStatus,
   scrubEmails,
+  accountErrorText,
   setupExpired,
+  setupTimeLeft,
   suggestLabel,
 } from '../src/integration-accounts.js';
 
@@ -234,5 +236,35 @@ describe('capabilities', () => {
     expect(capabilitiesFor('remote:mcp.example.com').noun.one).toBe('server');
     expect(capabilitiesFor('slack').noun.one).toBe('workspace');
     expect(capabilitiesFor('something-new').defaultForReading).toBe(false);
+  });
+});
+
+describe('setup time left and account errors (app text)', () => {
+  it('hours, then minutes; nothing when finished or expired', () => {
+    expect(
+      setupTimeLeft(
+        { setup: { state: 'pending', expiresAt: new Date(NOW + 5.5 * 3_600_000).toISOString() } },
+        NOW,
+      ),
+    ).toBe('Finish within 5 hours');
+    expect(
+      setupTimeLeft(
+        { setup: { state: 'pending', expiresAt: new Date(NOW + 61 * 60_000).toISOString() } },
+        NOW,
+      ),
+    ).toBe('Finish within 1 hour');
+    expect(
+      setupTimeLeft(
+        { setup: { state: 'pending', expiresAt: new Date(NOW + 40 * 60_000).toISOString() } },
+        NOW,
+      ),
+    ).toBe('Finish within 40 minutes');
+    expect(setupTimeLeft({ setup: { state: 'complete', expiresAt: null } }, NOW)).toBeNull();
+    expect(setupTimeLeft(expired, NOW)).toBeNull();
+  });
+  it('refused sign-ins', () => {
+    expect(accountErrorText('duplicate_account')).toMatch(/already connected/);
+    expect(accountErrorText('account_mismatch')).toMatch(/different account/);
+    expect(accountErrorText(null)).toBeNull();
   });
 });

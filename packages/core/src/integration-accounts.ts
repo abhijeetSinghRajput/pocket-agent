@@ -138,6 +138,25 @@ export function setupExpired(m: Pick<IntegrationMirror, 'setup'>, now = Date.now
   return !Number.isFinite(at) || at <= now;
 }
 
+/** "Finish within 5 hours" / "Finish within 40 minutes" for an unfinished setup; null when not pending. */
+export function setupTimeLeft(m: Pick<IntegrationMirror, 'setup'>, now = Date.now()): string | null {
+  if (!isPendingSetup(m) || setupExpired(m, now)) return null;
+  const ms = Date.parse(m.setup!.expiresAt!) - now;
+  const hours = Math.floor(ms / 3_600_000);
+  if (hours >= 1) return `Finish within ${hours} hour${hours === 1 ? '' : 's'}`;
+  const minutes = Math.max(1, Math.ceil(ms / 60_000));
+  return `Finish within ${minutes} minute${minutes === 1 ? '' : 's'}`;
+}
+
+/** What the app says about a refused sign-in on a connection. */
+export function accountErrorText(error: IntegrationMirror['accountError']): string | null {
+  if (error === 'duplicate_account')
+    return 'That account is already connected on this PC. Sign in with a different account.';
+  if (error === 'account_mismatch')
+    return 'You signed in with a different account than this one uses. Nothing changed.';
+  return null;
+}
+
 // ---------------------------------------------------------------- labels
 
 /** Normalises what the user typed (NFC, single spaces, trimmed). */

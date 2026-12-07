@@ -50,6 +50,7 @@ import { alpha, radius, useTheme } from '@/lib/theme';
 import { apiRequest } from '@/lib/api';
 import { getDraft, putBackFiles, saveDraft } from '@/lib/drafts';
 import { ConnectionStrip } from '@/ui/connection-strip';
+import { ChatGrantsStrip } from '@/features/chat/chat-grants';
 import { useToast } from '@/ui/toast';
 import { Button, buzz, IconButton, Press, T } from '@/ui/core';
 import { Roll, Skeleton } from '@/ui/feedback';
@@ -546,6 +547,7 @@ export function ChatScreen({ id }: { id: string }) {
         />
       )}
       <ConnectionStrip />
+      <ChatGrantsStrip session={s} events={feed.events} onChange={changed} />
       <SessionInfo session={s} open={infoOpen} onClose={() => setInfoOpen(false)} onChange={changed} />
 
       {/*

@@ -14,6 +14,7 @@ import { Dialog } from 'radix-ui';
 import { useCallback, useMemo, useState, useEffect } from 'react';
 import { duration } from '@/components/agents/agents-view';
 import { CapabilityList } from '@/components/agents/capabilities';
+import { ChatGrantsStrip } from '@/components/agents/chat-grants';
 import { AgentName, ChatMessages } from '@/components/agents/chat-messages';
 import { Composer, EndSessionButton, SessionControls, useCommands } from '@/components/agents/remote-control';
 import {
@@ -344,6 +345,7 @@ export function AgentDetail({ id }: { id: string }) {
         </div>
         <EndSessionButton session={s} onDone={changed} />
       </header>
+      <ChatGrantsStrip session={s} events={feed.events} onChange={changed} />
       <SessionInfo session={s} open={infoOpen} onOpenChange={setInfoOpen} onChange={changed} />
 
       {feed.status === 'loading' ? (

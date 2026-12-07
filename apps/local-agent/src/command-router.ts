@@ -1,7 +1,8 @@
 import { findConversation } from './providers/claude-code/conversation.js';
 import type { BackendToAgent, ProviderId, TurnEffort, TurnMode } from '@pocket-agent/protocol';
 import { filesNote, type AttachmentClient, type LocalFile } from './attachments.js';
-import { isAllowedProject, type Policy } from './policy.js';
+import { allowedFolder } from './folder-access.js';
+import type { Policy } from './policy.js';
 import type { CommandAck } from './providers/claude-code/instructions.js';
 import type { ObservedInstructions } from './providers/claude-code/instructions.js';
 import type { ManagedSessions } from './providers/claude-code/managed.js';
@@ -188,7 +189,7 @@ export class CommandRouter {
             if (!saved) return fail('conversation_not_found');
             projectPath = saved.cwd;
           } else {
-            const allowed = isAllowedProject(this.deps.policy(), p.projectPath);
+            const allowed = await allowedFolder(this.deps.policy(), p.projectPath);
             if (!allowed) return fail('project_not_allowed');
             projectPath = allowed.path;
           }
@@ -355,7 +356,7 @@ export class CommandRouter {
           return fail('session_running');
         const allowed = resume
           ? { path: p.projectPath }
-          : isAllowedProject(this.deps.policy(), p.projectPath);
+          : await allowedFolder(this.deps.policy(), p.projectPath);
         if (!allowed) return fail('project_not_allowed');
         let files: LocalFile[] = [];
         if (p.attachments?.length) {

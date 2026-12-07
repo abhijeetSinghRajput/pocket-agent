@@ -2252,6 +2252,9 @@
 }
 
 .pa-f-over {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   margin: 22px 0 6px;
   color: #8a827b;
   font-size: 12px;
@@ -2298,37 +2301,6 @@
   color: #a69d95;
 }
 
-/* The folder just allowed: a moment of the accent as it arrives */
-.pa-f-new {
-  border-radius: 14px;
-  animation: pa-f-new 1600ms ease-out both;
-}
-
-@keyframes pa-f-new {
-  0%,
-  30% {
-    background: color-mix(in srgb, var(--ss-accent) 14%, transparent);
-  }
-  100% {
-    background: transparent;
-  }
-}
-
-.pa-f-cmd {
-  margin-top: 18px;
-  padding: 14px 16px;
-  border-radius: 14px;
-  background: #1c1a19;
-  color: #f2ede8;
-  font-family: var(--ss-mono);
-  font-size: 13.5px;
-  white-space: nowrap;
-}
-
-.pa-f-muted {
-  color: #77706a;
-}
-
 /* Two devices, one place to look: the one that is not acting steps back (and behind, where they
    overlap, so the one in focus is whole) */
 .pa-dimmable {
@@ -2355,7 +2327,7 @@
     filter 520ms ease;
 }
 
-/* The command that allows a folder, and the folder it allowed: the accent */
+/* The command that sets which folders the phone may open, and its answer: the accent */
 .pa-f-term .pa-f-the-cmd .ss-term__cmd,
 .pa-f-allowed {
   color: var(--ss-accent);
@@ -2369,51 +2341,10 @@
   }
 }
 
-/* The folder demo's Add a workspace, as the app draws it */
-.pa-f-addbtn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  height: 48px;
-  margin-top: 8px;
-  border: 1.5px dashed rgba(32, 34, 37, 0.28);
-  border-radius: 14px;
-  background: #eaebee;
-  color: #202225;
-  font-size: 16px;
-  font-weight: 600;
-}
-
 .pa-f-head {
   display: flex;
   align-items: center;
   gap: 14px;
-}
-
-.pa-f-runon {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 18px;
-  color: #77706a;
-  font-size: 15px;
-}
-
-.pa-f-runon b {
-  color: #1d1b1a;
-  font-weight: 600;
-}
-
-.pa-f-view .pa-f-cmd {
-  margin-top: 16px;
-  padding: 16px;
-  white-space: normal;
-  line-height: 1.55;
-}
-
-.pa-f-accent {
-  color: var(--ss-accent);
 }
 
 .pa-f-primary {
@@ -2428,46 +2359,17 @@
   font-weight: 600;
 }
 
-.pa-f-btnlabel {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
+.pa-f-sub {
+  margin-top: 2px;
+  color: var(--ss-accent);
+  font-size: 12.5px;
 }
 
-.pa-f-status {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  margin-top: 16px;
-  font-size: 15px;
+.pa-f-title-sm {
+  font-size: 20px;
+  line-height: 1.2;
 }
 
-.pa-f-status b {
-  font-weight: 600;
-}
-
-.pa-f-status-mark {
-  color: #16a34a;
-}
-
-.pa-f-dot {
-  display: block;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--ss-accent);
-  animation: pa-f-breathe 1.6s ease-in-out infinite;
-}
-
-@keyframes pa-f-breathe {
-  50% {
-    opacity: 0.3;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .pa-f-dot {
-    animation: none;
-  }
+.pa-f-list {
+  margin-top: 14px;
 }

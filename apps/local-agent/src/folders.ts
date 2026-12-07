@@ -1,7 +1,8 @@
 import { FOLDER_LIST_MAX } from '@pocket-agent/protocol';
 import { readdir } from 'node:fs/promises';
 import path from 'node:path';
-import { isAllowedProject, type Policy } from './policy.js';
+import { allowedFolder, isBlockedFolder, type FolderEnv } from './folder-access.js';
+import type { Policy } from './policy.js';
 
 export interface FolderListing {
   folders: Array<{ name: string; path: string }>;
@@ -10,12 +11,13 @@ export interface FolderListing {
 }
 
 /**
- * The folders directly inside `folder`, for browsing from the app. Only an allowed project or a
- * folder inside one is listed (the PC decides, whatever the backend asked). Hidden folders (".git")
- * and links are left out: a link could lead outside the allowed folder. Names only, never files.
+ * The folders directly inside `folder`, for browsing from the app. Only a folder the phone may use
+ * is listed (folder-access.ts; the PC decides, whatever the backend asked). Hidden folders (".git"),
+ * system folders (in `all` mode) and links are left out: a link could lead somewhere not allowed.
+ * Names only, never files.
  */
-export async function listFolders(policy: Policy, folder: string): Promise<FolderListing> {
-  const allowed = isAllowedProject(policy, folder);
+export async function listFolders(policy: Policy, folder: string, env?: FolderEnv): Promise<FolderListing> {
+  const allowed = await allowedFolder(policy, folder, env);
   if (!allowed) return { folders: [], truncated: false, error: 'project_not_allowed' };
   let entries;
   try {
@@ -31,6 +33,7 @@ export async function listFolders(policy: Policy, folder: string): Promise<Folde
   const names = entries
     .filter((e) => e.isDirectory() && !e.name.startsWith('.'))
     .map((e) => e.name)
+    .filter((name) => policy.folderAccess !== 'all' || !isBlockedFolder(path.join(allowed.path, name), env))
     .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true }));
   return {
     folders: names.slice(0, FOLDER_LIST_MAX).map((name) => ({ name, path: path.join(allowed.path, name) })),

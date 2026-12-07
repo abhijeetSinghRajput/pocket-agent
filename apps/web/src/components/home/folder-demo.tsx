@@ -1,71 +1,39 @@
 'use client';
 
-import {
-  ArrowLeft,
-  Bot,
-  ChevronRight,
-  CircleCheck,
-  Copy,
-  Folder,
-  FolderPlus,
-  Monitor,
-  Plus,
-  Search,
-} from 'lucide-react';
+import { ArrowLeft, Bot, ChevronRight, Folder, Info, Plus, Search } from 'lucide-react';
 import { Camera, Caret, Collapse, Phone, Prompt, Stage, States, Window, type Act, type Rect } from './kit';
 import type { ProviderId } from '@pocket-agent/protocol';
+import type { ReactNode } from 'react';
 import { AgentLogo, AGENT_LOGOS } from '@/components/agents/agent-logos';
 import { useStageLook } from './look';
 import './home.css';
 
-// Allowing a folder, as it is done: on the phone, New chat lists the PC's workspaces and ends with
-// "Add a workspace"; a tap there shows the one command to run on the PC (only the PC decides which
-// folders the phone may use). The command is typed in the PC's terminal, the PC answers "Allowed",
-// the phone sees the new folder, and Done shows it in the list, ready for a chat. Words as the
-// app and the CLI say them (apps/mobile/src/features/sessions/new-chat-sheet.tsx,
-// apps/local-agent/src/cli.ts).
+// Starting a chat in any folder, as it is done: the PC says which folders the phone may open
+// (`pocket-agent folders`: home and every drive, not system or hidden folders), and on the phone
+// New chat lists Home and the drives; tapping goes into a drive, then a folder, and "Open in chat"
+// starts there. Words as the app and the CLI say them
+// (apps/mobile/src/features/sessions/new-chat-sheet.tsx, apps/local-agent/src/cli.ts).
 
-const COMMAND = String.raw`pocket-agent projects add C:\work\my-app`;
-const FOLDER = String.raw`C:\work\my-app`;
+const COMMAND = 'pocket-agent folders';
+
+type View = 'top' | 'drive' | 'work';
 
 type F = {
   /** New chat was tapped: its sheet is up over the chats. */
   sheet: boolean;
-  /** What the phone's sheet shows: the workspaces, or how to add one. */
-  view: 'list' | 'add';
+  /** Where the phone's sheet is: the PC's folders, inside D:, or inside D:\work. */
+  view: View;
   cmd: string;
   /** The command ran: the PC's answer. */
   ran: boolean;
-  /** The phone saw the new folder. */
-  added: boolean;
-  /** The new folder in the phone's list. */
-  listed: boolean;
   /** Where the eye belongs now: that device shows in full, the other steps back. */
   focus: 'pc' | 'phone' | 'both';
   /** The camera: pushed in on this (New chat, as it is tapped), or null for the whole scene. */
   zoom: Rect | null;
 };
 
-const START: F = {
-  sheet: false,
-  view: 'list',
-  cmd: '',
-  ran: false,
-  added: false,
-  listed: false,
-  focus: 'phone',
-  zoom: null,
-};
-const POSTER: F = {
-  sheet: true,
-  view: 'list',
-  cmd: COMMAND,
-  ran: true,
-  added: true,
-  listed: true,
-  focus: 'both',
-  zoom: null,
-};
+const START: F = { sheet: false, view: 'top', cmd: '', ran: false, focus: 'pc', zoom: null };
+const POSTER: F = { sheet: true, view: 'work', cmd: COMMAND, ran: true, focus: 'both', zoom: null };
 
 /** Where the finger rests when a loop starts (and ends). */
 const REST = { wide: { x: 600, y: 560 }, compact: { x: 320, y: 500 } };
@@ -74,8 +42,15 @@ const REST = { wide: { x: 600, y: 560 }, compact: { x: 320, y: 500 } };
 const CAMERA = 1000;
 
 async function script(a: Act<F>) {
-  await a.wait(800);
+  await a.wait(600);
+  // On the PC: which folders the phone may open
+  await a.type('cmd', COMMAND, { interval: 45 });
+  await a.wait(300);
+  await a.set({ ran: true });
+  await a.wait(1400);
   // On the phone: the camera moves in on New chat, it is tapped, its sheet rises, the camera pulls back
+  await a.set({ focus: 'phone' });
+  await a.wait(300);
   await a.set({ zoom: a.rect('new-chat', { layout: true }) });
   await a.wait(CAMERA + 100);
   await a.click({ at: 'new-chat', x: 0.5, y: 0.5 });
@@ -83,34 +58,20 @@ async function script(a: Act<F>) {
   await a.wait(500);
   await a.set({ zoom: null });
   await a.wait(CAMERA);
-  // Add a workspace
-  await a.click({ at: 'add-row', x: 0.35, y: 0.5 });
-  await a.set({ view: 'add' });
+  // Into the D: drive, then a folder on it
+  await a.click({ at: 'row-d', x: 0.4, y: 0.5 });
+  await a.set({ view: 'drive' });
+  await a.wait(1100);
+  await a.click({ at: 'row-work', x: 0.4, y: 0.5 });
+  await a.set({ view: 'work' });
   await a.wait(1300);
-  // On the PC: the one command
-  await a.set({ focus: 'pc' });
-  await a.wait(450);
-  await a.type('cmd', COMMAND, { interval: 42 });
-  await a.wait(350);
-  await a.set({ ran: true });
-  await a.wait(800);
-  // The phone sees it
-  await a.set({ focus: 'phone' });
-  await a.wait(300);
-  await a.set({ added: true });
-  await a.wait(1300);
-  await a.click({ at: 'add-done', x: 0.5, y: 0.5 });
-  await a.set({ view: 'list' });
-  await a.wait(250);
-  await a.set({ listed: true });
-  await a.wait(2600);
-  // Back the way it came, in view (no fade): the sheet closes over the chats, and the PC's terminal
-  // drops its answer and erases the command, so the next loop starts again at New chat.
+  await a.click({ at: 'open-in-chat', x: 0.5, y: 0.5 });
+  await a.wait(1600);
+  // Back the way it came: the sheet closes over the chats, the terminal erases its command.
   await a.set({ sheet: false });
   await a.wait(500);
-  // Out of sight under the chats now: the sheet goes back to its first page, before the new folder.
-  await a.snap({ view: 'list', listed: false, added: false });
-  await a.set({ ran: false });
+  await a.snap({ view: 'top' });
+  await a.set({ ran: false, focus: 'pc' });
   await a.wait(350);
   for (let n = COMMAND.length - 2; n > 0; n -= 2) {
     a.put({ cmd: COMMAND.slice(0, n) });
@@ -135,14 +96,14 @@ function Terminal({ s }: { s: F }) {
       <div>
         <span className="ok">✓</span> Online <span className="dim">· Studio-PC</span>
       </div>
-      {/* The command that allows the folder, in the accent */}
       <Prompt path="~" className="pa-f-the-cmd">
         {s.cmd}
         {!s.ran && <Caret still={s.cmd.length > 0 && s.cmd.length < COMMAND.length} />}
       </Prompt>
       <Collapse open={s.ran}>
         <div>
-          <span className="ok">✓</span> Allowed: <span className="pa-f-allowed">{FOLDER}</span>
+          <span className="pa-f-allowed">All folders</span>: home and every drive, except system folders
+          (Windows, Program Files, AppData) and hidden ones.
         </div>
       </Collapse>
       <Collapse open={s.ran}>
@@ -154,90 +115,58 @@ function Terminal({ s }: { s: F }) {
   );
 }
 
-function FolderRow({ name, path, target }: { name: string; path: string; target?: string }) {
+function FolderRow({
+  name,
+  path,
+  sub,
+  target,
+}: {
+  name: string;
+  path?: string;
+  sub?: string;
+  target?: string;
+}) {
   return (
     <div className="pa-f-row" data-target={target}>
       <Folder className="pa-f-folder" size={34} strokeWidth={1.2} aria-hidden />
       <div className="pa-f-text">
         <div className="pa-f-name">{name}</div>
-        <div className="pa-f-path">{path}</div>
+        {path && <div className="pa-f-path">{path}</div>}
+        {sub && <div className="pa-f-sub">{sub}</div>}
       </div>
       <ChevronRight size={18} className="pa-f-chev" aria-hidden />
     </div>
   );
 }
 
-function ListView({ s }: { s: F }) {
+function TopView() {
   return (
     <div className="pa-f-view">
       <div className="pa-f-title">New chat</div>
       <div className="pa-f-desc">Pick a folder on your PC. Claude Code starts there.</div>
-      <div className="pa-f-over">Workspaces on Studio-PC</div>
-      <FolderRow name="projects" path={String.raw`C:\Users\you\projects`} />
-      <Collapse open={s.listed}>
-        <div className="pa-f-new">
-          <FolderRow name="my-app" path={FOLDER} />
-        </div>
-      </Collapse>
-      <div className="pa-f-addbtn" data-target="add-row">
-        <FolderPlus size={18} strokeWidth={2} aria-hidden /> Add a workspace
+      <div className="pa-f-over">
+        Folders on Studio-PC <Info size={14} strokeWidth={2.2} aria-hidden />
       </div>
+      <FolderRow name="Home" path={String.raw`C:\Users\you`} sub="Browse folders inside" />
+      <FolderRow name="C:" path={'C:\\'} sub="Browse folders inside" />
+      <FolderRow name="D:" path={'D:\\'} sub="Browse folders inside" target="row-d" />
     </div>
   );
 }
 
-function AddView({ s }: { s: F }) {
+function Inside({ name, path, children }: { name: string; path: string; children: ReactNode }) {
   return (
     <div className="pa-f-view">
       <div className="pa-f-head">
         <ArrowLeft size={22} strokeWidth={2.2} aria-hidden />
-        <span className="pa-f-title">Add a workspace</span>
+        <div className="pa-f-text">
+          <div className="pa-f-title pa-f-title-sm">{name}</div>
+          <div className="pa-f-path">{path}</div>
+        </div>
       </div>
-      <div className="pa-f-runon">
-        <Monitor size={16} strokeWidth={2} aria-hidden /> Run on <b>Studio-PC</b>
-      </div>
-      <div className="pa-f-cmd">
-        <span className="pa-f-accent">❯</span> pocket-agent projects add{' '}
-        <span className="pa-f-accent">&quot;C:\path\to\folder&quot;</span>
-      </div>
-      <div className="pa-f-primary" data-target="add-done">
-        <States
-          value={s.added ? 'done' : 'copy'}
-          states={{
-            copy: (
-              <span className="pa-f-btnlabel">
-                <Copy size={18} strokeWidth={2.2} aria-hidden /> Copy command
-              </span>
-            ),
-            done: (
-              <span className="pa-f-btnlabel">
-                <CircleCheck size={18} strokeWidth={2.2} aria-hidden /> Done
-              </span>
-            ),
-          }}
-        />
-      </div>
-      <div className="pa-f-status" data-done={s.added || undefined}>
-        <States
-          className="pa-f-status-mark"
-          value={s.added ? 'done' : 'wait'}
-          states={{
-            wait: <span className="pa-f-dot" />,
-            done: <CircleCheck size={16} strokeWidth={2.4} />,
-          }}
-        />
-        <States
-          align="start"
-          value={s.added ? 'done' : 'wait'}
-          states={{
-            wait: <span className="pa-f-muted">Waiting for folder…</span>,
-            done: (
-              <span>
-                <b>my-app</b> was added
-              </span>
-            ),
-          }}
-        />
+      <div className="pa-f-list">{children}</div>
+      <div className="pa-f-primary" data-target="open-in-chat">
+        Open in chat
       </div>
     </div>
   );
@@ -342,7 +271,23 @@ function Screen({ s }: { s: F }) {
         <States
           align="start"
           value={s.view}
-          states={{ list: <ListView s={s} />, add: <AddView s={s} /> }}
+          states={{
+            top: <TopView />,
+            drive: (
+              <Inside name="D:" path={'D:\\'}>
+                <FolderRow name="games" />
+                <FolderRow name="photos" />
+                <FolderRow name="work" target="row-work" />
+              </Inside>
+            ),
+            work: (
+              <Inside name="work" path={String.raw`D:\work`}>
+                <FolderRow name="api" />
+                <FolderRow name="my-app" />
+                <FolderRow name="website" />
+              </Inside>
+            ),
+          }}
           className="pa-f-views"
         />
       </div>

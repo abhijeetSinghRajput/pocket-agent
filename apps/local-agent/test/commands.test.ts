@@ -68,6 +68,7 @@ function harness(policy: Partial<Policy> = {}) {
   const observed = new ObservedInstructions(registry, ack as never);
   const full: Policy = {
     projects: [],
+    folderAccess: 'allowed',
     observedInstructions: false,
     shareAttachments: false,
     remoteApproval: false,
@@ -84,13 +85,19 @@ describe('PC policy', () => {
     const home = mkdtempSync(path.join(os.tmpdir(), 'pocket-agent-policy-'));
     expect(await loadPolicy(home)).toEqual({
       projects: [],
+      folderAccess: 'all',
       observedInstructions: false,
       shareAttachments: false,
       remoteApproval: true,
     });
     const { writeFile } = await import('node:fs/promises');
     await writeFile(path.join(home, 'policy.json'), '{"observedInstructions": "yes please"}');
-    expect(await loadPolicy(home)).toMatchObject({ observedInstructions: false, remoteApproval: false });
+    expect(await loadPolicy(home)).toMatchObject({
+      observedInstructions: false,
+      remoteApproval: false,
+      // A corrupt file must not open every folder.
+      folderAccess: 'allowed',
+    });
     await writeFile(path.join(home, 'policy.json'), '{ not json');
     expect((await loadPolicy(home)).remoteApproval).toBe(false);
     // Turned off by the PC owner: stays off.
@@ -98,6 +105,7 @@ describe('PC policy', () => {
     expect((await loadPolicy(home)).remoteApproval).toBe(false);
     await savePolicy(home, {
       projects: [{ name: 'api', path: 'C:\\Work\\API' }],
+      folderAccess: 'allowed',
       observedInstructions: true,
       shareAttachments: false,
       remoteApproval: false,
@@ -108,6 +116,7 @@ describe('PC policy', () => {
   it('allows a project folder and everything inside it (case-insensitive on Windows), never a sibling', () => {
     const policy: Policy = {
       projects: [{ name: 'api', path: 'C:\\Work\\API' }],
+      folderAccess: 'allowed',
       observedInstructions: false,
       shareAttachments: false,
       remoteApproval: false,
@@ -294,6 +303,7 @@ describe('continuing an ended session', () => {
     const policy: Policy = {
       // Continuing needs no allowed folder: it runs where the conversation ran.
       projects: [],
+      folderAccess: 'allowed',
       observedInstructions: false,
       shareAttachments: false,
       remoteApproval: false,

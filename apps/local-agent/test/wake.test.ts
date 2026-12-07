@@ -85,6 +85,7 @@ function setup(policy: Partial<Policy> = {}, keepMs?: number) {
   const wake = new IdleWake(registry, sdk.fn, ack as never, undefined, undefined, undefined, keepMs);
   const full: Policy = {
     projects: [],
+    folderAccess: 'allowed',
     observedInstructions: true,
     shareAttachments: false,
     remoteApproval: false,

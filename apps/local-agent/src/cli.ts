@@ -359,7 +359,7 @@ async function connectThisPc(codeArg: string | undefined, opts: ConnectOptions):
   const policy = await loadPolicy(ctx.home);
   const policyBefore = JSON.stringify(policy);
   const requested = opts.workspace ?? [];
-  if (!requested.length && !policy.projects.length && ask_) {
+  if (!requested.length && !policy.projects.length && policy.folderAccess !== 'all' && ask_) {
     const cwd = process.cwd();
     const suggestion = normalizeProjectPath(cwd) === normalizeProjectPath(os.homedir()) ? '' : cwd;
     const answer = await ask(
@@ -370,6 +370,7 @@ async function connectThisPc(codeArg: string | undefined, opts: ConnectOptions):
   }
   const added = await addWorkspaces(policy, requested);
   if (added.length) for (const p of added) line('ok', 'Workspace', p);
+  else if (policy.folderAccess === 'all') line('ok', 'Folders', 'all (home + drives, not system folders)');
   else if (policy.projects.length) line('ok', 'Workspaces', `${policy.projects.length} allowed`);
   else line('info', 'Workspace', 'none yet (add one later: pocket-agent projects add <folder>)');
 
@@ -761,16 +762,22 @@ async function runChecks(full: boolean): Promise<Check[]> {
   const policy = await loadPolicy(ctx.home);
   const missing = await missingWorkspaces(ctx.home);
   checks.push(
-    missing.length
+    policy.folderAccess === 'all'
       ? {
-          label: 'Workspaces',
-          mark: 'warn',
-          detail: `${missing.length} folder(s) no longer exist`,
-          hint: missing.map((m) => `pocket-agent projects remove "${m}"`).join('\n'),
+          label: 'Folders',
+          mark: 'ok',
+          detail: 'all (home + drives, not system folders) · pocket-agent folders restrict',
         }
-      : policy.projects.length
-        ? { label: 'Workspaces', mark: 'ok', detail: `${policy.projects.length} allowed` }
-        : { label: 'Workspaces', mark: 'info', detail: 'none (pocket-agent projects add <folder>)' },
+      : missing.length
+        ? {
+            label: 'Workspaces',
+            mark: 'warn',
+            detail: `${missing.length} folder(s) no longer exist`,
+            hint: missing.map((m) => `pocket-agent projects remove "${m}"`).join('\n'),
+          }
+        : policy.projects.length
+          ? { label: 'Workspaces', mark: 'ok', detail: `${policy.projects.length} allowed` }
+          : { label: 'Workspaces', mark: 'info', detail: 'none (pocket-agent projects add <folder>)' },
     {
       label: 'Phone approvals',
       mark: policy.remoteApproval ? 'ok' : 'info',
@@ -1156,6 +1163,27 @@ export function buildCli(): Command {
     if (!list.length) return console.log('No projects. Add one with: pocket-agent projects add <folder>');
     for (const p of list) console.log(`${p.name.padEnd(24)} ${p.path}`);
   });
+
+  program
+    .command('folders')
+    .description('Which folders the phone may open: all (home + drives) or only allowed projects')
+    .argument('[mode]', 'all | restrict | status', 'status')
+    .action(async (mode: string) => {
+      const home = agentHome();
+      const policy = await loadPolicy(home);
+      const show = (p: Policy) =>
+        console.log(
+          p.folderAccess === 'all'
+            ? 'All folders: home and every drive, except system folders (Windows, Program Files, AppData) and hidden ones.'
+            : `Only allowed projects (${p.projects.length}). Manage them with: pocket-agent projects add|remove|list`,
+        );
+      if (mode === 'status') return show(policy);
+      if (mode !== 'all' && mode !== 'restrict') fail('Use: pocket-agent folders all | restrict | status');
+      const next: Policy = { ...policy, folderAccess: mode === 'all' ? 'all' : 'allowed' };
+      await savePolicy(home, next);
+      show(next);
+      await reloadAgent();
+    });
 
   const instructions = program
     .command('instructions')

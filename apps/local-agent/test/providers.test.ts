@@ -71,6 +71,7 @@ function harness(withCodex: boolean) {
   const observed = new ObservedInstructions(registry, ack as never);
   const policy: Policy = {
     projects: [{ name: 'p', path: project }],
+    folderAccess: 'allowed',
     observedInstructions: true,
     shareAttachments: false,
     remoteApproval: false,

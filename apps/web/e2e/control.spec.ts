@@ -121,10 +121,11 @@ test('without the PC owner’s consent, sessions they started cannot be instruct
   // The Stop hook never answers either.
   expect(hook(env, h['Stop']!)).toBe('');
 
-  // New session: no project allowed on the PC yet → the dialog explains how to allow one.
+  // New session: the PC opens every folder by default → the dialog starts at its home folder.
   await page.goto('/chat');
   await page.getByRole('button', { name: 'New chat' }).click();
-  await expect(page.getByTestId('no-projects')).toContainText('pocket-agent projects add');
+  await expect(page.getByRole('button', { name: 'Open Home' })).toBeVisible();
+  await expect(page.getByTestId('no-projects')).toHaveCount(0);
 
   agent.kill();
   await agent.exited;

@@ -16,6 +16,7 @@ function workspace() {
 
 const policyFor = (root: string): Policy => ({
   projects: [{ name: 'ws', path: root }],
+  folderAccess: 'allowed',
   observedInstructions: false,
   shareAttachments: false,
   remoteApproval: false,

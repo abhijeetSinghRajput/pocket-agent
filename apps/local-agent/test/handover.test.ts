@@ -98,6 +98,7 @@ describe('chats kept across a PC agent restart', () => {
     } as unknown as ManagedSessions;
     const policy: Policy = {
       projects: [],
+      folderAccess: 'allowed',
       observedInstructions: true,
       shareAttachments: false,
       remoteApproval: false,

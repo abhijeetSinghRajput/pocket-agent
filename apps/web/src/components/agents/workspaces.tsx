@@ -104,21 +104,14 @@ export function Workspaces() {
         ))}
       </div>
       <h3 className="mt-2 px-1 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-        {selected ? `Workspaces on ${selected.name}` : 'Workspaces'}
+        {selected ? `Folders on ${selected.name}` : 'Folders'}
       </h3>
       {total === 0 ? (
         <div className="flex flex-col gap-2.5" data-testid="no-workspaces">
           <p className="px-1 text-sm text-muted-foreground">
-            No workspaces yet. Allow a project folder on your PC, then start a chat in it here:
+            Update Pocket Agent on your PC to open any of its folders here:
           </p>
-          <TerminalGuide
-            steps={[
-              {
-                command: String.raw`pocket-agent projects add C:\work\my-app`,
-                output: String.raw`Allowed: C:\work\my-app`,
-              },
-            ]}
-          />
+          <TerminalGuide steps={[{ command: 'pocket-agent update' }]} />
         </div>
       ) : (
         <div className="flex flex-col">

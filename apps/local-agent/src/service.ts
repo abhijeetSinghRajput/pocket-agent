@@ -11,6 +11,7 @@ import { Handover } from './sessions/handover.js';
 import { CommandRouter, type FullAck } from './command-router.js';
 import { runInstaller, type InstallResult } from './installers.js';
 import { isHelperSession } from './providers/claude-code/helper-sessions.js';
+import { folderRoots } from './folder-access.js';
 import { listFolders } from './folders.js';
 import { IngestServer } from './ingest-server.js';
 import { McpGateway } from './integrations/gateway.js';
@@ -149,10 +150,13 @@ export class AgentService {
   private hooksInstalled = false;
   private policy: Policy = {
     projects: [],
+    folderAccess: 'allowed',
     observedInstructions: false,
     shareAttachments: false,
     remoteApproval: false,
   };
+  /** Where browsing starts when every folder is allowed (home + drives), read at start and reload. */
+  private folderRoots: Array<{ name: string; path: string }> = [];
   /** Set from the dashboard (config.update), on by default. Only matters for sessions the user started. */
   private awayMode = true;
   /** Models Claude Code offers on this PC (read once after start). */
@@ -535,7 +539,8 @@ export class AgentService {
 
   private settingsEvent() {
     return createEvent('device.settings', {
-      projects: this.policy.projects.slice(0, 50),
+      // Where the phone may start chats: every drive + home (all folders), or the allowed list.
+      projects: (this.policy.folderAccess === 'all' ? this.folderRoots : this.policy.projects).slice(0, 50),
       observedInstructions: this.policy.observedInstructions,
       remoteApproval: this.policy.remoteApproval,
       models: this.models,
@@ -670,6 +675,7 @@ export class AgentService {
   /** Re-reads policy.json (after `pocket-agent projects …` / `instructions …`) and tells the backend. */
   async reloadPolicy(focus?: string): Promise<void> {
     this.policy = await loadPolicy(this.opts.home);
+    this.folderRoots = await folderRoots().catch(() => []);
     this.hooks.refreshCapabilities();
     this.managed.refreshCapabilities();
     const settings = this.settingsEvent();
@@ -694,6 +700,7 @@ export class AgentService {
           .catch((err: Error) => this.opts.log('warn', `could not update the hooks: ${err.message}`));
     }
     this.policy = await loadPolicy(this.opts.home);
+    this.folderRoots = await folderRoots().catch(() => []);
     // A broken integrations file must not stop the agent: integrations stay off until it is fixed.
     await this.integrations
       .reload()

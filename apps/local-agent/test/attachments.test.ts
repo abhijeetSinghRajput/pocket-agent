@@ -133,6 +133,7 @@ function harness(download: (id: string, refs: AttachmentRef[]) => Promise<LocalF
   const wake = new IdleWake(registry, sdk, ack as never);
   const policy: Policy = {
     projects: [],
+    folderAccess: 'allowed',
     observedInstructions: true,
     shareAttachments: false,
     remoteApproval: false,

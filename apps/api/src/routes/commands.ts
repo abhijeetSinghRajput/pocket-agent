@@ -295,7 +295,7 @@ export async function commandRoutes(app: FastifyInstance, ctx: Services): Promis
       return bad(
         reply,
         'project_not_allowed',
-        'That folder is not on this PC’s project list. Add it on the PC with `pocket-agent projects add <folder>`.',
+        'That folder can’t be opened from here: it’s a system or hidden folder, or the PC allows only some folders (see `pocket-agent folders` on the PC).',
         400,
       );
     }
@@ -401,7 +401,7 @@ export async function commandRoutes(app: FastifyInstance, ctx: Services): Promis
       return bad(
         reply,
         'project_not_allowed',
-        'This session’s folder is not on the PC’s project list. Add it on the PC with `pocket-agent projects add <folder>`.',
+        'This session’s folder can’t be opened from here. Run `pocket-agent update` on the PC.',
         400,
       );
     }

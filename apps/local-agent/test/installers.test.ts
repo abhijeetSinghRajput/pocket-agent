@@ -86,6 +86,7 @@ describe('agent.install command', () => {
       observed: new ObservedInstructions(registry, ack as never),
       policy: () => ({
         projects: [],
+        folderAccess: 'allowed',
         observedInstructions: false,
         shareAttachments: false,
         remoteApproval: false,

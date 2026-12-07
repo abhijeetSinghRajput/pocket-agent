@@ -155,21 +155,14 @@ export function Workspaces() {
       </ScrollView>
 
       <T variant="overline" tone="muted" style={{ marginTop: 8 }}>
-        {selected ? `Workspaces on ${selected.name}` : 'Workspaces'}
+        {selected ? `Folders on ${selected.name}` : 'Folders'}
       </T>
       {total === 0 ? (
         <View testID="no-workspaces" style={{ gap: 10 }}>
           <T variant="small" tone="muted">
-            No workspaces yet. Allow a project folder on your PC, then start a chat in it here:
+            Update Pocket Agent on your PC to open any of its folders here:
           </T>
-          <TerminalGuide
-            steps={[
-              {
-                command: String.raw`pocket-agent projects add C:\work\my-app`,
-                output: String.raw`Allowed: C:\work\my-app`,
-              },
-            ]}
-          />
+          <TerminalGuide steps={[{ command: 'pocket-agent update' }]} />
         </View>
       ) : (
         <View style={{ marginHorizontal: -4 }}>

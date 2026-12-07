@@ -27,7 +27,7 @@ const ERRORS: Record<string, string> = {
   instructions_disabled_on_pc: 'Instructions to this session are turned off on your PC.',
   hooks_not_connected:
     'This session started before Pocket Agent hooks were installed; restart it on your PC.',
-  project_not_allowed: 'That folder is not on your PC’s project list.',
+  project_not_allowed: 'That folder can’t be opened from here (a system or hidden folder, or not allowed on the PC).',
   not_a_managed_session: 'Only sessions started by Pocket Agent can be controlled this way.',
   interrupted: 'Interrupted before it finished.',
   attachment_download_failed: 'Your PC could not download the attached file, so the message was not run.',

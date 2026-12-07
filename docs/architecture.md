@@ -181,6 +181,12 @@ Agent SDK query() ◄── `pocket-agent run` ──► ManagedSessions ──�
 - **The PC decides.** `policy.json` in the agent state dir holds `projects` (the allow-list for remote session starts) and
   `observedInstructions` (off by default). The CLI edits it and tells the running agent to reload, and the agent reports it to
   the backend as `device.settings`, for display only. Every command is checked against it on the PC.
+- **Folder access (since agent 3.3.0, owner decision 2026-12-07).** `policy.folderAccess` is `all` by default: the phone may
+  browse and start chats in the home folder and every drive (OpenCode-style; there is no "add a workspace" any more), except
+  system folders (Windows, Program Files, ProgramData, AppData, ~/Library, /etc…) and hidden ones; a link is checked again at
+  its real location (`folder-access.ts`). The agent reports home + drives as its `projects`, so the backend's own check passes.
+  `pocket-agent folders restrict` switches back to `allowed` (only `projects`); the phone can't change it. A corrupt
+  `policy.json` means `allowed`.
 - **Commands** (`instruction`, `session.start`, `interrupt`, `session.stop`) are recorded in Postgres first, then
   delivered through Redis pub/sub to the instance holding the device's socket. Status comes back as `command.ack` through the agent's
   outbox and only moves forward. Commands expire, and an offline PC means immediate failure.

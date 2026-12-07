@@ -55,9 +55,9 @@ const STEPS = [
 ];
 
 const FOLDER_STEPS = [
-  'On your phone, tap New chat, then Add a workspace.',
-  'On your PC, run the command it shows, with your folder.',
-  'The folder appears on your phone. Start a chat in it.',
+  'On your phone, tap New chat.',
+  'Open Home or a drive, then the folders inside it.',
+  'Pick your project folder and start a chat in it.',
 ];
 
 /** Where Pocket Agent goes further than Remote Control: the rows of the comparison below, short. */
@@ -266,7 +266,7 @@ export default function HomePage() {
               </ol>
               <div className="mx-auto mt-20 max-w-190 min-w-0 sm:mt-24">
                 <h3 className="text-center text-2xl font-semibold tracking-tight text-balance">
-                  Add a workspace, only the folders you allow
+                  Any folder on your PC, from your phone
                 </h3>
                 <ol className="mt-6 grid gap-3 text-[15px] sm:grid-cols-3">
                   {FOLDER_STEPS.map((step, i) => (
@@ -278,16 +278,13 @@ export default function HomePage() {
                     </li>
                   ))}
                 </ol>
-                <div className="mt-8 flex flex-col items-center gap-2.5">
-                  <div className="hh-pill pr-1.5!">
-                    <code>pocket-agent projects add .</code>
-                    <CopyButton value="pocket-agent projects add ." className="shrink-0" />
-                  </div>
-                  <p className="text-xs text-muted-foreground">Run it inside the folder you want to allow.</p>
-                </div>
+                <p className="mt-6 text-center text-xs text-pretty text-muted-foreground">
+                  System and hidden folders stay off the list. To allow only some folders, run{' '}
+                  <code>pocket-agent folders restrict</code> on the PC.
+                </p>
                 <figure
                   className="mx-auto mt-10 max-w-165"
-                  aria-label="Allowing a folder: the command on the PC, the folder on the phone"
+                  aria-label="Starting a chat: browsing from Home to a project folder on the phone"
                 >
                   <FolderDemo />
                 </figure>

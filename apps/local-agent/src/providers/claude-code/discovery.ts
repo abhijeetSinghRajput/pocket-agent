@@ -18,6 +18,8 @@ export interface DiscoveredSession {
   kind?: string;
   entrypoint?: string;
   name?: string;
+  /** A pre-started Claude Code process waiting to be used: not a conversation (yet). */
+  spare?: boolean;
 }
 
 export function pidAlive(pid: number): boolean {
@@ -54,6 +56,7 @@ export async function readSessionsDir(dir: string): Promise<DiscoveredSession[]>
         ...(str('kind') ? { kind: str('kind') } : {}),
         ...(str('entrypoint') ? { entrypoint: str('entrypoint') } : {}),
         ...(str('name') ? { name: str('name') } : {}),
+        ...(j['spare'] === true ? { spare: true } : {}),
       });
     } catch {
       // partially written or unknown format: skip
@@ -72,6 +75,14 @@ export class ClaudeDiscovery {
   private timer: NodeJS.Timeout | null = null;
   /** Sessions this scanner has seen, with their pid, so it can tell when they exit. */
   private readonly seen = new Map<string, number>();
+  /**
+   * Processes that ran one of our own sessions (app chats, helpers). Claude Code can switch the
+   * session id written in a process's file (spare processes, adopted sessions); whatever id it shows
+   * later, such a process is still ours and never a chat of its own.
+   */
+  private readonly ourPids = new Set<number>();
+  /** Not-yet-announced sessions found by the last scan: one must be found twice to count. */
+  private candidates = new Set<string>();
 
   constructor(
     private readonly dir: string,
@@ -95,14 +106,22 @@ export class ClaudeDiscovery {
 
   async scan(): Promise<void> {
     const alive = this.opts.alive ?? pidAlive;
-    const found = (await readSessionsDir(this.dir)).filter(
-      (d) => !this.opts.isManaged(d.sessionId) && alive(d.pid),
-    );
+    const all = (await readSessionsDir(this.dir)).filter((d) => alive(d.pid));
+    for (const pid of this.ourPids) if (!all.some((d) => d.pid === pid)) this.ourPids.delete(pid);
+    for (const d of all) if (this.opts.isManaged(d.sessionId)) this.ourPids.add(d.pid);
+    const found = all.filter((d) => !d.spare && !this.ourPids.has(d.pid));
     const live = new Set(found.map((d) => d.sessionId));
+    const candidates = new Set<string>();
 
     for (const d of found) {
-      this.seen.set(d.sessionId, d.pid);
       const tracked = this.registry.get(d.sessionId);
+      // A process seen once may be gone or renamed a moment later (Claude Code starting up, a short
+      // helper): only a session still there on the next scan becomes a chat.
+      if (!tracked && !this.seen.has(d.sessionId) && !this.candidates.has(d.sessionId)) {
+        candidates.add(d.sessionId);
+        continue;
+      }
+      this.seen.set(d.sessionId, d.pid);
       const status = mapStatus(d.status);
       const metadata = {
         ...(d.entrypoint ? { entrypoint: d.entrypoint } : {}),
@@ -133,6 +152,8 @@ export class ClaudeDiscovery {
       // Hooks are precise; use the coarse file status only for sessions without hook data.
       if (!tracked.sources.has('hooks') && status) this.registry.setStatus(d.sessionId, status);
     }
+
+    this.candidates = candidates;
 
     // A session we saw via its process file whose process is gone has ended.
     for (const [sessionId] of this.seen) {

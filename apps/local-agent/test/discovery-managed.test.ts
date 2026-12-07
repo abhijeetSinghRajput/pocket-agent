@@ -59,6 +59,9 @@ describe('discovery (~/.claude/sessions)', () => {
       hooksInstalled: () => false,
       alive: () => alive,
     });
+    // Found once: not a chat yet (it may be a process starting up or a short helper).
+    await disc.scan();
+    expect(events).toEqual([]);
     await disc.scan();
     expect(events[0]!.eventType).toBe('agent.session.started');
     expect(events[0]!.payload).toMatchObject({
@@ -101,6 +104,31 @@ describe('discovery (~/.claude/sessions)', () => {
       alive: () => true,
     }).scan();
     expect(events).toEqual([]);
+  });
+
+  it('never lists spare processes, short-lived ones, or our own process under another id', async () => {
+    const d = dir({
+      '400.json': { pid: 400, sessionId: 'spare-id', cwd: 'C:\\x', status: 'idle', spare: true },
+      '401.json': { pid: 401, sessionId: 'ours', cwd: 'C:\\x', status: 'busy' },
+      '402.json': { pid: 402, sessionId: 'blip', cwd: 'C:\\x', status: 'idle' },
+    });
+    const { events, registry } = recorder();
+    const disc = new ClaudeDiscovery(d, registry, {
+      isManaged: (id) => id === 'ours',
+      hooksInstalled: () => true,
+      alive: () => true,
+    });
+    await disc.scan();
+    // The app's chat process now shows a different id; the short-lived one is gone.
+    writeFileSync(
+      path.join(d, '401.json'),
+      JSON.stringify({ pid: 401, sessionId: 'switched', cwd: 'C:\\x' }),
+    );
+    rmSync(path.join(d, '402.json'));
+    await disc.scan();
+    await disc.scan();
+    expect(events).toEqual([]);
+    rmSync(d, { recursive: true });
   });
 });
 

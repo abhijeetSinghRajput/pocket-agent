@@ -162,6 +162,7 @@ export class AgentService {
   private readonly handover: Handover;
   private expiryTimer: NodeJS.Timeout | null = null;
   private usageTimer: NodeJS.Timeout | null = null;
+  private sessionsTimer: NodeJS.Timeout | null = null;
   /** Claude plan usage of the account on this PC (null = not available). */
   private usage: ClaudeUsage | null = null;
   /** Other coding agents found on this PC (Codex), re-checked every few minutes. */
@@ -702,6 +703,11 @@ export class AgentService {
     this.codexWatch.start();
     if (this.opts.antigravity !== false) this.antigravityWatch.start();
     this.expiryTimer = setInterval(() => this.observed.expire(), 5_000);
+    // The PC's live sessions, now and then: a chat the server still shows open but the PC no
+    // longer knows (an end that never arrived) closes within minutes, not at the next reconnect.
+    this.sessionsTimer = setInterval(() => {
+      if (this.link.isOpen) this.link.send(this.registry.snapshot());
+    }, 5 * 60_000);
     this.restoreChats();
     this.link.start();
     if (this.opts.loadModels !== false) {
@@ -782,6 +788,7 @@ export class AgentService {
     this.antigravityWatch.stop();
     if (this.expiryTimer) clearInterval(this.expiryTimer);
     if (this.usageTimer) clearInterval(this.usageTimer);
+    if (this.sessionsTimer) clearInterval(this.sessionsTimer);
     if (this.agentsTimer) clearInterval(this.agentsTimer);
     for (const w of this.signInWatchers) w.close();
     for (const t of this.signInTimers.values()) clearTimeout(t);

@@ -2,7 +2,7 @@ import { chatList, chatListTime, type ChatScope } from '@pocket-agent/core';
 import type { AgentSessionDto } from '@pocket-agent/protocol';
 import { useRouter } from 'expo-router';
 import { ArchiveArt } from '@/features/sessions/archive-art';
-import { Pin, Plus } from 'lucide-react-native';
+import { Bell, Pin, Plus } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import { RefreshControl, View } from 'react-native';
 import Animated from 'react-native-reanimated';
@@ -11,12 +11,12 @@ import { AgentLogo, agentBackdrop, SessionAvatar } from '@/features/sessions/bad
 import { ChatActions } from '@/features/sessions/chat-actions';
 import { NewChatSheet } from '@/features/sessions/new-chat-sheet';
 import { Workspaces } from '@/features/sessions/workspaces';
-import { useApprovals, useDevices, useSessions } from '@/lib/data';
+import { useApprovals, useDevices, useNotifications, useSessions } from '@/lib/data';
 import { parseNewChatDraftKey, useDrafts, type Draft } from '@/lib/drafts';
-import { exit, layout } from '@/lib/motion';
+import { enter, exit, layout } from '@/lib/motion';
 import { alpha, fonts, radius, useTheme } from '@/lib/theme';
 import { useArrivals } from '@/ui/arrive';
-import { Button, Press, T, thud } from '@/ui/core';
+import { CountBubble, IconButton, Press, T, thud } from '@/ui/core';
 import { Notice, Skeleton } from '@/ui/feedback';
 import { Segmented } from '@/ui/form';
 import { SwipePages } from '@/ui/pages';
@@ -440,7 +440,8 @@ function SessionsPage({ scope, query, width }: { scope: Scope; query: string; wi
         style={{ width }}
         contentContainerStyle={{
           paddingHorizontal: 8,
-          paddingBottom: insets.bottom + TAB_BAR_HEIGHT + 24,
+          // Room for the last chat to scroll clear of the floating New chat button.
+          paddingBottom: insets.bottom + TAB_BAR_HEIGHT + 100,
         }}
         refreshControl={
           <RefreshControl
@@ -471,7 +472,8 @@ export function ChatsScreen() {
       title="Chats"
       brand
       scroll={false}
-      actions={<Button label="New chat" icon={Plus} size="sm" onPress={() => setCreating(true)} />}
+      actions={<AlertsBell />}
+      overlay={<NewChatFab onPress={() => setCreating(true)} />}
     >
       <View style={{ paddingHorizontal: 20, paddingBottom: 12, gap: 12 }}>
         <Segmented options={SCOPES} value={scope} onChange={setScope} label="Which chats" />
@@ -482,5 +484,77 @@ export function ChatsScreen() {
       </SwipePages>
       <NewChatSheet open={creating} onClose={() => setCreating(false)} />
     </Screen>
+  );
+}
+
+/** Alerts (notification history) behind a bell, with the unread count on its corner. */
+function AlertsBell() {
+  const router = useRouter();
+  const { c } = useTheme();
+  const unread = useNotifications().state.data?.unread ?? 0;
+  return (
+    <View>
+      <IconButton
+        icon={Bell}
+        label={unread ? `Alerts, ${unread} unread` : 'Alerts'}
+        tone="default"
+        filled
+        size={44}
+        testID="open-alerts"
+        onPress={() => router.push('/alerts')}
+      />
+      {unread > 0 && (
+        // On the bell's top-right corner, ringed by the page so it reads as sitting on it.
+        <Animated.View
+          entering={enter.pop}
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            top: -4,
+            right: -6,
+            padding: 2,
+            borderRadius: 11,
+            backgroundColor: c.background,
+          }}
+        >
+          <CountBubble count={unread} />
+        </Animated.View>
+      )}
+    </View>
+  );
+}
+
+/** New chat: a round + floating over the list, above the tab bar on the right. */
+function NewChatFab({ onPress }: { onPress: () => void }) {
+  const { c } = useTheme();
+  const insets = useSafeAreaInsets();
+  return (
+    <Press
+      accessibilityRole="button"
+      accessibilityLabel="New chat"
+      testID="new-chat"
+      onPress={onPress}
+      scale={0.92}
+      ripple={alpha('#ffffff', 0.25)}
+      style={{
+        position: 'absolute',
+        right: 20,
+        bottom: insets.bottom + TAB_BAR_HEIGHT + 20,
+        width: 60,
+        height: 60,
+        borderRadius: 30,
+        backgroundColor: c.primary,
+        alignItems: 'center',
+        justifyContent: 'center',
+        overflow: 'hidden',
+        shadowColor: c.primary,
+        shadowOpacity: 0.4,
+        shadowRadius: 16,
+        shadowOffset: { width: 0, height: 8 },
+        elevation: 8,
+      }}
+    >
+      <Plus size={28} color={c.primaryForeground} strokeWidth={2.4} />
+    </Press>
   );
 }

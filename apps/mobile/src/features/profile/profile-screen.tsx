@@ -5,7 +5,6 @@ import { useRef, useState, type ComponentRef } from 'react';
 import { ScrollView, useWindowDimensions, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { HealthCheckCard } from '@/features/profile/health-check';
-import { IntegrationsCard } from '@/features/profile/integrations-card';
 import { AppUpdateCard, useUpdateWaiting } from '@/features/shell/app-update';
 import { ApiStatus } from '@/features/profile/api-status';
 import { ClaudeUsageCard } from '@/features/profile/claude-usage';
@@ -256,9 +255,6 @@ export function ProfileScreen() {
       </Animated.View>
       <Animated.View entering={enter.rise(4)}>
         <HealthCheckCard />
-      </Animated.View>
-      <Animated.View entering={enter.rise(4)}>
-        <IntegrationsCard />
       </Animated.View>
       <Animated.View entering={enter.rise(4)}>
         <ApiStatus />

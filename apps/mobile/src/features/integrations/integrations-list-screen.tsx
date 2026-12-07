@@ -8,7 +8,7 @@ import {
 import type { SealReadiness } from '@pocket-agent/core/seal-guard';
 import { useRouter } from 'expo-router';
 import { ChevronRight, Plug, Plus } from 'lucide-react-native';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { RefreshControl, ScrollView, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -82,21 +82,47 @@ function KeyBanner({ deviceId, readiness }: { deviceId: string; readiness: SealR
 
 export function IntegrationsListScreen({ deviceId }: { deviceId: string }) {
   const { c } = useTheme();
-  const insets = useSafeAreaInsets();
-  const router = useRouter();
   const devices = useDevices();
   const device = devices.state.data?.find((d) => d.id === deviceId);
+  return (
+    <View style={{ flex: 1, backgroundColor: c.background }}>
+      <NavBar title="MCP" subtitle={device?.name ?? 'PC'} />
+      <IntegrationsList deviceId={deviceId} />
+    </View>
+  );
+}
+
+/** One PC's integrations as a scrolling list (its own screen, or the Integrations tab with one PC). */
+export function IntegrationsList({
+  deviceId,
+  bottomInset = 0,
+  footer,
+}: {
+  deviceId: string;
+  /** Extra room at the bottom (the tab bar). */
+  bottomInset?: number;
+  footer?: ReactNode;
+}) {
+  const { c } = useTheme();
+  const insets = useSafeAreaInsets();
+  const router = useRouter();
   const { state, refresh, refreshing } = useIntegrations(deviceId);
   const data = state.data;
   const readiness = useSealReadiness(deviceId, data);
   const blocked = data ? changesBlocked(data) : null;
 
   return (
-    <View style={{ flex: 1, backgroundColor: c.background }}>
-      <NavBar title="Integrations" subtitle={device?.name ?? 'PC'} />
       <ScrollView
-        contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: insets.bottom + 24 }}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}
+        contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: insets.bottom + bottomInset + 24 }}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => void refresh()}
+            tintColor={c.primary}
+            colors={[c.primary]}
+            progressBackgroundColor={c.card}
+          />
+        }
       >
         {state.status === 'loading' && (
           <View style={{ gap: 12 }} accessibilityState={{ busy: true }}>
@@ -200,7 +226,7 @@ export function IntegrationsListScreen({ deviceId }: { deviceId: string }) {
             )}
           </>
         )}
+        {footer}
       </ScrollView>
-    </View>
   );
 }

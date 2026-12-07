@@ -1,16 +1,16 @@
 import { Tabs } from 'expo-router';
-import { Bell, MessageCircle, MonitorSmartphone } from 'lucide-react-native';
+import { MessageCircle, MonitorSmartphone, Plug } from 'lucide-react-native';
 import { useEffect, useState, type ComponentProps, type ComponentType } from 'react';
 import { AgentsIcon } from '@/ui/agents-icon';
 import { Pressable, View, type LayoutChangeEvent } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useUser } from '@/lib/auth';
-import { useNotifications, useWorkers } from '@/lib/data';
+import { useWorkers } from '@/lib/data';
 import { dur, ease, enter, settleSpring } from '@/lib/motion';
 import { alpha, fonts, useTheme } from '@/lib/theme';
 import { useUpdateWaiting } from '@/features/shell/app-update';
-import { Avatar, CountBubble, Dot, T, tap } from '@/ui/core';
+import { Avatar, Dot, T, tap } from '@/ui/core';
 import { TAB_BAR_HEIGHT } from '@/ui/screen';
 
 type TabBarProps = Parameters<NonNullable<ComponentProps<typeof Tabs>['tabBar']>>[0];
@@ -21,20 +21,19 @@ type TabIconComponent = ComponentType<{ size?: number; color?: string; fill?: st
 const TABS: Record<string, { label: string; icon?: TabIconComponent }> = {
   index: { label: 'Chats', icon: MessageCircle },
   agents: { label: 'Agents', icon: AgentsIcon },
-  alerts: { label: 'Alerts', icon: Bell },
+  integrations: { label: 'MCP', icon: Plug },
   devices: { label: 'Devices', icon: MonitorSmartphone },
   profile: { label: 'Profile' },
 };
 
 /**
  * The bottom bar: four sections and your avatar. A soft pill slides (on a spring) to the section
- * you are in; Alerts shows its unread count (requests waiting for you pop up as a sheet anywhere).
+ * you are in. Alerts sit behind the bell on Chats (requests waiting for you pop up as a sheet anywhere).
  */
 export function TabBar({ state, emitter, navigateToTab }: TabBarProps) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const user = useUser();
-  const unread = useNotifications().state.data?.unread ?? 0;
   // Any agent at work right now: a green dot breathes on Agents.
   const active = (useWorkers().state.data ?? []).some((w) => w.status === 'running');
   const updateWaiting = useUpdateWaiting();
@@ -78,7 +77,6 @@ export function TabBar({ state, emitter, navigateToTab }: TabBarProps) {
         {state.routes.map((route, i) => {
           const tab = TABS[route.name] ?? { label: route.name };
           const focused = state.index === i;
-          const badge = route.name === 'alerts' ? unread : 0;
           return (
             <Pressable
               key={route.key}
@@ -86,7 +84,6 @@ export function TabBar({ state, emitter, navigateToTab }: TabBarProps) {
               accessibilityState={{ selected: focused }}
               accessibilityLabel={[
                 tab.label,
-                badge ? `${badge} unread` : null,
                 route.name === 'agents' && active ? 'agents at work' : null,
               ]
                 .filter(Boolean)
@@ -152,22 +149,6 @@ export function TabBar({ state, emitter, navigateToTab }: TabBarProps) {
                   >
                     <Dot color={c.success} size={9} pulse />
                   </Animated.View>
-                )}
-                {badge > 0 && (
-                  // On the icon's top-right corner, with a ring of the bar so it reads as sitting on it.
-                  <View
-                    pointerEvents="none"
-                    style={{
-                      position: 'absolute',
-                      top: 1,
-                      left: 12,
-                      padding: 2,
-                      borderRadius: 11,
-                      backgroundColor: c.bar,
-                    }}
-                  >
-                    <CountBubble count={badge} />
-                  </View>
                 )}
               </View>
               <T

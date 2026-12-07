@@ -11,7 +11,7 @@ export default function TabsLayout() {
     >
       <Tabs.Screen name="index" />
       <Tabs.Screen name="agents" />
-      <Tabs.Screen name="alerts" />
+      <Tabs.Screen name="integrations" />
       <Tabs.Screen name="devices" />
       <Tabs.Screen name="profile" />
     </Tabs>

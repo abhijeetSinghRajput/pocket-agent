@@ -92,7 +92,7 @@ function DeviceRow({
             <Divider />
             <Press
               accessibilityRole="button"
-              accessibilityLabel={`Integrations of ${device.name}`}
+              accessibilityLabel={`MCP of ${device.name}`}
               testID="device-integrations"
               scale={0.98}
               onPress={() =>
@@ -108,7 +108,7 @@ function DeviceRow({
             >
               <Plug size={18} color={c.mutedForeground} />
               <T variant="body" style={{ flex: 1 }}>
-                Integrations
+                MCP
               </T>
               <ChevronRight size={18} color={c.mutedForeground} />
             </Press>

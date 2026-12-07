@@ -37,8 +37,11 @@ export function Screen({
   onScroll,
   overlay,
   brand = false,
+  back = false,
 }: {
   title: string;
+  /** A pushed page that looks like a tab's (large title): a back arrow before the title. */
+  back?: boolean;
   /** The home tab: the app's logo and name stand in for the title (still read out as `title`). */
   brand?: boolean;
   subtitle?: string;
@@ -63,6 +66,7 @@ export function Screen({
 }) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
+  const router = useRouter();
   const bottom = insets.bottom + (tabBar ? TAB_BAR_HEIGHT : 0) + 24;
   const header = (
     <Animated.View
@@ -77,6 +81,16 @@ export function Screen({
         paddingBottom: 14,
       }}
     >
+      {back && (
+        <View style={{ marginLeft: -10, marginBottom: -2 }}>
+          <IconButton
+            icon={ArrowLeft}
+            label="Back"
+            tone="default"
+            onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+          />
+        </View>
+      )}
       <View style={{ flex: 1, gap: 2 }}>
         {brand ? (
           <View

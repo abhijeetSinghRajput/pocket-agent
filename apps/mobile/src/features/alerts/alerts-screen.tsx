@@ -28,7 +28,7 @@ import { Button, buzz, IconTile, Press, T, type Tone } from '@/ui/core';
 import { EmptyState, Notice, Skeleton } from '@/ui/feedback';
 import { Segmented } from '@/ui/form';
 import { SwipePages } from '@/ui/pages';
-import { Screen, TAB_BAR_HEIGHT } from '@/ui/screen';
+import { Screen } from '@/ui/screen';
 
 /** What each kind of alert looks like: an icon in the tone of what happened. */
 const LOOK: Record<string, { icon: LucideIcon; tone: Tone }> = {
@@ -363,7 +363,7 @@ function AlertsPage({
       testID={`notifications-${tab}`}
       showsVerticalScrollIndicator={false}
       style={{ width }}
-      contentContainerStyle={{ paddingBottom: insets.bottom + TAB_BAR_HEIGHT + 24 }}
+      contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
       refreshControl={
         <RefreshControl
           refreshing={pulling}
@@ -446,6 +446,8 @@ export function AlertsScreen() {
   return (
     <Screen
       title="Alerts"
+      back
+      tabBar={false}
       scroll={false}
       actions={
         first && first.unread > 0 && unreadCount > 0 ? (

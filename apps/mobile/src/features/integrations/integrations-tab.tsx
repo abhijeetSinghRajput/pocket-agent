@@ -1,3 +1,4 @@
+import { groupConnections } from '@pocket-agent/core';
 import type { DeviceDto } from '@pocket-agent/protocol';
 import { useRouter } from 'expo-router';
 import { ChevronRight, Monitor, ShieldCheck } from 'lucide-react-native';
@@ -83,7 +84,12 @@ function PcCard({ device, onPress }: { device: DeviceDto; onPress: () => void })
   const online = device.status === 'Online';
   const { state } = useIntegrations(device.id);
   const data = state.data;
-  const list = data?.integrations ?? [];
+  // One icon per service (Milestone 7: several accounts of it share one icon); unfinished setups don't count.
+  const list = data
+    ? groupConnections(data.integrations, data.providers ? { providers: data.providers } : {})
+        .filter((g) => g.activeCount > 0)
+        .map((g) => g.connections[0]!)
+    : [];
   const shown = list.slice(0, list.length > MAX_ICONS ? MAX_ICONS - 1 : MAX_ICONS);
   const more = list.length - shown.length;
   return (

@@ -31,8 +31,9 @@ const newKey = () => Crypto.randomUUID();
 /** The mirror plus the newest revision any answer has reported. */
 export type IntegrationsView = IntegrationsResponse & { knownRevision: number };
 
+/** Unfinished "add account" setups are included (Milestone 7; servers before that ignore the query). */
 export function fetchIntegrations(deviceId: string, signal?: AbortSignal) {
-  return apiRequest(base(deviceId), IntegrationsResponse, signal ? { signal } : {});
+  return apiRequest(`${base(deviceId)}?include=pending`, IntegrationsResponse, signal ? { signal } : {});
 }
 
 export function useIntegrations(deviceId: string) {
@@ -77,12 +78,25 @@ function applyChange(
   void client.invalidateQueries({ queryKey: key(deviceId), exact: true }, { cancelRefetch: false });
 }
 
-/** The revision to send as `ifRevision`: the newest the app has seen. */
-async function currentRevision(client: QueryClient, deviceId: string): Promise<number> {
+/**
+ * What a change that must not race sends (Milestone 7): with a 3.4.0+ PC, that connection's own revision, so a
+ * change to another account never makes it stale; with older PCs, the PC-wide revision as before.
+ */
+async function revisionsFor(
+  client: QueryClient,
+  deviceId: string,
+  integrationId: string,
+): Promise<{ ifRevision: number } | { ifConnectionRevision: number }> {
   const cached = client.getQueryData<IntegrationsView>(key(deviceId));
   const fresh = await fetchIntegrations(deviceId);
-  return newestRevision(fresh.revision, cached?.knownRevision);
+  const mine = fresh.integrations.find((i) => i.id === integrationId);
+  if (fresh.multiAccount && mine?.connectionRevision !== undefined)
+    return { ifConnectionRevision: mine.connectionRevision };
+  return { ifRevision: newestRevision(fresh.revision, cached?.knownRevision) };
 }
+
+const revisionQuery = (r: { ifRevision: number } | { ifConnectionRevision: number }) =>
+  'ifRevision' in r ? `ifRevision=${r.ifRevision}` : `ifConnectionRevision=${r.ifConnectionRevision}`;
 
 /** A sentence for any error from these calls (never a raw server text, never a secret). */
 export function integrationErrorText(err: unknown): string {
@@ -149,9 +163,9 @@ export function useIntegrationActions(deviceId: string) {
     },
 
     async remove(integrationId: string) {
-      const ifRevision = await currentRevision(client, deviceId);
+      const revisions = await revisionsFor(client, deviceId, integrationId);
       const r = await apiRequest(
-        `${base(deviceId)}/${integrationId}?idempotencyKey=${newKey()}&ifRevision=${ifRevision}`,
+        `${base(deviceId)}/${integrationId}?idempotencyKey=${newKey()}&${revisionQuery(revisions)}`,
         ChangeResponse,
         { method: 'DELETE' },
       );
@@ -221,19 +235,19 @@ export function useIntegrationActions(deviceId: string) {
     },
 
     async oauthSignOut(integrationId: string) {
-      const ifRevision = await currentRevision(client, deviceId);
+      const revisions = await revisionsFor(client, deviceId, integrationId);
       const r = await apiRequest(`${base(deviceId)}/${integrationId}/oauth/signout`, ChangeResponse, {
         method: 'POST',
-        body: { idempotencyKey: newKey(), ifRevision },
+        body: { idempotencyKey: newKey(), ...revisions },
       });
       applyChange(client, deviceId, r);
     },
 
     async googleSignOut(integrationId: string) {
-      const ifRevision = await currentRevision(client, deviceId);
+      const revisions = await revisionsFor(client, deviceId, integrationId);
       const r = await apiRequest(`${base(deviceId)}/${integrationId}/google/signout`, ChangeResponse, {
         method: 'POST',
-        body: { idempotencyKey: newKey(), ifRevision },
+        body: { idempotencyKey: newKey(), ...revisions },
       });
       applyChange(client, deviceId, r);
     },
@@ -251,13 +265,89 @@ export function useIntegrationActions(deviceId: string) {
       const requestId = newKey();
       const sealed = sealForPc(readiness, { integrationId, secretName, requestId }, plaintext, secureRandom);
       const cached = client.getQueryData<IntegrationsView>(key(deviceId));
-      const ifRevision = newestRevision(fresh.revision, cached?.knownRevision);
+      const mine = fresh.integrations.find((i) => i.id === integrationId);
+      const revisions =
+        fresh.multiAccount && mine?.connectionRevision !== undefined
+          ? { ifConnectionRevision: mine.connectionRevision }
+          : { ifRevision: newestRevision(fresh.revision, cached?.knownRevision) };
       const r = await apiRequest(
         `${base(deviceId)}/${integrationId}/secrets/${encodeURIComponent(secretName)}`,
         ChangeResponse,
-        { method: 'PUT', body: { idempotencyKey: requestId, ifRevision, sealed } },
+        { method: 'PUT', body: { idempotencyKey: requestId, ...revisions, sealed } },
       );
       applyChange(client, deviceId, r);
+    },
+
+    // ------------------------------------------------ Milestone 7 (PCs from 3.4.0): several accounts
+
+    /** "Add another account": a new, unfinished connection (never usable by agents until finished). */
+    async addAccount(template: 'gmail' | 'github', label?: string) {
+      const r = await apiRequest(base(deviceId), ChangeResponse, {
+        method: 'POST',
+        body: { idempotencyKey: newKey(), template, connection: label ? { label } : {} },
+      });
+      applyChange(client, deviceId, r);
+      return r.integration;
+    },
+
+    /** Another connection to the same remote server (another account there). */
+    async addRemoteAccount(input: { name: string; url: string; label?: string }) {
+      const r = await apiRequest(base(deviceId), ChangeResponse, {
+        method: 'POST',
+        body: {
+          idempotencyKey: newKey(),
+          template: 'remote',
+          name: input.name,
+          url: input.url,
+          acknowledgedUntrusted: true,
+          connection: input.label ? { label: input.label } : {},
+        },
+      });
+      applyChange(client, deviceId, r);
+      return r.integration;
+    },
+
+    async setLabel(integrationId: string, label: string) {
+      const r = await apiRequest(`${base(deviceId)}/${integrationId}`, ChangeResponse, {
+        method: 'PATCH',
+        body: { idempotencyKey: newKey(), label },
+      });
+      applyChange(client, deviceId, r);
+      return r.integration;
+    },
+
+    /** One-time copy of tool settings from another account, while this one is being added. */
+    async copyPolicies(integrationId: string, fromConnectionId: string) {
+      const r = await apiRequest(`${base(deviceId)}/${integrationId}/copy-policies`, ChangeResponse, {
+        method: 'POST',
+        body: { idempotencyKey: newKey(), from: fromConnectionId },
+      });
+      applyChange(client, deviceId, r);
+      return r.integration;
+    },
+
+    /** Finishes "add account": the PC checks the sign-in, the verified account and the name. */
+    async completeSetup(integrationId: string, label: string) {
+      const r = await apiRequest(`${base(deviceId)}/${integrationId}/complete`, ChangeResponse, {
+        method: 'POST',
+        body: { idempotencyKey: newKey(), label },
+      });
+      applyChange(client, deviceId, r);
+      return r.integration;
+    },
+
+    /** A provider's default account for reading (null: none). */
+    async setDefault(provider: string, connectionId: string | null) {
+      const fresh = await fetchIntegrations(deviceId);
+      await apiRequest(
+        `/devices/${encodeURIComponent(deviceId)}/integration-defaults/${encodeURIComponent(provider)}`,
+        ChangeResponse,
+        {
+          method: 'PUT',
+          body: { idempotencyKey: newKey(), connectionId, ifDefaultsRevision: fresh.defaultsRevision ?? 0 },
+        },
+      );
+      void client.invalidateQueries({ queryKey: key(deviceId), exact: true });
     },
 
     /**

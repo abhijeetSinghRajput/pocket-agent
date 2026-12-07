@@ -2,8 +2,11 @@ import {
   agentEnabled,
   agentProduct,
   ALL_AGENTS,
+  connectionTitle,
   hasSensitiveTools,
   integrationErrorMessage,
+  isPendingSetup,
+  providerOf,
   integrationStatus,
   managedOnPc,
   PENDING_AGENTS,
@@ -23,6 +26,13 @@ import * as WebBrowser from 'expo-web-browser';
 import { useState } from 'react';
 import { RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  AccountSection,
+  canBeDefault,
+  LabelSheet,
+  SetupCard,
+  siblingsOf,
+} from '@/features/integrations/account-parts';
 import { changesBlocked, useSealReadiness } from '@/features/integrations/integrations-list-screen';
 import { ConnectionSetupCard, DeviceSignInSheet } from '@/features/integrations/connection-setup';
 import { ConnectorIcon } from '@/features/integrations/connector-icon';
@@ -80,6 +90,8 @@ export function IntegrationDetailScreen({
   );
   const [deviceStart, setDeviceStart] = useState<DeviceStart | null>(null);
   const [confirmOAuthSignOut, setConfirmOAuthSignOut] = useState<IntegrationMirror | null>(null);
+  const [rename, setRename] = useState<IntegrationMirror | null>(null);
+  const [copiedFrom, setCopiedFrom] = useState<string | null>(null);
 
   const blocked = data ? changesBlocked(data) : null;
 
@@ -112,6 +124,12 @@ export function IntegrationDetailScreen({
 
   const status = integrationStatus(i, { pcOnline: data?.online !== false });
   const cli = managedOnPc(i);
+  // Milestone 7: several accounts per provider (PCs from 3.4.0 report connection ids).
+  const multi = data?.multiAccount === true && Boolean(i.connectionId);
+  const pending = isPendingSetup(i);
+  const siblings = data ? siblingsOf(i, data.integrations) : [];
+  const isDefault =
+    Boolean(i.connectionId) && data?.providers?.[providerOf(i)]?.defaultConnectionId === i.connectionId;
   const groups = toolGroups(i.tools);
   const slots = tokenSlots(i);
   const disabled = !!blocked || !!busy;
@@ -153,12 +171,31 @@ export function IntegrationDetailScreen({
 
   return (
     <View style={{ flex: 1, backgroundColor: c.background }}>
-      <NavBar title={i.name} subtitle={device?.name} />
+      <NavBar title={pending ? `New ${i.name} account` : i.name} subtitle={device?.name} />
       <ScrollView
         contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: insets.bottom + 24 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}
       >
         {blocked && <Notice tone="warning">{blocked}</Notice>}
+
+        {pending && (
+          <SetupCard
+            integration={i}
+            siblings={siblings}
+            disabled={disabled}
+            busy={busy}
+            copied={copiedFrom}
+            onCopy={(from) =>
+              void act(`copy-${from.id}`, async () => {
+                await actions.copyPolicies(i.id, from.connectionId!);
+                setCopiedFrom(connectionTitle(from));
+              })
+            }
+            onFinish={(label) =>
+              void act('finish', () => actions.completeSetup(i.id, label), `${label} added`)
+            }
+          />
+        )}
 
         <Section title="STATUS">
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 6 }}>
@@ -203,7 +240,7 @@ export function IntegrationDetailScreen({
             <Toggle
               label="Enabled"
               value={i.enabled}
-              disabled={disabled}
+              disabled={disabled || pending}
               testID="integration-enabled"
               onChange={(on) => void act('enable', () => actions.update(i.id, { enabled: on }))}
             />
@@ -219,6 +256,23 @@ export function IntegrationDetailScreen({
             onPress={() => void act('test', () => actions.test(i.id), 'Connection checked')}
           />
         </Section>
+
+        {multi && !pending && (
+          <AccountSection
+            integration={i}
+            isDefault={isDefault}
+            canDefault={canBeDefault(i, data?.multiAccount === true)}
+            disabled={disabled}
+            onRename={() => setRename(i)}
+            onDefault={(on) =>
+              void act(
+                'default',
+                () => actions.setDefault(providerOf(i), on ? i.connectionId! : null),
+                on ? 'Default for reading set' : 'No default for reading',
+              )
+            }
+          />
+        )}
 
         <ConnectionSetupCard
           integration={i}
@@ -375,7 +429,9 @@ export function IntegrationDetailScreen({
         </Section>
 
         <Button
-          label="Remove integration"
+          label={
+            pending ? 'Cancel adding this account' : multi ? 'Remove this account' : 'Remove integration'
+          }
           variant="destructive"
           size="lg"
           full
@@ -388,11 +444,12 @@ export function IntegrationDetailScreen({
       <ConfirmSheet
         subject={confirmRemove}
         onClose={() => setConfirmRemove(null)}
-        title={(s) => `Remove “${s.name}”?`}
+        title={(s) => (isPendingSetup(s) ? 'Cancel adding this account?' : `Remove “${connectionTitle(s)}”?`)}
         description={(s) =>
-          managedOnPc(s)
+          (managedOnPc(s)
             ? 'It was added on the PC: adding it back needs the pocket-agent command there. Its sign-in and tokens are deleted from the PC.'
-            : 'Its sign-in and tokens are deleted from the PC, and no agent can use it any more.'
+            : 'Its sign-in and tokens are deleted from the PC, and no agent can use it any more.') +
+          (siblings.length ? ' Your other accounts stay connected.' : '')
         }
         confirmLabel={() => 'Remove'}
         destructive
@@ -465,6 +522,14 @@ export function IntegrationDetailScreen({
               onPress: () => void WebBrowser.openBrowserAsync(revoke),
             });
           }
+        }}
+      />
+      <LabelSheet
+        target={rename}
+        siblings={siblings}
+        onClose={() => setRename(null)}
+        onSave={async (label) => {
+          await friendly(() => actions.setLabel(i.id, label));
         }}
       />
       <DeviceSignInSheet

@@ -26,6 +26,10 @@ export default function AppLayout() {
           <Stack.Screen name="devices/[id]/integrations/index" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen name="devices/[id]/integrations/add" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen name="devices/[id]/integrations/[iid]" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen
+            name="devices/[id]/integrations/p/[provider]"
+            options={{ animation: 'slide_from_right' }}
+          />
           <Stack.Screen name="devices/[id]/verify-key" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen
             name="agent/[sessionId]/[toolUseId]/index"

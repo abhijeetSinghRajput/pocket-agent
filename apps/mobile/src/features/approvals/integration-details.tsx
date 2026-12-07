@@ -21,7 +21,25 @@ export function IntegrationDetails({
       <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
         <Badge label={preview.integrationName} />
         {preview.sensitive && <Badge label="Sensitive action" tone="warning" dot />}
+        {preview.connection?.isDefault && <Badge label="Default account" />}
       </View>
+      {preview.connection && (
+        // Which account acts (Milestone 7): its name and verified address, from the PC, never from the agent.
+        <View
+          testID="integration-account"
+          accessibilityLabel={`Account: ${preview.connection.label ?? 'not named'}${preview.connection.identity ? `, ${preview.connection.identity}` : ''}`}
+          style={{ gap: 2 }}
+        >
+          <T variant="captionMedium" tone="muted">
+            Account
+          </T>
+          <T variant={preview.connection.providerConnections > 1 ? 'bodyMedium' : 'small'}>
+            {[preview.connection.label ?? 'Not named yet', preview.connection.identity]
+              .filter(Boolean)
+              .join(' · ')}
+          </T>
+        </View>
+      )}
       {preview.message ? (
         <T variant="small" style={{ color: alpha(c.foreground, 0.85) }} testID="integration-message">
           {preview.message}

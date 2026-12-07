@@ -1,6 +1,6 @@
 # Pocket Agent — Milestone 7: several accounts per MCP integration (plan)
 
-Status: **revision 2.1 (2026-12-07). M7.1 built and tested locally (§15), not committed, not deployed; M7.2 / M7.3 not started (need separate approval).**
+Status: **revision 2.2 (2026-12-07). M7.1 committed locally (not pushed or deployed, §15). M7.2 built and tested locally, not committed or published (§16). M7.3 not started (needs separate approval).**
 Builds on: [mcp-integrations.md](mcp-integrations.md) (M1–M3), [mcp-integrations-ui-plan.md](mcp-integrations-ui-plan.md)
 (M4/M5), [mcp-integrations-m5-plan.md](mcp-integrations-m5-plan.md), [mcp-integrations-m6-plan.md](mcp-integrations-m6-plan.md).
 
@@ -638,3 +638,69 @@ v3-only actions (hence the server gate).
 **Checks:** typecheck (all workspace packages + the mobile app), lint, unit tests (protocol 57, core 95, api 45,
 web 82, local agent 472 + 1 skipped), API integration tests against Postgres/Redis 195/195 (17 new M7 tests + one new
 lock-screen test).
+
+---
+
+## 16. M7.2 as built: Local Agent 3.4.0 (2026-12-07, local only — not committed, published or released)
+
+**New files** (`apps/local-agent/src/integrations/`): `accounts.ts` (ids, migration/reconciliation, 24-hour
+removal, verified-identity checks, backup writer, scoped remove), `identities.ts` (`integration-identities.vault`,
+DPAPI, own entropy: `metaKey`, `identityKey`, per-handle HMAC'd subjects), `meta-backup.ts` (two signed slots),
+`account-verify.ts` (Google `sub`, GitHub numeric id, OIDC `sub`, credential HMAC, re-verifier), `open.ts` (wires
+store + vault + identities + backup + accounts for the agent, CLI and tests), `atomic-rename.ts`.
+
+**Changed:** `config.ts` (M7 fields, per-provider settings, retired ids), `store.ts` (connection revision on every
+change, `touch`, never-reused handles, backup after every write), `gateway.ts` (cleanup before load, pending
+unreachable, write gate, account in instructions / tool descriptions / results / approvals), `preview.ts` (account +
+`From` from the verified identity), `snapshot.ts` (M7 fields, composed names, per-entry validation, providers),
+`remote.ts` (all v3 requests, identity checks on every sign-in and pasted token, per-connection revisions,
+pending expiry), `google-oauth.ts` (account chooser, `sub` from ID tokens, re-verification refresh),
+`oauth-flows.ts` (identity before device-flow tokens are stored; ID token from code flow), `cli.ts` (`add-template
+--label`, `label`, `default`, `writes-ask`, scoped `remove`, identity checks, re-verification in `list`/`test`),
+`service.ts` (wiring, hourly cleanup + re-verification). Protocol: `IntegrationMirror.accountError`. Package version
+3.4.0 locally (`LATEST_AGENT_VERSION` unchanged, nothing published).
+
+**Enforced in the PC agent (not instructions):**
+- Write gate: with 2+ finished connections of a provider, every non-read-only tool asks whatever is stored;
+  sensitive tools never run without an approval; Off stays Off. Turning the gate off is CLI-only, per provider.
+- Default account for reading: never promoted automatically, cleared on remove/expiry, suspended while an account
+  awaits re-verification; writes on a default still go through the gate, and the approval marks "default account".
+- Pending setups: excluded from agents (adapter list, bridge, calls), stored disabled, removed before any load once
+  expired (also on the first start after the PC was off), late sign-ins refused.
+- Duplicates by verified subject per provider (HMAC in the identities file); reconnect bound to the same subject;
+  refused tokens dropped, never stored or revoked; a weaker credential-only binding is upgraded by a provider check,
+  never the reverse.
+- Credential isolation: every token is resolved by handle; tested with two accounts on one server.
+- The mirror: each entry validated against the protocol; an invalid one is sent without its M7 fields or left out.
+
+**Deviations from the plan (for review):**
+- The per-chat "context note" (§8.2.3) was not added to the six adapters: the account map and rules reach every
+  agent through the bridge's server instructions, a tool-description tag on every tool and a note on every result
+  (multi-account providers only).
+- Tool-description de-duplication in the snapshot (§4.12) was not needed yet; the existing size fallback stays.
+- Registry identity calls (Slack, Notion) don't exist yet (neither is in the catalog): such providers would be
+  "account not verified" and duplicates could not be detected for them.
+
+**Bugs found and fixed while testing:** a shared zod default (nested arrays in an object default are not copied)
+would have leaked retired ids between reads in one process; Windows sharing errors (EPERM/EBUSY) on atomic replace
+are now retried briefly (store, vault, identities, backup).
+
+**Checks:** typecheck (all packages + mobile), lint, format; unit tests protocol 57, core 95, api 45, web 82, local
+agent 509 + 1 skipped (37 new in `mcp-accounts.test.ts`, 1 in `mcp-m6.test.ts`); API integration 195/195; CLI smoke
+test with real DPAPI; live rollback with the installed npm 3.3.1 against a temporary home (§16.1).
+
+### 16.1 Rollback evidence
+
+Automated (`test/mcp-accounts.test.ts`, 3.3.1 schema copied from main @ 7dca69e): 3.3.1 reads a 3.4.0 file (pending
+stays off); unchanged → ids, labels, default, pending state restored, vault byte-identical; another account under
+3.3.1 → label withheld, then replaced (new id, old retired, label not restored); same account with a rotated token →
+restored after the check, default included; offline → stays waiting; removed + re-added handle → new connection;
+removed → ids retired; both slots corrupt → nothing restored, tokens on their handles; identities unreadable → new
+keys, nothing restored. Backup: crash after the temp write / after the flush / after the rename, torn slot, tampered
+slot, other key, extra field.
+
+Live (2026-12-07, real `pocket-agent` 3.3.1 from npm and the 3.4.0 source CLI, temporary `POCKET_AGENT_HOME`, real
+DPAPI): two connections of one server with labels, tokens and a default → 3.3.1 listed both and rewrote the file
+(fields dropped) → 3.3.1 stored a different token on one → back on 3.4.0: the unchanged one came back with its id,
+label and default; the changed one waited, then (after the account check) became a new connection with a new id and
+no label, its old id retired. Putting one account's token on the other was refused.

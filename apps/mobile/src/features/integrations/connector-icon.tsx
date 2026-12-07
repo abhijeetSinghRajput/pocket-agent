@@ -43,8 +43,10 @@ export function ConnectorIcon({
         accessibilityLabel={`${view.name} icon`}
         testID={`connector-icon-${view.connectorId}`}
       >
-        <Svg width={inner} height={inner} viewBox={view.mark.viewBox}>
-          <Path d={view.mark.path} fill={view.color} />
+        <Svg width={inner} height={inner} viewBox={view.viewBox}>
+          {view.paths.map((p, n) => (
+            <Path key={n} d={p.d} fill={p.fill} />
+          ))}
         </Svg>
       </View>
     );

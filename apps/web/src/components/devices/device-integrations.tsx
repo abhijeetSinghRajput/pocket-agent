@@ -44,13 +44,15 @@ export function ConnectorIcon({ integration, size = 36 }: { integration: Integra
         data-testid={`connector-icon-${view.connectorId}`}
       >
         <svg
-          viewBox={view.mark.viewBox}
+          viewBox={view.viewBox}
           width={size * 0.56}
           height={size * 0.56}
           role="img"
           aria-label={`${view.name} icon`}
         >
-          <path d={view.mark.path} fill={view.color} />
+          {view.paths.map((p, n) => (
+            <path key={n} d={p.d} fill={p.fill} />
+          ))}
         </svg>
       </span>
     );

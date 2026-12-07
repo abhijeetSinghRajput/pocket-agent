@@ -19,7 +19,7 @@ import {
   sniffImage,
   type IconRef,
 } from '../src/connector-icons.js';
-import { brandColorFor, CONNECTORS, connectorFor, mcpHost } from '../src/connectors.js';
+import { brandPathsFor, CONNECTORS, connectorFor, mcpHost } from '../src/connectors.js';
 
 describe('connector registry', () => {
   it('has the approved connectors, each with recorded asset provenance when it has a mark', () => {
@@ -30,8 +30,11 @@ describe('connector registry', () => {
       if (c.icon) {
         expect(c.asset?.source).toMatch(/^https:\/\//);
         expect(c.asset?.checked).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-        expect(c.icon.color).toMatch(/^#[0-9A-F]{6}$/i);
-        expect(c.icon.path.length).toBeGreaterThan(20);
+        expect(c.icon.paths.length).toBeGreaterThan(0);
+        for (const p of c.icon.paths) {
+          expect(p.fill).toMatch(/^#[0-9A-F]{6}$/i);
+          expect(p.d.length).toBeGreaterThan(20);
+        }
       }
       for (const h of c.hosts) expect(h).toBe(h.toLowerCase());
     }
@@ -66,10 +69,25 @@ describe('connector registry', () => {
 
   it('keeps dark marks readable on dark backgrounds', () => {
     const gh = connectorFor({ template: 'github' })!.icon!;
-    expect(brandColorFor(gh, 'light')).toBe('#181717');
-    expect(brandColorFor(gh, 'dark')).toBe('#FFFFFF');
-    const gmail = connectorFor({ template: 'gmail' })!.icon!;
-    expect(brandColorFor(gmail, 'dark')).toBe(gmail.color);
+    expect(brandPathsFor(gh, 'light')[0]!.fill).toBe('#181717');
+    expect(brandPathsFor(gh, 'dark')[0]!.fill).toBe('#FFFFFF');
+  });
+
+  it('draws Google’s full-colour Gmail and Drive logos unchanged in both themes', () => {
+    for (const t of ['gmail', 'google-drive']) {
+      const mark = CONNECTORS.find((c) => c.id === t)!.icon!;
+      const fills = new Set(mark.paths.map((p) => p.fill.toUpperCase()));
+      expect(fills.size).toBeGreaterThanOrEqual(4);
+      expect(brandPathsFor(mark, 'dark')).toEqual(mark.paths);
+      expect(brandPathsFor(mark, 'light')).toEqual(mark.paths);
+    }
+    expect(connectorFor({ template: 'gmail' })!.icon!.paths.map((p) => p.fill)).toEqual([
+      '#4285F4',
+      '#34A853',
+      '#FBBC04',
+      '#EA4335',
+      '#C5221F',
+    ]);
   });
 });
 

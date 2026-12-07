@@ -1,4 +1,4 @@
-import { brandColorFor, connectorFor, type BrandMark } from './connectors.js';
+import { brandPathsFor, connectorFor, type BrandPath } from './connectors.js';
 
 /**
  * Connector icons (docs/mcp-integrations-m6-plan.md §3, §11): the registry's brand mark for verified
@@ -146,7 +146,7 @@ export interface IconRef {
 }
 
 export type ConnectorIconView =
-  | { kind: 'brand'; connectorId: string; name: string; mark: BrandMark; color: string }
+  | { kind: 'brand'; connectorId: string; name: string; viewBox: string; paths: BrandPath[] }
   | { kind: 'server'; sha256: string; mimeType: IconMime; onTile: boolean }
   | { kind: 'generic' };
 
@@ -164,8 +164,8 @@ export function connectorIcon(
       kind: 'brand',
       connectorId: c.id,
       name: c.name,
-      mark: c.icon,
-      color: brandColorFor(c.icon, theme),
+      viewBox: c.icon.viewBox,
+      paths: brandPathsFor(c.icon, theme),
     };
   const icons = i.icons ?? [];
   const exact = icons.find((x) => x.theme === theme) ?? icons.find((x) => !x.theme);

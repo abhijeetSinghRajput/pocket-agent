@@ -92,7 +92,8 @@ function inline(tokens: Token[] | undefined, c: Colors, prefix: string, mark: Ma
             style={{
               fontFamily: fonts.mono,
               fontSize: 13.5,
-              backgroundColor: alpha(c.foreground, 0.07),
+              backgroundColor: c.codeInline,
+              color: c.foreground,
               borderRadius: 4,
             }}
           >

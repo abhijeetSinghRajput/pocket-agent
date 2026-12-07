@@ -1,6 +1,6 @@
 import { PAIRING_CODE_TTL_MS } from '@pocket-agent/protocol';
 import { mmss } from '@pocket-agent/core';
-import { Check, Clock, Hash, QrCode, RefreshCw, ScanLine, Share2 } from 'lucide-react-native';
+import { Check, Clock, Hash, RefreshCw, ScanLine, Share2 } from 'lucide-react-native';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Share, StyleSheet, View } from 'react-native';
 import Animated, {
@@ -15,7 +15,7 @@ import { PairScanner } from '@/features/devices/pair-scanner';
 import { AGENT_NPM_PACKAGE, connectCommand, installCommand } from '@/lib/api';
 import { dur, ease, enter, exit, layout } from '@/lib/motion';
 import { alpha, fonts, radius, useTheme } from '@/lib/theme';
-import { Button, Divider, Dot, Press, T, tap } from '@/ui/core';
+import { Button, Divider, Dot, T, tap } from '@/ui/core';
 import { CopyButton } from '@/ui/copy';
 import { Notice, Skeleton } from '@/ui/feedback';
 import { Segmented } from '@/ui/form';
@@ -230,47 +230,6 @@ function CountdownBar({ fraction }: { fraction: number }) {
   );
 }
 
-/** A viewfinder (brackets in the corners) around a QR glyph: tapping it opens the scanner too. */
-function Viewfinder({ onPress }: { onPress: () => void }) {
-  const { c, dark } = useTheme();
-  const corner = (v: 'top' | 'bottom', h: 'left' | 'right') => ({
-    position: 'absolute' as const,
-    width: 22,
-    height: 22,
-    [v]: 0,
-    [h]: 0,
-    borderColor: c.primary,
-    [`border${v === 'top' ? 'Top' : 'Bottom'}Width`]: 3,
-    [`border${h === 'left' ? 'Left' : 'Right'}Width`]: 3,
-    [`border${v === 'top' ? 'Top' : 'Bottom'}${h === 'left' ? 'Left' : 'Right'}Radius`]: 10,
-  });
-  return (
-    <Press
-      accessibilityRole="button"
-      accessibilityLabel="Open scanner"
-      onPress={onPress}
-      scale={0.98}
-      style={{
-        height: 128,
-        borderRadius: radius.lg,
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: c.border,
-        backgroundColor: dark ? c.code : alpha(c.background, 0.6),
-        alignItems: 'center',
-        justifyContent: 'center',
-      }}
-    >
-      <View style={{ width: 88, height: 88, alignItems: 'center', justifyContent: 'center' }}>
-        <View style={corner('top', 'left')} />
-        <View style={corner('top', 'right')} />
-        <View style={corner('bottom', 'left')} />
-        <View style={corner('bottom', 'right')} />
-        <QrCode size={44} color={c.foreground} strokeWidth={1.8} />
-      </View>
-    </Press>
-  );
-}
-
 /** The commands as one text, for the share sheet (typed on the PC while the phone is in hand). */
 function shareCommands(code: string | null) {
   tap();
@@ -347,7 +306,6 @@ export function ConnectSteps({
             </Step>
             <Divider />
             <Step n={3} title="Scan with this phone">
-              <Viewfinder onPress={() => setScanning(true)} />
               <Button
                 label="Open scanner"
                 icon={ScanLine}

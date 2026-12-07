@@ -15,6 +15,8 @@ const light = {
   secondary: '#eaebee',
   secondaryForeground: '#202225',
   muted: '#eaebee',
+  /** Behind `inline code` in chat text. */
+  codeInline: '#e3e4e8',
   mutedForeground: '#616369',
   accent: '#ffeee2',
   accentForeground: '#6f2a00',
@@ -51,6 +53,7 @@ const dark: typeof light = {
   secondary: '#2e2e2e',
   secondaryForeground: '#e6e6e6',
   muted: '#2e2e2e',
+  codeInline: '#2c2c2e',
   mutedForeground: '#a6a6a6',
   accent: '#573b2e',
   accentForeground: '#f9d6bf',

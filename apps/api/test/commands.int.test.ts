@@ -754,3 +754,69 @@ describe('installing an agent on the PC', () => {
     s.agent.ws.close();
   });
 });
+
+describe('MCP chat approvals (G2)', () => {
+  const revoke = (s: { session: { id: string }; cookie: string }, body: object = {}) =>
+    post(`/sessions/${s.session.id}/grants/revoke`, s.cookie, { idempotencyKey: randomUUID(), ...body });
+  const grantId = '0193a000-0000-7000-8000-0000000000aa';
+
+  it('needs a 3.4.0 PC; reaches it naming the approval; never listed as a chat message', async () => {
+    // A chat started in the editor with remote stop off can still lose its approvals.
+    const s = await setup(OBSERVED_OFF, 'observed');
+    await t.ctx.prisma.device.update({ where: { id: s.deviceId }, data: { agentVersion: '3.3.1' } });
+    const old = await revoke(s);
+    expect(old.statusCode).toBe(409);
+    expect(old.json().error).toBe('agent_outdated');
+
+    await t.ctx.prisma.device.update({ where: { id: s.deviceId }, data: { agentVersion: '3.4.0' } });
+    expect((await revoke(s, { grantId: 'nope' })).statusCode).toBe(400);
+    const res = await revoke(s, { grantId });
+    expect(res.statusCode).toBe(201);
+    const { command } = CommandResponse.parse(res.json());
+    expect(command.commandType).toBe('grants.revoke');
+    const frame = await s.agent.next((m) => m['eventType'] === 'command.execute');
+    expect(frame['sessionId']).toBe(s.ext);
+    expect(frame['payload']).toMatchObject({ commandType: 'grants.revoke', grantId });
+
+    await s.agent.send(ackCmd(command.id, 'Completed'));
+    await waitFor(async () => (await dbCommand(command.id)).status === 'Completed');
+    const list = await t.app.inject({
+      method: 'GET',
+      url: `/sessions/${s.session.id}/commands`,
+      headers: browser(s.cookie),
+    });
+    expect(CommandListResponse.parse(list.json()).commands.map((c) => c.id)).not.toContain(command.id);
+    s.agent.ws.close();
+  });
+
+  it("stores the PC's report of the chat's approvals in the chat's events", async () => {
+    const s = await setup();
+    const grants = [
+      {
+        id: grantId,
+        integration: 'gmail',
+        name: 'Gmail',
+        group: 'organise',
+        used: 4,
+        expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(),
+      },
+    ];
+    await s.agent.send(createEvent('agent.grants.updated', { grants }, { sessionId: s.ext }));
+    await waitFor(
+      async () =>
+        (await t.ctx.prisma.agentEvent.count({
+          where: { sessionId: s.session.id, eventType: 'agent.grants.updated' },
+        })) === 1,
+    );
+    const res = await t.app.inject({
+      method: 'GET',
+      url: `/sessions/${s.session.id}/events`,
+      headers: browser(s.cookie),
+    });
+    const ev = (
+      res.json() as { events: Array<{ eventType: string; payload: { grants: unknown } }> }
+    ).events.find((e) => e.eventType === 'agent.grants.updated');
+    expect(ev?.payload.grants).toEqual(grants);
+    s.agent.ws.close();
+  });
+});

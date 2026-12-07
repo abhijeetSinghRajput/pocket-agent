@@ -2,6 +2,8 @@ import { agentProduct } from '@pocket-agent/core';
 import {
   attachmentLimit,
   CONFIGURE_AGENT_VERSION,
+  GRANTS_AGENT_VERSION,
+  RevokeGrantsRequest,
   ConfigureSessionRequest,
   INSTALL_AGENT_VERSION,
   InstallAgentRequest,
@@ -95,6 +97,7 @@ type SessionCommandBody = {
   permissionMode?: TurnMode | undefined;
   effort?: TurnEffort | undefined;
   attachmentIds?: string[] | undefined;
+  grantId?: string | undefined;
 };
 
 /** Remote control of sessions. Every check here is repeated on the PC, which has the final say. */
@@ -245,6 +248,12 @@ export async function commandRoutes(app: FastifyInstance, ctx: Services): Promis
       if (outdated(reply, s.device.agentVersion, CONFIGURE_AGENT_VERSION, 'Switching mode mid-task', 409))
         return;
     }
+    // Ending chat approvals only takes access away: no capability needed, only a PC that has them.
+    if (
+      kind === 'grants.revoke' &&
+      outdated(reply, s.device.agentVersion, GRANTS_AGENT_VERSION, 'Chat approvals', 409)
+    )
+      return;
     // The model list is Claude Code's: another agent checks its own models on the PC.
     if (s.provider === 'claude-code' && unknownModel(reply, s.device, body.model)) return;
     const attachments = await sentFiles(req, reply, s.device.agentVersion, body.attachmentIds);
@@ -257,6 +266,7 @@ export async function commandRoutes(app: FastifyInstance, ctx: Services): Promis
       ...(body.text !== undefined ? { text: body.text } : {}),
       ...turnChoices(body),
       ...(attachments ? { attachments } : {}),
+      ...(kind === 'grants.revoke' && body.grantId ? { grantId: body.grantId } : {}),
     });
   }
 
@@ -277,6 +287,10 @@ export async function commandRoutes(app: FastifyInstance, ctx: Services): Promis
   );
   app.post('/sessions/:id/stop', opts, (req, reply) =>
     sessionCommand(req, reply, 'session.stop', SessionControlRequest),
+  );
+  /** Ends the chat's MCP chat approvals: one (`grantId`) or all (docs/mcp-chat-grants-plan.md, G2). */
+  app.post('/sessions/:id/grants/revoke', opts, (req, reply) =>
+    sessionCommand(req, reply, 'grants.revoke', RevokeGrantsRequest),
   );
   /** A new mode or model for a running session, applied at once (mid-turn too). */
   app.post('/sessions/:id/configure', opts, (req, reply) =>
@@ -431,7 +445,8 @@ export async function commandRoutes(app: FastifyInstance, ctx: Services): Promis
     const s = await ownedSession(req, reply);
     if (!s) return;
     const commands = await ctx.prisma.command.findMany({
-      where: { sessionId: s.id },
+      // Revoking chat approvals is not a chat message (and apps before it can't read the kind).
+      where: { sessionId: s.id, commandType: { not: 'grants.revoke' } },
       orderBy: { createdAt: 'desc' },
       take: 50,
     });

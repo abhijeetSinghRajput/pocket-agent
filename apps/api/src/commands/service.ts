@@ -34,6 +34,8 @@ interface CommandPayload {
   resume?: boolean;
   /** session.start: the coding agent to start (absent: Claude Code); agent.install: the one to install. */
   provider?: ProviderId;
+  /** grants.revoke: the one chat approval to end (absent: all of the chat's). */
+  grantId?: string;
 }
 
 export function toCommandDto(c: Command): CommandDto {
@@ -128,7 +130,13 @@ export function commandFrame(c: Command, externalSessionId: string | null) {
             }
           : c.commandType === 'agent.install'
             ? { ...base, commandType: 'agent.install' as const, provider: p.provider! }
-            : { ...base, commandType: c.commandType as 'interrupt' | 'session.stop' };
+            : c.commandType === 'grants.revoke'
+              ? {
+                  ...base,
+                  commandType: 'grants.revoke' as const,
+                  ...(p.grantId ? { grantId: p.grantId } : {}),
+                }
+              : { ...base, commandType: c.commandType as 'interrupt' | 'session.stop' };
   return BackendToAgent.parse(
     createEvent('command.execute', payload, {
       deviceId: c.deviceId,
@@ -161,6 +169,8 @@ export interface CreateCommandInput {
   resume?: boolean;
   /** session.start: the coding agent to start (absent: Claude Code). */
   provider?: ProviderId;
+  /** grants.revoke: one chat approval (absent: all of the chat's). */
+  grantId?: string;
   ip?: string;
 }
 
@@ -202,6 +212,7 @@ export async function createCommand(
           ...(input.attachments?.length ? { attachments: input.attachments } : {}),
           ...(input.resume ? { resume: true } : {}),
           ...(input.provider && input.provider !== 'claude-code' ? { provider: input.provider } : {}),
+          ...(input.grantId ? { grantId: input.grantId } : {}),
         },
         idempotencyKey: input.idempotencyKey,
         status: online ? 'Pending' : 'Failed',

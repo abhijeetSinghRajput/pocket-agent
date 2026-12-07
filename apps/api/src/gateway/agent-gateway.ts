@@ -5,6 +5,8 @@ import {
   INTEGRATIONS_V2_FEATURE,
   INTEGRATIONS_V3_AGENT_VERSION,
   INTEGRATIONS_V3_FEATURE,
+  CHAT_GRANTS_FEATURE,
+  GRANTS_AGENT_VERSION,
   versionBelow,
   AgentToBackend,
   BackendToAgent,
@@ -239,6 +241,10 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
                     INTEGRATIONS_FEATURE,
                     ...(v2 ? [INTEGRATIONS_V2_FEATURE] : []),
                     ...(v3 ? [INTEGRATIONS_V3_FEATURE] : []),
+                    // 3.4.0+ report a chat's MCP chat approvals (agent.grants.updated).
+                    ...(!versionBelow(msg.payload.agentVersion, GRANTS_AGENT_VERSION)
+                      ? [CHAT_GRANTS_FEATURE]
+                      : []),
                   ],
                 }),
               );

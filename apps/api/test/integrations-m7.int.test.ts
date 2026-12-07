@@ -183,6 +183,7 @@ describe('version gate and feature flag', () => {
       'integrations.v1',
       'integrations.v2',
       'integrations.v3',
+      'chat-grants',
     ]);
     expect((await setup('3.3.1')).features).toEqual(['integrations.v1', 'integrations.v2']);
   });

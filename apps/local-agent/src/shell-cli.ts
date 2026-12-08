@@ -1,7 +1,9 @@
 import { spawn } from 'node:child_process';
 import type { Command } from 'commander';
+import type { ShellOwner } from '@pocket-agent/protocol';
 import { callLocalAgent } from './local-client.js';
 import { agentHome } from './paths.js';
+import { shellOwnerClaim } from './shell-owner-env.js';
 import type { ShellInfo } from './shells.js';
 
 /**
@@ -54,10 +56,17 @@ function runHere(command: string, detach: boolean): void {
   child.on('close', (code) => process.exit(code ?? 1));
 }
 
-async function follow(home: string, id: string): Promise<never> {
+const scope = (owner: unknown, from?: number) => {
+  const query = new URLSearchParams();
+  if (owner !== undefined) query.set('owner', JSON.stringify(owner));
+  if (from !== undefined) query.set('from', String(from));
+  return query.size ? `?${query}` : '';
+};
+
+async function follow(home: string, id: string, owner?: ShellOwner): Promise<never> {
   let from = 0;
   for (;;) {
-    const r = await callLocalAgent(home, 'GET', `/shells/${id}?from=${from}`).catch(() => null);
+    const r = await callLocalAgent(home, 'GET', `/shells/${id}${scope(owner, from)}`).catch(() => null);
     if (!r || r.status !== 200) {
       note('Lost the connection to Pocket Agent; the command keeps running there.');
       process.exit(1);
@@ -80,22 +89,35 @@ export function registerShellCommand(program: Command): void {
     )
     .argument('[command...]', 'the command (after --)')
     .option('--detach', 'start it and return at once (prints its id)')
+    .option('--launch-ref <ref>', 'use a launch prepared by this chat’s Pocket Agent terminal tool')
     .option('--tail <id>', 'show a shell’s latest output and status')
     .option('--stop <id>', 'stop a running shell')
     .option('--list', 'list the shells')
     .allowUnknownOption()
     .action(
-      async (words: string[], opts: { detach?: boolean; tail?: string; stop?: string; list?: boolean }) => {
+      async (
+        words: string[],
+        opts: {
+          detach?: boolean;
+          tail?: string;
+          stop?: string;
+          list?: boolean;
+          launchRef?: string;
+        },
+      ) => {
         const home = agentHome();
+        const owner = shellOwnerClaim(process.env);
         if (opts.list) {
-          const r = await callLocalAgent(home, 'GET', '/shells');
+          const r = await callLocalAgent(home, 'GET', `/shells${scope(owner)}`);
+          if (r.status !== 200)
+            return note('Session-aware terminal routing is unavailable for this invocation.');
           const list = (r.body ?? []) as ShellInfo[];
           if (!list.length) return console.log('No shells.');
           for (const i of list) console.log(describe(i));
           return;
         }
         if (opts.tail) {
-          const r = await callLocalAgent(home, 'GET', `/shells/${opts.tail}?from=0`);
+          const r = await callLocalAgent(home, 'GET', `/shells/${opts.tail}${scope(owner, 0)}`);
           if (r.status !== 200) return note(`No shell ${opts.tail}.`);
           const out = r.body as Read;
           process.stdout.write(out.text.slice(-8000));
@@ -104,32 +126,45 @@ export function registerShellCommand(program: Command): void {
           return;
         }
         if (opts.stop) {
-          const r = await callLocalAgent(home, 'POST', `/shells/${opts.stop}/stop`);
+          const r = await callLocalAgent(home, 'POST', `/shells/${opts.stop}/stop${scope(owner)}`);
           console.log(r.status === 204 ? `Stopped ${opts.stop}.` : `${opts.stop} is not running.`);
           return;
         }
         const command = commandFrom(words);
-        if (!command.trim()) {
+        if (!command.trim() && !opts.launchRef) {
           note('Give the command after --, e.g. pocket-agent shell --detach -- npm run build');
           process.exit(2);
         }
-        const r = await callLocalAgent(home, 'POST', '/shells', { command, cwd: process.cwd() }).catch(
-          () => null,
-        );
-        if (!r || r.status !== 201) return runHere(command, !!opts.detach);
+        const r = await callLocalAgent(home, 'POST', '/shells', {
+          command,
+          cwd: process.cwd(),
+          ...(opts.launchRef !== undefined ? { launchRef: opts.launchRef } : { owner }),
+        }).catch(() => null);
+        if (!r || r.status !== 201) {
+          if (command.trim()) return runHere(command, !!opts.detach);
+          note(
+            'Session-aware terminal routing is unavailable for this invocation. The prepared command was not started.',
+          );
+          process.exitCode = 1;
+          return;
+        }
         const info = r.body as ShellInfo;
+        if (!info.owner)
+          note(
+            'Session-aware terminal routing is unavailable for this invocation. The shell is available on this PC by ID.',
+          );
         if (opts.detach) {
           console.log(
-            `Started ${info.shellId}; its live output is on the user's phone.\n` +
+            `Started ${info.shellId}${info.owner ? "; its live output is on the user's phone" : ''}.\n` +
               `Output so far: pocket-agent shell --tail ${info.shellId}\n` +
               `Stop it: pocket-agent shell --stop ${info.shellId}`,
           );
           return;
         }
         note(
-          `Live on the user's phone as ${info.shellId}. If this is interrupted the command keeps running; stop it with: pocket-agent shell --stop ${info.shellId}`,
+          `${info.owner ? "Live on the user's phone as" : 'Running as'} ${info.shellId}. If this is interrupted the command keeps running; stop it with: pocket-agent shell --stop ${info.shellId}`,
         );
-        await follow(home, info.shellId);
+        await follow(home, info.shellId, info.owner ?? undefined);
       },
     );
 }

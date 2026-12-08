@@ -3,6 +3,8 @@ import {
   createEvent,
   SHELLS_MIN_AGENT_VERSION,
   ShellInfo,
+  ShellOwner,
+  sameShellOwner,
   versionBelow,
   type ShellOutput,
   type ShellsResponse,
@@ -25,6 +27,7 @@ const DeviceIdParam = z.object({ id: z.uuid() });
 const ShellParams = z.object({ id: z.uuid(), shellId: ShellInfo.shape.shellId });
 const ShellsQuery = z.object({
   sessionId: z.string().min(1).max(200).optional(),
+  providerId: ShellOwner.shape.providerId.optional(),
   shellId: ShellInfo.shape.shellId.optional(),
   from: z.coerce.number().int().min(0).optional(),
   watch: z
@@ -68,13 +71,16 @@ export async function shellRoutes(app: FastifyInstance, ctx: AppContext & { bus:
     const device = await reachable(reply, req.user!.id, params.data.id);
     if (!device) return reply;
     const requestId = crypto.randomUUID();
-    const { sessionId, shellId, from, watch } = query.data;
+    const { sessionId, providerId, shellId, from, watch } = query.data;
+    const owner = sessionId && providerId ? { sessionId, providerId } : undefined;
+    if (!owner && (sessionId || providerId || shellId))
+      return reply.code(400).send({ error: 'shell_owner_required' });
     const frame = BackendToAgent.parse(
       createEvent(
         'shell.read',
         {
           requestId,
-          ...(sessionId ? { sessionId } : {}),
+          ...(owner ? { owner } : {}),
           ...(shellId ? { shellId } : {}),
           ...(from !== undefined ? { from } : {}),
           ...(watch ? { watch } : {}),
@@ -89,13 +95,14 @@ export async function shellRoutes(app: FastifyInstance, ctx: AppContext & { bus:
       frame,
     );
     if (!answer) return reply.code(504).send({ error: 'pc_no_answer', message: PC_NO_ANSWER });
-    if (answer.error === 'shell_not_found')
+    const shells = answer.shells.filter((s) => (owner ? sameShellOwner(s.owner, owner) : !!s.owner));
+    if (answer.error === 'shell_not_found' || (shellId && !shells.some((s) => s.shellId === shellId)))
       return reply
         .code(404)
         .send({ error: 'shell_not_found', message: 'That shell is no longer on the PC.' });
     const body: ShellsResponse = {
-      shells: answer.shells,
-      ...(answer.output ? { output: answer.output } : {}),
+      shells,
+      ...(shellId && answer.output ? { output: answer.output } : {}),
     };
     return body;
   });
@@ -106,11 +113,34 @@ export async function shellRoutes(app: FastifyInstance, ctx: AppContext & { bus:
     async (req, reply) => {
       const params = ShellParams.safeParse(req.params);
       if (!params.success) return reply.code(404).send({ error: 'not_found' });
+      const parsedOwner = ShellOwner.safeParse(req.body);
+      if (!parsedOwner.success) return reply.code(400).send({ error: 'shell_owner_required' });
+      const owner = parsedOwner.data;
       const device = await reachable(reply, req.user!.id, params.data.id);
       if (!device) return reply;
+      // Older PCs ignore the owner field on stop. Require an owned shell from the PC first.
+      const checkId = crypto.randomUUID();
+      const check = BackendToAgent.parse(
+        createEvent(
+          'shell.read',
+          {
+            requestId: checkId,
+            owner,
+          },
+          { deviceId: device.id },
+        ),
+      );
+      const snapshot = await askPc<{ shells: ShellsResponse['shells'] }>(ctx, device.id, checkId, check);
+      if (!snapshot) return reply.code(504).send({ error: 'pc_no_answer', message: PC_NO_ANSWER });
+      if (!snapshot.shells.some((s) => s.shellId === params.data.shellId && sameShellOwner(s.owner, owner)))
+        return reply.code(404).send({ error: 'shell_not_found' });
       const requestId = crypto.randomUUID();
       const frame = BackendToAgent.parse(
-        createEvent('shell.stop', { requestId, shellId: params.data.shellId }, { deviceId: device.id }),
+        createEvent(
+          'shell.stop',
+          { requestId, shellId: params.data.shellId, owner },
+          { deviceId: device.id },
+        ),
       );
       const answer = await askPc<{ stopped: boolean; error?: string }>(ctx, device.id, requestId, frame);
       if (!answer) return reply.code(504).send({ error: 'pc_no_answer', message: PC_NO_ANSWER });

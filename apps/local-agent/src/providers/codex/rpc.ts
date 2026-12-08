@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { shellOwnerEnv } from '../../shell-owner-env.js';
 
 /**
  * Talks to `codex app-server`: Codex's own interface for rich clients (its VS Code extension uses
@@ -201,7 +202,7 @@ export function spawnLines(
   /** Variables the agent must not inherit. */
   dropEnv: string[] = [],
 ): Transport {
-  const env: NodeJS.ProcessEnv = { ...process.env, POCKET_AGENT_MANAGED_SESSION: '1' };
+  const env: NodeJS.ProcessEnv = { ...shellOwnerEnv(), POCKET_AGENT_MANAGED_SESSION: '1' };
   for (const name of dropEnv) delete env[name];
   const child = spawn(command, args, {
     stdio: ['pipe', 'pipe', 'pipe'],

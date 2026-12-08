@@ -333,12 +333,17 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
         }
 
         if (msg.eventType === 'shell.updated' || msg.eventType === 'shell.output') {
+          if (!msg.payload.owner) return;
           // Live shells: relayed to the user's apps as they come, never stored.
           await notifyUser(
             ctx.bus,
             device.userId,
             BackendToWeb.parse(
-              createEvent(msg.eventType, { ...msg.payload, deviceId: device.id }, { deviceId: device.id }),
+              createEvent(
+                msg.eventType,
+                { ...msg.payload, sessionId: msg.payload.owner.sessionId, deviceId: device.id },
+                { deviceId: device.id },
+              ),
             ),
           );
           return;

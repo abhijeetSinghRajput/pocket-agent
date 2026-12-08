@@ -578,7 +578,7 @@ export const ShellRead = defineEvent('shell.read', ShellReadRequest);
 /** Stops a live shell (answered with `shell.stopped`). */
 export const ShellStop = defineEvent(
   'shell.stop',
-  z.object({ requestId: z.uuid(), shellId: ShellInfo.shape.shellId }),
+  z.object({ requestId: z.uuid(), shellId: ShellInfo.shape.shellId, owner: ShellReadRequest.shape.owner }),
 );
 
 export const BackendToAgent = z.discriminatedUnion('eventType', [

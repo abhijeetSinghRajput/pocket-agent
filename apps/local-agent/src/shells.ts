@@ -4,6 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { StringDecoder } from 'node:string_decoder';
+import { sameShellOwner, type ShellOwner } from '@pocket-agent/protocol';
+import { shellOwnerEnv } from './shell-owner-env.js';
 
 /**
  * Live shells: long-running commands whose output the phone can watch as it is written, and stop.
@@ -26,6 +28,7 @@ export interface ShellInfo {
   shellId: string;
   /** The chat it belongs to (externalSessionId), when known. */
   sessionId: string | null;
+  readonly owner: ShellOwner | null;
   source: 'wrapper' | 'claude';
   command: string;
   cwd: string;
@@ -42,8 +45,6 @@ export interface ShellsDeps {
   /** Sends `shell.updated` / `shell.output` to the backend. */
   send: (eventType: 'shell.updated' | 'shell.output', payload: Record<string, unknown>) => void;
   log?: (level: 'info' | 'warn', msg: string) => void;
-  /** The chat a command started in `cwd` most likely belongs to. */
-  sessionFor?: (cwd: string) => string | undefined;
   platform?: NodeJS.Platform;
   /** Looks up processes (tests replace it). */
   processes?: () => Promise<ProcessRow[]>;
@@ -106,11 +107,11 @@ export class Shells {
     this.now = deps.now ?? Date.now;
   }
 
-  list(sessionId?: string): ShellInfo[] {
+  list(owner?: ShellOwner): ShellInfo[] {
     this.prune();
     return [...this.shells.values()]
       .map((s) => s.info)
-      .filter((i) => !sessionId || i.sessionId === sessionId)
+      .filter((i) => !owner || sameShellOwner(i.owner, owner))
       .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   }
 
@@ -122,9 +123,13 @@ export class Shells {
    * Output from byte `from` on (at most MAX_CHUNK; the most recent part if more is there), and the
    * offset to ask from next. Output older than what is kept starts at the oldest kept byte.
    */
-  read(shellId: string, from = 0): { info: ShellInfo; offset: number; text: string; next: number } | null {
+  read(
+    shellId: string,
+    from = 0,
+    owner?: ShellOwner,
+  ): { info: ShellInfo; offset: number; text: string; next: number } | null {
     const s = this.shells.get(shellId);
-    if (!s) return null;
+    if (!s || (owner && !sameShellOwner(s.info.owner, owner))) return null;
     const end = s.base + s.kept.length;
     let start = Math.max(from, s.base);
     if (end - start > MAX_CHUNK) start = end - MAX_CHUNK;
@@ -133,13 +138,13 @@ export class Shells {
   }
 
   /** The phone shows this shell: send its new output live for a while. */
-  watch(shellId: string): void {
+  watch(shellId: string, owner?: ShellOwner): void {
     const s = this.shells.get(shellId);
-    if (s) s.watchUntil = this.now() + WATCH_MS;
+    if (s && (!owner || sameShellOwner(s.info.owner, owner))) s.watchUntil = this.now() + WATCH_MS;
   }
 
   /** Runs `command` in a shell in `cwd` (the wrapper). */
-  start(command: string, cwd: string, sessionId?: string): ShellInfo {
+  start(command: string, cwd: string, owner: ShellOwner | null = null): ShellInfo {
     const win = this.platform === 'win32';
     const child = spawn(command, {
       cwd,
@@ -148,13 +153,13 @@ export class Shells {
       // Its own process group elsewhere, so Stop ends everything it started.
       detached: !win,
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, POCKET_AGENT_MANAGED_SESSION: '1' },
+      env: { ...shellOwnerEnv(), POCKET_AGENT_MANAGED_SESSION: '1' },
     });
     const s = this.add({
       source: 'wrapper',
       command,
       cwd,
-      sessionId: sessionId ?? this.deps.sessionFor?.(cwd) ?? null,
+      owner,
       canStop: true,
     });
     s.child = child;
@@ -180,13 +185,16 @@ export class Shells {
    * written to: <file>").
    */
   followClaude(opts: { sessionId: string; command: string; cwd?: string; file: string }): ShellInfo {
-    const existing = [...this.shells.values()].find((s) => s.file === opts.file);
+    const owner: ShellOwner = { providerId: 'claude-code', sessionId: opts.sessionId };
+    const existing = [...this.shells.values()].find(
+      (s) => s.file === opts.file && sameShellOwner(s.info.owner, owner),
+    );
     if (existing) return existing.info;
     const s = this.add({
       source: 'claude',
       command: opts.command,
       cwd: opts.cwd ?? '',
-      sessionId: opts.sessionId,
+      owner,
       canStop: false,
     });
     s.file = opts.file;
@@ -203,9 +211,16 @@ export class Shells {
   }
 
   /** Stops a running shell (and everything it started). */
-  async stop(shellId: string): Promise<boolean> {
+  async stop(shellId: string, owner?: ShellOwner): Promise<boolean> {
     const s = this.shells.get(shellId);
-    if (!s || s.info.status !== 'running' || !s.pid || s.stopping) return false;
+    if (
+      !s ||
+      (owner && !sameShellOwner(s.info.owner, owner)) ||
+      s.info.status !== 'running' ||
+      !s.pid ||
+      s.stopping
+    )
+      return false;
     s.stopping = true;
     await killTree(s.pid, this.platform, s.info.source === 'wrapper');
     // A Claude shell has no close event of ours: it ends here. A wrapper's ends on its close event.
@@ -229,11 +244,13 @@ export class Shells {
 
   // ── internals ────────────────────────────────────────────────────────────
 
-  private add(p: Pick<ShellInfo, 'source' | 'command' | 'cwd' | 'sessionId' | 'canStop'>): Shell {
+  private add(p: Pick<ShellInfo, 'source' | 'command' | 'cwd' | 'owner' | 'canStop'>): Shell {
     this.prune();
     const info: ShellInfo = {
       shellId: newId(),
       ...p,
+      owner: p.owner && Object.freeze({ ...p.owner }),
+      sessionId: p.owner?.sessionId ?? null,
       command: p.command.slice(0, 2000),
       cwd: p.cwd.slice(0, 1024),
       status: 'running',
@@ -275,7 +292,13 @@ export class Shells {
       text = text.slice(-MAX_CHUNK);
     }
     s.pending = '';
-    this.deps.send('shell.output', { shellId: s.info.shellId, sessionId: s.info.sessionId, offset, text });
+    this.deps.send('shell.output', {
+      shellId: s.info.shellId,
+      sessionId: s.info.sessionId,
+      owner: s.info.owner,
+      offset,
+      text,
+    });
   }
 
   private end(s: Shell, status: ShellStatus, exitCode: number | null): void {

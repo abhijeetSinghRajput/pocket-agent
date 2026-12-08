@@ -7,6 +7,7 @@ import type { CommandAck } from './instructions.js';
 import { approvalGate, reportSdkMessage, type ManagedApprovalOptions, type QueryFn } from './managed.js';
 import { reportTurnUsage } from '../../sessions/turn-usage.js';
 import { SdkTurnTokens } from './turn-tokens.js';
+import { shellOwnerEnv } from '../../shell-owner-env.js';
 import {
   claudeServers,
   isClaudeBridgeTool,
@@ -272,7 +273,10 @@ export class IdleWake {
               ? { additionalDirectories: [filesDir(first?.files)!] }
               : {}),
           // Its hooks would report these turns a second time; the SDK stream already does.
-          env: { ...process.env, POCKET_AGENT_MANAGED_SESSION: '1' },
+          env: {
+            ...shellOwnerEnv({ providerId: 'claude-code', sessionId }),
+            POCKET_AGENT_MANAGED_SESSION: '1',
+          },
         },
       });
     } catch (err) {

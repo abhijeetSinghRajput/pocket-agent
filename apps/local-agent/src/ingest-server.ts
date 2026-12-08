@@ -2,6 +2,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { rm, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import path from 'node:path';
+import { ShellOwner } from '@pocket-agent/protocol';
 import type { ShellInfo } from './shells.js';
 
 const MAX_BODY = 1024 * 1024;
@@ -30,6 +31,7 @@ export interface IngestHandlers {
     signal: AbortSignal,
     sessionRef?: string,
   ): Promise<object | null>;
+  terminalBridge?(agent: string, message: Record<string, unknown>, sessionRef?: string): object | null;
   reloadIntegrations?(): Promise<void>;
   listIntegrations?(): Promise<unknown>;
   /** Chat approvals for `pocket-agent mcp grants` (memory of the running agent only). */
@@ -37,10 +39,15 @@ export interface IngestHandlers {
   revokeGrants?(id?: string): number;
   /** Live shells, for `pocket-agent shell` (see shells.ts). */
   shells?: {
-    start(command: string, cwd: string): ShellInfo;
-    list(): ShellInfo[];
-    read(id: string, from: number): { info: ShellInfo; offset: number; text: string; next: number } | null;
-    stop(id: string): Promise<boolean>;
+    start(command: string, cwd: string, claim: { owner?: unknown; launchRef?: unknown }): ShellInfo | null;
+    resolveOwner?(owner: ShellOwner): ShellOwner | null;
+    list(owner?: ShellOwner): ShellInfo[];
+    read(
+      id: string,
+      from: number,
+      owner?: ShellOwner,
+    ): { info: ShellInfo; offset: number; text: string; next: number } | null;
+    stop(id: string, owner?: ShellOwner): Promise<boolean>;
   };
 }
 
@@ -149,6 +156,14 @@ export class IngestServer {
         return send(201, r);
       }
       const mcp = /^\/mcp\/([a-z][a-z0-9_]{1,31})$/.exec(url.pathname);
+      if (req.method === 'POST' && url.pathname === '/terminal/bridge' && this.handlers.terminalBridge) {
+        const agent = String(req.headers['x-pocket-agent-agent'] ?? '');
+        const ref = String(req.headers['x-pocket-agent-session'] ?? '');
+        if (!/^[a-z][a-z0-9-]{1,31}$/.test(agent) || !/^[A-Za-z0-9_-]{8,64}$/.test(ref))
+          return send(400, { error: 'valid agent and session reference required' });
+        const out = this.handlers.terminalBridge(agent, await readJson(req), ref);
+        return out ? send(200, out) : send(204);
+      }
       if (req.method === 'POST' && mcp && this.handlers.mcp) {
         const agent = String(req.headers['x-pocket-agent-agent'] ?? '');
         if (!/^[a-z][a-z0-9-]{1,31}$/.test(agent)) return send(400, { error: 'agent header required' });
@@ -187,23 +202,45 @@ export class IngestServer {
         return send(200, { revoked: this.handlers.revokeGrants(id) });
       }
       const shells = this.handlers.shells;
+      const shell = /^\/shells\/(sh_[\w-]{6,40})(\/stop)?$/.exec(url.pathname);
+      // A plain local CLI is the device console. An explicit claim always scopes the lookup.
+      let owner: ShellOwner | undefined;
+      if (shells && (shell || (req.method === 'GET' && url.pathname === '/shells'))) {
+        const claim = url.searchParams.get('owner');
+        if (claim !== null) {
+          let input: unknown;
+          try {
+            input = JSON.parse(claim);
+          } catch {
+            return send(404, { error: 'shell_owner_unavailable' });
+          }
+          const parsed = ShellOwner.safeParse(input);
+          owner = parsed.success ? (shells.resolveOwner?.(parsed.data) ?? undefined) : undefined;
+          if (!owner) return send(404, { error: 'shell_owner_unavailable' });
+        }
+      }
       if (shells && url.pathname === '/shells') {
-        if (req.method === 'GET') return send(200, shells.list());
+        if (req.method === 'GET') return send(200, shells.list(owner));
         if (req.method === 'POST') {
           const b = await readJson(req);
           const command = typeof b['command'] === 'string' ? b['command'].trim() : '';
           const cwd = typeof b['cwd'] === 'string' ? b['cwd'] : '';
-          if (!command || command.length > 2000 || !cwd || !path.isAbsolute(cwd))
+          if (
+            (!command && typeof b['launchRef'] !== 'string') ||
+            command.length > 2000 ||
+            !cwd ||
+            !path.isAbsolute(cwd)
+          )
             return send(400, { error: 'command and an absolute cwd are required' });
-          return send(201, shells.start(command, cwd));
+          const started = shells.start(command, cwd, { owner: b['owner'], launchRef: b['launchRef'] });
+          return started ? send(201, started) : send(404, { error: 'shell_owner_unavailable' });
         }
       }
-      const shell = /^\/shells\/(sh_[\w-]{6,40})(\/stop)?$/.exec(url.pathname);
       if (shells && shell) {
-        if (req.method === 'POST' && shell[2]) return send((await shells.stop(shell[1]!)) ? 204 : 409);
+        if (req.method === 'POST' && shell[2]) return send((await shells.stop(shell[1]!, owner)) ? 204 : 409);
         if (req.method === 'GET' && !shell[2]) {
           const from = Number(url.searchParams.get('from') ?? 0);
-          const out = shells.read(shell[1]!, Number.isFinite(from) && from >= 0 ? from : 0);
+          const out = shells.read(shell[1]!, Number.isFinite(from) && from >= 0 ? from : 0, owner);
           return out ? send(200, out) : send(404, { error: 'not_found' });
         }
       }

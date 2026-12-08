@@ -24,6 +24,7 @@ function arg(name: string): string | undefined {
 
 const home = arg('home');
 const integration = arg('integration');
+const terminal = process.argv.includes('--terminal');
 const agent = arg('agent');
 const session = arg('session');
 /** A tool call may wait for the user's decision on their phone. */
@@ -32,9 +33,8 @@ const MAX_LINE = 8 * 1024 * 1024;
 
 if (
   !home ||
-  !integration ||
   !agent ||
-  !/^[a-z][a-z0-9_]{1,31}$/.test(integration) ||
+  (terminal ? !session : !integration || !/^[a-z][a-z0-9_]{1,31}$/.test(integration)) ||
   (session !== undefined && !/^[A-Za-z0-9_-]{8,64}$/.test(session))
 ) {
   process.stderr.write('usage: mcp-bridge --home <dir> --integration <id> --agent <provider>\n');
@@ -96,7 +96,7 @@ function relay(msg: Message, raw: string): void {
       host: '127.0.0.1',
       port: ep.port,
       method: 'POST',
-      path: `/mcp/${integration}`,
+      path: terminal ? '/terminal/bridge' : `/mcp/${integration}`,
       headers: {
         'content-type': 'application/json',
         'content-length': body.length,

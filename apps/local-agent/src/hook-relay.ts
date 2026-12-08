@@ -9,9 +9,10 @@
 //   Stop at the end of a turn) or a permission decision made in Pocket Agent (Away mode). Otherwise
 //   Claude Code's own behaviour is unchanged — and if the agent is down, nothing is printed at all.
 // - Managed sessions (started by Pocket Agent) are skipped: they report through the SDK instead.
-import { readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { request } from 'node:http';
 import path from 'node:path';
+import { SHELL_OWNER_ENV } from './shell-owner-env.js';
 
 const MAX_BODY = 1024 * 1024;
 
@@ -49,7 +50,25 @@ process.stdin.on('end', () => {
   // else is answered in milliseconds. The agent always answers before this.
   let waitMs = 3000;
   try {
-    const h = JSON.parse(body.toString('utf8')) as { hook_event_name?: unknown; tool_name?: unknown };
+    const h = JSON.parse(body.toString('utf8')) as {
+      hook_event_name?: unknown;
+      tool_name?: unknown;
+      session_id?: unknown;
+    };
+    const envFile = process.env['CLAUDE_ENV_FILE'];
+    if (
+      h.hook_event_name === 'SessionStart' &&
+      envFile &&
+      typeof h.session_id === 'string' &&
+      /^[\w-]{1,200}$/.test(h.session_id)
+    ) {
+      const owner = JSON.stringify({ providerId: 'claude-code', sessionId: h.session_id });
+      try {
+        appendFileSync(envFile, `\nexport ${SHELL_OWNER_ENV}='${owner}'\n`, 'utf8');
+      } catch {
+        // A missing or read-only environment file must not break Claude's native shell.
+      }
+    }
     // Also a question from Claude, which may wait for an answer from the phone.
     if (
       h.hook_event_name === 'PermissionRequest' ||

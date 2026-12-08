@@ -5,6 +5,7 @@ import {
   type ProviderId,
   type SessionCapabilities,
   type SessionMode,
+  type ShellOwner,
 } from '@pocket-agent/protocol';
 import path from 'node:path';
 
@@ -40,6 +41,8 @@ export function truncate(text: string, max = MAX_TEXT_FIELD): string {
  */
 export class SessionRegistry {
   private readonly sessions = new Map<string, TrackedSession>();
+  /** Chat persistence still requires raw IDs to be unique on a device. Fail closed on collisions. */
+  private readonly ambiguousShellSessions = new Set<string>();
 
   constructor(private readonly emit: (event: SessionEventOut) => void) {}
 
@@ -55,9 +58,18 @@ export class SessionRegistry {
     return [...this.sessions.values()];
   }
 
+  ownsShell(owner: ShellOwner): boolean {
+    return (
+      !this.ambiguousShellSessions.has(owner.sessionId) &&
+      this.sessions.get(owner.sessionId)?.provider === owner.providerId
+    );
+  }
+
   /** Announces a new session, or re-announces (upsert) when its description changed. */
   announce(info: SessionInfo, source: 'hooks' | 'discovery' | 'managed', extra: { pid?: number } = {}): void {
     const existing = this.sessions.get(info.externalSessionId);
+    if (existing && existing.provider !== info.provider)
+      this.ambiguousShellSessions.add(info.externalSessionId);
     const metadata = { ...existing?.metadata, ...info.metadata };
     const next: TrackedSession = {
       ...info,

@@ -38,10 +38,11 @@ function make(extra: Partial<ConstructorParameters<typeof Shells>[0]> = {}) {
 
 describe('wrapper shells', () => {
   it('runs a command, keeps its output and exit code, and tells the backend', async () => {
-    const { shells, sent } = make({ sessionFor: () => 'chat-1' });
+    const { shells, sent } = make();
     const info = shells.start(
       `${node} -e "console.log('one');console.error('two');process.exit(3)"`,
       os.tmpdir(),
+      { providerId: 'codex', sessionId: 'chat-1' },
     );
     expect(info).toMatchObject({ status: 'running', source: 'wrapper', sessionId: 'chat-1', canStop: true });
     await until(() => shells.get(info.shellId)!.status !== 'running');
@@ -94,9 +95,11 @@ describe('wrapper shells', () => {
 
   it('stops a running command and everything it started', async () => {
     const { shells, sent } = make();
-    const info = shells.start(`${node} -e "setInterval(()=>console.log('tick'),100)"`, os.tmpdir());
+    const owner = { providerId: 'antigravity', sessionId: 'chat-1' } as const;
+    const info = shells.start(`${node} -e "setInterval(()=>console.log('tick'),100)"`, os.tmpdir(), owner);
     await until(() => shells.read(info.shellId, 0)!.text.includes('tick'));
-    expect(await shells.stop(info.shellId)).toBe(true);
+    expect(await shells.stop(info.shellId, { ...owner, providerId: 'codex' })).toBe(false);
+    expect(await shells.stop(info.shellId, owner)).toBe(true);
     await until(() => !!shells.get(info.shellId)!.endedAt);
     expect(shells.get(info.shellId)!.status).toBe('stopped');
     // The app hears the end too (once).
@@ -107,14 +110,16 @@ describe('wrapper shells', () => {
 
   it('lists a chat’s shells, newest first', async () => {
     let n = 0;
-    const { shells } = make({
-      sessionFor: () => (n++ === 0 ? 'a' : 'b'),
-      now: () => 1_700_000_000_000 + n * 1000,
-    });
-    const first = shells.start(`${node} -e ""`, os.tmpdir());
-    const second = shells.start(`${node} -e ""`, os.tmpdir());
-    expect(shells.list('a').map((s) => s.shellId)).toEqual([first.shellId]);
+    const { shells } = make({ now: () => 1_700_000_000_000 + ++n * 1000 });
+    const codex = { providerId: 'codex', sessionId: 'same-id' } as const;
+    const claude = { providerId: 'claude-code', sessionId: 'same-id' } as const;
+    const first = shells.start(`${node} -e ""`, os.tmpdir(), codex);
+    const second = shells.start(`${node} -e ""`, os.tmpdir(), claude);
+    expect(shells.list(codex).map((s) => s.shellId)).toEqual([first.shellId]);
     expect(shells.list().map((s) => s.shellId)).toEqual([second.shellId, first.shellId]);
+    expect(shells.read(first.shellId, 0, claude)).toBeNull();
+    expect(shells.read(first.shellId, 0, codex)).toMatchObject({ info: { owner: codex } });
+    expect(await shells.stop(first.shellId, claude)).toBe(false);
     await until(() => shells.list().every((s) => s.status !== 'running'));
   });
 });

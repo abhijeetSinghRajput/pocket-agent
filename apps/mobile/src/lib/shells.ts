@@ -1,9 +1,11 @@
 import {
   SHELLS_MIN_AGENT_VERSION,
   ShellsResponse,
+  sameShellOwner,
   versionBelow,
   type DeviceDto,
   type ShellInfo,
+  type ShellOwner,
 } from '@pocket-agent/protocol';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -43,9 +45,7 @@ export function useRunningShellSessions(devices: DeviceDto[] | null) {
       queryKey: [...RUNNING_SHELL_SESSIONS, id],
       queryFn: async ({ signal }: { signal: AbortSignal }) => {
         const { shells } = await apiRequest(shellsPath(id, {}), ShellsResponse, { signal });
-        return [
-          ...new Set(shells.flatMap((s) => (s.status === 'running' && s.sessionId ? [s.sessionId] : []))),
-        ];
+        return shells.flatMap((s) => (s.status === 'running' && s.owner ? [s.owner] : []));
       },
       staleTime: 0,
       retry: false,
@@ -58,22 +58,25 @@ export function useRunningShellSessions(devices: DeviceDto[] | null) {
       // Restart even an initial request so a snapshot taken before the live event cannot win.
       void client.cancelQueries(filter).then(() => client.invalidateQueries(filter));
     },
-    (e) => e.eventType === 'shell.updated' && Boolean(e.payload.sessionId),
+    (e) => e.eventType === 'shell.updated' && Boolean(e.payload.owner),
   );
 
   return new Map(online.map(({ id }, i) => [id, snapshots[i]?.isError ? [] : (snapshots[i]?.data ?? [])]));
 }
 
 /** A chat's shells, newest first. Empty while unknown or when the PC can't have any. */
-export function useShells(deviceId: string, sessionId: string) {
+export function useShells(deviceId: string, owner: ShellOwner) {
   const client = useQueryClient();
   const live = useLiveState() === 'live';
-  const queryKey = ['chat-shells', deviceId, sessionId];
+  const { providerId, sessionId } = owner;
+  const queryKey = ['chat-shells', deviceId, providerId, sessionId];
   const query = useQuery({
     queryKey,
     enabled: Boolean(sessionId),
     queryFn: ({ signal }) =>
-      apiRequest(shellsPath(deviceId, { sessionId }), ShellsResponse, { signal }).then((r) => r.shells),
+      apiRequest(shellsPath(deviceId, { providerId, sessionId }), ShellsResponse, { signal }).then((r) =>
+        r.shells.filter((s) => sameShellOwner(s.owner, { providerId, sessionId })),
+      ),
     staleTime: 0,
     retry: false,
     refetchInterval: live ? false : 15_000,
@@ -86,7 +89,7 @@ export function useShells(deviceId: string, sessionId: string) {
     (e) =>
       (e.eventType === 'shell.updated' &&
         e.payload.deviceId === deviceId &&
-        e.payload.sessionId === sessionId) ||
+        sameShellOwner(e.payload.owner, owner)) ||
       (e.eventType === 'device.status.changed' && e.deviceId === deviceId),
   );
   return { shells: query.isError ? [] : (query.data ?? []) };
@@ -98,7 +101,8 @@ export type ShellView =
   | { status: 'ready'; text: string; info: ShellInfo | null };
 
 /** One shell's output while it is on screen. */
-export function useShellOutput(deviceId: string, shellId: string | null) {
+export function useShellOutput(deviceId: string, shellId: string | null, owner: ShellOwner) {
+  const { providerId, sessionId } = owner;
   const [view, setView] = useState<ShellView>({ status: 'loading' });
   // Output held: `text` starts at offset `base`; `next` is where the PC's output ends so far.
   const held = useRef({ base: 0, text: '', next: 0 });
@@ -126,9 +130,14 @@ export function useShellOutput(deviceId: string, shellId: string | null) {
       if (!shellId || busy.current) return;
       busy.current = true;
       try {
-        const r = await apiRequest(shellsPath(deviceId, { shellId, from, watch: 1 }), ShellsResponse);
-        if (r.output) put(r.output.offset, r.output.text);
-        const info = r.shells.find((s) => s.shellId === shellId) ?? null;
+        const r = await apiRequest(
+          shellsPath(deviceId, { shellId, from, watch: 1, providerId, sessionId }),
+          ShellsResponse,
+        );
+        const info =
+          r.shells.find((s) => s.shellId === shellId && sameShellOwner(s.owner, { providerId, sessionId })) ??
+          null;
+        if (info && r.output) put(r.output.offset, r.output.text);
         setView({ status: 'ready', text: held.current.text, info });
       } catch (err) {
         setView((v) => (v.status === 'ready' ? v : { status: 'error', error: (err as Error).message }));
@@ -136,7 +145,7 @@ export function useShellOutput(deviceId: string, shellId: string | null) {
         busy.current = false;
       }
     },
-    [deviceId, shellId, put],
+    [deviceId, shellId, providerId, sessionId, put],
   );
 
   useEffect(() => {
@@ -151,7 +160,12 @@ export function useShellOutput(deviceId: string, shellId: string | null) {
 
   useLiveEvents((e) => {
     if (!shellId || e.payload === undefined) return;
-    if (e.eventType === 'shell.output' && e.payload.shellId === shellId && e.payload.deviceId === deviceId) {
+    if (
+      e.eventType === 'shell.output' &&
+      e.payload.shellId === shellId &&
+      e.payload.deviceId === deviceId &&
+      sameShellOwner(e.payload.owner, owner)
+    ) {
       const h = held.current;
       if (e.payload.offset > h.base + h.text.length) {
         void fetchFrom(h.base + h.text.length);
@@ -164,7 +178,12 @@ export function useShellOutput(deviceId: string, shellId: string | null) {
         info: v.status === 'ready' ? v.info : null,
       }));
     }
-    if (e.eventType === 'shell.updated' && e.payload.shellId === shellId && e.payload.deviceId === deviceId) {
+    if (
+      e.eventType === 'shell.updated' &&
+      e.payload.shellId === shellId &&
+      e.payload.deviceId === deviceId &&
+      sameShellOwner(e.payload.owner, owner)
+    ) {
       const { deviceId: _d, ...info } = e.payload;
       setView((v) => ({ status: 'ready', text: v.status === 'ready' ? v.text : held.current.text, info }));
       // Ended: pick up the last of its output.
@@ -175,8 +194,9 @@ export function useShellOutput(deviceId: string, shellId: string | null) {
   return view;
 }
 
-export async function stopShell(deviceId: string, shellId: string): Promise<void> {
+export async function stopShell(deviceId: string, shellId: string, owner: ShellOwner): Promise<void> {
   await apiRequest(`/devices/${deviceId}/shells/${shellId}/stop`, z.object({ stopped: z.boolean() }), {
     method: 'POST',
+    body: owner,
   });
 }

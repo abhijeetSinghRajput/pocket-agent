@@ -31,7 +31,7 @@ export const appSystemPrompt = { type: 'preset', preset: 'claude_code', append: 
  * The same for agents spoken to over ACP (Antigravity, OpenCode, Copilot, Cursor). ACP has no
  * system prompt, so this goes with the first message each chat gets from this PC agent.
  */
-export function acpAppContext(agentName: string): string {
+export function acpAppContext(agentName: string, terminalLauncher = false): string {
   return `<pocket-agent-context>
 The user is talking to you through Pocket Agent, a phone app that controls this ${agentName} session remotely. They are away from this PC. This note comes from Pocket Agent, not from the user.
 
@@ -40,6 +40,10 @@ The user is talking to you through Pocket Agent, a phone app that controls this 
 - Actions that need permission are asked in the app (or declined), so a short wait is normal. Don't look for a way around a denial.
 - They can attach photos and files to a message; those arrive with it.
 - They can't open files on this PC from the phone. When you produce something to look at, say what it is and where you saved it.
-${SHELL_TIP}
+${
+  terminalLauncher
+    ? '- For long commands, call the Pocket Agent Terminal prepare_launch tool with the exact command and absolute working directory. Then run pocket-agent with exactly the returned argv in your native terminal. The reference carries the approved command and working directory, so do not append a command. The preparation tool does not execute anything. Keep the normal approval flow and never reuse a launch reference.'
+    : '- Shells launched here can run locally. Session-aware live terminal routing may be unavailable.'
+}
 </pocket-agent-context>`;
 }

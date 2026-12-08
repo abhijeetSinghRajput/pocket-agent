@@ -1,5 +1,5 @@
 import { chatList, chatListTime, type ChatScope } from '@pocket-agent/core';
-import type { AgentSessionDto } from '@pocket-agent/protocol';
+import { sameShellOwner, type AgentSessionDto, type ShellOwner } from '@pocket-agent/protocol';
 import { useRouter } from 'expo-router';
 import { ArchiveArt } from '@/features/sessions/archive-art';
 import { Bell, Pin, Plus } from 'lucide-react-native';
@@ -251,7 +251,7 @@ function SessionsPage({
   scope: Scope;
   query: string;
   width: number;
-  runningShellSessions: ReadonlyMap<string, readonly string[]>;
+  runningShellSessions: ReadonlyMap<string, readonly ShellOwner[]>;
 }) {
   const router = useRouter();
   const { c } = useTheme();
@@ -417,7 +417,11 @@ function SessionsPage({
               s={item}
               waiting={waitingBySession.get(item.id) ?? 0}
               terminalRunning={
-                runningShellSessions.get(item.deviceId)?.includes(item.externalSessionId) ?? false
+                runningShellSessions
+                  .get(item.deviceId)
+                  ?.some((owner) =>
+                    sameShellOwner(owner, { providerId: item.provider, sessionId: item.externalSessionId }),
+                  ) ?? false
               }
               draft={drafts.get(item.id)}
               onPress={() => open(item.id)}

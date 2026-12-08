@@ -1,4 +1,4 @@
-import type { ShellInfo } from '@pocket-agent/protocol';
+import type { ShellInfo, ShellOwner } from '@pocket-agent/protocol';
 import * as Clipboard from 'expo-clipboard';
 import { ArrowDown, Check, ChevronRight, Copy, Square, SquareTerminal } from 'lucide-react-native';
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
@@ -51,14 +51,22 @@ function statusLine(s: ShellInfo, now: number): string {
 }
 
 /** The chip above the message box; renders only while the chat has a running shell. */
-export function ShellsChip({ deviceId, sessionId }: { deviceId: string; sessionId: string }) {
-  const { shells } = useShells(deviceId, sessionId);
+export function ShellsChip({ deviceId, owner }: { deviceId: string; owner: ShellOwner }) {
+  const { shells } = useShells(deviceId, owner);
   const running = shells.filter((s) => s.status === 'running');
   if (!running.length) return null;
-  return <RunningShells deviceId={deviceId} shells={running} />;
+  return <RunningShells deviceId={deviceId} owner={owner} shells={running} />;
 }
 
-function RunningShells({ deviceId, shells }: { deviceId: string; shells: ShellInfo[] }) {
+function RunningShells({
+  deviceId,
+  shells,
+  owner,
+}: {
+  deviceId: string;
+  shells: ShellInfo[];
+  owner: ShellOwner;
+}) {
   const { c } = useTheme();
   const [open, setOpen] = useState(false);
   const [picked, setPicked] = useState<string | null>(null);
@@ -108,6 +116,7 @@ function RunningShells({ deviceId, shells }: { deviceId: string; shells: ShellIn
             key={selected.shellId}
             deviceId={deviceId}
             shellId={selected.shellId}
+            owner={owner}
             initial={selected}
           />
         ) : (
@@ -157,15 +166,17 @@ function ShellList({ shells, onPick }: { shells: ShellInfo[]; onPick: (id: strin
 function ShellView({
   deviceId,
   shellId,
+  owner,
   initial,
 }: {
   deviceId: string;
   shellId: string;
+  owner: ShellOwner;
   initial: ShellInfo | null;
 }) {
   const { c } = useTheme();
   const { height } = useWindowDimensions();
-  const view = useShellOutput(deviceId, shellId);
+  const view = useShellOutput(deviceId, shellId, owner);
   const info = (view.status === 'ready' ? view.info : null) ?? initial;
   const now = useNow(info?.status === 'running');
   const [atEnd, setAtEnd] = useState(true);
@@ -202,7 +213,7 @@ function ShellView({
     setStopping(true);
     setStopError(null);
     try {
-      await stopShell(deviceId, shellId);
+      await stopShell(deviceId, shellId, owner);
     } catch (err) {
       setStopError((err as Error).message);
     } finally {

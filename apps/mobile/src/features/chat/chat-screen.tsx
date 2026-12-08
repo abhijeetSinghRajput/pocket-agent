@@ -654,7 +654,10 @@ export function ChatScreen({ id }: { id: string }) {
                 paddingBottom: 12 + insets.bottom,
               }}
             >
-              <ShellsChip deviceId={s.deviceId} sessionId={s.externalSessionId} />
+              <ShellsChip
+                deviceId={s.deviceId}
+                owner={{ providerId: s.provider, sessionId: s.externalSessionId }}
+              />
               <Composer
                 session={s}
                 onSending={() => {

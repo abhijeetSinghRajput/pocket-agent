@@ -14,6 +14,7 @@ import { summarizeToolInput, summarizeToolOutput } from './summarize.js';
 import { describeRules, sessionRules } from './session-rules.js';
 import { reportTurnUsage } from '../../sessions/turn-usage.js';
 import { SdkTurnTokens } from './turn-tokens.js';
+import { shellOwnerEnv } from '../../shell-owner-env.js';
 import {
   claudeServers,
   isClaudeBridgeTool,
@@ -302,7 +303,10 @@ export class ManagedSessions {
         // Started from the app: Claude is told the user is on their phone, away from this PC.
         ...(input.commandId ? { systemPrompt: appSystemPrompt } : {}),
         // Lets the hook relay skip this session (its events come from this stream).
-        env: { ...process.env, POCKET_AGENT_MANAGED_SESSION: '1' },
+        env: {
+          ...shellOwnerEnv({ providerId: 'claude-code', sessionId: id }),
+          POCKET_AGENT_MANAGED_SESSION: '1',
+        },
       },
     });
 

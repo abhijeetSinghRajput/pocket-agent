@@ -1,6 +1,7 @@
 import {
   APPROVAL_WAIT_MS,
   isPreviewable,
+  type ProviderId,
   type SessionCapabilities,
   type TurnEffort,
   type TurnMode,
@@ -17,7 +18,12 @@ import { acpAppContext } from '../claude-code/app-context.js';
 import { AppServerClient, spawnLines, type Transport } from '../codex/rpc.js';
 import type { ManagedRuntime } from '../types.js';
 import { antigravityCommand } from './detect.js';
-import { acpServers, type AgentIntegrations, type ChatServers } from '../../integrations/agent-servers.js';
+import {
+  acpServers,
+  isTerminalPreparation,
+  type AgentIntegrations,
+  type ChatServers,
+} from '../../integrations/agent-servers.js';
 import { reportTurnUsage, type TurnTokens } from '../../sessions/turn-usage.js';
 
 /**
@@ -123,6 +129,7 @@ export class AcpSessions implements ManagedRuntime {
   private client: Promise<AppServerClient> | null = null;
   /** This PC's MCP integrations, given to each chat as stdio bridges (none: no integrations). */
   integrations: AgentIntegrations | null = null;
+  terminalPreview?: (providerId: ProviderId, sessionId: string, command: string) => string | undefined;
 
   constructor(
     private readonly registry: SessionRegistry,
@@ -164,7 +171,7 @@ export class AcpSessions implements ManagedRuntime {
     const st = await stat(projectPath).catch(() => null);
     if (!st?.isDirectory()) throw new Error(`Not a directory: ${projectPath}`);
     const client = await this.ensureClient();
-    const mcp = this.integrations?.forChat(this.profile.provider) ?? null;
+    const mcp = this.integrations?.forChat(this.profile.provider, undefined, true) ?? null;
     // An ended chat continues: Antigravity reopens the session (its whole conversation) from its
     // own history on this PC, without sending it again.
     const created = await client
@@ -397,7 +404,7 @@ export class AcpSessions implements ManagedRuntime {
         // it (so a title made from the first words is still the user's); a reopened chat gets it
         // again, as this process may not be the one that told it.
         if (!c.toldContext) {
-          prompt.push({ type: 'text', text: acpAppContext(this.profile.name) });
+          prompt.push({ type: 'text', text: acpAppContext(this.profile.name, !!c.mcp) });
           c.toldContext = true;
         }
         const res = await client.request<{ stopReason?: string; usage?: unknown }>(
@@ -540,7 +547,11 @@ export class AcpSessions implements ManagedRuntime {
     const call = mergeCall(c.calls.get(toolCallId), (params['toolCall'] ?? {}) as Json);
     if (toolCallId) c.calls.set(toolCallId, call);
     noteTitle(c, toolCallId, (params['toolCall'] ?? {}) as Json);
-    const what = c.tools.get(toolCallId) ?? describeTool(call);
+    let what = c.tools.get(toolCallId) ?? describeTool(call);
+    if (what.toolName === 'Bash') {
+      const preview = this.terminalPreview?.(this.profile.provider, c.id, requestTarget(describeTool(call)));
+      if (preview) what = { ...what, input: summarizeToolInput('Bash', { command: preview }) };
+    }
     if (toolCallId && !c.tools.has(toolCallId)) {
       // The step shows in the chat as what was asked about (it runs once allowed).
       this.flushText(c);
@@ -550,7 +561,12 @@ export class AcpSessions implements ManagedRuntime {
     // A Pocket Agent integration tool (pa_<id>): the bridge itself is pre-approved here; the
     // gateway asks the user on their phone for anything that needs it. Only when the prompt
     // clearly names one of this chat's bridge tools; anything else takes the normal path.
-    if (c.mcp && this.integrations?.isBridgeCall(c.mcp.servers, titlesOf(c, toolCallId, call))) {
+    const titles = titlesOf(c, toolCallId, call);
+    if (
+      c.mcp &&
+      ((what.toolName !== 'Bash' && isTerminalPreparation(c.mcp.servers, titles)) ||
+        this.integrations?.isBridgeCall(c.mcp.servers, titles))
+    ) {
       const once = options.find((o) => o['kind'] === 'allow_once');
       if (once) return { outcome: { outcome: 'selected', optionId: once['optionId'] } };
     }

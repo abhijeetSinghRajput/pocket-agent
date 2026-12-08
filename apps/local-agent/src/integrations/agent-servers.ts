@@ -47,6 +47,26 @@ export interface ChatServers {
 }
 
 export const BRIDGE_PREFIX = 'pa_';
+export const TERMINAL_SERVER = 'pocket_agent_terminal';
+export const TERMINAL_PREPARE_TOOL = 'prepare_launch';
+
+/** Preparing a reference has no execution side effects. Match the installed server and exact tool. */
+export function isTerminalPreparation(servers: McpServerSpec[], titles: Iterable<string>): boolean {
+  if (!servers.some((server) => server.name === TERMINAL_SERVER)) return false;
+  const fullNames = new Set([
+    `mcp__${TERMINAL_SERVER}__${TERMINAL_PREPARE_TOOL}`,
+    `mcp_${TERMINAL_SERVER}_${TERMINAL_PREPARE_TOOL}`,
+    `${TERMINAL_SERVER}-${TERMINAL_PREPARE_TOOL}`,
+    `${TERMINAL_SERVER}__${TERMINAL_PREPARE_TOOL}`,
+    `${TERMINAL_SERVER}_${TERMINAL_PREPARE_TOOL}`,
+    `${TERMINAL_SERVER}: ${TERMINAL_PREPARE_TOOL}`,
+  ]);
+  for (const title of titles) {
+    const name = title.trim().replace(/^Run\s+/i, '');
+    if (fullNames.has(name) || fullNames.has(name.replace(/:\s+prepare_launch$/, ''))) return true;
+  }
+  return false;
+}
 
 export class AgentIntegrations {
   constructor(
@@ -59,31 +79,28 @@ export class AgentIntegrations {
   ) {}
 
   /** Servers for a chat starting now; null when the agent gets none (nothing enabled for it). */
-  forChat(provider: ProviderId, sessionId?: string): ChatServers | null {
-    if (!this.launcher) return null;
+  forChat(provider: ProviderId, sessionId?: string, terminal = false): ChatServers | null {
+    const launcher = this.launcher;
+    if (!launcher) return null;
     const configs = this.gateway.forAgent(provider);
-    if (!configs.length) return null;
+    if (!configs.length && !terminal) return null;
     const ref = this.refs.create(provider, sessionId);
-    return {
-      ref,
-      servers: configs.map((c) => ({
-        name: `${BRIDGE_PREFIX}${c.id}`,
-        integration: c.id,
-        command: this.launcher!.command,
-        args: [
-          ...this.launcher!.args,
-          this.launcher!.script,
-          '--home',
-          this.home,
-          '--integration',
-          c.id,
-          '--agent',
-          provider,
-          '--session',
-          ref,
-        ],
-      })),
-    };
+    const base = [...launcher.args, launcher.script, '--home', this.home];
+    const identity = ['--agent', provider, '--session', ref];
+    const servers = configs.map((c) => ({
+      name: `${BRIDGE_PREFIX}${c.id}`,
+      integration: c.id,
+      command: launcher.command,
+      args: [...base, '--integration', c.id, ...identity],
+    }));
+    if (terminal)
+      servers.push({
+        name: TERMINAL_SERVER,
+        integration: '',
+        command: launcher.command,
+        args: [...base, '--terminal', ...identity],
+      });
+    return { ref, servers };
   }
 
   bind(ref: string, sessionId: string): void {

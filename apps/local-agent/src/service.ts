@@ -76,7 +76,7 @@ import os from 'node:os';
 import { watch as watch_, type FSWatcher } from 'node:fs';
 import { SessionRegistry, type SessionEventOut } from './sessions/registry.js';
 import { claudeBackgroundFile, claudeBackgroundTask, findClaudeTaskFile, Shells } from './shells.js';
-import { normalizeProjectPath } from './policy.js';
+import { TerminalLauncher } from './terminal-launcher.js';
 
 export interface ServiceOptions {
   home: string;
@@ -349,6 +349,7 @@ export class AgentService {
     const integrationVault = opened.vault;
     this.accounts = opened.accounts;
     const refs = new SessionRefs();
+    const terminals = new TerminalLauncher(refs, (owner) => this.registry.ownsShell(owner));
     this.chatRefs = refs;
     this.integrations = new McpGateway({
       store: integrationStore,
@@ -451,13 +452,16 @@ export class AgentService {
     ]) {
       runtime.integrations = chatServers;
     }
+    for (const runtime of [this.antigravity, this.opencode, this.copilot, this.cursor]) {
+      runtime.terminalPreview = (providerId, sessionId, command) =>
+        terminals.preview({ providerId, sessionId }, command);
+    }
     this.shells = new Shells({
       // Live data: sent straight away, never queued (a lost chunk is asked for again).
       send: (type, payload) => {
         this.link.send(createEvent(type, payload));
       },
       log: opts.log,
-      sessionFor: (cwd) => this.sessionFor(cwd),
     });
     this.ingest = new IngestServer(opts.home, {
       hook: (p) => this.hooks.handle(p),
@@ -475,6 +479,7 @@ export class AgentService {
       status: () => ({ connected: this.link.isOpen, version: opts.agentVersion }),
       mcp: (id, agent, message, signal, sessionRef) =>
         this.integrations.handleBridge(id, agent, message, signal, sessionRef),
+      terminalBridge: (agent, message, ref) => terminals.message(agent, ref, message),
       reloadIntegrations: async () => {
         await this.integrations.reload();
         this.scheduleSnapshot();
@@ -483,10 +488,15 @@ export class AgentService {
       listGrants: () => this.integrations.grants.list(),
       revokeGrants: (id) => this.integrations.grants.revoke(id),
       shells: {
-        start: (command, cwd) => this.shells.start(command, cwd),
-        list: () => this.shells.list(),
-        read: (id, from) => this.shells.read(id, from),
-        stop: (id) => this.shells.stop(id),
+        start: (command, cwd, claim) => {
+          if (command) return this.shells.start(command, cwd, terminals.ownerForLaunch(claim, command, cwd));
+          const prepared = terminals.preparedLaunch(claim);
+          return prepared ? this.shells.start(prepared.command, prepared.cwd, prepared.owner) : null;
+        },
+        resolveOwner: (owner) => terminals.resolve(owner),
+        list: (owner) => this.shells.list(owner),
+        read: (id, from, owner) => this.shells.read(id, from, owner),
+        stop: (id, owner) => this.shells.stop(id, owner),
       },
     });
 
@@ -529,14 +539,18 @@ export class AgentService {
       }
       if (msg.eventType === 'shell.read') {
         // Answered straight away; the phone asks again for anything lost.
-        const { requestId, sessionId, shellId, from, watch } = msg.payload;
-        const shells = this.shells.list(sessionId);
+        const { requestId, sessionId, owner, shellId, from, watch } = msg.payload;
+        const shells = owner
+          ? this.shells.list(owner)
+          : sessionId || shellId
+            ? []
+            : this.shells.list().filter((shell) => shell.owner);
         if (shellId) {
-          const out = this.shells.read(shellId, from ?? 0);
+          const out = owner && this.shells.read(shellId, from ?? 0, owner);
           if (!out) {
             this.link.send(createEvent('shell.read.result', { requestId, shells, error: 'shell_not_found' }));
           } else {
-            if (watch) this.shells.watch(shellId);
+            if (watch) this.shells.watch(shellId, owner);
             const { offset, text, next } = out;
             this.link.send(
               createEvent('shell.read.result', { requestId, shells, output: { offset, text, next } }),
@@ -545,9 +559,8 @@ export class AgentService {
         } else this.link.send(createEvent('shell.read.result', { requestId, shells }));
       }
       if (msg.eventType === 'shell.stop') {
-        const { requestId, shellId } = msg.payload;
-        void this.shells
-          .stop(shellId)
+        const { requestId, shellId, owner } = msg.payload;
+        void (owner ? this.shells.stop(shellId, owner) : Promise.resolve(false))
           .catch(() => false)
           .then((stopped) =>
             this.link.send(
@@ -657,6 +670,8 @@ export class AgentService {
   private followBackgroundShell(event: SessionEventOut): void {
     if (event.eventType !== 'agent.tool.completed' || !event.sessionId) return;
     const sessionId = event.sessionId;
+    const owner = { providerId: 'claude-code' as const, sessionId };
+    if (!this.registry.ownsShell(owner)) return;
     const p = event.payload as { toolName?: string; input?: string; output?: string };
     if (p.toolName !== 'Bash' || typeof p.output !== 'string') return;
     // Managed chats see the file in the result's text; hooks give only the task id.
@@ -673,26 +688,14 @@ export class AgentService {
     void (named ? Promise.resolve(named) : findClaudeTaskFile(sessionId, task!)).then((file) => {
       if (!file) return this.opts.log('warn', `background task ${task ?? ''}: output file not found`);
       const session = this.registry.get(sessionId);
+      if (!session || !this.registry.ownsShell(owner)) return;
       this.shells.followClaude({
         sessionId,
         command,
         file,
-        ...(session ? { cwd: session.projectPath } : {}),
+        cwd: session.projectPath,
       });
     });
-  }
-
-  /** The chat a command started in `cwd` belongs to: the newest one whose folder holds it. */
-  private sessionFor(cwd: string): string | undefined {
-    const want = normalizeProjectPath(cwd);
-    const inside = (folder: string) => {
-      const f = normalizeProjectPath(folder);
-      return want === f || want.startsWith(f + path.sep);
-    };
-    const matches = this.registry.live().filter((s) => s.projectPath && inside(s.projectPath));
-    // Newest last (registration order); the deepest folder wins over a parent.
-    matches.sort((a, b) => a.projectPath.length - b.projectPath.length);
-    return matches.at(-1)?.externalSessionId;
   }
 
   private settingsEvent() {

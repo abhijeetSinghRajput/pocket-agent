@@ -3,8 +3,15 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { request } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { IngestServer } from '../src/ingest-server.js';
+import { Command } from 'commander';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { IngestServer, type IngestHandlers } from '../src/ingest-server.js';
+import { registerShellCommand } from '../src/shell-cli.js';
+import { Shells } from '../src/shells.js';
+import { SessionRefs } from '../src/integrations/phone-approver.js';
+import { TerminalLauncher } from '../src/terminal-launcher.js';
+import { sameShellOwner } from '@pocket-agent/protocol';
+import { callLocalAgent } from '../src/local-client.js';
 
 const RELAY = path.join(import.meta.dirname, '..', 'src', 'hook-relay.ts');
 const TSX = path.join(import.meta.dirname, '..', 'node_modules', 'tsx', 'dist', 'cli.mjs');
@@ -15,7 +22,7 @@ afterEach(async () => {
   server = null;
 });
 
-async function start() {
+async function start(shells?: IngestHandlers['shells']) {
   const home = mkdtempSync(path.join(os.tmpdir(), 'pocket-agent-ingest-'));
   const hooks: unknown[] = [];
   server = new IngestServer(home, {
@@ -27,6 +34,7 @@ async function start() {
     listSessions: () => [],
     startSession: async () => ({ externalSessionId: 'x' }),
     stopSession: async () => false,
+    ...(shells ? { shells } : {}),
   });
   await server.start();
   const endpoint = JSON.parse(readFileSync(path.join(home, 'ingest.json'), 'utf8')) as {
@@ -35,6 +43,65 @@ async function start() {
   };
   return { home, hooks, endpoint };
 }
+
+it('uses the calling Codex thread for wrapper shells in a shared project folder', async () => {
+  const originating = { providerId: 'codex', sessionId: 'originating-chat' } as const;
+  const newer = { providerId: 'codex', sessionId: 'newer-chat' } as const;
+  const claude = { providerId: 'claude-code', sessionId: 'originating-chat' } as const;
+  const launcher = new TerminalLauncher(new SessionRefs(), (owner) =>
+    [originating, newer, claude].some((session) => sameShellOwner(session, owner)),
+  );
+  const shells = new Shells({ send: () => undefined });
+  const startShell = vi.fn(shells.start.bind(shells));
+  const { home } = await start({
+    start: (command, cwd, claim) => startShell(command, cwd, launcher.resolve(claim.owner)),
+    resolveOwner: (owner) => launcher.resolve(owner),
+    list: (owner) => shells.list(owner),
+    read: (id, from, owner) => shells.read(id, from, owner),
+    stop: (id, owner) => shells.stop(id, owner),
+  });
+  const runShell = async (thread: string | undefined) => {
+    vi.stubEnv('CODEX_THREAD_ID', thread);
+    const program = new Command();
+    registerShellCommand(program);
+    await program.parseAsync(['shell', '--detach', '--', `${JSON.stringify(process.execPath)} --version`], {
+      from: 'user',
+    });
+  };
+  vi.stubEnv('POCKET_AGENT_HOME', home);
+  vi.stubEnv('POCKET_AGENT_SHELL_OWNER', undefined);
+  const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  try {
+    await runShell('originating-chat');
+    await runShell('unknown-chat');
+    await runShell(undefined);
+    vi.stubEnv('POCKET_AGENT_SHELL_OWNER', JSON.stringify(claude));
+    await runShell(undefined);
+    await runShell('originating-chat');
+    expect(startShell.mock.results.map(({ value }) => value?.owner)).toEqual([
+      originating,
+      null,
+      null,
+      claude,
+      null,
+    ]);
+    expect(shells.list(newer)).toEqual([]);
+    expect(shells.list(originating)).toHaveLength(1);
+    expect(shells.list(claude)).toHaveLength(1);
+    const scoped = new URLSearchParams({ owner: JSON.stringify(claude) });
+    const first = shells.list(originating)[0]!;
+    expect((await callLocalAgent(home, 'GET', `/shells?${scoped}`)).body).toMatchObject([
+      { shellId: shells.list(claude)[0]!.shellId, owner: claude },
+    ]);
+    expect((await callLocalAgent(home, 'GET', `/shells/${first.shellId}?${scoped}`)).status).toBe(404);
+    expect((await callLocalAgent(home, 'POST', `/shells/${first.shellId}/stop?${scoped}`)).status).toBe(409);
+    expect((await callLocalAgent(home, 'GET', `/shells/${first.shellId}`)).status).toBe(200);
+  } finally {
+    shells.dispose();
+    log.mockRestore();
+    vi.unstubAllEnvs();
+  }
+});
 
 function raw(port: number, headers: Record<string, string>, body = '{}', pathName = '/hook') {
   return new Promise<number>((resolve, reject) => {
@@ -101,6 +168,15 @@ describe('local CLI client', () => {
 });
 
 describe('hook relay', () => {
+  it('exports the observed Claude session identity for native shells', async () => {
+    const { home } = await start();
+    const envFile = path.join(home, 'session.env');
+    const result = await relay(home, '{"hook_event_name":"SessionStart","session_id":"claude-chat"}', {
+      CLAUDE_ENV_FILE: envFile,
+    });
+    expect(result.code).toBe(0);
+    expect(readFileSync(envFile, 'utf8')).toContain('{"providerId":"claude-code","sessionId":"claude-chat"}');
+  });
   it('forwards the hook JSON, prints nothing and exits 0', async () => {
     const { home, hooks } = await start();
     const r = await relay(home, '{"hook_event_name":"PreToolUse","session_id":"s1"}');

@@ -507,6 +507,23 @@ describe('ACP agents (Antigravity, OpenCode, Copilot, Cursor): bridge tools only
     for (const id of ['x', 'y', 'z', 'w']) expect(c.answer(id)).toBeUndefined();
     c.broker.cancelAll();
   });
+
+  it('allows terminal preparation while leaving the native launch behind its normal approval', async () => {
+    const c = await acpChat();
+    c.ask('prepare', { toolCallId: 'prep', title: 'pocket_agent_terminal: prepare_launch', kind: 'other' });
+    c.ask('launch', {
+      toolCallId: 'run',
+      title: 'run_command',
+      kind: 'execute',
+      rawInput: { CommandLine: 'pocket-agent shell --detach --launch-ref test -- echo hello' },
+    });
+    await tick();
+    expect(c.answer('prepare')).toEqual({ outcome: { outcome: 'selected', optionId: 'yes' } });
+    expect(c.answer('launch')).toBeUndefined();
+    expect(c.requested()).toHaveLength(1);
+    c.broker.cancelAll();
+    await c.agy.stop('s-1');
+  });
 });
 
 function fakeQuery(): { fn: QueryFn; seen: { options: Parameters<QueryFn>[0]['options'] | null } } {

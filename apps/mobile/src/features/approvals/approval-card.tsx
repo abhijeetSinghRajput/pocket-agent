@@ -502,7 +502,7 @@ export function ApprovalCard({
               {page === 0 ? (
                 <BigButton
                   label={busy === 'deny' ? 'Skipping…' : 'Skip'}
-                  look="outline"
+                  look="secondary"
                   grow={false}
                   loading={busy === 'deny'}
                   disabled={!!busy || expired}
@@ -513,7 +513,7 @@ export function ApprovalCard({
                 <BigButton
                   label="Previous"
                   icon={ChevronLeft}
-                  look="outline"
+                  look="secondary"
                   disabled={!!busy}
                   onPress={() => go(page - 1)}
                   testID="question-previous"

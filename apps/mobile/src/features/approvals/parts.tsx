@@ -1,7 +1,7 @@
 import { mmss } from '@pocket-agent/core';
 import { Check, CheckCheck, Clock, Send, X, type LucideIcon } from 'lucide-react-native';
 import { useEffect, type ReactNode } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { View } from 'react-native';
 import Animated, {
   FadeInDown,
   interpolateColor,
@@ -100,12 +100,10 @@ export function CountdownInline({ left, accent }: { left: number; accent: 'warni
   );
 }
 
-type Look = 'primary' | 'outline' | 'deny';
+type Look = 'primary' | 'secondary' | 'deny';
 
 /**
- * A big decision button (52pt, a comfortable thumb target). Primary fill for Allow / Send, outline
- * for Skip, outline with destructive text for Deny. Its own haptic is a thud (a commitment), not
- * the usual tick, so `Press`'s is off.
+ * A 52pt decision button with a filled background and a commitment haptic.
  */
 export function BigButton({
   label,
@@ -128,7 +126,9 @@ export function BigButton({
   testID?: string;
 }) {
   const { c } = useTheme();
-  const fg = look === 'primary' ? c.primaryForeground : look === 'deny' ? c.destructive : c.foreground;
+  const fg =
+    look === 'primary' ? c.primaryForeground : look === 'deny' ? c.destructive : c.secondaryForeground;
+  const bg = look === 'primary' ? c.primary : look === 'deny' ? alpha(c.destructive, 0.13) : c.secondary;
   const spinnerTone: Tone = look === 'primary' ? 'inverse' : look === 'deny' ? 'danger' : 'default';
   return (
     <Press
@@ -147,9 +147,7 @@ export function BigButton({
         height: 52,
         paddingHorizontal: 20,
         borderRadius: radius.xl,
-        borderWidth: look === 'primary' ? 0 : StyleSheet.hairlineWidth * 2,
-        borderColor: look === 'deny' ? alpha(c.destructive, 0.45) : c.border,
-        backgroundColor: look === 'primary' ? c.primary : c.card,
+        backgroundColor: bg,
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
@@ -200,53 +198,6 @@ export function DecisionButtons({
   );
 }
 
-/**
- * Allow this kind of action for the rest of the session (Claude Code's own "Yes, and don't ask
- * again", session only). `what` is what it would allow, in Claude Code's words, shown under it.
- */
-export function SessionAllowButton({
-  what,
-  busy,
-  disabled,
-  onPress,
-}: {
-  what: string;
-  busy: boolean;
-  disabled: boolean;
-  onPress: () => void;
-}) {
-  const { c } = useTheme();
-  return (
-    <Press
-      accessibilityRole="button"
-      accessibilityLabel={`Allow for this session: ${what}`}
-      accessibilityState={{ disabled, busy }}
-      disabled={disabled}
-      onPress={onPress}
-      scale={0.98}
-      testID="allow-session"
-      style={{
-        borderRadius: radius.lg,
-        borderWidth: 1,
-        borderColor: alpha(c.success, 0.45),
-        paddingHorizontal: 14,
-        paddingVertical: 10,
-        gap: 2,
-      }}
-    >
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-        {busy ? <Spinner tone="success" /> : <CheckCheck size={16} color={c.success} strokeWidth={2.4} />}
-        <T variant="smallMedium" style={{ color: c.success }}>
-          {busy ? 'Allowing for this session…' : 'Allow for this session'}
-        </T>
-      </View>
-      <T variant="caption" tone="muted" numberOfLines={2}>
-        Won’t ask again for: {what}
-      </T>
-    </Press>
-  );
-}
-
 /** The pair under Claude's question: Skip, then Send answer (which waits for a complete answer). */
 export function AnswerButtons({
   busy,
@@ -266,7 +217,7 @@ export function AnswerButtons({
     <View style={{ flexDirection: 'row', gap: 8 }}>
       <BigButton
         label={busy === 'deny' ? 'Skipping…' : 'Skip'}
-        look="outline"
+        look="secondary"
         grow={false}
         loading={busy === 'deny'}
         disabled={!!busy || disabled}
@@ -384,6 +335,7 @@ export function PermissionDecision({
   expired: boolean;
 }) {
   const { busy, sent, forSession, decide } = decision;
+  const allowingSession = forSession && busy === 'allow';
   if (sent) return <SentNote text={sentText(sent, false, forSession)} />;
   return (
     <>
@@ -393,11 +345,15 @@ export function PermissionDecision({
         onDecide={(d) => void decide(d)}
       />
       {approval.remember && (
-        <SessionAllowButton
-          what={approval.remember}
-          busy={forSession && busy === 'allow'}
+        <BigButton
+          label={allowingSession ? 'Allowing for this session…' : 'Allow for this session'}
+          icon={CheckCheck}
+          look="secondary"
+          grow={false}
+          loading={allowingSession}
           disabled={expired || !!busy}
           onPress={() => void decide('allow', { remember: true })}
+          testID="allow-session"
         />
       )}
     </>

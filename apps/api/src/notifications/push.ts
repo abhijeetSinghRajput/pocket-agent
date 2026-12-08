@@ -2,6 +2,7 @@ import {
   PUSH_PERMISSION_CATEGORY,
   PUSH_PERMISSION_SESSION_CATEGORY,
   type NotificationPriority,
+  type ProviderId,
 } from '@pocket-agent/protocol';
 import { GoogleAuth } from 'google-auth-library';
 import { readFileSync } from 'node:fs';
@@ -17,6 +18,7 @@ export interface PushMessage {
   tag: string;
   /** Shown small in the header, beside the app's name (the chat's or the PC's name). */
   subtitle?: string;
+  provider?: ProviderId;
   /** Notifications of one group stack together (one group per chat). */
   group?: string;
   priority: NotificationPriority;
@@ -106,6 +108,7 @@ export function createFcmSender(
         body: m.body,
         link: m.link,
         ...(m.subtitle ? { subtitle: m.subtitle } : {}),
+        ...(m.provider ? { provider: m.provider } : {}),
         ...(m.notificationId ? { notificationId: m.notificationId } : {}),
         tag: m.tag,
         priority: m.priority,

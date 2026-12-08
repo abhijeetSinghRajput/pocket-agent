@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { ProviderId } from '@pocket-agent/protocol';
 import * as Application from 'expo-application';
 import * as Device from 'expo-device';
 import * as Notifications from 'expo-notifications';
@@ -47,6 +48,7 @@ export interface ForegroundPush {
   body: string;
   /** What it is about (the chat's or the PC's name). */
   subtitle: string | null;
+  provider?: ProviderId;
   link: string | null;
   /** A permission request or question (the app already shows those in its own sheet). */
   decision: boolean;
@@ -70,11 +72,13 @@ export function installForegroundHandler(): void {
     handleNotification: async (n) => {
       const data = (n.request.content.data ?? {}) as Record<string, unknown>;
       const str = (v: unknown) => (typeof v === 'string' ? v : '');
+      const provider = ProviderId.safeParse(data['provider']);
       const push: ForegroundPush = {
         notificationId: str(data['notificationId']) || null,
         title: n.request.content.title ?? str(data['title']),
         body: n.request.content.body ?? (str(data['message']) || str(data['body'])),
         subtitle: str(data['subtitle']) || null,
+        provider: provider.data,
         link: str(data['link']) || null,
         decision: data['channelId'] === 'approvals',
       };

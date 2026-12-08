@@ -2,6 +2,7 @@ import {
   createEvent,
   isQuietTime,
   NOTIFICATION_CATEGORIES,
+  ProviderId,
   type NotificationCategory,
   type NotificationDto,
   type NotificationPriority,
@@ -29,6 +30,7 @@ export interface NotifyInput {
   actions?: PushAction[];
   /** What it is about, shown small in the notification's header (the chat's or the PC's name). */
   subtitle?: string;
+  provider?: ProviderId;
   /** Notifications of one group stack together on the phone (one group per chat). */
   group?: string;
   /** A newer notification with the same key replaces the older one on the phone (default: dedupeKey). */
@@ -36,7 +38,8 @@ export interface NotifyInput {
 }
 
 export function toNotificationDto(n: Notification): NotificationDto {
-  const data = (n.data ?? {}) as { link?: unknown; subtitle?: unknown };
+  const data = (n.data ?? {}) as { link?: unknown; subtitle?: unknown; provider?: unknown };
+  const provider = ProviderId.safeParse(data.provider);
   return {
     id: n.id,
     category: n.type,
@@ -44,6 +47,7 @@ export function toNotificationDto(n: Notification): NotificationDto {
     title: n.title,
     body: n.body,
     subtitle: typeof data.subtitle === 'string' ? data.subtitle : null,
+    ...(provider.success ? { provider: provider.data } : {}),
     link: typeof data.link === 'string' ? data.link : null,
     readAt: n.readAt?.toISOString() ?? null,
     createdAt: n.createdAt.toISOString(),
@@ -88,6 +92,10 @@ export async function notify(ctx: NotifyServices, input: NotifyInput): Promise<N
     return null;
 
   let n: Notification;
+  const context = {
+    ...(input.subtitle ? { subtitle: input.subtitle.slice(0, 100) } : {}),
+    ...(input.provider ? { provider: input.provider } : {}),
+  };
   try {
     n = await ctx.prisma.notification.create({
       data: {
@@ -96,7 +104,7 @@ export async function notify(ctx: NotifyServices, input: NotifyInput): Promise<N
         priority,
         title: input.title.slice(0, 200),
         body: input.body.slice(0, 500),
-        data: { link: input.link, ...(input.subtitle ? { subtitle: input.subtitle.slice(0, 100) } : {}) },
+        data: { link: input.link, ...context },
         dedupeKey: input.dedupeKey,
       },
     });
@@ -126,7 +134,7 @@ export async function notify(ctx: NotifyServices, input: NotifyInput): Promise<N
             notificationId: n.id,
             tag: (input.replaces ?? input.dedupeKey).slice(0, 100),
             priority,
-            ...(input.subtitle ? { subtitle: input.subtitle.slice(0, 100) } : {}),
+            ...context,
             ...(input.group ? { group: input.group.slice(0, 100) } : {}),
             ...(input.actions?.length ? { actions: input.actions } : {}),
           },

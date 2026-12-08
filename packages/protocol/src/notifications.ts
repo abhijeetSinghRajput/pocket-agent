@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ProviderId } from './enums.js';
 
 /** Notification categories (plan §6) with their priority and default. */
 export const NOTIFICATION_CATEGORIES = {
@@ -80,6 +81,8 @@ export const NotificationDto = z.object({
   body: z.string(),
   /** What it is about, shown small beside it (the chat's or the PC's name). */
   subtitle: z.string().nullable().default(null),
+  /** Present for notifications about a coding-agent session. */
+  provider: ProviderId.optional(),
   /** In-app path to open, e.g. /approvals or /agents/<id>. */
   link: z.string().nullable(),
   readAt: iso.nullable(),

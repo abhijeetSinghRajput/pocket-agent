@@ -862,8 +862,15 @@ export function AskedQuestions({
   );
 }
 
+const PERMISSION_DECISIONS = {
+  allow: { label: 'Allowed', tone: 'success' },
+  'allow-session': { label: 'Allowed for this session', tone: 'success' },
+  deny: { label: 'Denied', tone: 'danger' },
+} as const;
+
 function PermissionRow({ item, ...join }: { item: Of<'permission'> } & Join) {
   const { c } = useTheme();
+  const decision = item.decision ? PERMISSION_DECISIONS[item.decision] : undefined;
   return (
     <Step dot={c.warning} dotTop={14} {...join}>
       <View
@@ -881,25 +888,14 @@ function PermissionRow({ item, ...join }: { item: Of<'permission'> } & Join) {
           </T>
         </View>
         {item.target && (
-          <Text
-            selectable
-            style={[
-              MONO,
-              {
-                marginTop: 6,
-                borderRadius: radius.sm,
-                backgroundColor: alpha(c.muted, 0.7),
-                paddingHorizontal: 8,
-                paddingVertical: 4,
-                color: c.foreground,
-              },
-            ]}
-          >
+          <Text selectable style={[MONO, { marginTop: 8, color: c.foreground }]}>
             {item.target}
           </Text>
         )}
-        <T variant="caption" tone="muted" style={{ marginTop: 6 }}>
-          {item.outcome ?? (item.onPc ? 'Waiting for your answer on the PC' : 'Waiting for a decision…')}
+        <T variant="captionMedium" tone={decision?.tone ?? 'muted'} style={{ marginTop: 8 }}>
+          {decision?.label ??
+            item.outcome ??
+            (item.onPc ? 'Waiting for your answer on the PC' : 'Waiting for a decision…')}
         </T>
       </View>
     </Step>

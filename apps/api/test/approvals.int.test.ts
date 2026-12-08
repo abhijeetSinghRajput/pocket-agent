@@ -1,4 +1,5 @@
-import { ApprovalListResponse, ApprovalResponse, createEvent } from '@pocket-agent/protocol';
+import { buildChat } from '@pocket-agent/core';
+import { ApprovalListResponse, ApprovalResponse, EventPage, createEvent } from '@pocket-agent/protocol';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -135,6 +136,34 @@ describe('remote approvals', () => {
     expect(again.json().error).toBe('already_decided');
     s.agent.ws.close();
   });
+
+  it.each(['allow', 'allow-session', 'deny'] as const)(
+    'shows the recorded %s decision in the chat history',
+    async (decision) => {
+      const s = await setup();
+      const remember = decision === 'allow-session';
+      const { requestId, approval } = await request(s, remember ? { remember: 'Bash(npm:*)' } : {});
+      const result = await t.app.inject({
+        method: 'POST',
+        url: `/approvals/${approval!.id}/decision`,
+        headers: browser(s.cookie),
+        payload: { decision: remember ? 'allow' : decision, remember },
+      });
+      expect(result.statusCode).toBe(200);
+      await s.agent.send(
+        createEvent('agent.permission.resolved', { requestId, outcome: 'remote' }, { sessionId: s.ext }),
+      );
+
+      const response = await t.app.inject({
+        method: 'GET',
+        url: `/sessions/${approval!.sessionId}/events`,
+        headers: { cookie: s.cookie },
+      });
+      const { events } = EventPage.parse(response.json());
+      expect(buildChat(events).find((item) => item.kind === 'permission')).toMatchObject({ decision });
+      s.agent.ws.close();
+    },
+  );
 
   it('passes a deny reason to Claude', async () => {
     const s = await setup();

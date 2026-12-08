@@ -1,11 +1,14 @@
-import { NotificationPage } from '@pocket-agent/protocol';
+import { agentName } from '@pocket-agent/core';
+import { NotificationPage, ProviderId } from '@pocket-agent/protocol';
 import { usePathname, useRouter } from 'expo-router';
 import { useEffect, useEffectEvent } from 'react';
+import { AgentLogo, agentBackdrop } from '@/features/sessions/badges';
 import { apiRequest } from '@/lib/api';
 import { markRead } from '@/lib/data';
 import { foreground, useLiveEvents } from '@/lib/live';
-import { routeForLink } from '@/lib/links';
+import { chatIdOfLink, routeForLink } from '@/lib/links';
 import { onForegroundPush, type ForegroundPush } from '@/lib/push';
+import { useTheme } from '@/lib/theme';
 import { useToast } from '@/ui/toast';
 
 /** The path of this app's screen that a notification link opens (`/chat/<id>`, `/approvals`, …). */
@@ -16,14 +19,8 @@ function pathForLink(link: string): string {
   return pathname.replace(/\[(\w+)\]/g, (_, k: string) => params?.[k] ?? '');
 }
 
-interface Shown {
+interface Shown extends Omit<ForegroundPush, 'notificationId'> {
   id: string;
-  title: string;
-  body: string;
-  subtitle: string | null;
-  link: string | null;
-  /** A permission request or question: the app's own sheet already shows it. */
-  decision: boolean;
 }
 
 /**
@@ -37,14 +34,29 @@ export function InAppToasts() {
   const toast = useToast();
   const router = useRouter();
   const pathname = usePathname();
+  const { dark } = useTheme();
 
   const show = (n: Shown) => {
     if (n.decision || (n.link && pathForLink(n.link) === pathname)) return;
+    const chat = chatIdOfLink(n.link);
+    // Older servers put the agent's name in the completion title or the failure body.
+    const provider =
+      n.provider ??
+      (chat
+        ? ProviderId.options.find(
+            (p) =>
+              n.title === `${agentName(p)} is done` ||
+              n.body.startsWith(`${agentName(p)} stopped with an error`),
+          )
+        : undefined);
+    const project = chat ? n.subtitle : null;
     toast({
       key: n.id,
-      title: n.title,
-      body: n.body,
-      subtitle: n.subtitle,
+      title: project ?? n.title,
+      body: project && n.title === 'New chat started' ? `${n.title}. ${n.body}` : n.body,
+      subtitle: project ? null : n.subtitle,
+      icon: provider ? <AgentLogo provider={provider} size={20} /> : undefined,
+      iconBackground: provider ? agentBackdrop(provider, dark) : undefined,
       onPress: () => {
         void markRead({ ids: [n.id] }).catch(() => undefined);
         if (n.link) router.push(routeForLink(n.link));
@@ -54,15 +66,7 @@ export function InAppToasts() {
 
   // The push, while the app is open (it arrives even when live updates are down).
   const onPush = useEffectEvent((p: ForegroundPush) => {
-    if (p.notificationId)
-      show({
-        id: p.notificationId,
-        title: p.title,
-        body: p.body,
-        subtitle: p.subtitle,
-        link: p.link,
-        decision: p.decision,
-      });
+    if (p.notificationId) show({ ...p, id: p.notificationId });
   });
   useEffect(() => onForegroundPush(onPush), []);
 
@@ -79,6 +83,7 @@ export function InAppToasts() {
           title: n.title,
           body: n.body,
           subtitle: n.subtitle,
+          provider: n.provider,
           link: n.link ?? null,
           decision: n.category === 'permission_required',
         });

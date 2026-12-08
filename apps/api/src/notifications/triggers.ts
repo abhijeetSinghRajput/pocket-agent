@@ -1,5 +1,5 @@
 import { agentName, pushIntegrationName, scrubEmails } from '@pocket-agent/core';
-import { INTEGRATION_TOOL_PREFIX, type BackendToWeb } from '@pocket-agent/protocol';
+import { INTEGRATION_TOOL_PREFIX, ProviderId, type BackendToWeb } from '@pocket-agent/protocol';
 import type { FastifyInstance } from 'fastify';
 import type { PushAction } from './push.js';
 import { notify, type NotifyServices } from './service.js';
@@ -135,6 +135,7 @@ export async function notifyFromEvents(ctx: NotifyServices, events: BackendToWeb
               )?.preview,
             ),
         subtitle: a.session.projectName,
+        provider: ProviderId.catch('claude-code').parse(a.session.provider),
         group: a.sessionId,
         link: `/agents/${a.sessionId}`,
         dedupeKey: `approval:${a.id}`,
@@ -155,6 +156,7 @@ export async function notifyFromEvents(ctx: NotifyServices, events: BackendToWeb
         userId: s.device.userId,
         link: `/agents/${s.id}`,
         subtitle: s.projectName,
+        provider: ProviderId.catch('claude-code').parse(s.provider),
         group: s.id,
       };
       const { status, previous } = e.payload;

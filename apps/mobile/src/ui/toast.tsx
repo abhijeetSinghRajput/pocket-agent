@@ -22,6 +22,8 @@ export interface ToastInput {
   body?: string;
   /** What it is about, small above the title (a chat's name). */
   subtitle?: string | null;
+  icon?: ReactNode;
+  iconBackground?: string;
   tone?: Tone;
   /** Runs when the toast is tapped (it also closes). */
   onPress?: () => void;
@@ -167,12 +169,12 @@ function ToastCard({ toast: t, onDismiss }: { toast: ToastItem; onDismiss: () =>
               width: 36,
               height: 36,
               borderRadius: 12,
-              backgroundColor: alpha(color, 0.14),
+              backgroundColor: t.iconBackground ?? alpha(color, 0.14),
               alignItems: 'center',
               justifyContent: 'center',
             }}
           >
-            <Icon size={17} color={color} strokeWidth={2.2} />
+            {t.icon ?? <Icon size={17} color={color} strokeWidth={2.2} />}
           </View>
           <View style={{ flex: 1 }}>
             {t.subtitle ? (

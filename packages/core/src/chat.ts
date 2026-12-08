@@ -195,6 +195,7 @@ export type ChatItem =
       toolName: string;
       target: string;
       outcome: string | null;
+      decision?: 'allow' | 'allow-session' | 'deny';
       /** Asked on the PC only (not held for Pocket Agent): it is answered there. */
       onPc?: boolean;
     }
@@ -367,13 +368,13 @@ export function buildChat(events: AgentEventDto[], commands: CommandDto[] = []):
         break;
       }
       case 'agent.permission.requested': {
-        const item = {
-          kind: 'permission' as const,
+        const item: Extract<ChatItem, { kind: 'permission' }> = {
+          kind: 'permission',
           key: e.id,
           at,
           toolName: str(p['toolName']) || 'a tool',
           target: toolTarget(p['input']),
-          outcome: null as string | null,
+          outcome: null,
           onPc: p['awaitingRemote'] !== true,
         };
         permissions.set(str(p['requestId']) || e.id, item);
@@ -384,8 +385,12 @@ export function buildChat(events: AgentEventDto[], commands: CommandDto[] = []):
       case 'agent.permission.resolved': {
         const label = PERMISSION_OUTCOME[str(p['outcome'])] ?? 'Permission resolved';
         const req = permissions.get(str(p['requestId']));
-        if (req) req.outcome = label;
-        else items.push({ kind: 'notice', key: e.id, at, text: label, tone: 'muted' });
+        if (req) {
+          req.outcome = label;
+          const decision = p['decision'];
+          if (decision === 'allow' || decision === 'allow-session' || decision === 'deny')
+            req.decision = decision;
+        } else items.push({ kind: 'notice', key: e.id, at, text: label, tone: 'muted' });
         break;
       }
       case 'agent.session.started':

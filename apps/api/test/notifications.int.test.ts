@@ -110,7 +110,12 @@ describe('notifications', () => {
 
     const msg = sentTo(token)[0]!.message;
     // Plain words: what Claude wants, the chat's name in the header, grouped under the chat.
-    expect(msg).toMatchObject({ title: 'Claude needs your OK', link: chatLink, group: chat.id });
+    expect(msg).toMatchObject({
+      title: 'Claude needs your OK',
+      link: chatLink,
+      group: chat.id,
+      provider: 'claude-code',
+    });
     expect(msg.body).toMatch(/^Wants to run a command on /);
     expect(msg.subtitle).toBeTruthy();
     expect(JSON.stringify(msg)).not.toContain('npm publish');

@@ -40,6 +40,16 @@ const Entry = z.object({
     .nullable(),
   /** Shown only (email / login / workspace): never compared. */
   display: z.string().max(200).nullable(),
+  profile: z
+    .object({
+      name: z.string().max(200).optional(),
+      email: z.email().max(200).optional(),
+      avatarUrl: z
+        .url({ protocol: /^https$/ })
+        .max(1000)
+        .optional(),
+    })
+    .optional(),
   kind: z.enum(['email', 'login', 'workspace', 'folders', 'server', 'none']),
   /** The record's createdAt when this was written (record continuity after a rollback). */
   createdAt: z.string(),

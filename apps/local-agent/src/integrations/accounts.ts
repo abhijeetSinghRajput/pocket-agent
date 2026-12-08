@@ -154,6 +154,7 @@ export interface VerifiedAccount {
   subject: string | null;
   display: string | null;
   kind: IdentityEntry['kind'];
+  profile?: IdentityEntry['profile'];
 }
 
 /** The material that identifies a stored credential (for the rollback fast path and the credential scheme). */
@@ -501,6 +502,7 @@ export class Accounts {
       scheme: account.scheme,
       subjectKey,
       display: account.display?.slice(0, 200) ?? null,
+      ...(subjectKey && account.profile ? { profile: account.profile } : {}),
       kind: account.kind,
       createdAt: config.createdAt,
       verifiedAt: new Date(this.now()).toISOString(),
@@ -587,6 +589,7 @@ export class Accounts {
       scheme: account.scheme,
       subjectKey,
       display: account.display?.slice(0, 200) ?? null,
+      ...(account.profile ? { profile: account.profile } : {}),
       kind: account.kind,
       createdAt: current.createdAt,
       verifiedAt: new Date(this.now()).toISOString(),

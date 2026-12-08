@@ -37,7 +37,7 @@ export interface MirrorExtras {
   /** Validated server icons. */
   icons?: (id: string) => IconRef[] | undefined;
   /** Milestone 7: the verified account of a connection (display only). */
-  identity?: (id: string) => { display: string | null; kind: string; verified: boolean } | undefined;
+  identity?: (id: string) => IntegrationMirror['identity'];
   /** Milestone 7: per-provider settings (default account for reading, write gate). */
   providers?: IntegrationsFile['providers'];
 }
@@ -59,7 +59,7 @@ function accountFields(config: IntegrationConfig, extras: MirrorExtras): Partial
     label: config.label ?? null,
     // The composed name lets older apps tell accounts apart; it carries the label, never the email.
     name: composeName(providerName(provider, baseName(config.name)), config.label ?? null).slice(0, 80),
-    identity: { display: id?.display ?? null, kind, verified: id?.verified ?? false },
+    identity: id ?? { display: null, kind, verified: false },
     setup: config.setup
       ? { state: config.setup.state, expiresAt: config.setup.expiresAt }
       : { state: 'complete', expiresAt: null },

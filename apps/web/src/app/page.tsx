@@ -391,6 +391,14 @@ export default function HomePage() {
       <footer className="border-t">
         <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-5 py-8 text-sm text-muted-foreground sm:flex-row sm:px-8">
           <Logo />
+          <nav aria-label="Legal" className="flex flex-wrap justify-center gap-4">
+            <Link href="/terms" className="hover:text-foreground hover:underline">
+              Terms of Use
+            </Link>
+            <Link href="/privacy" className="hover:text-foreground hover:underline">
+              Privacy Policy
+            </Link>
+          </nav>
           <p>© 2026 Pocket Agent. Not affiliated with Anthropic.</p>
         </div>
       </footer>

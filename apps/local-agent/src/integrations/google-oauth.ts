@@ -107,6 +107,13 @@ async function tokenRequest(
   return json;
 }
 
+export interface GoogleIdentity {
+  subject: string;
+  email: string | null;
+  name?: string;
+  picture?: string;
+}
+
 /** Exchanges the code and returns the tokens plus the verified account (null if Google sent no usable ID token). */
 export async function exchangeCodeWithIdentity(
   client: GoogleClient,
@@ -114,7 +121,7 @@ export async function exchangeCodeWithIdentity(
   code: string,
   fetchFn: FetchFn = fetch,
   now = Date.now(),
-): Promise<{ tokens: GoogleTokens; identity: { subject: string; email: string | null } | null }> {
+): Promise<{ tokens: GoogleTokens; identity: GoogleIdentity | null }> {
   let idToken: string | undefined;
   const tokens = await exchangeCode(client, pending, code, fetchFn, now, (t) => {
     idToken = t;
@@ -162,11 +169,7 @@ export async function exchangeCode(
  * Same checks as for the email (issuer, audience = this PC's client, not expired); `sub` is required, the email
  * only shown when verified. The token comes straight from Google's token endpoint over TLS.
  */
-export function googleIdentityOf(
-  idToken: string,
-  clientId: string,
-  now = Date.now(),
-): { subject: string; email: string | null } | null {
+export function googleIdentityOf(idToken: string, clientId: string, now = Date.now()): GoogleIdentity | null {
   try {
     const payload = JSON.parse(
       Buffer.from(idToken.split('.')[1] ?? '', 'base64url').toString('utf8'),
@@ -182,6 +185,8 @@ export function googleIdentityOf(
       subject: sub,
       email:
         payload['email_verified'] === true && typeof email === 'string' && email.length <= 200 ? email : null,
+      ...(typeof payload['name'] === 'string' ? { name: payload['name'] } : {}),
+      ...(typeof payload['picture'] === 'string' ? { picture: payload['picture'] } : {}),
     };
   } catch {
     return null;
@@ -215,9 +220,9 @@ export function emailOf(idToken: string, clientId: string, now = Date.now()): { 
   return {};
 }
 
-/** Scopes asked for at sign-in: the integration's, plus `openid email` to show the account (plan §13). */
+/** Scopes asked for at sign-in: the integration's, plus the account's display identity. */
 export function signInScopes(scopes: string[]): string[] {
-  return [...new Set([...scopes, 'openid', 'email'])];
+  return [...new Set([...scopes, 'openid', 'email', 'profile'])];
 }
 
 interface Pending {
@@ -292,7 +297,7 @@ export class GoogleTokenSource {
   ) {}
 
   /** Refreshes now and returns the account Google vouches for (re-verification, Milestone 7 §9.5). */
-  async verifyAccount(): Promise<{ subject: string; email: string | null } | null> {
+  async verifyAccount(): Promise<GoogleIdentity | null> {
     const tokens = await this.vault.getGoogleTokens(this.integrationId);
     if (!tokens) return null;
     let idToken: string | undefined;

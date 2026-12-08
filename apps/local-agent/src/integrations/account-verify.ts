@@ -1,8 +1,9 @@
 import { capabilitiesFor } from '@pocket-agent/core';
+import { z } from 'zod';
 import type { VerifiedAccount } from './accounts.js';
 import { credentialMaterial, identityKindFor, providerFor } from './accounts.js';
 import type { IntegrationConfig } from './config.js';
-import { GoogleTokenSource, type FetchFn } from './google-oauth.js';
+import { GoogleTokenSource, type FetchFn, type GoogleIdentity } from './google-oauth.js';
 import { OAuthTokenSource } from './oauth-flows.js';
 import type { Vault } from './vault.js';
 
@@ -16,13 +17,37 @@ export const GOOGLE_ISSUER = 'https://accounts.google.com';
 export const GITHUB_ISSUER = 'https://github.com';
 const GITHUB_USER = 'https://api.github.com/user';
 
-export function googleAccount(identity: { subject: string; email: string | null } | null): VerifiedAccount {
+function profileOf(name: unknown, email: unknown, avatar: unknown, host: RegExp) {
+  const displayName = typeof name === 'string' ? name.trim().slice(0, 200) : '';
+  const address = z.email().max(200).safeParse(email);
+  const picture = z
+    .url({ protocol: /^https$/, hostname: host })
+    .max(1000)
+    .safeParse(avatar);
+  return {
+    ...(displayName ? { name: displayName } : {}),
+    ...(address.success ? { email: address.data } : {}),
+    ...(picture.success ? { avatarUrl: picture.data } : {}),
+  };
+}
+
+export function googleAccount(identity: GoogleIdentity | null): VerifiedAccount {
   return {
     scheme: 'oidc',
     issuer: GOOGLE_ISSUER,
     subject: identity?.subject ?? null,
     display: identity?.email ?? null,
     kind: 'email',
+    ...(identity
+      ? {
+          profile: profileOf(
+            identity.name,
+            identity.email,
+            identity.picture,
+            /(^|\.)googleusercontent\.com$/,
+          ),
+        }
+      : {}),
   };
 }
 
@@ -54,6 +79,7 @@ export async function githubAccount(fetchFn: FetchFn, token: string): Promise<Ve
       ...unverified,
       subject: String(id),
       display: typeof login === 'string' ? login.slice(0, 200) : null,
+      profile: profileOf(j['name'], j['email'], j['avatar_url'], /^avatars\.githubusercontent\.com$/),
     };
   } catch {
     return unverified;

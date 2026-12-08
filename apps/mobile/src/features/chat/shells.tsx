@@ -13,7 +13,7 @@ import { Notice, Skeleton } from '@/ui/feedback';
 import { Sheet } from '@/ui/sheet';
 
 /**
- * Live shells in a chat: a "2 shells" chip above the message box; tapped, a sheet with the shell's
+ * Live shells in a chat: a "2 shells running" chip above the message box; tapped, a sheet with the shell's
  * output as it is written (a list first when there are several), a running timer and Stop.
  */
 
@@ -50,17 +50,20 @@ function statusLine(s: ShellInfo, now: number): string {
   return `${s.exitCode === null ? 'Finished' : s.exitCode === 0 ? 'Done' : `Exited ${s.exitCode}`}${took}`;
 }
 
-/** The chip above the message box; renders nothing while the chat has no shells. */
+/** The chip above the message box; renders only while the chat has a running shell. */
 export function ShellsChip({ deviceId, sessionId }: { deviceId: string; sessionId: string }) {
-  const { c } = useTheme();
   const { shells } = useShells(deviceId, sessionId);
+  const running = shells.filter((s) => s.status === 'running');
+  if (!running.length) return null;
+  return <RunningShells deviceId={deviceId} shells={running} />;
+}
+
+function RunningShells({ deviceId, shells }: { deviceId: string; shells: ShellInfo[] }) {
+  const { c } = useTheme();
   const [open, setOpen] = useState(false);
   const [picked, setPicked] = useState<string | null>(null);
-  const running = shells.filter((s) => s.status === 'running').length;
-  if (!shells.length) return null;
-  const label = running
-    ? `${running} ${running === 1 ? 'shell' : 'shells'} running`
-    : `${shells.length} ${shells.length === 1 ? 'shell' : 'shells'}`;
+  const selected = shells.find((s) => s.shellId === picked);
+  const label = `${shells.length} ${shells.length === 1 ? 'shell' : 'shells'} running`;
   return (
     <>
       <Animated.View entering={enter.fade} style={{ flexDirection: 'row', marginBottom: 8, marginLeft: 4 }}>
@@ -85,7 +88,7 @@ export function ShellsChip({ deviceId, sessionId }: { deviceId: string; sessionI
             borderColor: c.border,
           }}
         >
-          {running ? <Pulse color={c.success} /> : <SquareTerminal size={15} color={c.mutedForeground} />}
+          <Pulse color={c.success} />
           <T variant="smallMedium">{label}</T>
         </Press>
       </Animated.View>
@@ -93,18 +96,19 @@ export function ShellsChip({ deviceId, sessionId }: { deviceId: string; sessionI
         open={open}
         onClose={() => setOpen(false)}
         onBack={() => {
-          if (picked && shells.length > 1) {
+          if (selected && shells.length > 1) {
             setPicked(null);
             return true;
           }
           return false;
         }}
       >
-        {picked ? (
+        {selected ? (
           <ShellView
+            key={selected.shellId}
             deviceId={deviceId}
-            shellId={picked}
-            initial={shells.find((s) => s.shellId === picked) ?? null}
+            shellId={selected.shellId}
+            initial={selected}
           />
         ) : (
           <ShellList shells={shells} onPick={setPicked} />
@@ -116,7 +120,7 @@ export function ShellsChip({ deviceId, sessionId }: { deviceId: string; sessionI
 
 function ShellList({ shells, onPick }: { shells: ShellInfo[]; onPick: (id: string) => void }) {
   const { c } = useTheme();
-  const now = useNow(shells.some((s) => s.status === 'running'));
+  const now = useNow(true);
   return (
     <View style={{ gap: 4, paddingBottom: 4 }}>
       <T variant="heading" style={{ marginBottom: 8 }}>
@@ -131,13 +135,9 @@ function ShellList({ shells, onPick }: { shells: ShellInfo[]; onPick: (id: strin
             scale={0.985}
             style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10 }}
           >
-            {s.status === 'running' ? (
-              <View style={{ width: 20, alignItems: 'center' }}>
-                <Pulse color={c.success} />
-              </View>
-            ) : (
-              <SquareTerminal size={20} color={c.mutedForeground} />
-            )}
+            <View style={{ width: 20, alignItems: 'center' }}>
+              <Pulse color={c.success} />
+            </View>
             <View style={{ flex: 1, minWidth: 0 }}>
               <T variant="body" numberOfLines={1} style={{ fontFamily: fonts.mono }}>
                 {s.command}

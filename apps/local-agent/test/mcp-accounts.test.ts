@@ -740,7 +740,14 @@ describe('copy once, defaults, revisions, removal', () => {
 describe('GitHub identity', () => {
   it('numeric user id decides; a renamed login is the same account', async () => {
     let login = 'old-name';
-    const f = (async () => Response.json({ id: 4242, login })) as unknown as typeof fetch;
+    const f = (async () =>
+      Response.json({
+        id: 4242,
+        login,
+        name: 'Example Account',
+        email: 'account@example.com',
+        avatar_url: 'https://avatars.githubusercontent.com/u/4242',
+      })) as unknown as typeof fetch;
     const first = await githubAccount(f, 'gho_1');
     login = 'new-name';
     const renamed = await githubAccount(f, 'gho_2');
@@ -767,6 +774,11 @@ describe('GitHub identity', () => {
       enabled: false,
     });
     await o.accounts.accept(await o.store.require('github'), first);
+    expect((await o.accounts.identityOf(await o.store.require('github')))?.profile).toEqual({
+      name: 'Example Account',
+      email: 'account@example.com',
+      avatarUrl: 'https://avatars.githubusercontent.com/u/4242',
+    });
     await expect(o.accounts.accept(await o.store.require('github_x7k2m9q4'), renamed)).rejects.toMatchObject({
       code: 'duplicate_account',
     });

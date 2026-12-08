@@ -14,6 +14,7 @@ import { Workspaces } from '@/features/sessions/workspaces';
 import { useApprovals, useDevices, useNotifications, useSessions } from '@/lib/data';
 import { parseNewChatDraftKey, useDrafts, type Draft } from '@/lib/drafts';
 import { enter, exit, layout } from '@/lib/motion';
+import { useRunningShellSessions } from '@/lib/shells';
 import { alpha, fonts, radius, useTheme } from '@/lib/theme';
 import { useArrivals } from '@/ui/arrive';
 import { CountBubble, IconButton, Press, T, thud } from '@/ui/core';
@@ -50,12 +51,14 @@ function draftText(d: Draft): string {
 function SessionRow({
   s,
   waiting,
+  terminalRunning,
   draft,
   onPress,
   onLongPress,
 }: {
   s: AgentSessionDto;
   waiting: number;
+  terminalRunning: boolean;
   draft?: Draft;
   onPress: () => void;
   /** The chat's menu: pin, archive. */
@@ -66,7 +69,7 @@ function SessionRow({
   return (
     <Press
       accessibilityRole="button"
-      accessibilityLabel={`${s.projectName}, ${preview(s)}`}
+      accessibilityLabel={`${s.projectName}, ${preview(s)}${terminalRunning ? ', terminal running' : ''}`}
       testID="session-card"
       onPress={onPress}
       onLongPress={onLongPress}
@@ -84,7 +87,7 @@ function SessionRow({
         borderRadius: radius.xl,
       }}
     >
-      <SessionAvatar session={s} />
+      <SessionAvatar session={s} terminalRunning={terminalRunning} />
       <View style={{ flex: 1, minWidth: 0 }}>
         <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
           <T variant="subheading" style={{ flex: 1, fontSize: 15, lineHeight: 21 }} numberOfLines={1}>
@@ -239,7 +242,17 @@ const SCOPES: { value: Scope; label: string }[] = [
 const SCOPE_VALUES = SCOPES.map((o) => o.value);
 
 /** One page of the list: the sessions of one scope, filtered by the search. */
-function SessionsPage({ scope, query, width }: { scope: Scope; query: string; width: number }) {
+function SessionsPage({
+  scope,
+  query,
+  width,
+  runningShellSessions,
+}: {
+  scope: Scope;
+  query: string;
+  width: number;
+  runningShellSessions: ReadonlyMap<string, readonly string[]>;
+}) {
   const router = useRouter();
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
@@ -403,6 +416,9 @@ function SessionsPage({ scope, query, width }: { scope: Scope; query: string; wi
             <SessionRow
               s={item}
               waiting={waitingBySession.get(item.id) ?? 0}
+              terminalRunning={
+                runningShellSessions.get(item.deviceId)?.includes(item.externalSessionId) ?? false
+              }
               draft={drafts.get(item.id)}
               onPress={() => open(item.id)}
               onLongPress={() => {
@@ -466,6 +482,7 @@ export function ChatsScreen() {
   const [scope, setScope] = useState<Scope>('active');
   const [creating, setCreating] = useState(false);
   const [query, setQuery] = useState('');
+  const runningShellSessions = useRunningShellSessions(useDevices().state.data);
 
   return (
     <Screen
@@ -480,7 +497,14 @@ export function ChatsScreen() {
         <SearchField value={query} onChangeText={setQuery} label="Search sessions" testID="session-search" />
       </View>
       <SwipePages pages={SCOPE_VALUES} value={scope} onChange={setScope}>
-        {(page, width) => <SessionsPage scope={page} query={query} width={width} />}
+        {(page, width) => (
+          <SessionsPage
+            scope={page}
+            query={query}
+            width={width}
+            runningShellSessions={runningShellSessions}
+          />
+        )}
       </SwipePages>
       <NewChatSheet open={creating} onClose={() => setCreating(false)} />
     </Screen>

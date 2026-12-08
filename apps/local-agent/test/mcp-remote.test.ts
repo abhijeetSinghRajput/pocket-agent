@@ -556,7 +556,7 @@ describe('Google sign-in from the phone (plan §9.3)', () => {
   }
   const state = () => randomBytes(32).toString('base64url');
 
-  it('start: PKCE S256, the server state, openid email, the exact callback', async () => {
+  it('start: PKCE S256, the server state, account profile scopes, the exact callback', async () => {
     const p = await withGmail();
     const s = state();
     expect(
@@ -581,7 +581,9 @@ describe('Google sign-in from the phone (plan §9.3)', () => {
     expect(u.searchParams.get('state')).toBe(s);
     expect(u.searchParams.get('code_challenge_method')).toBe('S256');
     expect(u.searchParams.get('redirect_uri')).toBe(CALLBACK);
-    expect(u.searchParams.get('scope')!.split(' ')).toEqual(expect.arrayContaining(['openid', 'email']));
+    expect(u.searchParams.get('scope')!.split(' ')).toEqual(
+      expect.arrayContaining(['openid', 'email', 'profile']),
+    );
     expect(a.authUrl).not.toContain(client.clientSecret);
   });
 

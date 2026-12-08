@@ -1,5 +1,6 @@
 import type { CallToolResult, ElicitRequest, ElicitResult, Tool } from '@modelcontextprotocol/client';
 import { baseName, composeName, gatedPolicy, isReadOnlyTool, providerName } from '@pocket-agent/core';
+import type { IntegrationMirror } from '@pocket-agent/protocol';
 import { completeOf, providerFor, type Accounts } from './accounts.js';
 import {
   allowsAgent,
@@ -210,7 +211,7 @@ export class McpGateway {
   private configs = new Map<string, IntegrationConfig>();
   /** Per provider settings and verified identities, as of the last reload (Milestone 7). */
   private providerSettings: IntegrationsFile['providers'] = {};
-  private identities = new Map<string, { display: string | null; kind: string; verified: boolean }>();
+  private identities = new Map<string, NonNullable<IntegrationMirror['identity']>>();
   approver: Approver;
   /** Chat approvals ("Allow for this chat"), in memory only. */
   readonly grants: ChatGrants;
@@ -255,11 +256,17 @@ export class McpGateway {
     const file = await this.opts.store.read();
     const list = file.integrations;
     this.providerSettings = file.providers;
-    const identities = new Map<string, { display: string | null; kind: string; verified: boolean }>();
+    const identities = new Map<string, NonNullable<IntegrationMirror['identity']>>();
     if (this.opts.accounts) {
       for (const c of list) {
         const e = await this.opts.accounts.identityOf(c).catch(() => undefined);
-        if (e) identities.set(c.id, { display: e.display, kind: e.kind, verified: e.subjectKey !== null });
+        if (e)
+          identities.set(c.id, {
+            display: e.display,
+            kind: e.kind,
+            verified: e.subjectKey !== null,
+            ...e.profile,
+          });
       }
     }
     this.identities = identities;
@@ -346,7 +353,7 @@ export class McpGateway {
   }
 
   /** The verified account of a connection as last loaded (display only). */
-  identityInfo(id: string): { display: string | null; kind: string; verified: boolean } | undefined {
+  identityInfo(id: string): IntegrationMirror['identity'] {
     return this.identities.get(id);
   }
 

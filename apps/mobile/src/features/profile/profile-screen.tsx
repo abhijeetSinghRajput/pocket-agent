@@ -1,5 +1,6 @@
 import { formatDate } from '@pocket-agent/core';
 import * as Application from 'expo-application';
+import * as WebBrowser from 'expo-web-browser';
 import { ArrowDown, LogOut, Moon, Smartphone, Sun } from 'lucide-react-native';
 import { useRef, useState, type ComponentRef } from 'react';
 import { ScrollView, useWindowDimensions, View } from 'react-native';
@@ -54,6 +55,11 @@ const THEMES: { value: ThemePreference; label: string }[] = [
   { value: 'system', label: 'System' },
   { value: 'light', label: 'Light' },
   { value: 'dark', label: 'Dark' },
+];
+
+const LEGAL_LINKS = [
+  { label: 'Terms of Use', url: 'https://pocket-agent-coral.vercel.app/terms' },
+  { label: 'Privacy Policy', url: 'https://pocket-agent-coral.vercel.app/privacy' },
 ];
 
 /** Light or dark: follow the phone, or pin one. */
@@ -266,6 +272,17 @@ export function ProfileScreen() {
         <SignOut />
       </Animated.View>
       <Animated.View entering={enter.rise(6)}>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8 }}>
+          {LEGAL_LINKS.map(({ label, url }) => (
+            <Button
+              key={url}
+              label={label}
+              variant="outline"
+              size="sm"
+              onPress={() => void WebBrowser.openBrowserAsync(url)}
+            />
+          ))}
+        </View>
         <T variant="caption" tone="muted" center style={{ marginTop: 8 }} testID="app-version">
           Pocket Agent {version ?? '—'}
           {build ? ` (${build})` : ''}

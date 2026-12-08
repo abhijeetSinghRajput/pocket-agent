@@ -336,14 +336,18 @@ function PresenceSpinner({ color, size }: { color: string; size: number }) {
 export function SessionAvatar({
   session,
   size = 'md',
+  terminalRunning = false,
 }: {
   session: Pick<AgentSessionDto, 'provider' | 'status'>;
   size?: 'sm' | 'md' | 'lg';
+  terminalRunning?: boolean;
 }) {
   const { c, dark } = useTheme();
   const s = STATUS[session.status];
   const d = AVATAR[size];
   const working = session.status === 'Running' || session.status === 'Starting';
+  const badgeSize = working ? d.dot + 2 : terminalRunning ? d.dot + 6 : d.dot;
+  const offset = badgeSize === d.dot ? 0 : -1;
   return (
     <View
       accessibilityElementsHidden
@@ -358,15 +362,15 @@ export function SessionAvatar({
       }}
     >
       <AgentLogo provider={session.provider} size={d.logo} />
-      {/* The presence mark sits in a ring of the card colour; while Claude works it spins. */}
+      {/* The spinner takes priority over the terminal badge and the presence dot. */}
       <View
         style={{
           position: 'absolute',
-          right: working ? -1 : 0,
-          bottom: working ? -1 : 0,
-          width: working ? d.dot + 2 : d.dot,
-          height: working ? d.dot + 2 : d.dot,
-          borderRadius: (working ? d.dot + 2 : d.dot) / 2,
+          right: offset,
+          bottom: offset,
+          width: badgeSize,
+          height: badgeSize,
+          borderRadius: badgeSize / 2,
           backgroundColor: c.card,
           alignItems: 'center',
           justifyContent: 'center',
@@ -374,6 +378,8 @@ export function SessionAvatar({
       >
         {working ? (
           <PresenceSpinner color={dotColor(c, s.variant)} size={d.dot - 2} />
+        ) : terminalRunning ? (
+          <SquareTerminal size={d.dot + 2} color={c.success} strokeWidth={2.4} />
         ) : (
           <Dot color={dotColor(c, s.variant)} size={d.dot - 4} pulse={s.pulse} />
         )}

@@ -184,6 +184,12 @@ export const IntegrationMirror = z.object({
       display: z.string().max(200).nullable(),
       kind: z.enum(['email', 'login', 'workspace', 'folders', 'server', 'none']),
       verified: z.boolean(),
+      name: z.string().max(200).optional(),
+      email: z.email().max(200).optional(),
+      avatarUrl: z
+        .url({ protocol: /^https$/ })
+        .max(1000)
+        .optional(),
     })
     .optional(),
   /** `pending`: added from "Add account" and not finished; never available to agents; removed at `expiresAt`. */

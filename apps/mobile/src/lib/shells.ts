@@ -1,8 +1,15 @@
-import { ShellsResponse, type ShellInfo } from '@pocket-agent/protocol';
+import {
+  SHELLS_MIN_AGENT_VERSION,
+  ShellsResponse,
+  versionBelow,
+  type DeviceDto,
+  type ShellInfo,
+} from '@pocket-agent/protocol';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import { apiRequest } from '@/lib/api';
-import { useLiveEvents } from '@/lib/live';
+import { useLiveEvents, useLiveRefresh, useLiveState } from '@/lib/live';
 
 /**
  * Live shells of a chat (long commands on the PC; see the PC's shells.ts). The list follows
@@ -22,37 +29,67 @@ const shellsPath = (deviceId: string, q: Record<string, string | number | boolea
   return `/devices/${deviceId}/shells${params ? `?${params}` : ''}`;
 };
 
+const RUNNING_SHELL_SESSIONS = ['running-shell-sessions'] as const;
+
+/** One shell snapshot per reachable PC feeds the chat list, keyed by its external session IDs. */
+export function useRunningShellSessions(devices: DeviceDto[] | null) {
+  const client = useQueryClient();
+  const live = useLiveState() === 'live';
+  const online = (devices ?? []).filter(
+    (d) => d.status === 'Online' && !versionBelow(d.agentVersion, SHELLS_MIN_AGENT_VERSION),
+  );
+  const snapshots = useQueries({
+    queries: online.map(({ id }) => ({
+      queryKey: [...RUNNING_SHELL_SESSIONS, id],
+      queryFn: async ({ signal }: { signal: AbortSignal }) => {
+        const { shells } = await apiRequest(shellsPath(id, {}), ShellsResponse, { signal });
+        return [
+          ...new Set(shells.flatMap((s) => (s.status === 'running' && s.sessionId ? [s.sessionId] : []))),
+        ];
+      },
+      staleTime: 0,
+      retry: false,
+      refetchInterval: live ? false : 15_000,
+    })),
+  });
+  useLiveRefresh(
+    () => {
+      const filter = { queryKey: RUNNING_SHELL_SESSIONS };
+      // Restart even an initial request so a snapshot taken before the live event cannot win.
+      void client.cancelQueries(filter).then(() => client.invalidateQueries(filter));
+    },
+    (e) => e.eventType === 'shell.updated' && Boolean(e.payload.sessionId),
+  );
+
+  return new Map(online.map(({ id }, i) => [id, snapshots[i]?.isError ? [] : (snapshots[i]?.data ?? [])]));
+}
+
 /** A chat's shells, newest first. Empty while unknown or when the PC can't have any. */
-export function useShells(deviceId: string | undefined, sessionId: string | undefined) {
-  const [shells, setShells] = useState<ShellInfo[]>([]);
-  const load = useCallback(async () => {
-    if (!deviceId || !sessionId) return;
-    try {
-      const r = await apiRequest(shellsPath(deviceId, { sessionId }), ShellsResponse);
-      setShells(r.shells);
-    } catch {
-      // Offline PC, an older agent, no answer: no shells to show.
-    }
-  }, [deviceId, sessionId]);
-  useEffect(() => {
-    const t = setTimeout(() => void load(), 0);
-    return () => clearTimeout(t);
-  }, [load]);
-  useLiveEvents((e) => {
-    if (e.eventType !== 'shell.updated' || e.payload.deviceId !== deviceId) return;
-    if (e.payload.sessionId !== sessionId) return;
-    const { deviceId: _d, ...info } = e.payload;
-    setShells((list) => {
-      const rest = list.filter((s) => s.shellId !== info.shellId);
-      return [info, ...rest].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
-    });
+export function useShells(deviceId: string, sessionId: string) {
+  const client = useQueryClient();
+  const live = useLiveState() === 'live';
+  const queryKey = ['chat-shells', deviceId, sessionId];
+  const query = useQuery({
+    queryKey,
+    enabled: Boolean(sessionId),
+    queryFn: ({ signal }) =>
+      apiRequest(shellsPath(deviceId, { sessionId }), ShellsResponse, { signal }).then((r) => r.shells),
+    staleTime: 0,
+    retry: false,
+    refetchInterval: live ? false : 15_000,
   });
-  // The PC reconnected or the app came back: ask again.
-  useLiveEvents((e) => {
-    if (e.eventType === 'device.status.changed' && e.deviceId === deviceId && e.payload.status === 'Online')
-      void load();
-  });
-  return { shells, reload: load };
+  useLiveRefresh(
+    () => {
+      const filter = { queryKey, exact: true };
+      void client.cancelQueries(filter).then(() => client.invalidateQueries(filter));
+    },
+    (e) =>
+      (e.eventType === 'shell.updated' &&
+        e.payload.deviceId === deviceId &&
+        e.payload.sessionId === sessionId) ||
+      (e.eventType === 'device.status.changed' && e.deviceId === deviceId),
+  );
+  return { shells: query.isError ? [] : (query.data ?? []) };
 }
 
 export type ShellView =

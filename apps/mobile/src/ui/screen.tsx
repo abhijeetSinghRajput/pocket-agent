@@ -165,15 +165,17 @@ export function Screen({
   );
 }
 
-/** The bar on top of a pushed screen: back, a title, optional actions. */
+/** The bar on top of a pushed screen: back, a title, and optional leading and trailing content. */
 export function NavBar({
   title,
   subtitle,
+  leading,
   right,
   onBack,
 }: {
   title?: ReactNode;
   subtitle?: ReactNode;
+  leading?: ReactNode;
   right?: ReactNode;
   onBack?: () => void;
 }) {
@@ -200,6 +202,7 @@ export function NavBar({
         tone="default"
         onPress={onBack ?? (() => (router.canGoBack() ? router.back() : router.replace('/')))}
       />
+      {leading && <View style={{ marginEnd: 6 }}>{leading}</View>}
       <View style={{ flex: 1, minWidth: 0 }}>
         {typeof title === 'string' ? (
           <T variant="subheading" numberOfLines={1}>

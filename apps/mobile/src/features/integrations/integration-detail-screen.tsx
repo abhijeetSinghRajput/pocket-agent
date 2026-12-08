@@ -171,7 +171,11 @@ export function IntegrationDetailScreen({
 
   return (
     <View style={{ flex: 1, backgroundColor: c.background }}>
-      <NavBar title={pending ? `New ${i.name} account` : i.name} subtitle={device?.name} />
+      <NavBar
+        title={pending ? `New ${i.name} account` : i.name}
+        subtitle={device?.name}
+        leading={<ConnectorIcon key={i.id} integration={i} size={36} />}
+      />
       <ScrollView
         contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: insets.bottom + 24 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}
@@ -198,14 +202,11 @@ export function IntegrationDetailScreen({
         )}
 
         <Section title="STATUS">
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 6 }}>
-            <ConnectorIcon integration={i} size={44} />
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
-              <StatusDot tone={status.tone} size={10} />
-              <T variant="bodyMedium" testID="integration-status">
-                {status.label}
-              </T>
-            </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+            <StatusDot tone={status.tone} size={10} />
+            <T variant="bodyMedium" testID="integration-status">
+              {status.label}
+            </T>
           </View>
           {/* An authentication failure is explained by the connection card, never as the server's raw text. */}
           {status.hint && !i.connection?.failure && (

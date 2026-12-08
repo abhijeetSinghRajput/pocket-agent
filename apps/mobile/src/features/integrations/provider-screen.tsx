@@ -10,7 +10,7 @@ import {
 } from '@pocket-agent/core';
 import type { IntegrationMirror } from '@pocket-agent/protocol';
 import { useRouter } from 'expo-router';
-import { ChevronRight, Plug, Plus, Star } from 'lucide-react-native';
+import { ChevronRight, Plus, Star } from 'lucide-react-native';
 import { useState } from 'react';
 import { RefreshControl, ScrollView, View } from 'react-native';
 import Animated from 'react-native-reanimated';
@@ -49,27 +49,20 @@ export function ProviderScreen({ deviceId, provider }: { deviceId: string; provi
         pcOnline: data.online,
       }).find((g) => g.provider === provider)
     : undefined;
+  const first = group?.connections[0];
   const header = (
     <NavBar
+      leading={first && <ConnectorIcon key={first.id} integration={first} size={36} />}
       title={
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          <Plug size={21} color={c.primary} />
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <T variant="subheading" accessibilityRole="header" numberOfLines={1}>
-              {group?.name ?? 'MCP'}
-            </T>
-            {device?.name && (
-              <T variant="caption" tone="muted" numberOfLines={1}>
-                {device.name}
-              </T>
-            )}
-          </View>
-        </View>
+        <T variant="subheading" accessibilityRole="header" numberOfLines={1}>
+          {group?.name ?? 'MCP'}
+        </T>
       }
+      subtitle={device?.name}
     />
   );
 
-  if (!data || !group) {
+  if (!data || !group || !first) {
     return (
       <View style={{ flex: 1, backgroundColor: c.background }}>
         {header}
@@ -86,7 +79,6 @@ export function ProviderScreen({ deviceId, provider }: { deviceId: string; provi
   const multi = data.multiAccount === true;
   const caps = group.capabilities;
   const active = group.connections.filter((x) => !isPendingSetup(x));
-  const first = group.connections[0]!;
   const template = first.template;
   const canAdd = caps.multiple && caps.addFromPhone && ['gmail', 'github', 'remote'].includes(template);
   const defaultAccount = active.find((x) => x.connectionId && x.connectionId === group.defaultConnectionId);
@@ -182,7 +174,9 @@ export function ProviderScreen({ deviceId, provider }: { deviceId: string; provi
                   style={{ padding: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}
                 >
                   {account ? (
-                    <Avatar name={title} url={i.identity?.avatarUrl} />
+                    <View style={{ alignSelf: 'flex-start' }}>
+                      <Avatar name={title} url={i.identity?.avatarUrl} />
+                    </View>
                   ) : (
                     <ConnectorIcon integration={i} />
                   )}

@@ -1240,6 +1240,7 @@ function buildRows(items: ChatItem[], typing: TypingKind | null): Row[] {
 
 function RowContent({ row }: { row: Row }) {
   const { c } = useTheme();
+  const agent = useContext(AgentName);
   switch (row.type) {
     case 'day':
       return <DaySeparator at={row.at} />;
@@ -1268,7 +1269,7 @@ function RowContent({ row }: { row: Row }) {
     case 'permission':
       return <PermissionRow item={item} {...join} />;
     case 'control':
-      return <Pill>{controlText(item.command)}</Pill>;
+      return <Pill>{controlText(item.command, agent)}</Pill>;
     case 'notice':
       return <Pill tone={item.tone}>{item.text}</Pill>;
     case 'summary':

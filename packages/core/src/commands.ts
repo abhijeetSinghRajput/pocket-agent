@@ -1,4 +1,5 @@
 import type { CommandDto, CommandStatus, TurnMode } from '@pocket-agent/protocol';
+import { agentName } from './providers.js';
 
 export const STATUS_LABEL: Record<CommandStatus, string> = {
   Pending: 'Sending…',
@@ -66,14 +67,15 @@ export const MODE_NAME: Record<TurnMode, string> = {
 };
 
 /** A control sent to a session (interrupt, end, a new mode or model), as the chat shows it. */
-export function controlText(c: CommandDto): string {
+export function controlText(c: CommandDto, agent = agentName(c.provider)): string {
   let what = 'You ended the session';
-  if (c.commandType === 'interrupt') what = 'You interrupted Claude';
+  if (c.commandType === 'interrupt') what = `You interrupted ${agent}`;
   else if (c.commandType === 'session.configure') {
     const mode = c.permissionMode ? `${MODE_NAME[c.permissionMode]} mode` : null;
     what = `You switched to ${[mode, c.model].filter(Boolean).join(' and ')}`;
   }
-  return `${what} · ${commandError(c) ?? STATUS_LABEL[c.status]}`;
+  const status = c.status === 'Executing' ? 'In progress' : STATUS_LABEL[c.status];
+  return `${what} · ${commandError(c) ?? status}`;
 }
 
 export function commandTitle(c: CommandDto): string {

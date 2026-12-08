@@ -472,7 +472,7 @@ export function TypingIndicator({ kind, since }: { kind: 'working' | 'starting';
 }
 
 /** Groups runs of tool calls together and inserts a separator whenever the day changes. */
-function renderItems(items: ChatItem[]): ReactNode[] {
+function renderItems(items: ChatItem[], agent: string): ReactNode[] {
   const out: ReactNode[] = [];
   let lastDay: number | null = null;
   for (let i = 0; i < items.length; i++) {
@@ -506,7 +506,7 @@ function renderItems(items: ChatItem[]): ReactNode[] {
         out.push(<PermissionRow key={item.key} item={item} />);
         break;
       case 'control':
-        out.push(<Pill key={item.key}>{controlText(item.command)}</Pill>);
+        out.push(<Pill key={item.key}>{controlText(item.command, agent)}</Pill>);
         break;
       case 'notice':
         out.push(
@@ -538,6 +538,7 @@ export function ChatMessages({
   header?: ReactNode;
   footer?: ReactNode;
 }) {
+  const agent = useContext(AgentName);
   const queued = items.filter((i): i is Of<'user'> => isQueued(i));
   const said = queued.length ? items.filter((i) => !isQueued(i)) : items;
   const starting = typing === 'starting' && queued.length > 0;
@@ -590,7 +591,7 @@ export function ChatMessages({
               aria-label="Conversation"
               {...(settled ? { 'data-enter-new': '' } : {})}
             >
-              {renderItems(said)}
+              {renderItems(said, agent)}
             </ol>
           ) : (
             <p className="py-10 text-center text-sm text-muted-foreground" data-testid="timeline">

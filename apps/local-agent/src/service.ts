@@ -21,6 +21,7 @@ import type { Vault } from './integrations/vault.js';
 import { githubAccount, oidcAccount } from './integrations/account-verify.js';
 import { providerFor, type Accounts } from './integrations/accounts.js';
 import { openIntegrations } from './integrations/open.js';
+import { createGoogleBroker } from './integrations/google-broker.js';
 import { AgentIntegrations, type BridgeLauncher } from './integrations/agent-servers.js';
 import { PhoneApprover, SessionRefs } from './integrations/phone-approver.js';
 import { ChatGrants } from './integrations/chat-grants.js';
@@ -344,7 +345,8 @@ export class AgentService {
       activeSessions: () => this.registry.live().length,
       ...(opts.heartbeatMs ? { heartbeatMs: opts.heartbeatMs } : {}),
     });
-    const opened = openIntegrations(opts.home, { log: opts.log });
+    const googleBroker = createGoogleBroker(opts.apiUrl, opts.deviceId, opts.secret);
+    const opened = openIntegrations(opts.home, { log: opts.log, googleBroker });
     const integrationStore = opened.store;
     const integrationVault = opened.vault;
     this.accounts = opened.accounts;
@@ -352,6 +354,7 @@ export class AgentService {
     const terminals = new TerminalLauncher(refs, (owner) => this.registry.ownsShell(owner));
     this.chatRefs = refs;
     this.integrations = new McpGateway({
+      googleBroker,
       store: integrationStore,
       vault: integrationVault,
       log: opts.log,
@@ -416,6 +419,7 @@ export class AgentService {
       (p) => Boolean(connectorFor({ template: p.template, url: p.url })?.icon),
     );
     this.integrationRemote = new IntegrationRemote({
+      googleBroker,
       home: opts.home,
       store: integrationStore,
       vault: integrationVault,

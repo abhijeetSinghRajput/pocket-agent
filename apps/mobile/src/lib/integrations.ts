@@ -182,11 +182,11 @@ export function useIntegrationActions(deviceId: string) {
     },
 
     /** The Google consent page for this PC's sign-in (opened in the browser by the screen). */
-    async googleStart(integrationId: string): Promise<string> {
+    async googleStart(integrationId: string, authMode: 'managed' | 'custom' = 'managed'): Promise<string> {
       const r = await apiRequest(
         `${base(deviceId)}/${integrationId}/google/start`,
         z.object({ authUrl: z.url(), expiresAt: z.string() }),
-        { method: 'POST', body: { idempotencyKey: newKey() } },
+        { method: 'POST', body: { idempotencyKey: newKey(), authMode } },
       );
       if (!/^https:\/\/accounts\.google\.com\//.test(r.authUrl))
         throw new ApiClientError(200, 'bad_response', '');

@@ -58,7 +58,7 @@ export function AccountSection({
     <Section title="ACCOUNT">
       <View style={{ gap: 4 }}>
         <T variant="bodyMedium" testID="account-label">
-          {i.label ?? 'Not named yet'}
+          {i.label ?? i.identity?.name ?? 'Account'}
         </T>
         <T variant="small" tone="muted" testID="account-identity">
           {identity

@@ -2,6 +2,7 @@ import { makeVerifier } from './account-verify.js';
 import { Accounts } from './accounts.js';
 import type { IntegrationConfig } from './config.js';
 import type { FetchFn } from './google-oauth.js';
+import type { GoogleBroker } from './google-broker.js';
 import { IdentityVault } from './identities.js';
 import { MetaBackup, type WriteStep, type SlotName } from './meta-backup.js';
 import { guardedFetch } from './net-guard.js';
@@ -25,6 +26,7 @@ export interface OpenedIntegrations {
 export function openIntegrations(
   home: string,
   opts: {
+    googleBroker?: GoogleBroker;
     vaultProtector?: Protector;
     identityProtector?: Protector;
     fetch?: FetchFn;
@@ -46,7 +48,7 @@ export function openIntegrations(
     vault,
     identities,
     backup,
-    verifier: makeVerifier(vault, fetchFor),
+    verifier: makeVerifier(vault, fetchFor, opts.googleBroker),
     ...(opts.now ? { now: opts.now } : {}),
     ...(opts.log ? { log: opts.log } : {}),
   });

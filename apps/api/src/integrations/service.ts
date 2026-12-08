@@ -32,6 +32,7 @@ import { Prisma, type Device } from '../generated/prisma/client.js';
 import { audit, type AuditAction } from '../lib/audit.js';
 import { notify, type NotifyServices } from '../notifications/service.js';
 import { notifyUser } from '../realtime/bus.js';
+import { codeHash, exchangeKey, managedGoogleClient, type GoogleExchangeTicket } from './google-broker.js';
 
 /**
  * MCP integrations on the server (docs/mcp-integrations-ui-plan.md, Milestone 4). The PC is the
@@ -45,6 +46,7 @@ type Services = NotifyServices;
 /** A request to a PC that may take a while (testing a connection: up to ~30 s on the PC). */
 const PC_INTEGRATION_WAIT_MS = 40_000;
 const OAUTH_TTL_S = 600;
+const MANAGED_GOOGLE_AGENT_VERSION = '3.5.3';
 
 export const CATALOG: IntegrationsResponse['catalog'] = [
   {
@@ -565,6 +567,7 @@ export async function verifyKey(
 // ---------------------------------------------------------------- Google sign-in (plan §9.3)
 
 interface OAuthState {
+  managed?: { clientId: string; nonce: string };
   /** Google (M3/M4 callback) or any provider (M6 callback); records from before M6 have none = google. */
   kind?: 'google' | 'oauth';
   userId: string;
@@ -639,8 +642,20 @@ export function startGoogleSignIn(
   device: Device,
   target: ConnectionTarget,
   requestId: string,
+  mode: 'managed' | 'custom' = 'custom',
 ): Promise<{ authUrl: string; expiresAt: string }> {
-  return startSignIn(ctx, user, device, target, requestId, 'google');
+  if (mode === 'managed' && versionBelow(device.agentVersion, MANAGED_GOOGLE_AGENT_VERSION)) {
+    throw new IntegrationError(
+      409,
+      'not_supported',
+      `Managed Gmail sign-in needs Pocket Agent ${MANAGED_GOOGLE_AGENT_VERSION} or newer on the PC. Run \`pocket-agent update\` there.`,
+    );
+  }
+  const managed =
+    mode === 'managed'
+      ? { clientId: managedGoogleClient(ctx).clientId, nonce: randomBytes(32).toString('base64url') }
+      : undefined;
+  return startSignIn(ctx, user, device, target, requestId, 'google', managed);
 }
 
 async function startSignIn(
@@ -650,6 +665,7 @@ async function startSignIn(
   target: ConnectionTarget,
   requestId: string,
   kind: 'google' | 'oauth',
+  managed?: { clientId: string; nonce: string },
 ): Promise<{ authUrl: string; expiresAt: string }> {
   const redirectUri =
     callbackUrl(ctx, kind) ??
@@ -664,6 +680,7 @@ async function startSignIn(
   const pendingRequestId = randomUUID();
   const now = Date.now();
   const record: OAuthState = {
+    ...(managed ? { managed } : {}),
     kind,
     userId: user.id,
     deviceId: device.id,
@@ -685,6 +702,7 @@ async function startSignIn(
       state,
       pendingRequestId,
       redirectUri,
+      ...(managed ? { managed } : {}),
     });
     if (!answer.authUrl) throw new IntegrationError(502, 'failed', 'The PC did not return a sign-in page.');
     return { authUrl: answer.authUrl, expiresAt: new Date(record.expiresAt).toISOString() };
@@ -752,6 +770,16 @@ async function completeSignIn(
   });
   if (!device) return { ok: false, message: 'This PC is no longer connected to your account.' };
   try {
+    if (s.managed) {
+      const ticket: GoogleExchangeTicket = {
+        ...s.managed,
+        deviceId: s.deviceId,
+        userId: s.userId,
+        integrationId: s.integrationId,
+        codeHash: codeHash(q.code),
+      };
+      await ctx.redis.set(exchangeKey(ctx, s.pendingRequestId), JSON.stringify(ticket), 'EX', 60);
+    }
     await runIntegrationRequest(
       ctx,
       { id: s.userId },
@@ -785,6 +813,8 @@ async function completeSignIn(
       ok: false,
       message: err instanceof IntegrationError ? err.message : 'Sign-in failed on the PC.',
     };
+  } finally {
+    if (s.managed) await ctx.redis.del(exchangeKey(ctx, s.pendingRequestId));
   }
 }
 

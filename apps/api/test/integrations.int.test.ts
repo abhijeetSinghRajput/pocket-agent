@@ -438,6 +438,7 @@ describe('Google sign-in from the phone (plan §9.3)', () => {
     const s = await setup();
     const pending = inject('POST', `/devices/${s.deviceId}/integrations/gmail/google/start`, s.cookie, {
       idempotencyKey: randomUUID(),
+      authMode: 'custom',
     });
     const got = await s.answer(() => ({
       ok: true,
@@ -539,6 +540,7 @@ describe('Google sign-in from the phone (plan §9.3)', () => {
     const s = await started();
     const pending = inject('POST', `/devices/${s.deviceId}/integrations/gmail/google/start`, s.cookie, {
       idempotencyKey: randomUUID(),
+      authMode: 'custom',
     });
     await s.answer(() => ({ ok: true, authUrl: 'https://accounts.google.com/o/oauth2/v2/auth?y=2' }));
     expect((await pending).statusCode).toBe(200);

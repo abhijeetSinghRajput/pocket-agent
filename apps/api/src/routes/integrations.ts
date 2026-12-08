@@ -18,6 +18,7 @@ import {
   UpdateIntegrationRequest,
   VerifyKeyRequest,
   type IntegrationChangeResponse,
+  ManagedGoogleRequest,
 } from '@pocket-agent/protocol';
 import type { Device } from '../generated/prisma/client.js';
 import type { FastifyInstance, FastifyReply } from 'fastify';
@@ -48,6 +49,8 @@ import {
   verifyKey,
 } from '../integrations/service.js';
 import type { NotifyServices } from '../notifications/service.js';
+import { authenticateDevice } from '../auth/device-auth.js';
+import { GoogleBrokerError, googleBroker } from '../integrations/google-broker.js';
 
 /**
  * MCP integrations of one PC (docs/mcp-integrations-ui-plan.md §4). Reads come from the server's
@@ -87,6 +90,8 @@ const CallbackQuery = z.object({
 });
 
 function sendError(reply: FastifyReply, err: unknown) {
+  if (err instanceof GoogleBrokerError)
+    return reply.code(err.status).send({ error: err.code, message: err.message });
   if (err instanceof IntegrationError)
     return reply.code(err.status).send({ error: err.code, message: err.message });
   throw err;
@@ -99,6 +104,24 @@ const escape = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
 export async function integrationRoutes(app: FastifyInstance, ctx: NotifyServices): Promise<void> {
+  app.post(
+    '/integrations/google/token',
+    { config: limit(ctx, 60), bodyLimit: 16_384 },
+    async (req, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      const auth = await authenticateDevice(ctx, req.headers.authorization);
+      if (!auth.ok) return reply.code(401).send({ error: 'unauthenticated' });
+      const body = ManagedGoogleRequest.safeParse(req.body);
+      if (!body.success) return invalid(reply);
+      const connection = storedMirror(auth.device).integrations.find((i) => i.id === body.data.integrationId);
+      if (!connection || connection.auth !== 'google') return reply.code(404).send({ error: 'not_found' });
+      try {
+        return await googleBroker(ctx, auth.device, body.data);
+      } catch (err) {
+        return sendError(reply, err);
+      }
+    },
+  );
   const user = requireUser(ctx);
   const trusted = requireTrustedOrigin(ctx);
   const change = { preHandler: [trusted, user], config: limit(ctx, 30) };
@@ -250,6 +273,7 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
           device,
           connectionTarget(device, p.data.iid),
           b.data.idempotencyKey,
+          b.data.authMode,
         );
       } catch (err) {
         return sendError(reply, err);
@@ -533,7 +557,7 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
   });
 
   const callbackPage = (reply: FastifyReply, result: { ok: boolean; message: string }) => {
-    const back = 'pocketagent://integrations';
+    const back = `${ctx.env.GOOGLE_MCP_APP_SCHEME}://integrations`;
     reply
       .header('cache-control', 'no-store')
       .header('referrer-policy', 'no-referrer')

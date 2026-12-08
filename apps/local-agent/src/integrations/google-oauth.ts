@@ -1,12 +1,11 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import type { GoogleClient, GoogleTokens, Vault } from './vault.js';
+import type { GoogleBroker } from './google-broker.js';
 
 /**
- * Google OAuth for integrations, done entirely on this PC (owner decision): the PKCE verifier,
- * the client secret and every token stay here, and access tokens are refreshed directly with
- * Google. No Pocket Agent server takes part. (Sign-in from the phone, Milestone 4, only relays the
- * one-time authorization code to this PC.)
+ * Google OAuth for integrations. PKCE state and persisted tokens stay on the PC. Custom clients
+ * exchange directly with Google; managed clients exchange and refresh through the paired backend.
  */
 
 export const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
@@ -33,7 +32,7 @@ export interface PendingSignIn {
 
 /** The consent URL; keep `verifier` and `state` until the redirect comes back. */
 export function buildAuthUrl(
-  client: GoogleClient,
+  client: Pick<GoogleClient, 'clientId' | 'redirectUri'>,
   scopes: string[],
   redirectUri = client.redirectUri ?? DEFAULT_REDIRECT_URI,
   /** The server's state for a sign-in started from the phone (plan §9.3); otherwise random. */
@@ -226,6 +225,7 @@ export function signInScopes(scopes: string[]): string[] {
 }
 
 interface Pending {
+  managed?: { clientId: string; nonce: string };
   state: string;
   verifier: string;
   pendingRequestId: string;
@@ -245,19 +245,27 @@ export class PhoneSignIns {
 
   start(
     integrationId: string,
-    client: GoogleClient,
+    client: Pick<GoogleClient, 'clientId' | 'redirectUri'>,
     scopes: string[],
-    opts: { state: string; pendingRequestId: string; redirectUri: string },
+    opts: {
+      state: string;
+      pendingRequestId: string;
+      redirectUri: string;
+      managed?: { clientId: string; nonce: string };
+    },
   ): string {
     const p = buildAuthUrl(client, signInScopes(scopes), opts.redirectUri, opts.state);
     this.pending.set(integrationId, {
+      ...(opts.managed ? { managed: opts.managed } : {}),
       state: opts.state,
       verifier: p.verifier,
       pendingRequestId: opts.pendingRequestId,
       redirectUri: opts.redirectUri,
       expiresAt: this.now() + 10 * 60_000,
     });
-    return p.url;
+    const url = new URL(p.url);
+    if (opts.managed) url.searchParams.set('nonce', opts.managed.nonce);
+    return url.toString();
   }
 
   /** Takes the pending sign-in if the code belongs to it (single use); null otherwise. */
@@ -265,7 +273,7 @@ export class PhoneSignIns {
     integrationId: string,
     state: string,
     pendingRequestId: string,
-  ): Pick<PendingSignIn, 'verifier' | 'redirectUri'> | null {
+  ): (Pick<PendingSignIn, 'verifier' | 'redirectUri'> & Pick<Pending, 'managed'>) | null {
     const p = this.pending.get(integrationId);
     if (!p) return null;
     const a = Buffer.from(state);
@@ -274,7 +282,7 @@ export class PhoneSignIns {
     if (!stateOk || p.pendingRequestId !== pendingRequestId) return null;
     this.pending.delete(integrationId);
     if (p.expiresAt <= this.now()) return null;
-    return { verifier: p.verifier, redirectUri: p.redirectUri };
+    return { verifier: p.verifier, redirectUri: p.redirectUri, ...(p.managed ? { managed: p.managed } : {}) };
   }
 
   cancel(integrationId: string): void {
@@ -283,8 +291,8 @@ export class PhoneSignIns {
 }
 
 /**
- * Hands out a valid access token for one integration, refreshing it directly with Google when it
- * is about to expire. Concurrent callers share one refresh.
+ * Hands out a valid token for one integration, refreshing through its managed broker or custom
+ * Google client when it is about to expire. Concurrent callers share one refresh.
  */
 export class GoogleTokenSource {
   private inflight: Promise<string> | null = null;
@@ -294,12 +302,16 @@ export class GoogleTokenSource {
     private readonly integrationId: string,
     private readonly fetchFn: FetchFn = fetch,
     private readonly now: () => number = Date.now,
+    private readonly broker?: GoogleBroker,
   ) {}
 
   /** Refreshes now and returns the account Google vouches for (re-verification, Milestone 7 §9.5). */
   async verifyAccount(): Promise<GoogleIdentity | null> {
     const tokens = await this.vault.getGoogleTokens(this.integrationId);
     if (!tokens) return null;
+    if (tokens.managed) {
+      return (await this.refreshManaged(tokens)).identity;
+    }
     let idToken: string | undefined;
     await this.refresh(tokens, (t) => {
       idToken = t;
@@ -325,11 +337,12 @@ export class GoogleTokenSource {
     const tokens = await this.vault.getGoogleTokens(this.integrationId);
     if (tokens?.accessToken) {
       const { accessToken: _drop, expiresAt: _exp, ...rest } = tokens;
-      await this.vault.setGoogleTokens(this.integrationId, rest);
+      await this.vault.replaceGoogleTokens(this.integrationId, tokens, rest);
     }
   }
 
   private async refresh(tokens: GoogleTokens, onIdToken?: (idToken: string) => void): Promise<string> {
+    if (tokens.managed) return (await this.refreshManaged(tokens)).accessToken;
     const client = await this.vault.getGoogleClient();
     if (!client) throw new NeedsAuthError('No Google client on this PC (pocket-agent mcp google client)');
     const j = await tokenRequest(this.fetchFn, {
@@ -347,8 +360,32 @@ export class GoogleTokenSource {
       // Google may rotate the refresh token.
       ...(typeof j['refresh_token'] === 'string' ? { refreshToken: j['refresh_token'] } : {}),
     };
-    await this.vault.setGoogleTokens(this.integrationId, next);
+    if (!(await this.vault.replaceGoogleTokens(this.integrationId, tokens, next)))
+      throw new Error('Google credentials changed while refreshing. Retry with the current account.');
     return next.accessToken!;
+  }
+
+  private async refreshManaged(tokens: GoogleTokens) {
+    if (!this.broker || !tokens.managed)
+      throw new NeedsAuthError('Use the running PC agent to refresh this Google account');
+    const result = await this.broker({
+      grant: 'refresh',
+      integrationId: this.integrationId,
+      ...tokens.managed,
+      refreshToken: tokens.refreshToken,
+    });
+    if (result.clientId !== tokens.managed.clientId || result.identity.subject !== tokens.managed.subject)
+      throw new NeedsAuthError('Google account changed. Reconnect the original account.');
+    const saved = await this.vault.replaceGoogleTokens(this.integrationId, tokens, {
+      ...tokens,
+      accessToken: result.accessToken,
+      expiresAt: result.expiresAt,
+      scope: result.scope,
+      ...(result.refreshToken ? { refreshToken: result.refreshToken } : {}),
+    });
+    if (!saved)
+      throw new Error('Google credentials changed while refreshing. Retry with the current account.');
+    return result;
   }
 }
 

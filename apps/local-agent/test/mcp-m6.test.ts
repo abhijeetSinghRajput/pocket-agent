@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { IntegrationRequestPayload, type IntegrationAction } from '@pocket-agent/protocol';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { probeServer } from '../src/integrations/auth-probe.js';
 import { IntegrationConfig, type OAuthSettings } from '../src/integrations/config.js';
 import { McpGateway } from '../src/integrations/gateway.js';
@@ -303,7 +303,7 @@ async function deviceSetup(answers: Array<Record<string, unknown>>, verification
       t += ms;
     },
   });
-  const settle = () => new Promise((r) => setTimeout(r, 30));
+  const settle = () => vi.waitFor(() => expect(events.length).toBeGreaterThan(0), { timeout: 5000 });
   return { vault, net, devices, slept, events, settle };
 }
 

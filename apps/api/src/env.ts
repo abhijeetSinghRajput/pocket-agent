@@ -58,6 +58,14 @@ export const EnvSchema = z.object({
    * without it, signing in to Google from the phone is unavailable.
    */
   PUBLIC_API_URL: z.url().optional(),
+  /** Managed Google MCP credentials. Never sent to clients (only the public client ID is shared). */
+  GOOGLE_MCP_CLIENT_ID: z.string().min(1).optional(),
+  GOOGLE_MCP_CLIENT_SECRET: z.string().min(1).optional(),
+  /** App scheme for the Google callback's back link. Sideload test builds use a separate scheme. */
+  GOOGLE_MCP_APP_SCHEME: z
+    .string()
+    .regex(/^[a-z][a-z0-9+.-]*$/)
+    .default('pocketagent'),
   SESSION_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(30),
   /** Defaults to true in production. Only set false for plain-http local development. */
   COOKIE_SECURE: z

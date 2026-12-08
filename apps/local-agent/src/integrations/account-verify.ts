@@ -4,6 +4,7 @@ import type { VerifiedAccount } from './accounts.js';
 import { credentialMaterial, identityKindFor, providerFor } from './accounts.js';
 import type { IntegrationConfig } from './config.js';
 import { GoogleTokenSource, type FetchFn, type GoogleIdentity } from './google-oauth.js';
+import type { GoogleBroker } from './google-broker.js';
 import { OAuthTokenSource } from './oauth-flows.js';
 import type { Vault } from './vault.js';
 
@@ -140,14 +141,20 @@ export function bearerOf(secrets: Record<string, string>): string | null {
  * Re-verifies a stored connection now (network): used to backfill connections from before Milestone 7 and to
  * decide, after a rollback, whether withheld metadata comes back.
  */
-export function makeVerifier(vault: Vault, fetchFor: (c: IntegrationConfig) => FetchFn) {
+export function makeVerifier(
+  vault: Vault,
+  fetchFor: (c: IntegrationConfig) => FetchFn,
+  broker?: GoogleBroker,
+) {
   return async (config: IntegrationConfig): Promise<VerifiedAccount | null> => {
     const provider = providerFor(config);
     const stored = (await vault.read()).integrations[config.id];
     if (!stored) return null;
     if (config.auth.kind === 'google') {
       if (!stored.google) return null;
-      return googleAccount(await new GoogleTokenSource(vault, config.id, fetchFor(config)).verifyAccount());
+      return googleAccount(
+        await new GoogleTokenSource(vault, config.id, fetchFor(config), Date.now, broker).verifyAccount(),
+      );
     }
     if (provider === 'github') {
       const token = stored.oauth

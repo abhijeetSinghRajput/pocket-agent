@@ -10,6 +10,7 @@ import {
   type ToolPolicy,
 } from './config.js';
 import { GoogleTokenSource, NeedsAuthError, type FetchFn } from './google-oauth.js';
+import type { GoogleBroker } from './google-broker.js';
 import { guardedFetch } from './net-guard.js';
 import { OAuthTokenSource } from './oauth-flows.js';
 import {
@@ -163,6 +164,7 @@ export interface IntegrationView {
 }
 
 export interface GatewayOptions {
+  googleBroker?: GoogleBroker;
   store: IntegrationStore;
   vault: Vault;
   approver?: Approver;
@@ -907,7 +909,7 @@ export class McpGateway {
   private makeUpstream(config: IntegrationConfig): Upstream {
     const tokens =
       config.auth.kind === 'google'
-        ? new GoogleTokenSource(this.opts.vault, config.id, this.opts.fetch)
+        ? new GoogleTokenSource(this.opts.vault, config.id, this.opts.fetch, Date.now, this.opts.googleBroker)
         : config.oauth
           ? new OAuthTokenSource(
               this.opts.vault,

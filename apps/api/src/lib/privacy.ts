@@ -9,6 +9,13 @@ import type { IntegrationPreview } from '@pocket-agent/protocol';
 export const LOG_REDACT_PATHS = [
   'req.headers.authorization',
   'req.headers.cookie',
+  'req.body',
+  'res.body',
+  'client_secret',
+  'refreshToken',
+  'accessToken',
+  '*.refreshToken',
+  '*.accessToken',
   'preview',
   '*.preview',
   '*.*.preview',

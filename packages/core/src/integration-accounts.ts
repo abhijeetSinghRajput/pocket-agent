@@ -32,7 +32,10 @@ const oauthAccount = (identity: ProviderCapabilities['identity']): ProviderCapab
 
 /** By provider key. Registry connectors not listed here get `UNKNOWN_PROVIDER`. */
 export const PROVIDER_CAPABILITIES: Readonly<Record<string, ProviderCapabilities>> = {
-  gmail: oauthAccount('oidc'),
+  gmail: {
+    ...oauthAccount('oidc'),
+    authentication: { defaultMode: 'managed', modes: ['managed', 'custom'] },
+  },
   'google-drive': oauthAccount('oidc'),
   github: oauthAccount('github'),
   slack: { ...oauthAccount('registry'), noun: { one: 'workspace', many: 'workspaces' } },

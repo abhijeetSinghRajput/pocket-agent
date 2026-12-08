@@ -1,5 +1,6 @@
 import {
   agentEnabled,
+  capabilitiesFor,
   agentProduct,
   ALL_AGENTS,
   connectionTitle,
@@ -92,6 +93,8 @@ export function IntegrationDetailScreen({
   const [confirmOAuthSignOut, setConfirmOAuthSignOut] = useState<IntegrationMirror | null>(null);
   const [rename, setRename] = useState<IntegrationMirror | null>(null);
   const [copiedFrom, setCopiedFrom] = useState<string | null>(null);
+  const [googleMode, setGoogleMode] = useState<'managed' | 'custom' | null>(null);
+  const [advancedGoogle, setAdvancedGoogle] = useState(false);
 
   const blocked = data ? changesBlocked(data) : null;
 
@@ -164,7 +167,9 @@ export function IntegrationDetailScreen({
 
   const signIn = () =>
     void act('google', async () => {
-      const url = await actions.googleStart(i.id);
+      const defaultMode = capabilitiesFor(providerOf(i)).authentication?.defaultMode;
+      const mode = googleMode ?? i.google?.mode ?? (defaultMode === 'custom' ? 'custom' : 'managed');
+      const url = await actions.googleStart(i.id, mode);
       await WebBrowser.openBrowserAsync(url, { showTitle: true });
       void refresh();
     });
@@ -182,7 +187,7 @@ export function IntegrationDetailScreen({
       >
         {blocked && <Notice tone="warning">{blocked}</Notice>}
 
-        {pending && (
+        {pending && i.auth !== 'google' && (
           <SetupCard
             integration={i}
             siblings={siblings}
@@ -295,6 +300,15 @@ export function IntegrationDetailScreen({
                     Sign in again to show which account this is.
                   </T>
                 )}
+                {i.status.state === 'needs_auth' && (
+                  <Button
+                    label="Reconnect with Google"
+                    loading={busy === 'google'}
+                    disabled={disabled}
+                    onPress={signIn}
+                    style={{ marginTop: 10 }}
+                  />
+                )}
                 <Button
                   label="Sign out"
                   variant="outline"
@@ -302,21 +316,50 @@ export function IntegrationDetailScreen({
                   disabled={disabled}
                   onPress={() => setConfirmSignOut(i)}
                 />
+                <Button
+                  label="Manage Google access"
+                  variant="ghost"
+                  onPress={() => void WebBrowser.openBrowserAsync('https://myaccount.google.com/connections')}
+                />
+                <T variant="small" tone="muted">
+                  Revoking Google access can disconnect this account on your other PCs too.
+                </T>
               </>
             ) : (
               <>
                 <T variant="small" tone="muted">
-                  Sign in with the Google account this PC should use. The sign-in finishes on the PC; its
-                  tokens stay there.
+                  Connect your Google account to this PC. You can add an optional account label afterward.
                 </T>
                 <Button
-                  label="Sign in with Google"
+                  label="Connect with Google"
                   style={{ marginTop: 10 }}
                   loading={busy === 'google'}
                   disabled={disabled}
                   testID="google-sign-in"
                   onPress={signIn}
                 />
+                {capabilitiesFor(providerOf(i)).authentication?.modes.includes('custom') && (
+                  <>
+                    <Button
+                      label="Advanced settings"
+                      variant="ghost"
+                      onPress={() => setAdvancedGoogle(!advancedGoogle)}
+                    />
+                    {advancedGoogle && (
+                      <>
+                        <Toggle
+                          label="Use my own OAuth client"
+                          value={(googleMode ?? i.google?.mode) === 'custom'}
+                          onChange={(value) => setGoogleMode(value ? 'custom' : 'managed')}
+                        />
+                        <T variant="small" tone="muted">
+                          Custom OAuth uses the Google client configured on this PC. Leave this off to connect
+                          with Pocket Agent.
+                        </T>
+                      </>
+                    )}
+                  </>
+                )}
               </>
             )}
           </Section>

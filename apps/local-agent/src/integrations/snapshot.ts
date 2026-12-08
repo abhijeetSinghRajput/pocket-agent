@@ -197,7 +197,11 @@ export function mirrorOf(
     auth: config.auth.kind,
     google:
       config.auth.kind === 'google'
-        ? { signedIn: Boolean(stored?.google), email: stored?.google?.email ?? null }
+        ? {
+            signedIn: Boolean(stored?.google),
+            email: stored?.google?.email ?? null,
+            mode: config.auth.mode ?? (stored?.google && !stored.google.managed ? 'custom' : 'managed'),
+          }
         : null,
     secrets: config.secrets.map((s) => ({ name: s.name, set: stored?.secrets[s.name] !== undefined })),
     status: {

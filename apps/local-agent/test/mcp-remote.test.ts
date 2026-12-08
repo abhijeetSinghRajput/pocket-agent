@@ -633,7 +633,7 @@ describe('Google sign-in from the phone (plan §9.3)', () => {
     expect(p.tokenCalls[0]!.get('code_verifier')).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(p.tokenCalls[0]!.get('redirect_uri')).toBe(CALLBACK);
     expect((await p.vault.getGoogleTokens('gmail'))!.email).toBe('me@gmail.com');
-    expect(ok.integration!.google).toEqual({ signedIn: true, email: 'me@gmail.com' });
+    expect(ok.integration!.google).toEqual({ signedIn: true, email: 'me@gmail.com', mode: 'custom' });
     // The same code again (a new request id): single use.
     expect(
       err(
@@ -757,6 +757,7 @@ describe('the mirror (snapshot) holds no secrets', () => {
     expect(snap.key).toEqual(await pcKeyInfo(p.vault));
     expect(snap.integrations.find((i) => i.id === 'local_tool')!.url).toBeNull();
     expect(snap.integrations.find((i) => i.id === 'gmail')!.google).toEqual({
+      mode: 'custom',
       signedIn: true,
       email: 'me@gmail.com',
     });

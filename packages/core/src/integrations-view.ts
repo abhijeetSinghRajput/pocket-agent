@@ -88,7 +88,7 @@ const MESSAGES: Record<IntegrationErrorKey, string> = {
     'That address points to a private or local network. Only public https servers can be added from the phone.',
   oauth_failed: 'Google sign-in didn’t complete. Try again.',
   not_configured:
-    'Google sign-in isn’t set up on this PC yet. Run `pocket-agent mcp google client` there once.',
+    'Google sign-in is not configured. Try again later, or check your custom OAuth settings if you use your own client.',
   unexpected_host:
     'The sign-in page is on an unexpected address, so Pocket Agent didn’t open it. Nothing was sent.',
   not_supported: 'This needs a newer Pocket Agent on the PC: run `pocket-agent update` there.',

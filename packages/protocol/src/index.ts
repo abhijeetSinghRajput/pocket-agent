@@ -14,3 +14,4 @@ export * from './versions.js';
 export * from './subagents.js';
 export * from './shells.js';
 export * from './integrations.js';
+export * from './managed-oauth.js';

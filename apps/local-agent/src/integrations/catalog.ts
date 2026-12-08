@@ -54,7 +54,7 @@ export const TEMPLATES: Record<string, Template> = {
   gmail: {
     id: 'gmail',
     title: 'Gmail',
-    description: "Google's official Gmail MCP server (your own Google client in personal mode).",
+    description: "Google's official Gmail MCP server. Connect with your Google account.",
     needs: 'google-sign-in',
     build: (o) => ({
       id: o.id ?? 'gmail',

@@ -1,9 +1,10 @@
-import { randomBytes } from 'node:crypto';
-import { chmod, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { dpapiProtect, dpapiUnprotect } from '../secret-store.js';
 import { renameRetrying } from './atomic-rename.js';
+import { withVaultLock } from './vault-lock.js';
 
 /**
  * The integration vault: every secret an integration needs (API keys, header values, the Google
@@ -30,6 +31,9 @@ export function platformProtector(platform: NodeJS.Platform = process.platform):
 }
 
 const GoogleTokens = z.object({
+  /** Changes on every credential replacement, even when Google returns the same refresh token. */
+  revision: z.string().optional(),
+  managed: z.object({ clientId: z.string(), subject: z.string() }).optional(),
   refreshToken: z.string(),
   /** The signed-in account, from the ID token (openid email). */
   email: z.string().max(200).optional(),
@@ -101,7 +105,7 @@ const VaultData = z.object({
 export type VaultData = z.infer<typeof VaultData>;
 
 export class Vault {
-  private cache: { data: VaultData; mtimeMs: number; size: number } | null = null;
+  private cache: { data: VaultData; blob: string } | null = null;
   private queue: Promise<unknown> = Promise.resolve();
 
   constructor(
@@ -115,11 +119,16 @@ export class Vault {
 
   /** Decrypted contents (cached until the file changes, for example after a CLI edit). */
   async read(): Promise<VaultData> {
-    const st = await stat(this.file).catch(() => null);
-    if (!st) return VaultData.parse({});
-    if (this.cache && this.cache.mtimeMs === st.mtimeMs && this.cache.size === st.size)
-      return structuredClone(this.cache.data);
-    const blob = (await readFile(this.file, 'utf8')).trim();
+    const raw = await readFile(this.file, 'utf8').catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    });
+    if (raw === null) {
+      this.cache = null;
+      return VaultData.parse({});
+    }
+    const blob = raw.trim();
+    if (this.cache && this.cache.blob === blob) return structuredClone(this.cache.data);
     let data: VaultData;
     try {
       const json = Buffer.from(await this.protector.unprotect(blob), 'base64').toString('utf8');
@@ -130,30 +139,37 @@ export class Vault {
         'The integration vault could not be decrypted on this PC/user. Remove it with: pocket-agent mcp reset-vault',
       );
     }
-    this.cache = { data, mtimeMs: st.mtimeMs, size: st.size };
+    this.cache = { data, blob };
     return structuredClone(data);
   }
 
-  /** Changes the vault; serialised so concurrent updates in this process never lose each other. */
-  update(change: (data: VaultData) => void): Promise<void> {
-    const run = this.queue.then(async () => {
-      const data = await this.read();
-      change(data);
-      await this.write(VaultData.parse(data));
-    });
+  /** Every read-modify-write holds the same OS lock across agent and CLI processes. */
+  update(change: (data: VaultData) => void | false): Promise<void> {
+    const run = this.queue.then(() =>
+      withVaultLock(this.file, async (assertHeld) => {
+        const data = await this.read();
+        if (change(data) === false) return;
+        assertHeld();
+        await this.write(VaultData.parse(data), assertHeld);
+      }),
+    );
     this.queue = run.catch(() => undefined);
     return run;
   }
 
-  private async write(data: VaultData): Promise<void> {
+  private async write(data: VaultData, assertHeld: () => void): Promise<void> {
     await mkdir(path.dirname(this.file), { recursive: true });
     const blob = await this.protector.protect(Buffer.from(JSON.stringify(data), 'utf8').toString('base64'));
     const tmp = `${this.file}.${randomBytes(6).toString('hex')}.tmp`;
     await writeFile(tmp, blob, { encoding: 'utf8', mode: 0o600 });
     await chmod(tmp, 0o600).catch(() => undefined);
-    await renameRetrying(tmp, this.file);
-    const st = await stat(this.file);
-    this.cache = { data: structuredClone(data), mtimeMs: st.mtimeMs, size: st.size };
+    try {
+      assertHeld();
+      await renameRetrying(tmp, this.file);
+    } finally {
+      await rm(tmp, { force: true }).catch(() => undefined);
+    }
+    this.cache = { data: structuredClone(data), blob };
   }
 
   async getSecrets(id: string): Promise<Record<string, string>> {
@@ -174,9 +190,28 @@ export class Vault {
   setGoogleTokens(id: string, tokens: GoogleTokens | undefined): Promise<void> {
     return this.update((d) => {
       const entry = (d.integrations[id] ??= { secrets: {} });
-      if (tokens) entry.google = tokens;
+      if (tokens) entry.google = { ...tokens, revision: randomUUID() };
       else delete entry.google;
     });
+  }
+
+  /** Compare-and-swap under the OS lock. A late response may never recreate or replace a newer grant. */
+  async replaceGoogleTokens(id: string, expected: GoogleTokens, next: GoogleTokens): Promise<boolean> {
+    let replaced = false;
+    await this.update((data) => {
+      const entry = data.integrations[id];
+      const current = entry?.google;
+      if (
+        !entry ||
+        !current ||
+        current.revision !== expected.revision ||
+        JSON.stringify(current) !== JSON.stringify(GoogleTokens.parse(expected))
+      )
+        return false;
+      entry.google = { ...next, revision: randomUUID() };
+      replaced = true;
+    });
+    return replaced;
   }
 
   async getOAuthTokens(id: string): Promise<OAuthTokens | undefined> {
@@ -220,7 +255,14 @@ export class Vault {
   }
 
   async reset(): Promise<void> {
-    await rm(this.file, { force: true });
-    this.cache = null;
+    const run = this.queue.then(() =>
+      withVaultLock(this.file, async (assertHeld) => {
+        assertHeld();
+        await rm(this.file, { force: true });
+        this.cache = null;
+      }),
+    );
+    this.queue = run.catch(() => undefined);
+    await run;
   }
 }

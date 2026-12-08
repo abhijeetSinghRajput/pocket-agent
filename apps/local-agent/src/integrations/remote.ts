@@ -40,6 +40,8 @@ import { mirrorOf, type MirrorExtras } from './snapshot.js';
 import type { IntegrationStore } from './store.js';
 import { toolFingerprint } from './tool-fingerprint.js';
 import type { OAuthTokens, Vault } from './vault.js';
+import { MANAGED_GOOGLE_SCOPES } from '@pocket-agent/protocol';
+import type { GoogleBroker } from './google-broker.js';
 
 /**
  * Changes to this PC's integrations asked from the app (docs/mcp-integrations-ui-plan.md §6).
@@ -102,6 +104,7 @@ export class RequestLog {
 }
 
 export interface RemoteDeps {
+  googleBroker?: GoogleBroker;
   home: string;
   store: IntegrationStore;
   vault: Vault;
@@ -254,7 +257,7 @@ export class IntegrationRemote {
     switch (r.action) {
       case 'add': {
         const template = TEMPLATES[r.template]!;
-        if (r.template === 'gmail' && !(await vault.getGoogleClient())) {
+        if (r.template === 'gmail' && !this.deps.googleBroker && !(await vault.getGoogleClient())) {
           refuse(
             'not_configured',
             'Set up the Google client on the PC first: pocket-agent mcp google client --file <client.json>',
@@ -402,17 +405,22 @@ export class IntegrationRemote {
       case 'google_start': {
         const config = need();
         if (config.auth.kind !== 'google') refuse('invalid', 'This integration does not use Google sign-in');
+        if (r.managed && !this.deps.googleBroker)
+          refuse('not_configured', 'Managed Google sign-in is unavailable');
         const client =
-          (await vault.getGoogleClient()) ?? refuse('not_configured', 'No Google client on this PC');
+          r.managed ??
+          (await vault.getGoogleClient()) ??
+          refuse('not_configured', 'No custom Google client on this PC');
         if (r.redirectUri !== this.deps.callbackUrl) refuse('invalid', 'Unexpected redirect address');
         const url = this.deps.signIns.start(
           config.id,
           client,
-          config.auth.kind === 'google' ? config.auth.scopes : [],
+          r.managed ? MANAGED_GOOGLE_SCOPES : config.auth.kind === 'google' ? config.auth.scopes : [],
           {
             state: r.state,
             pendingRequestId: r.pendingRequestId,
             redirectUri: r.redirectUri,
+            ...(r.managed ? { managed: r.managed } : {}),
           },
         );
         return { changed: false, authUrl: url };
@@ -422,18 +430,50 @@ export class IntegrationRemote {
         const pending =
           this.deps.signIns.take(config.id, r.state, r.pendingRequestId) ??
           refuse('oauth_failed', 'This sign-in was not started here, already used, or expired');
-        const client =
-          (await vault.getGoogleClient()) ?? refuse('not_configured', 'No Google client on this PC');
         let signedIn: Awaited<ReturnType<typeof exchangeCodeWithIdentity>> | undefined;
         try {
-          signedIn = await exchangeCodeWithIdentity(client, pending, r.code, this.deps.fetch);
+          if (pending.managed) {
+            const result = await this.deps.googleBroker!({
+              grant: 'code',
+              integrationId: config.id,
+              pendingRequestId: r.pendingRequestId,
+              code: r.code,
+              verifier: pending.verifier,
+            });
+            if (result.clientId !== pending.managed.clientId || !result.refreshToken)
+              refuse('oauth_failed', 'Google connection could not be verified');
+            signedIn = {
+              identity: result.identity,
+              tokens: {
+                refreshToken: result.refreshToken!,
+                accessToken: result.accessToken,
+                expiresAt: result.expiresAt,
+                scope: result.scope,
+                obtainedAt: new Date(this.now()).toISOString(),
+                ...(result.identity.email ? { email: result.identity.email } : {}),
+                managed: { clientId: result.clientId, subject: result.identity.subject },
+              },
+            };
+          } else {
+            const client =
+              (await vault.getGoogleClient()) ??
+              refuse('not_configured', 'No custom Google client on this PC');
+            signedIn = await exchangeCodeWithIdentity(client, pending, r.code, this.deps.fetch);
+          }
         } catch (err) {
           refuse('oauth_failed', (err as Error).message);
         }
         // Who signed in, before anything is stored (Milestone 7 §4.3): refused tokens are dropped, not revoked.
         await this.acceptAccount(config, googleAccount(signedIn!.identity));
         await vault.setGoogleTokens(config.id, signedIn!.tokens);
-        await store.touch(config.id);
+        await store.update(config.id, (c) => {
+          if (c.auth.kind === 'google') c.auth.mode = pending.managed ? 'managed' : 'custom';
+          if (isPending(c)) {
+            c.setup = { state: 'complete', createdAt: c.setup!.createdAt, expiresAt: null };
+            c.enabled = true;
+          }
+          c.accountError = null;
+        });
         await gateway.reload();
         await gateway.reconnect(config.id);
         return { changed: true, integrationId: config.id };

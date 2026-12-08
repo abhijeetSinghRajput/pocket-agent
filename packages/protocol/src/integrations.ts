@@ -157,7 +157,13 @@ export const IntegrationMirror = z.object({
   url: z.string().max(300).nullable(),
   agents: z.union([z.literal('all'), z.array(ProviderId).max(16)]),
   auth: z.enum(['none', 'google']),
-  google: z.object({ signedIn: z.boolean(), email: z.string().max(200).nullable() }).nullable(),
+  google: z
+    .object({
+      signedIn: z.boolean(),
+      email: z.string().max(200).nullable(),
+      mode: z.enum(['managed', 'custom']).optional(),
+    })
+    .nullable(),
   secrets: z.array(z.object({ name: z.string().max(128), set: z.boolean() })).max(16),
   status: z.object({
     state: IntegrationState,
@@ -291,6 +297,7 @@ export const IntegrationAction = z.discriminatedUnion('action', [
     state: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
     pendingRequestId: z.uuid(),
     redirectUri: z.url(),
+    managed: z.object({ clientId: z.string().min(1), nonce: z.string().min(32) }).optional(),
   }),
   z.object({
     action: z.literal('google_code'),
@@ -408,6 +415,12 @@ export type IntegrationResultPayload = z.infer<typeof IntegrationResultPayload>;
 
 /** What a provider supports (plan M7 §7); shared registry in packages/core. */
 export const ProviderCapabilities = z.object({
+  authentication: z
+    .object({
+      defaultMode: z.enum(['managed', 'custom', 'manual']),
+      modes: z.array(z.enum(['managed', 'custom', 'manual'])),
+    })
+    .optional(),
   multiple: z.boolean(),
   identity: z.enum(['oidc', 'github', 'registry', 'credential', 'folders', 'none']),
   reconnect: z.boolean(),
@@ -492,6 +505,7 @@ export const UpdateIntegrationRequest = z
     'Nothing to change',
   );
 export const IntegrationActionRequest = z.object({
+  authMode: z.enum(['managed', 'custom']).optional(),
   idempotencyKey,
   ifRevision: z.number().int().nonnegative().optional(),
   ifConnectionRevision: z.number().int().nonnegative().optional(),

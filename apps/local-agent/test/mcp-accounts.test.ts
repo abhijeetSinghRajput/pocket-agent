@@ -527,7 +527,7 @@ async function phone(home: string, now?: () => number) {
 const code = (a: IntegrationResultPayload) => (a.ok ? 'ok' : a.error?.code);
 
 describe('adding another Gmail account from the phone', () => {
-  it('pending → sign in (verified) → name → usable; duplicates refused by verified id, not email', async () => {
+  it('pending → verified sign-in → usable with optional label; duplicates refused by verified id, not email', async () => {
     const home = await newHome();
     const p = await phone(home);
     expect(code(await p.ask({ action: 'add', template: 'gmail' }))).toBe('ok');
@@ -553,9 +553,7 @@ describe('adding another Gmail account from the phone', () => {
     expect((await p.o.store.require(second.id)).accountError).toBe('duplicate_account');
     // Another account with the same email text: a different account (sub decides).
     expect(code(await p.signIn(second.id, { sub: 'sub-2', email: 'one@example.com' }))).toBe('ok');
-    expect(code(await p.ask({ action: 'complete_setup', integrationId: second.id, label: 'personal' }))).toBe(
-      'ok',
-    );
+    expect(code(await p.ask({ action: 'update', integrationId: second.id, label: 'personal' }))).toBe('ok');
     const done = await p.o.store.require(second.id);
     expect(done.setup?.state).toBe('complete');
     expect(done.enabled).toBe(true);

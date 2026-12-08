@@ -68,7 +68,11 @@ export type SecretRef = z.infer<typeof SecretRef>;
 export const Auth = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('none') }),
   /** Google OAuth on this PC (personal-mode client); the access token goes in `Authorization`. */
-  z.object({ kind: z.literal('google'), scopes: z.array(z.string().url()).min(1).max(16) }),
+  z.object({
+    kind: z.literal('google'),
+    scopes: z.array(z.string().url()).min(1).max(16),
+    mode: z.enum(['managed', 'custom']).optional(),
+  }),
 ]);
 export type Auth = z.infer<typeof Auth>;
 

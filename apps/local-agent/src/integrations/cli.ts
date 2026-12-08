@@ -22,6 +22,19 @@ import { guardedFetch } from './net-guard.js';
 import { openIntegrations, type OpenedIntegrations } from './open.js';
 import { ensurePcKey, rotatePcKey } from './pc-key.js';
 import { loadConfig } from '../config.js';
+import { createSecretStore } from '../secret-store.js';
+import { createGoogleBroker, type GoogleBroker } from './google-broker.js';
+
+/** CLI diagnostics use the same paired broker as the running agent, without persisting another credential. */
+const brokerForHome =
+  (home: string): GoogleBroker =>
+  async (request) => {
+    const config = await loadConfig(home);
+    const secret = await createSecretStore(home).load();
+    if (!config || config.revokedAt || !secret)
+      throw new Error('Pair this PC before using managed Google accounts');
+    return createGoogleBroker(config.apiUrl, config.deviceId, secret)(request);
+  };
 
 /**
  * `pocket-agent mcp …`: manage this PC's MCP integrations. Configuration changes are written to
@@ -40,6 +53,7 @@ function opened(home: string): OpenedIntegrations {
     openedByHome.set(
       home,
       (o = openIntegrations(home, {
+        googleBroker: brokerForHome(home),
         log: (level, msg) => {
           if (level === 'warn') console.error(dim(msg));
         },
@@ -132,6 +146,7 @@ export const terminalApprover: Approver = {
 function localGateway(home: string, approver?: Approver): McpGateway {
   const o = opened(home);
   return new McpGateway({
+    googleBroker: brokerForHome(home),
     store: o.store,
     vault: o.vault,
     accounts: o.accounts,

@@ -29,12 +29,15 @@ import {
   CircleCheck,
   Clock,
   Copy as CopyIcon,
+  FileSearch,
   Laptop,
   MessageCircleQuestion,
   Pencil,
   ShieldAlert,
   Smartphone,
+  Terminal,
   TextSelect,
+  Wrench,
   type LucideIcon,
 } from 'lucide-react-native';
 import {
@@ -1299,28 +1302,37 @@ function AssistantRow({ item, ...join }: { item: Of<'assistant'> } & Join) {
 function ActivityTool({ item }: { item: Of<'tool'> }) {
   const [expanded, setExpanded] = useState(false);
   const { c } = useTheme();
+  const tool = item.toolName.trim().split('__').at(-1)?.toLowerCase().replace(/[^a-z0-9]/g, '') ?? '';
+  const ActionIcon = /^(bash|bashoutput|powershell|shell|execcommand|runcommand|runterminalcommand|terminal)$/.test(tool)
+    ? Terminal
+    : /^(edit|editfile|multiedit|write|writefile|notebookedit|applypatch)$/.test(tool)
+      ? Pencil
+      : /^(read|readfile|readtextfile|grep|glob|listfiles|listdirectory|findfiles|search|searchfiles|websearch|webfetch|searchweb|searchthreads)$/.test(tool)
+        ? FileSearch
+        : Wrench;
+  const statusColor =
+    item.state === 'running' ? c.mutedForeground : item.state === 'done' ? c.success : c.destructive;
   return (
     <View style={{ gap: 6 }}>
       <Press
         accessibilityRole="button"
+        accessibilityLabel={`${item.toolName}, ${TOOL_STATE[item.state]}${item.target ? `, ${item.target}` : ''}`}
         accessibilityState={{ expanded }}
-        onPress={() => setExpanded(!expanded)}
-        style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 7 }}
+        onPress={() => setExpanded((value) => !value)}
+        style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingVertical: 7 }}
       >
-        <Dot
-          color={item.state === 'failed' ? c.destructive : item.state === 'running' ? c.primary : c.success}
-        />
-        <T variant="smallMedium" style={{ flex: 1 }}>
-          {item.toolName}
-          {item.target ? ` · ${item.target}` : ''}
-        </T>
-        <T tone={item.state === 'failed' ? 'danger' : 'muted'} variant="small">
-          {TOOL_STATE[item.state]}
-        </T>
-        <ChevronRight color={c.mutedForeground} size={16} />
+        <ActionIcon color={statusColor} size={18} style={{ marginTop: 2 }} />
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <T variant="smallMedium">{item.toolName}</T>
+          {!!item.target && (
+            <T variant="small" tone="muted" numberOfLines={expanded ? undefined : 2}>
+              {item.target}
+            </T>
+          )}
+        </View>
       </Press>
       {expanded && (
-        <View style={{ gap: 8, paddingLeft: 14 }}>
+        <View style={{ gap: 8, paddingLeft: 28 }}>
           {item.input && (
             <Text selectable style={[MONO, { color: c.foreground }]}>
               {item.input}

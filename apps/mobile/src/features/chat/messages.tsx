@@ -544,9 +544,9 @@ type Join = { joinAbove: boolean; joinBelow: boolean };
 
 function AssistantMessage({ item, ...join }: { item: Of<'assistant'> } & Join) {
   const agent = useContext(AgentName);
-  const { c } = useTheme();
   return (
-    <Step dot={alpha(c.mutedForeground, 0.45)} dotTop={7} {...join}>
+    // A reply is plain text at full width: no dot, no indent, no line to the steps around it.
+    <View>
       <View>
         {/* No long-press on a reply: a press held on a table must stay free to scroll it. Copying
             is the button under the reply; your own messages keep their long-press menu. */}
@@ -588,7 +588,7 @@ function AssistantMessage({ item, ...join }: { item: Of<'assistant'> } & Join) {
           )}
         </View>
       </View>
-    </Step>
+    </View>
   );
 }
 
@@ -1112,8 +1112,10 @@ type Row =
   | { type: 'item'; key: string; item: ChatItem; joinAbove: boolean; joinBelow: boolean }
   | { type: 'typing'; key: 'typing'; kind: TypingKind; since: string | null };
 
+/** Part of the agent's turn (a reply, or a step of its work). */
+const inTurn = (i: ChatItem) => i.kind === 'assistant' || isStep(i);
+/** Drawn as a step, with a dot on the line joining it to its neighbours. */
 const isStep = (i: ChatItem) =>
-  i.kind === 'assistant' ||
   i.kind === 'tool' ||
   i.kind === 'thought' ||
   i.kind === 'question' ||
@@ -1145,7 +1147,11 @@ function buildRows(items: ChatItem[], typing: TypingKind | null): Row[] {
       key: item.key,
       item,
       joinAbove: isStep(item) && !newDay && !!prev && prev.type === 'item' && isStep(prev.item),
-      joinBelow: isStep(item) && !!next && isStep(next) && daysAgo(next.at) === day,
+      // On a reply, `joinBelow` means the turn goes on after it (Copy is only on the last reply).
+      joinBelow:
+        item.kind === 'assistant'
+          ? !!next && inTurn(next) && daysAgo(next.at) === day
+          : isStep(item) && !!next && isStep(next) && daysAgo(next.at) === day,
     });
   }
   const typingRow = (since: string | null): Row[] =>

@@ -1302,6 +1302,7 @@ function AssistantRow({ item, ...join }: { item: Of<'assistant'> } & Join) {
 function ActivityTool({ item }: { item: Of<'tool'> }) {
   const [expanded, setExpanded] = useState(false);
   const { c } = useTheme();
+  const failed = item.state === 'failed';
   const tool = item.toolName.trim().split('__').at(-1)?.toLowerCase().replace(/[^a-z0-9]/g, '') ?? '';
   const ActionIcon = /^(bash|bashoutput|powershell|shell|execcommand|runcommand|runterminalcommand|terminal)$/.test(tool)
     ? Terminal
@@ -1323,7 +1324,10 @@ function ActivityTool({ item }: { item: Of<'tool'> }) {
       >
         <ActionIcon color={statusColor} size={18} style={{ marginTop: 2 }} />
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-          <T variant="smallMedium">{item.toolName}</T>
+          <T variant="smallMedium" tone={failed ? 'danger' : undefined}>
+            {item.toolName}
+            {failed ? ' (failed)' : ''}
+          </T>
           {!!item.target && (
             <T variant="small" tone="muted" numberOfLines={expanded ? undefined : 2}>
               {item.target}
@@ -1339,10 +1343,7 @@ function ActivityTool({ item }: { item: Of<'tool'> }) {
             </Text>
           )}
           {item.output && (
-            <Text
-              selectable
-              style={[MONO, { color: item.state === 'failed' ? c.destructive : c.foreground }]}
-            >
+            <Text selectable style={[MONO, { color: failed ? c.destructive : c.foreground }]}>
               {item.output}
             </Text>
           )}

@@ -28,23 +28,30 @@ export function cleanPrompt(text: string): string | null {
   return text.replace(INJECTED, '').trim();
 }
 
+function parsedToolInput(input: unknown): P {
+  try {
+    return (JSON.parse(str(input)) as P | null) ?? {};
+  } catch {
+    return {};
+  }
+}
+
+function targetFromInput(i: P, includeDescription: boolean): string {
+  return (
+    str(i['command']) ||
+    str(i['file_path']) ||
+    str(i['pattern']) ||
+    str(i['url']) ||
+    str(i['query']) ||
+    (includeDescription ? str(i['description']) : '') ||
+    str(i['notebook_path']) ||
+    ''
+  );
+}
+
 /** The single most useful field of a summarised tool input. */
 export function toolTarget(input: unknown): string {
-  try {
-    const i = JSON.parse(str(input)) as P;
-    return (
-      str(i['command']) ||
-      str(i['file_path']) ||
-      str(i['pattern']) ||
-      str(i['url']) ||
-      str(i['query']) ||
-      str(i['description']) ||
-      str(i['notebook_path']) ||
-      ''
-    );
-  } catch {
-    return '';
-  }
+  return targetFromInput(parsedToolInput(input), true);
 }
 
 /**
@@ -196,6 +203,8 @@ export type ChatItem =
       at: string;
       toolName: string;
       target: string;
+      /** Human-readable reason supplied by the provider. Separate from the technical target. */
+      reason?: string;
       outcome: string | null;
       decision?: 'allow' | 'allow-session' | 'deny';
       /** Asked on the PC only (not held for Pocket Agent): it is answered there. */
@@ -241,10 +250,10 @@ export interface ExecutionActivity {
 }
 
 export function executionStepText(step: Exclude<ExecutionStep, { kind: 'tool' }>): string {
-  if (step.kind === 'permission')
-    return [`Permission: ${step.toolName}`, step.target, step.decision ?? step.outcome ?? 'Waiting']
-      .filter(Boolean)
-      .join(' · ');
+  if (step.kind === 'permission') {
+    const message = permissionMessage(step, 'the agent');
+    return `${message.heading} · ${message.status.label}`;
+  }
   if (step.kind === 'question')
     return (
       step.questions
@@ -252,6 +261,41 @@ export function executionStepText(step: Exclude<ExecutionStep, { kind: 'tool' }>
         .join('\n') || 'Question for the user'
     );
   return step.text;
+}
+
+/** Presentation for read-only permission messages in conversation history. */
+export function permissionMessage(item: Extract<ChatItem, { kind: 'permission' }>, agent: string) {
+  const tool = item.toolName.toLowerCase();
+  const shell = /^(bash|powershell|shell|terminal|exec_command|run_command)$/.test(tool);
+  let action = 'use a tool';
+  if (shell) action = 'run a command';
+  else if (tool === 'sandbox') action = 'request additional access';
+  else if (/^(edit|multiedit|notebookedit|apply_patch)$/.test(tool)) action = 'edit a file';
+  else if (tool === 'write') action = 'write a file';
+  else if (tool === 'read') action = 'read a file';
+  else if (tool === 'webfetch') action = 'open a web page';
+  else if (/^(grep|glob|websearch)$/.test(tool)) action = 'run a search';
+  else if (tool.startsWith('mcp__')) action = 'use an integration';
+
+  const decisions = {
+    allow: { label: 'Allowed', tone: 'success' },
+    'allow-session': { label: 'Allowed for this session', tone: 'success' },
+    deny: { label: 'Denied', tone: 'danger' },
+  } as const;
+  const status = item.decision
+    ? decisions[item.decision]
+    : {
+        label: item.outcome ?? (item.onPc ? 'Waiting on the PC' : 'Waiting for a decision…'),
+        tone: item.outcome === PERMISSION_OUTCOME.auto_denied ? ('danger' as const) : ('muted' as const),
+      };
+  return {
+    heading: item.reason || `Allow ${agent} to ${action}?`,
+    shell,
+    status,
+    hasDisclosure: !!item.target || (item.reason?.length ?? 0) > 120 || (item.reason?.split('\n').length ?? 0) > 3,
+    openLabel: item.target && shell ? 'View command' : 'View details',
+    closeLabel: item.target && shell ? 'Hide command' : 'Hide details',
+  };
 }
 
 /** Tools that change a file (their target is the file). */
@@ -407,12 +451,18 @@ export function buildChat(
         break;
       }
       case 'agent.permission.requested': {
+        const toolName = str(p['toolName']) || 'a tool';
+        const input = parsedToolInput(p['input']);
+        const target =
+          toolName === 'Sandbox' ? requestTarget(toolName, p['input']) : targetFromInput(input, false);
+        const reason = str(input['description']).trim();
         const item: Extract<ChatItem, { kind: 'permission' }> = {
           kind: 'permission',
           key: e.id,
           at,
-          toolName: str(p['toolName']) || 'a tool',
-          target: toolTarget(p['input']),
+          toolName,
+          target,
+          ...(reason && reason !== target.trim() ? { reason } : {}),
           outcome: null,
           onPc: p['awaitingRemote'] !== true,
         };

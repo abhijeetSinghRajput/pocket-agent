@@ -13,6 +13,7 @@ import {
   isQueued,
   emailDraftParts,
   readAnswer,
+  permissionMessage,
   SHELL_TOOLS,
   TOOL_STATE,
   STATUS_LABEL,
@@ -30,6 +31,7 @@ import {
   ArrowDown,
   Check,
   CheckCheck,
+  ChevronDown,
   ChevronRight,
   CircleAlert,
   CircleCheck,
@@ -97,6 +99,7 @@ import { SentAttachments } from '@/features/chat/sent-attachments';
 import { dur, ease, enter, exit, STAGGER } from '@/lib/motion';
 import { alpha, fonts, radius, useTheme, type Colors } from '@/lib/theme';
 import { CopyIconButton } from '@/ui/copy';
+import { CodeBlock } from '@/ui/code-block';
 import { LabelSeparator } from '@/ui/separator';
 import { Sheet } from '@/ui/sheet';
 import { Button, Divider, Dot, Press, T, thud } from '@/ui/core';
@@ -877,43 +880,69 @@ export function AskedQuestions({
   );
 }
 
-const PERMISSION_DECISIONS = {
-  allow: { label: 'Allowed', tone: 'success' },
-  'allow-session': { label: 'Allowed for this session', tone: 'success' },
-  deny: { label: 'Denied', tone: 'danger' },
-} as const;
-
 function PermissionRow({ item, ...join }: { item: Of<'permission'> } & Join) {
   const { c } = useTheme();
-  const decision = item.decision ? PERMISSION_DECISIONS[item.decision] : undefined;
   return (
     <Step dot={c.warning} dotTop={14} {...join}>
-      <View
-        style={{
-          borderRadius: radius.lg,
-          backgroundColor: c.card,
-          paddingHorizontal: 12,
-          paddingVertical: 10,
-        }}
-      >
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <ShieldAlert size={16} color={c.warning} strokeWidth={2.2} />
-          <T variant="smallMedium" style={{ fontSize: 13, flex: 1 }}>
-            Permission requested: {item.toolName}
-          </T>
-        </View>
-        {item.target && (
-          <Text selectable style={[MONO, { marginTop: 8, color: c.foreground }]}>
-            {item.target}
-          </Text>
-        )}
-        <T variant="captionMedium" tone={decision?.tone ?? 'muted'} style={{ marginTop: 8 }}>
-          {decision?.label ??
-            item.outcome ??
-            (item.onPc ? 'Waiting for your answer on the PC' : 'Waiting for a decision…')}
+      <PermissionMessage item={item} />
+    </Step>
+  );
+}
+
+function PermissionMessage({ item }: { item: Of<'permission'> }) {
+  const { c } = useTheme();
+  const agent = useContext(AgentName);
+  const [open, setOpen] = useState(false);
+  const { heading, status, shell, hasDisclosure, openLabel, closeLabel } = permissionMessage(item, agent);
+  const Chevron = open ? ChevronDown : ChevronRight;
+  return (
+    <View
+      style={{
+        borderRadius: radius.lg,
+        backgroundColor: c.card,
+        paddingHorizontal: 12,
+        paddingVertical: 10,
+        gap: 6,
+      }}
+    >
+      <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
+        <ShieldAlert size={16} color={c.warning} style={{ marginTop: 2 }} />
+        <T
+          variant="smallMedium"
+          numberOfLines={hasDisclosure && !open ? 3 : undefined}
+          style={{ flex: 1 }}
+        >
+          {heading}
         </T>
       </View>
-    </Step>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, paddingLeft: 24 }}>
+        <T variant="captionMedium" tone={status.tone}>
+          {status.label}
+        </T>
+        {hasDisclosure && (
+          <Press
+            accessibilityRole="button"
+            accessibilityState={{ expanded: open }}
+            onPress={() => setOpen((value) => !value)}
+            hitSlop={6}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 3, paddingVertical: 5 }}
+          >
+            <T variant="captionMedium" tone="muted">
+              {open ? closeLabel : openLabel}
+            </T>
+            <Chevron size={14} color={c.mutedForeground} />
+          </Press>
+        )}
+      </View>
+      {open && !!item.target && (
+        <View style={{ gap: 4 }}>
+          <CodeBlock text={item.target} shell={shell} maxHeight={160} />
+          <View style={{ alignSelf: 'flex-end' }}>
+            <CopyIconButton value={item.target} label={shell ? 'Copy command' : 'Copy details'} />
+          </View>
+        </View>
+      )}
+    </View>
   );
 }
 
@@ -1300,6 +1329,8 @@ function ActivityRow({ item }: { item: Of<'activity'> }) {
           {steps.map((step) =>
             step.kind === 'tool' ? (
               <ActivityTool key={step.key} item={step} />
+            ) : step.kind === 'permission' ? (
+              <PermissionMessage key={step.key} item={step} />
             ) : (
               <T
                 key={step.key}

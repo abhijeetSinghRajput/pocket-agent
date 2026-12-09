@@ -3,7 +3,7 @@ import { emailBodyText, executionIndicator, parseEmailDraft, PIXEL_SPINNERS } fr
 import { describe, expect, it } from 'vitest';
 import { answerText } from '@/components/approvals/approval-card';
 import { resetLabel } from '@/components/claude-usage';
-import { buildChat, cleanPrompt, isQueued, readAnswer, summaryParts } from '@/lib/chat';
+import { buildChat, cleanPrompt, isQueued, permissionMessage, readAnswer, summaryParts } from '@/lib/chat';
 import { chatListTime, dayLabel, daysAgo, recentSections } from '@/lib/format';
 import { isActive, openChatId, webPath } from '@/lib/nav';
 
@@ -170,6 +170,31 @@ describe('buildChat', () => {
     expect(items).toEqual([
       expect.objectContaining({ kind: 'permission', target: 'pnpm test', outcome: 'Answered on the PC' }),
     ]);
+    const permission = items.find((item) => item.kind === 'permission')!;
+    expect(permissionMessage(permission, 'Cursor')).toMatchObject({
+      heading: 'Allow Cursor to run a command?',
+      openLabel: 'View command',
+      status: { label: 'Answered on the PC', tone: 'muted' },
+    });
+  });
+
+  it('keeps the reason, long command and recorded decision separate', () => {
+    const command = `git diff -- ${'src/feature.ts '.repeat(50).trim()}`;
+    const description = 'May I inspect the changes before packaging the update?';
+    const [permission] = buildChat([
+      ev(1, 'agent.permission.requested', {
+        requestId: 'r1', toolName: 'Bash', input: JSON.stringify({ command, description }),
+      }),
+      ev(2, 'agent.permission.resolved', { requestId: 'r1', outcome: 'remote', decision: 'allow-session' }),
+    ]);
+    expect(permission).toMatchObject({ kind: 'permission', target: command, reason: description });
+    if (permission?.kind !== 'permission') throw new Error('Expected permission row');
+    expect(permissionMessage(permission, 'Codex')).toMatchObject({
+      heading: description,
+      hasDisclosure: true,
+      openLabel: 'View command',
+      status: { label: 'Allowed for this session', tone: 'success' },
+    });
   });
 
   it('shows an instruction once: on its own while queued, then as its echo once Claude has it', () => {

@@ -1,6 +1,15 @@
 'use client';
 
-import { agentName, emailDraftParts, executionIndicator, executionStepText, activityDetailPath, projectedActivitySteps, tokensText } from '@pocket-agent/core';
+import {
+  activityDetailPath,
+  agentName,
+  emailDraftParts,
+  executionIndicator,
+  executionStepText,
+  permissionMessage,
+  projectedActivitySteps,
+  tokensText,
+} from '@pocket-agent/core';
 import { ChatActivityDetail, type CommandStatus } from '@pocket-agent/protocol';
 import { useQuery } from '@tanstack/react-query';
 import { apiRequest } from '@/lib/api';
@@ -8,6 +17,7 @@ import {
   ArrowDown,
   Check,
   CheckCheck,
+  ChevronDown,
   ChevronRight,
   CircleAlert,
   CircleCheck,
@@ -31,6 +41,7 @@ import { SentAttachments } from '@/components/agents/attachments';
 import { Markdown } from '@/components/agents/markdown';
 import { EmailCard } from '@/components/agents/email-card';
 import { Sheet } from '@/components/ui/sheet';
+import { CopyButton } from '@/components/ui/copy-button';
 import {
   isQueued,
   readAnswer,
@@ -342,19 +353,60 @@ export function AskedQuestions({
 function PermissionRow({ item }: { item: Of<'permission'> }) {
   return (
     <Step dot="bg-warning">
-      <div className="rounded-xl bg-card px-3 py-2.5">
-        <p className="flex items-center gap-2 text-[13px] font-medium">
-          <ShieldAlert className="size-4 shrink-0 text-warning" aria-hidden />
-          Permission requested: {item.toolName}
-        </p>
-        {item.target && (
-          <p className="mt-1.5 rounded-md bg-muted/70 px-2 py-1 font-mono text-[12px] break-all">
-            {item.target}
-          </p>
-        )}
-        <p className="mt-1.5 text-xs text-muted-foreground">{item.outcome ?? 'Waiting for a decision…'}</p>
-      </div>
+      <PermissionMessage item={item} />
     </Step>
+  );
+}
+
+function PermissionMessage({ item }: { item: Of<'permission'> }) {
+  const agent = useContext(AgentName);
+  const [open, setOpen] = useState(false);
+  const { heading, status, shell, hasDisclosure, openLabel, closeLabel } = permissionMessage(item, agent);
+  const Chevron = open ? ChevronDown : ChevronRight;
+  return (
+    <div className="min-w-0 rounded-xl bg-card px-3 py-2.5">
+      <div className="flex items-start gap-2 text-[13px] font-medium">
+        <ShieldAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
+        <p className={cn('min-w-0 break-words whitespace-pre-wrap', hasDisclosure && !open && 'line-clamp-3')}>
+          {heading}
+        </p>
+      </div>
+      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 pl-6 text-xs">
+        <span
+          className={cn(
+            status.tone === 'success' && 'text-success',
+            status.tone === 'danger' && 'text-destructive',
+            status.tone === 'muted' && 'text-muted-foreground',
+          )}
+        >
+          {status.label}
+        </span>
+        {hasDisclosure && (
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen((value) => !value)}
+            className="inline-flex items-center gap-1 rounded-sm py-1 text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {open ? closeLabel : openLabel}
+            <Chevron className="size-3.5" aria-hidden />
+          </button>
+        )}
+      </div>
+      {open && item.target && (
+        <div className="mt-2 min-w-0 rounded-md bg-muted/70">
+          <pre
+            tabIndex={0}
+            className={cn('m-0 max-h-40 overflow-auto px-3 py-2 text-xs', !shell && 'break-words whitespace-pre-wrap')}
+          >
+            {item.target}
+          </pre>
+          <div className="flex justify-end px-1">
+            <CopyButton value={item.target} label={shell ? 'Copy command' : 'Copy details'} />
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -544,6 +596,10 @@ function ActivityRow({ item }: { item: Of<'activity'> }) {
                     <pre className="mt-2 whitespace-pre-wrap break-words text-xs">{step.output}</pre>
                   )}
                 </details>
+              </li>
+            ) : step.kind === 'permission' ? (
+              <li key={step.key}>
+                <PermissionMessage item={step} />
               </li>
             ) : (
               <li

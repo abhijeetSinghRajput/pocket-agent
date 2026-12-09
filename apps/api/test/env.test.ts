@@ -16,6 +16,12 @@ describe('loadEnv', () => {
     expect(env.WEB_ORIGINS).toEqual(['http://localhost:3000', 'https://app.example.com']);
   });
 
+  it('runs chat projection only when shadow mode is explicitly enabled', () => {
+    expect(loadEnv(valid).CHAT_PROJECTION_SHADOW_ENABLED).toBe(false);
+    expect(loadEnv({ ...valid, CHAT_PROJECTION_SHADOW_ENABLED: 'true' }).CHAT_PROJECTION_SHADOW_ENABLED).toBe(true);
+    expect(() => loadEnv({ ...valid, CHAT_PROJECTION_SHADOW_ENABLED: 'yes' })).toThrow(EnvError);
+  });
+
   it('names missing variables without echoing values', () => {
     try {
       loadEnv({ ...valid, DATABASE_URL: 'mysql://secret-password@host/db', REDIS_URL: undefined });
@@ -36,6 +42,20 @@ describe('loadEnv', () => {
     expect(() => loadEnv({ ...prod, COOKIE_SECURE: 'false' })).toThrow(/COOKIE_SECURE/);
     expect(loadEnv(prod).COOKIE_SECURE).toBe(true);
     expect(loadEnv(valid).COOKIE_SECURE).toBe(false); // plain-http local dev
+  });
+
+  it('enables projected chat history in production and preserves per-platform rollback', () => {
+    const prod = { ...valid, NODE_ENV: 'production', WEB_ORIGINS: 'https://app.example.com' };
+    expect(loadEnv(prod)).toMatchObject({
+      CHAT_PROJECTION_SHADOW_ENABLED: true,
+      CHAT_PROJECTION_INCREMENTAL_ENABLED: true,
+      CHAT_PROJECTED_HISTORY_ANDROID: true,
+      CHAT_PROJECTED_HISTORY_WEB: true,
+    });
+    expect(loadEnv({ ...prod, CHAT_PROJECTED_HISTORY_ANDROID: 'false' })).toMatchObject({
+      CHAT_PROJECTED_HISTORY_ANDROID: false,
+      CHAT_PROJECTED_HISTORY_WEB: true,
+    });
   });
 
   it('rejects an invalid port', () => {

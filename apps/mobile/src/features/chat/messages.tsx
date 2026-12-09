@@ -5,7 +5,11 @@ import {
   controlText,
   dayLabel,
   daysAgo,
+  executionIndicator,
   executionStepText,
+  activityDetailPath,
+  projectedActivitySteps,
+  executionToolIndicator,
   isQueued,
   emailDraftParts,
   readAnswer,
@@ -17,7 +21,9 @@ import {
   type AskedQuestion,
   type ChatItem,
 } from '@pocket-agent/core';
-import type { CommandStatus } from '@pocket-agent/protocol';
+import { ChatActivityDetail, type CommandStatus } from '@pocket-agent/protocol';
+import { useQuery } from '@tanstack/react-query';
+import { apiRequest } from '@/lib/api';
 import * as Clipboard from 'expo-clipboard';
 import { LinearGradient } from 'expo-linear-gradient';
 import {
@@ -84,6 +90,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MatchAnchor, SearchQuery, useMark } from '@/features/chat/search-mark';
 import { Markdown } from '@/features/chat/markdown';
+import { PixelSpinner } from '@/features/chat/pixel-spinner';
 import { EmailCard } from '@/features/chat/email-card';
 import { SelectTextSheet } from '@/features/chat/select-text-sheet';
 import { SentAttachments } from '@/features/chat/sent-attachments';
@@ -92,7 +99,7 @@ import { alpha, fonts, radius, useTheme, type Colors } from '@/lib/theme';
 import { CopyIconButton } from '@/ui/copy';
 import { LabelSeparator } from '@/ui/separator';
 import { Sheet } from '@/ui/sheet';
-import { Divider, Dot, Press, T, thud } from '@/ui/core';
+import { Button, Divider, Dot, Press, T, thud } from '@/ui/core';
 
 type Of<K extends ChatItem['kind']> = Extract<ChatItem, { kind: K }>;
 
@@ -938,74 +945,9 @@ function DaySeparator({ at }: { at: string }) {
 
 // ── Typing indicator ─────────────────────────────────────────────────────────
 
-const VERBS = [
-  'Churning',
-  'Perusing',
-  'Forming',
-  'Herding',
-  'Cooking',
-  'Pondering',
-  'Brewing',
-  'Mulling',
-  'Crafting',
-  'Tinkering',
-  'Percolating',
-  'Conjuring',
-  'Simmering',
-  'Whirring',
-  'Ruminating',
-  'Noodling',
-  'Musing',
-  'Computing',
-  'Spinning',
-  'Wrangling',
-  'Marinating',
-  'Synthesizing',
-];
-
 function elapsed(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
-}
-
-/** One step of typing `to` over `from`: `i` letters are already the new word. */
-export function typeOver(from: string, to: string, i: number): string {
-  // First the new letters replace the old ones from the left…
-  if (i <= to.length) return to.slice(0, i) + from.slice(i);
-  // …then what is left of a longer old word is deleted from the end.
-  return to + from.slice(to.length, Math.max(to.length, from.length - (i - to.length)));
-}
-
-const TYPE_STEP_MS = 55;
-
-const FRAMES = ['·', '✢', '✳', '✶', '✻', '✽'];
-const SPIN = [...FRAMES, ...FRAMES.slice(1, -1).reverse()]; // ping-pong, like a breathing star
-
-/** Claude-style breathing star. Holds still for people who ask for reduced motion. */
-function ClaudeSpinner() {
-  const { c } = useTheme();
-  const reduce = useReducedMotion();
-  const [tick, setTick] = useState(0);
-  useEffect(() => {
-    if (reduce) return;
-    const id = setInterval(() => setTick((t) => t + 1), 120);
-    return () => clearInterval(id);
-  }, [reduce]);
-  return (
-    <Text
-      aria-hidden
-      style={{
-        width: 18,
-        textAlign: 'center',
-        fontFamily: fonts.mono,
-        fontSize: 16,
-        lineHeight: 20,
-        color: c.primary,
-      }}
-    >
-      {SPIN[tick % SPIN.length]}
-    </Text>
-  );
 }
 
 /** `hex` moved `t` of the way to white. */
@@ -1047,20 +989,12 @@ function ShimmerLetter({
 }
 
 /** A word with a soft highlight sweeping through it (the web's .shimmer-text). */
-/**
- * A terminal's block cursor: a solid rounded rectangle in the accent. Solid while typing; resting,
- * it blinks softly (still when motion is reduced).
- */
-function BlockCursor({ blink }: { blink: boolean }) {
+function BlockCursor() {
   const { c } = useTheme();
   const reduce = useReducedMotion();
   const on = useSharedValue(1);
   useEffect(() => {
-    if (!blink || reduce) {
-      cancelAnimation(on);
-      on.set(1);
-      return;
-    }
+    if (reduce) return;
     on.set(
       withRepeat(
         withSequence(
@@ -1071,7 +1005,7 @@ function BlockCursor({ blink }: { blink: boolean }) {
       ),
     );
     return () => cancelAnimation(on);
-  }, [blink, reduce, on]);
+  }, [reduce, on]);
   const style = useAnimatedStyle(() => ({ opacity: on.value }));
   return (
     <Animated.View
@@ -1083,18 +1017,17 @@ function BlockCursor({ blink }: { blink: boolean }) {
   );
 }
 
-/** Shimmering letters, with the block cursor at `cursor` (a letter index; the end when null). */
-function ShimmerText({ text, cursor }: { text: string; cursor: number | null }) {
+function ShimmerText({ text }: { text: string }) {
   const { c } = useTheme();
   const reduce = useReducedMotion();
   const progress = useSharedValue(0);
   useEffect(() => {
     if (reduce) return;
     progress.set(withRepeat(withTiming(1, { duration: SHIMMER_MS, easing: Easing.linear }), -1, false));
+    return () => cancelAnimation(progress);
   }, [reduce, progress]);
   const light = lighten(c.primary, 0.65);
   const letters = [...text];
-  const at = cursor === null ? letters.length : Math.min(cursor, letters.length);
   const letter = (ch: string, i: number) => (
     <ShimmerLetter
       key={i}
@@ -1108,65 +1041,25 @@ function ShimmerText({ text, cursor }: { text: string; cursor: number | null }) 
   );
   return (
     <View aria-hidden style={{ flexDirection: 'row', alignItems: 'center' }}>
-      {letters.slice(0, at).map((ch, i) => letter(ch, i))}
-      <BlockCursor blink={cursor === null} />
-      {letters.slice(at).map((ch, i) => letter(ch, at + i))}
+      {letters.map(letter)}
+      <BlockCursor />
     </View>
   );
 }
 
-/**
- * "✻ Churning… (12s)" — a breathing star, a rotating verb and shimmering text while Claude works.
- * All the ticking lives in this small component, so the conversation itself never re-renders for it.
- */
-/**
- * What the indicator under the conversation stands for: Claude working, starting, or a message
- * just sent from here that Claude takes at once ("sending": shown under that message).
- */
 export type TypingKind = 'working' | 'starting' | 'sending';
 
 export function TypingIndicator({ kind, since }: { kind: TypingKind; since: string | null }) {
   const agent = useContext(AgentName);
-  const reduce = useReducedMotion();
-  const [start] = useState(() => (since ? Math.min(Date.parse(since), Date.now()) : Date.now()));
-  const [now, setNow] = useState(() => Date.now());
-  // What is on screen: mid-change it is part new word, part old.
-  const [shown, setShown] = useState(() => VERBS[Math.floor(Math.random() * VERBS.length)]!);
-  /** The verb being shown or typed towards. */
-  const current = useRef(shown);
-  /** Where the cursor is while a word is being typed; null when it rests at the end. */
-  const [cursor, setCursor] = useState<number | null>(null);
-
+  const [mounted] = useState(() => Date.now());
+  const [now, setNow] = useState(mounted);
+  const start = Math.min(Date.parse(since ?? '') || mounted, now);
   useEffect(() => {
     const clock = setInterval(() => setNow(Date.now()), 1000);
-    let typing: ReturnType<typeof setInterval> | undefined;
-    // Every few seconds the next verb is typed over the current one, like a typewriter.
-    const words = setInterval(() => {
-      const from = current.current;
-      let to = from;
-      while (to === from) to = VERBS[Math.floor(Math.random() * VERBS.length)]!;
-      current.current = to;
-      if (reduce) return setShown(to);
-      let i = 0;
-      const steps = Math.max(to.length, from.length);
-      clearInterval(typing);
-      typing = setInterval(() => {
-        i += 1;
-        const next = typeOver(from, to, i);
-        setShown(next);
-        // Over the old letters it stands where it types; deleting the rest, at the end.
-        setCursor(i >= steps ? null : i <= to.length ? i : next.length);
-        if (i >= steps) clearInterval(typing);
-      }, TYPE_STEP_MS);
-    }, 3500);
-    return () => {
-      clearInterval(clock);
-      clearInterval(words);
-      clearInterval(typing);
-    };
-  }, [reduce]);
+    return () => clearInterval(clock);
+  }, []);
 
-  const word = kind === 'starting' ? 'Starting' : shown;
+  const word = kind === 'starting' ? 'Starting…' : kind === 'sending' ? 'Sending…' : 'Working…';
   return (
     <View
       accessibilityRole="progressbar"
@@ -1174,8 +1067,8 @@ export function TypingIndicator({ kind, since }: { kind: TypingKind; since: stri
       testID="typing-indicator"
       style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4 }}
     >
-      <ClaudeSpinner />
-      <ShimmerText text={word} cursor={kind === 'starting' ? null : cursor} />
+      <PixelSpinner phase="thinking" />
+      <ShimmerText text={word} />
       <T variant="caption" tone="muted" style={{ fontVariant: ['tabular-nums'] }}>
         ({elapsed(now - start)})
       </T>
@@ -1303,14 +1196,15 @@ function ActivityTool({ item }: { item: Of<'tool'> }) {
   const [expanded, setExpanded] = useState(false);
   const { c } = useTheme();
   const failed = item.state === 'failed';
-  const tool = item.toolName.trim().split('__').at(-1)?.toLowerCase().replace(/[^a-z0-9]/g, '') ?? '';
-  const ActionIcon = /^(bash|bashoutput|powershell|shell|execcommand|runcommand|runterminalcommand|terminal)$/.test(tool)
-    ? Terminal
-    : /^(edit|editfile|multiedit|write|writefile|notebookedit|applypatch)$/.test(tool)
-      ? Pencil
-      : /^(read|readfile|readtextfile|grep|glob|listfiles|listdirectory|findfiles|search|searchfiles|websearch|webfetch|searchweb|searchthreads)$/.test(tool)
-        ? FileSearch
-        : Wrench;
+  const { phase } = executionToolIndicator(item.toolName);
+  const ActionIcon =
+    phase === 'running'
+      ? Terminal
+      : phase === 'writing'
+        ? Pencil
+        : phase === 'searching'
+          ? FileSearch
+          : Wrench;
   const statusColor =
     item.state === 'running' ? c.mutedForeground : item.state === 'done' ? c.success : c.destructive;
   return (
@@ -1356,9 +1250,17 @@ function ActivityTool({ item }: { item: Of<'tool'> }) {
 function ActivityRow({ item }: { item: Of<'activity'> }) {
   const { c } = useTheme();
   const [open, setOpen] = useState(false);
-  const status = item.state === 'running' ? 'Running' : item.state === 'failed' ? 'Failed' : 'Completed';
-  const color =
-    item.failed || item.state === 'failed' ? c.destructive : item.state === 'running' ? c.primary : c.success;
+  const target = item.detail;
+  const detail = useQuery({
+    queryKey: ['chat-activity', target?.sessionId, target?.turnId, target?.version],
+    enabled: open && !!target,
+    staleTime: Infinity,
+    queryFn: ({ signal }) => apiRequest(activityDetailPath(target!), ChatActivityDetail, { signal }),
+  });
+  const steps = target ? (detail.data ? projectedActivitySteps(detail.data) : []) : item.steps;
+  const indicator = item.indicator ?? executionIndicator({ ...item, steps });
+  const status = indicator?.label ?? (item.state === 'failed' ? 'Failed' : 'Completed');
+  const hasError = item.failed > 0 || item.state === 'failed';
   return (
     <>
       <Press
@@ -1368,11 +1270,15 @@ function ActivityRow({ item }: { item: Of<'activity'> }) {
         onPress={() => setOpen(true)}
         style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 7, gap: 8 }}
       >
-        <Dot color={color} />
+        {indicator ? (
+          <PixelSpinner phase={indicator.phase} size={15} />
+        ) : (
+          <Dot color={hasError ? c.destructive : c.success} />
+        )}
         <T variant="small" tone="muted" numberOfLines={1} style={{ flexShrink: 1 }}>
           {item.title}
         </T>
-        <T variant="small" tone={item.failed ? 'danger' : 'muted'}>
+        <T variant="small" tone={hasError ? 'danger' : 'muted'}>
           {status}
           {item.failed ? ` · ${item.failed} failed` : ''}
         </T>
@@ -1389,7 +1295,9 @@ function ActivityRow({ item }: { item: Of<'activity'> }) {
           contentContainerStyle={{ gap: 10 }}
           keyboardShouldPersistTaps="handled"
         >
-          {item.steps.map((step) =>
+          {target && detail.isPending && <T variant="small" tone="muted">Loading activity…</T>}
+          {target && detail.isError && <Button label="Retry activity" onPress={() => void detail.refetch()} />}
+          {steps.map((step) =>
             step.kind === 'tool' ? (
               <ActivityTool key={step.key} item={step} />
             ) : (
@@ -1594,6 +1502,7 @@ export function ChatMessages({
   bottomInset = 0,
   jumpKey = 0,
   search,
+  onOlder,
 }: {
   items: ChatItem[];
   typing: TypingKind | null;
@@ -1605,12 +1514,14 @@ export function ChatMessages({
   jumpKey?: number;
   /** Searching in the chat: the matching items' keys, and the one to show (scrolled to). */
   search?: { query: string; matches: ReadonlySet<string>; current: string | null };
+  onOlder?: () => void;
 }) {
   const { c, dark } = useTheme();
   // Newest first: the inverted list draws index 0 at the bottom.
   const rows = useMemo(() => buildRows(items, typing).reverse(), [items, typing]);
   const list = useRef<FlatList<Row>>(null);
   const atBottom = useRef(true);
+  const scrolled = useRef(false);
   const [away, setAway] = useState(false);
 
   // Only messages that arrive after the first render animate in; the history is just there.
@@ -1754,6 +1665,9 @@ export function ChatMessages({
           // Rows are heavy (Markdown, code): keep fewer screens mounted around what is visible.
           windowSize={7}
           onScroll={onScroll}
+          onScrollBeginDrag={() => { scrolled.current = true; }}
+          onEndReached={onOlder ? () => { if (scrolled.current) onOlder(); } : undefined}
+          onEndReachedThreshold={0.12}
           scrollEventThrottle={32}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="interactive"

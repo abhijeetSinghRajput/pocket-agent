@@ -1,4 +1,6 @@
 export * from './chat.js';
+export * from './projected-history.js';
+export * from './activity-blocks.js';
 export * from './commands.js';
 export * from './format.js';
 export * from './workers.js';
@@ -15,3 +17,5 @@ export * from './grants.js';
 export * from './links.js';
 export * from './shells.js';
 export * from './email.js';
+export * from './execution-activity.js';
+export * from './pixel-spinners.js';

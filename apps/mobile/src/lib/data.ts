@@ -151,7 +151,7 @@ const isMessage = (e: AgentEventDto) =>
  * Opened again, a chat shows what it had at once (kept in the app's query cache, which signing
  * out clears) while the newest page is fetched behind it: no loading on the way back.
  */
-export function useEventFeed(path: string) {
+export function useEventFeed(path: string, enabled = true) {
   const client = useQueryClient();
   const [cached] = useState(() => client.getQueryData<FeedCache>(['feed', path]));
   const [events, setEvents] = useState<AgentEventDto[]>(cached?.events ?? []);
@@ -163,11 +163,12 @@ export function useEventFeed(path: string) {
 
   // What is on screen is kept for the next time this chat opens.
   useEffect(() => {
-    if (status !== 'ready') return;
+    if (!enabled || status !== 'ready') return;
     client.setQueryData<FeedCache>(['feed', path], { events, cursor, loadedOlder: loadedOlder.current });
-  }, [client, path, status, events, cursor]);
+  }, [client, enabled, path, status, events, cursor]);
 
   const refreshHead = useCallback(async () => {
+    if (!enabled) return;
     try {
       const page = await apiRequest(`${path}?limit=${PAGE}`, EventPage);
       setEvents((prev) => {
@@ -188,7 +189,7 @@ export function useEventFeed(path: string) {
       setError((err as Error).message);
       setStatus((s) => (s === 'loading' ? 'error' : s));
     }
-  }, [path]);
+  }, [enabled, path]);
 
   const loadMore = useCallback(async () => {
     if (!cursor) return;
@@ -216,17 +217,18 @@ export function useEventFeed(path: string) {
   }, [cursor, path]);
 
   useEffect(() => {
+    if (!enabled) return;
     const first = setTimeout(() => void refreshHead(), 0);
     return () => clearTimeout(first);
-  }, [refreshHead]);
+  }, [enabled, refreshHead]);
   // While live updates are connected they say when to refresh; otherwise poll.
   const live = useLiveState() === 'live';
   // Without them, the open chat checks often: a reply never waits long to show up.
   useEffect(() => {
-    if (live) return;
+    if (!enabled || live) return;
     const poll = setInterval(() => foreground() && void refreshHead(), 5_000);
     return () => clearInterval(poll);
-  }, [live, refreshHead]);
+  }, [enabled, live, refreshHead]);
 
   // The oldest event loaded so far: anything older isn't on screen yet.
   const oldestAt = events.length ? events[events.length - 1]!.createdAt : null;

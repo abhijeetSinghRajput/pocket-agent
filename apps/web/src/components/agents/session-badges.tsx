@@ -1,4 +1,4 @@
-import { hooksAreConnected } from '@pocket-agent/core';
+import { hooksAreConnected, isBusy } from '@pocket-agent/core';
 import type { AgentSessionDto, AgentStatus } from '@pocket-agent/protocol';
 import { Code, EyeOff, SquareTerminal } from 'lucide-react';
 import { AgentsIcon } from '@/components/agents-icon';
@@ -29,7 +29,7 @@ const DOT: Record<string, string> = {
   neutral: 'bg-muted-foreground/50',
 };
 
-/** Round chat avatar: the agent's own logo, with a presence dot for the live status. */
+/** Round chat avatar: the agent's logo, with a mark when it is busy or needs approval. */
 export function SessionAvatar({
   session,
   size = 'md',
@@ -39,6 +39,7 @@ export function SessionAvatar({
 }) {
   const s = STATUS[session.status];
   const logo = AGENT_LOGOS[session.provider];
+  const showBadge = session.status === 'Starting' || isBusy(session);
   return (
     <span
       aria-hidden
@@ -56,14 +57,16 @@ export function SessionAvatar({
         provider={session.provider}
         className={size === 'lg' ? 'size-8' : size === 'sm' ? 'size-5' : 'size-6'}
       />
-      <span
-        className={cn(
-          'absolute right-0 bottom-0 rounded-full ring-2 ring-card',
-          size === 'lg' ? 'size-3.5' : 'size-3',
-          DOT[s.variant],
-          s.pulse && 'animate-pulse',
-        )}
-      />
+      {showBadge && (
+        <span
+          className={cn(
+            'absolute right-0 bottom-0 rounded-full ring-2 ring-card',
+            size === 'lg' ? 'size-3.5' : 'size-3',
+            DOT[s.variant],
+            s.pulse && 'animate-pulse',
+          )}
+        />
+      )}
     </span>
   );
 }

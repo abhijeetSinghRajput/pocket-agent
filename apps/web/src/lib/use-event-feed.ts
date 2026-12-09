@@ -21,7 +21,7 @@ const isMessage = (e: AgentEventDto) =>
  * loading older pages continues until one brings an earlier message (or the start is reached),
  * otherwise "Load older messages" would seem to do nothing.
  */
-export function useEventFeed(path: string) {
+export function useEventFeed(path: string, enabled = true) {
   const [events, setEvents] = useState<AgentEventDto[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -30,6 +30,7 @@ export function useEventFeed(path: string) {
   const loadedOlder = useRef(false);
 
   const refreshHead = useCallback(async () => {
+    if (!enabled) return;
     try {
       const page = await apiRequest(`${path}?limit=${PAGE}`, EventPage);
       setEvents((prev) => {
@@ -45,7 +46,7 @@ export function useEventFeed(path: string) {
       setError((err as Error).message);
       setStatus((s) => (s === 'loading' ? 'error' : s));
     }
-  }, [path]);
+  }, [enabled, path]);
 
   const loadMore = useCallback(async () => {
     if (!cursor) return;
@@ -73,13 +74,14 @@ export function useEventFeed(path: string) {
   }, [cursor, path]);
 
   useEffect(() => {
+    if (!enabled) return;
     const first = setTimeout(() => void refreshHead(), 0);
     const poll = setInterval(() => document.visibilityState === 'visible' && void refreshHead(), 30_000);
     return () => {
       clearTimeout(first);
       clearInterval(poll);
     };
-  }, [refreshHead]);
+  }, [enabled, refreshHead]);
 
   // The oldest event loaded so far: anything older isn't on screen yet (see the chat's commands).
   const oldestAt = events.length ? events[events.length - 1]!.createdAt : null;

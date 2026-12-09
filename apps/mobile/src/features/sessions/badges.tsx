@@ -332,7 +332,7 @@ function PresenceSpinner({ color, size }: { color: string; size: number }) {
   );
 }
 
-/** Round chat avatar: the agent's own logo, with a presence mark for the live status. */
+/** Round chat avatar: the agent's logo, with a mark when it is busy or needs approval. */
 export function SessionAvatar({
   session,
   size = 'md',
@@ -346,6 +346,7 @@ export function SessionAvatar({
   const s = STATUS[session.status];
   const d = AVATAR[size];
   const working = session.status === 'Running' || session.status === 'Starting';
+  const showBadge = working || terminalRunning || session.status === 'WaitingForPermission';
   const badgeSize = working ? d.dot + 2 : terminalRunning ? d.dot + 6 : d.dot;
   const offset = badgeSize === d.dot ? 0 : -1;
   return (
@@ -363,27 +364,29 @@ export function SessionAvatar({
     >
       <AgentLogo provider={session.provider} size={d.logo} />
       {/* The spinner takes priority over the terminal badge and the presence dot. */}
-      <View
-        style={{
-          position: 'absolute',
-          right: offset,
-          bottom: offset,
-          width: badgeSize,
-          height: badgeSize,
-          borderRadius: badgeSize / 2,
-          backgroundColor: c.card,
-          alignItems: 'center',
-          justifyContent: 'center',
-        }}
-      >
-        {working ? (
-          <PresenceSpinner color={dotColor(c, s.variant)} size={d.dot - 2} />
-        ) : terminalRunning ? (
-          <SquareTerminal size={d.dot + 2} color={c.success} strokeWidth={2.4} />
-        ) : (
-          <Dot color={dotColor(c, s.variant)} size={d.dot - 4} pulse={s.pulse} />
-        )}
-      </View>
+      {showBadge && (
+        <View
+          style={{
+            position: 'absolute',
+            right: offset,
+            bottom: offset,
+            width: badgeSize,
+            height: badgeSize,
+            borderRadius: badgeSize / 2,
+            backgroundColor: c.card,
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          {working ? (
+            <PresenceSpinner color={dotColor(c, s.variant)} size={d.dot - 2} />
+          ) : terminalRunning ? (
+            <SquareTerminal size={d.dot + 2} color={c.success} strokeWidth={2.4} />
+          ) : (
+            <Dot color={dotColor(c, s.variant)} size={d.dot - 4} pulse={s.pulse} />
+          )}
+        </View>
+      )}
     </View>
   );
 }

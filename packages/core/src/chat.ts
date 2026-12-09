@@ -2,7 +2,8 @@ import type { AgentEventDto, CommandDto } from '@pocket-agent/protocol';
 import { isControl } from './commands.js';
 import { spanText } from './format.js';
 import { AttachmentRefs, WITHDRAWN, type AttachmentRef } from '@pocket-agent/protocol';
-import { parseEmailDraft } from './email.js';
+import { splitActivityBlocks } from './activity-blocks.js';
+import type { ExecutionIndicator } from './execution-activity.js';
 
 type P = Record<string, unknown>;
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
@@ -235,6 +236,8 @@ export interface ExecutionActivity {
   failed: number;
   errorPreview?: string;
   steps: ExecutionStep[];
+  indicator?: ExecutionIndicator;
+  detail?: { sessionId: string; turnId: string; version: string; block?: boolean };
 }
 
 export function executionStepText(step: Exclude<ExecutionStep, { kind: 'tool' }>): string {
@@ -299,7 +302,8 @@ export function buildChat(
   commands: CommandDto[] = [],
   { compact = false }: { compact?: boolean } = {},
 ): ChatItem[] {
-  const sorted = [...events].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  if (compact) return buildBlockChat(events, commands);
+  const sorted = [...events].sort(byEvent);
   const items: ChatItem[] = [];
   const tools = new Map<string, Extract<ChatItem, { kind: 'tool' }>>();
   const permissions = new Map<string, Extract<ChatItem, { kind: 'permission' }>>();
@@ -313,14 +317,6 @@ export function buildChat(
   const turns: { key: string; at: string; startedAt: string; tools: Tool[] }[] = [];
   // A turn's tokens that came before its last reply: that reply takes them.
   const pending: { tokens: TurnTokens | null } = { tokens: null };
-  const activityWindows: { from: number; to: number; state: ExecutionActivity['state'] }[] = [];
-  let activityStart = 0;
-  const finishActivity = (state: ExecutionActivity['state']) => {
-    if (compact && activityStart < items.length)
-      activityWindows.push({ from: activityStart, to: items.length, state });
-    activityStart = items.length;
-  };
-
   for (const e of sorted) {
     const p = e.payload;
     const at = e.createdAt;
@@ -346,10 +342,8 @@ export function buildChat(
             text,
             ...(attachments ? { attachments } : {}),
           };
-          finishActivity('completed');
           userItems.push(item);
           items.push(item);
-          activityStart = items.length;
           turnStart ??= at;
           pending.tokens = null;
           break;
@@ -435,7 +429,18 @@ export function buildChat(
           const decision = p['decision'];
           if (decision === 'allow' || decision === 'allow-session' || decision === 'deny')
             req.decision = decision;
-        } else items.push({ kind: 'notice', key: e.id, at, text: label, tone: 'muted' });
+        } else {
+          const decision = p['decision'];
+          const text =
+            decision === 'allow'
+              ? 'Allowed'
+              : decision === 'allow-session'
+                ? 'Allowed for this session'
+                : decision === 'deny'
+                  ? 'Denied'
+                  : label;
+          items.push({ kind: 'notice', key: e.id, at, text, tone: 'muted' });
+        }
         break;
       }
       case 'agent.session.started':
@@ -454,7 +459,6 @@ export function buildChat(
         ended = false;
         break;
       case 'agent.session.ended':
-        finishActivity('completed');
         ended = true;
         // A request still open when the session ended can't be answered any more.
         for (const req of permissions.values()) req.outcome ??= 'Not answered: the session ended';
@@ -493,11 +497,9 @@ export function buildChat(
         break;
       }
       case 'agent.session.updated':
-        // Claude finished and waits for you: the turn is over.
+        // A terminal status closes the activity window for every provider.
         if (p['status'] === 'Failed')
           items.push({ kind: 'notice', key: e.id, at, text: 'Turn failed', tone: 'danger' });
-        if (p['status'] === 'WaitingForInput' || p['status'] === 'Failed')
-          finishActivity(p['status'] === 'Failed' ? 'failed' : 'completed');
         if (p['status'] === 'WaitingForInput' && turnStart) {
           if (turnTools.length)
             turns.push({ key: `sum-${e.id}`, at, startedAt: turnStart, tools: turnTools });
@@ -510,9 +512,49 @@ export function buildChat(
         break;
     }
   }
-  finishActivity('running');
 
   // Attach each instruction to its echo in the session; the rest are shown where they were sent.
+  const extra = reconcileChatCommands(userItems, commands);
+  // Each finished turn's summary, made now that its steps' final states are known.
+  for (const t of turns) {
+    const files = [
+      ...new Set(
+        t.tools.filter((x) => EDIT_TOOLS.has(x.toolName) && x.state === 'done').map((x) => x.target),
+      ),
+    ].filter(Boolean);
+    items.push({
+      kind: 'summary',
+      key: t.key,
+      at: t.at,
+      durationMs: Math.max(0, Date.parse(t.at) - Date.parse(t.startedAt)),
+      files,
+      commands: t.tools.filter((x) => x.toolName === 'Bash' || x.toolName === 'PowerShell').length,
+      steps: t.tools.length,
+      failed: t.tools.filter((x) => x.state === 'failed').length,
+    });
+  }
+
+  // Claude's questions to the user read as questions, not as tool calls.
+  const shaped = items.map((i): ChatItem =>
+    i.kind === 'tool' && i.toolName === 'AskUserQuestion'
+      ? {
+          kind: 'question',
+          key: i.key,
+          at: i.at,
+          questions: parseQuestions(i.input),
+          answers: i.state === 'done' ? parseAnswers(i.output) : {},
+          state: i.state,
+        }
+      : i,
+  );
+
+  return extra.length || turns.length ? [...shaped, ...extra].sort(byTime) : shaped;
+}
+
+export function reconcileChatCommands(
+  userItems: Extract<ChatItem, { kind: 'user' }>[],
+  commands: CommandDto[],
+): ChatItem[] {
   const claimed = new Set<object>();
   const extra: ChatItem[] = [];
   for (const c of [...commands].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))) {
@@ -548,108 +590,70 @@ export function buildChat(
       });
     }
   }
-
-  // Each finished turn's summary, made now that its steps' final states are known.
-  for (const t of compact ? [] : turns) {
-    const files = [
-      ...new Set(
-        t.tools.filter((x) => EDIT_TOOLS.has(x.toolName) && x.state === 'done').map((x) => x.target),
-      ),
-    ].filter(Boolean);
-    items.push({
-      kind: 'summary',
-      key: t.key,
-      at: t.at,
-      durationMs: Math.max(0, Date.parse(t.at) - Date.parse(t.startedAt)),
-      files,
-      commands: t.tools.filter((x) => x.toolName === 'Bash' || x.toolName === 'PowerShell').length,
-      steps: t.tools.length,
-      failed: t.tools.filter((x) => x.state === 'failed').length,
-    });
-  }
-
-  // Claude's questions to the user read as questions, not as tool calls.
-  const shaped = items.map((i): ChatItem =>
-    i.kind === 'tool' && i.toolName === 'AskUserQuestion'
-      ? {
-          kind: 'question',
-          key: i.key,
-          at: i.at,
-          questions: parseQuestions(i.input),
-          answers: i.state === 'done' ? parseAnswers(i.output) : {},
-          state: i.state,
-        }
-      : i,
-  );
-  const visible = compact ? compactExecution(shaped, activityWindows) : shaped;
-  return extra.length || (!compact && turns.length) ? [...visible, ...extra].sort(byTime) : visible;
+  return extra;
 }
 
-function compactExecution(
-  rows: ChatItem[],
-  windows: { from: number; to: number; state: ExecutionActivity['state'] }[],
-): ChatItem[] {
-  const hidden = new Set<string>();
-  const groups = new Map<string, ExecutionActivity>();
-  for (const { from, to, state } of windows) {
-    const turn = rows.slice(from, to);
-    const lastReply = turn.findLast((row) => row.kind === 'assistant')?.key;
-    const steps = turn.filter(
-      (row): row is ExecutionStep =>
-        row.kind === 'tool' ||
-        row.kind === 'thought' ||
-        row.kind === 'permission' ||
-        row.kind === 'question' ||
-        (row.kind === 'notice' && !row.text.startsWith('Session ')) ||
-        (row.kind === 'assistant' && row.key !== lastReply && !parseEmailDraft(row.text)),
-    );
-    const first = steps.find((row) => row.kind === 'tool' || row.kind === 'thought');
-    if (!first) continue;
-    const tools = steps.filter((row) => row.kind === 'tool');
-    const latestFailedTool = tools.findLast((row) => row.state === 'failed');
-    const failed =
-      tools.filter((row) => row.state === 'failed').length +
-      steps.filter((row) => row.kind === 'notice' && row.tone === 'danger').length;
-    const reads = tools.filter((row) => /^(read|read[_ ]?file)$/i.test(row.toolName)).length;
-    const commands = tools.filter(
-      (row) => SHELL_TOOLS.has(row.toolName) || /^(exec_command|run_command)$/i.test(row.toolName),
-    ).length;
-    const edits = tools.filter((row) => EDIT_TOOLS.has(row.toolName)).length;
-    const other = tools.length - reads - commands - edits;
-    const title =
-      [
-        reads ? `Read ${reads} ${reads === 1 ? 'file' : 'files'}` : '',
-        commands ? `Ran ${commands} ${commands === 1 ? 'command' : 'commands'}` : '',
-        edits ? `Edited ${edits} ${edits === 1 ? 'file' : 'files'}` : '',
-        other ? `${other} ${other === 1 ? 'tool call' : 'tool calls'}` : '',
-      ]
-        .filter(Boolean)
-        .join(' · ') || 'Execution activity';
-    groups.set(first.key, {
-      kind: 'activity',
-      key: `activity-${first.key}`,
-      at: first.at,
-      state: state === 'running' ? state : failed || state === 'failed' ? 'failed' : state,
-      title,
-      failed,
-      ...(latestFailedTool
-        ? {
-            errorPreview:
-              latestFailedTool.output.trim().split(/\r?\n/, 1)[0]?.slice(0, 180) ||
-              `${latestFailedTool.toolName} failed`,
-          }
-        : {}),
-      steps,
-    });
-    for (const step of steps) {
-      if (step.kind === 'permission' || step.kind === 'question') continue;
-      if (step.kind !== 'notice' || step.tone !== 'danger') hidden.add(step.key);
-    }
-  }
-  return rows.flatMap((row) => {
-    const group = groups.get(row.key);
-    return group ? [group] : hidden.has(row.key) ? [] : [row];
+const byEvent = (a: AgentEventDto, b: AgentEventDto) =>
+  Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.id.localeCompare(b.id);
+
+export function summarizeActivityBlock(events: AgentEventDto[], open: boolean): ExecutionActivity {
+  const first = events[0]!;
+  const steps = buildChat(events).filter(
+    (item): item is Extract<ExecutionStep, { kind: 'tool' }> => item.kind === 'tool',
+  );
+  const failed = steps.filter((step) => step.state === 'failed');
+  const lastFailure = failed.at(-1);
+  const reads = steps.filter((step) => /^(read|read[_ ]?file)$/i.test(step.toolName)).length;
+  const commands = steps.filter(
+    (step) => SHELL_TOOLS.has(step.toolName) || /^(exec_command|run_command)$/i.test(step.toolName),
+  ).length;
+  const edits = steps.filter((step) => EDIT_TOOLS.has(step.toolName)).length;
+  const other = steps.length - reads - commands - edits;
+  const title =
+    [
+      reads ? `Read ${reads} ${reads === 1 ? 'file' : 'files'}` : '',
+      commands ? `Ran ${commands} ${commands === 1 ? 'command' : 'commands'}` : '',
+      edits ? `Edited ${edits} ${edits === 1 ? 'file' : 'files'}` : '',
+      other ? `${other} ${other === 1 ? 'tool call' : 'tool calls'}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ') || 'Execution activity';
+  return {
+    kind: 'activity',
+    key: `activity-${first.id}`,
+    at: first.createdAt,
+    title,
+    failed: failed.length,
+    state:
+      open && steps.some((step) => step.state === 'running')
+        ? 'running'
+        : failed.length
+          ? 'failed'
+          : 'completed',
+    ...(lastFailure
+      ? {
+          errorPreview:
+            lastFailure.output.trim().split(/\r?\n/, 1)[0]?.slice(0, 180) || `${lastFailure.toolName} failed`,
+        }
+      : {}),
+    steps,
+  };
+}
+
+function buildBlockChat(events: AgentEventDto[], commands: CommandDto[]): ChatItem[] {
+  const sorted = [...events].sort(byEvent);
+  const base = new Map(buildChat(sorted).map((row) => [row.key, row]));
+  const rows = splitActivityBlocks(sorted).flatMap((segment) => {
+    if (segment.kind === 'activity')
+      return [summarizeActivityBlock(segment.events, segment.open)] as ChatItem[];
+    const row = base.get(segment.event.id);
+    if (row && row.kind !== 'tool' && row.kind !== 'summary') return [row];
+    if (segment.event.eventType === 'agent.permission.resolved') return buildChat([segment.event]);
+    return [];
   });
+  const users = rows.filter((row): row is Extract<ChatItem, { kind: 'user' }> => row.kind === 'user');
+  const extras = reconcileChatCommands(users, commands);
+  return extras.length ? [...rows, ...extras].sort(byTime) : rows;
 }
 
 /** Tools whose step shows an IN/OUT block (the command, then its output). */

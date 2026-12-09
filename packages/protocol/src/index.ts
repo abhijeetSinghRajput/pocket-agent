@@ -9,6 +9,7 @@ export * from './events.js';
 export * from './health.js';
 export * from './notifications.js';
 export * from './sessions.js';
+export * from './chat-history.js';
 export * from './state-machines.js';
 export * from './versions.js';
 export * from './subagents.js';

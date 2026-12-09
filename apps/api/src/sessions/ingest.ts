@@ -9,6 +9,7 @@ import {
 import { closeApprovalFromPc, closeApprovalsOfEndedSession, openApproval } from '../approvals/service.js';
 import type { AppContext } from '../context.js';
 import type { AgentSession, Prisma } from '../generated/prisma/client.js';
+import { enqueueChatProjection } from '../jobs/chat-projection.js';
 
 export class InvalidAgentEvent extends Error {}
 
@@ -152,6 +153,9 @@ export async function ingestSessionEvent(
       });
     }
 
+    const chatSequence = ctx.env.CHAT_PROJECTION_SHADOW_ENABLED
+      ? await enqueueChatProjection(tx, session.id, false)
+      : undefined;
     const row = await tx.agentEvent.create({
       data: {
         eventId: msg.eventId,
@@ -162,6 +166,7 @@ export async function ingestSessionEvent(
         // log: it goes on the approval only, and is cleared there when the approval closes.
         payload: withoutPreview(msg) as Prisma.InputJsonValue,
         createdAt: new Date(msg.timestamp),
+        ...(chatSequence !== undefined ? { chatSequence, chatQueuedAt: now } : {}),
       },
     });
 

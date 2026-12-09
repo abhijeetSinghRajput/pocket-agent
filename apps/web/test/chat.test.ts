@@ -1,8 +1,7 @@
 import type { AgentEventDto, CommandDto } from '@pocket-agent/protocol';
-import { emailBodyText, parseEmailDraft } from '@pocket-agent/core';
+import { emailBodyText, executionIndicator, parseEmailDraft, PIXEL_SPINNERS } from '@pocket-agent/core';
 import { describe, expect, it } from 'vitest';
 import { answerText } from '@/components/approvals/approval-card';
-import { typeOver } from '@/components/agents/chat-messages';
 import { resetLabel } from '@/components/claude-usage';
 import { buildChat, cleanPrompt, isQueued, readAnswer, summaryParts } from '@/lib/chat';
 import { chatListTime, dayLabel, daysAgo, recentSections } from '@/lib/format';
@@ -34,7 +33,63 @@ function cmd(sec: number, over: Partial<CommandDto>): CommandDto {
 const bash = JSON.stringify({ command: 'pnpm test' });
 
 describe('compact execution activity', () => {
-  it('keeps the same row through the turn and retains detail, errors and approvals', () => {
+  const activityFor = (...events: AgentEventDto[]) =>
+    buildChat(events, [], { compact: true }).find((item) => item.kind === 'activity')!;
+
+  it.each([
+    ['Claude Code', 'Read', 'searching'],
+    ['Codex', 'WebSearch', 'searching'],
+    ['Antigravity', 'Bash', 'running'],
+    ['OpenCode', 'Grep', 'searching'],
+    ['Copilot', 'Edit', 'writing'],
+    ['Cursor', 'Read', 'searching'],
+  ])('classifies %s tool events from the shared feed', (_provider, toolName, phase) => {
+    const activity = activityFor(ev(1, 'agent.tool.started', { toolUseId: 'tool', toolName }));
+    expect(executionIndicator(activity)?.phase).toBe(phase);
+  });
+
+  it('closes the current row at a permission and keeps later results in a new row', () => {
+    const read = ev(1, 'agent.tool.started', { toolUseId: 'read', toolName: 'Read' });
+    const shell = ev(2, 'agent.tool.started', { toolUseId: 'shell', toolName: 'Bash' });
+    const ask = ev(3, 'agent.permission.requested', { requestId: 'ask', toolName: 'Edit' });
+    const approve = ev(4, 'agent.permission.resolved', { requestId: 'ask', outcome: 'local' });
+    const completeShell = ev(5, 'agent.tool.completed', { toolUseId: 'shell' });
+    const completeRead = ev(6, 'agent.tool.completed', { toolUseId: 'read' });
+    const idle = ev(7, 'agent.session.updated', { status: 'WaitingForInput' });
+    const events = [read, shell, ask, approve, completeShell, completeRead, idle];
+    const activity = events.map((_, index) => activityFor(...events.slice(0, index + 1)));
+    expect(new Set(activity.map((row) => row.key))).toEqual(new Set([`activity-${read.id}`]));
+    expect(activity.map((row) => executionIndicator(row)?.phase)).toEqual([
+      'searching', 'running', undefined, undefined, undefined, undefined, undefined,
+    ]);
+    expect(buildChat(events, [], { compact: true }).map((row) => row.kind)).toEqual([
+      'activity', 'permission', 'notice', 'activity',
+    ]);
+  });
+
+  it('shows questions without a preceding tool and leaves the question actionable', () => {
+    const question = ev(1, 'agent.tool.started', { toolUseId: 'q', toolName: 'AskUserQuestion' });
+    const rows = buildChat([question], [], { compact: true });
+    expect(rows.map((row) => row.kind)).toEqual(['question']);
+  });
+
+  it('uses the generic label for an unknown tool and stops animating failed or disconnected turns', () => {
+    const tool = ev(1, 'agent.tool.started', { toolUseId: 't', toolName: 'UnknownTool', input: 'run grep' });
+    expect(executionIndicator(activityFor(tool))).toEqual({ phase: 'thinking', label: 'Working…' });
+    for (const status of ['Failed', 'Disconnected', 'Stopped', 'Completed'])
+      expect(executionIndicator(activityFor(tool, ev(2, 'agent.session.updated', { status })))).toBeNull();
+  });
+
+  it('preserves the five reference animations and the 5-by-5 frame geometry', () => {
+    expect(PIXEL_SPINNERS.thinking.duration).toBe(1800);
+    for (const [phase, frameCount] of Object.entries({ searching: 96, writing: 216, running: 63, asking: 180 })) {
+      const { frames, shades } = PIXEL_SPINNERS[phase as keyof typeof PIXEL_SPINNERS];
+      expect(frames).toHaveLength(frameCount);
+      expect(frames?.every((frame) => frame.length === 25 && [...frame].every((cell) => parseInt(cell, 36) <= shades))).toBe(true);
+    }
+  });
+
+  it('keeps separate command failures, progress text, approvals and errors in event order', () => {
     const read = ev(2, 'agent.tool.started', {
       toolUseId: 'read',
       toolName: 'Read',
@@ -55,22 +110,17 @@ describe('compact execution activity', () => {
       (row) => row.kind === 'activity',
     );
     const after = buildChat(events, [], { compact: true });
-    const activity = after.find((row) => row.kind === 'activity');
+    const [activity, failure] = after.filter((row) => row.kind === 'activity');
     expect(before).toMatchObject({ state: 'running', key: `activity-${read.id}` });
     expect(activity).toMatchObject({
       key: before?.key,
-      state: 'failed',
-      title: 'Read 1 file · Ran 1 command',
+      state: 'completed',
+      title: 'Read 1 file',
     });
-    expect(activity?.steps.map((step) => step.kind)).toEqual([
-      'tool',
-      'assistant',
-      'permission',
-      'tool',
-      'notice',
-    ]);
-    expect(activity?.steps).toContainEqual(expect.objectContaining({ output: 'Command failed' }));
-    expect(after.map((row) => row.kind)).toEqual(['user', 'activity', 'permission', 'notice', 'assistant']);
+    expect(activity?.steps.map((step) => step.kind)).toEqual(['tool']);
+    expect(failure).toMatchObject({ state: 'failed', title: 'Ran 1 command' });
+    expect(failure?.steps).toContainEqual(expect.objectContaining({ output: 'Command failed' }));
+    expect(after.map((row) => row.kind)).toEqual(['user', 'activity', 'assistant', 'permission', 'activity', 'notice', 'assistant']);
   });
 });
 
@@ -433,25 +483,6 @@ describe('Claude usage', () => {
     expect(resetLabel(new Date(2026, 10, 27, 1, 30).toISOString(), now)).toMatch(/^Resets .*27.* at 1:30/);
     expect(resetLabel(new Date(2026, 10, 21, 9, 0).toISOString(), now)).toBeNull();
     expect(resetLabel(null, now)).toBeNull();
-  });
-});
-
-describe('the working verb is typed over the last one', () => {
-  const frames = (from: string, to: string) =>
-    Array.from({ length: Math.max(from.length, to.length) }, (_, i) => typeOver(from, to, i + 1));
-  it('replaces letters from the left, then deletes what is left of a longer word', () => {
-    expect(frames('Herding', 'Cook')).toEqual([
-      'Cerding',
-      'Cording',
-      'Cooding',
-      'Cooking',
-      'Cookin',
-      'Cooki',
-      'Cook',
-    ]);
-  });
-  it('types on past the end of a shorter word', () => {
-    expect(frames('Cook', 'Forming')).toEqual(['Fook', 'Fook', 'Fork', 'Form', 'Formi', 'Formin', 'Forming']);
   });
 });
 

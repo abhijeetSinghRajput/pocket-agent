@@ -35,6 +35,8 @@ export async function startTestApp(
     now?: () => Date;
     /** How long a request waits for the PC's integration answer. */
     integrationWaitMs?: number;
+    chatProjectionShadowEnabled?: boolean;
+    chatProjectionIncrementalEnabled?: boolean;
   } = {},
 ): Promise<TestApp> {
   const env = loadEnv({
@@ -43,11 +45,13 @@ export async function startTestApp(
     REDIS_KEY_PREFIX: `pocket-agent-test:${randomUUID()}:`,
     COOKIE_SECURE: 'false',
     PUBLIC_API_URL: 'https://api.test',
+    CHAT_PROJECTION_SHADOW_ENABLED: opts.chatProjectionShadowEnabled ? 'true' : 'false',
+    CHAT_PROJECTION_INCREMENTAL_ENABLED: opts.chatProjectionIncrementalEnabled ? 'true' : 'false',
   });
   const prisma = createPrisma(env.DATABASE_URL);
   const redis = createRedis(env.REDIS_URL);
   await redis.connect();
-  const { push, google, storage, ...rest } = opts;
+  const { push, google, storage, chatProjectionShadowEnabled: _shadow, chatProjectionIncrementalEnabled: _incremental, ...rest } = opts;
   const ctx: AppContext & typeof rest = { env, prisma, redis, now: () => new Date(), ...rest };
   const app = await buildApp({
     env,

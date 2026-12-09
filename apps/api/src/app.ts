@@ -8,6 +8,7 @@ import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastif
 import type { AppContext } from './context.js';
 import type { Env } from './env.js';
 import { agentGateway, type GatewayOptions } from './gateway/agent-gateway.js';
+import { chatProjectionJob } from './jobs/chat-projection.js';
 import { commandExpiryJob } from './jobs/command-expiry.js';
 import { retentionJob } from './jobs/retention.js';
 import { NO_PUSH, type PushSender } from './notifications/push.js';
@@ -28,6 +29,7 @@ import { updatesRoutes, type UpdatesDeps } from './routes/updates.js';
 import { limit } from './context.js';
 import { notificationRoutes } from './routes/notifications.js';
 import { sessionRoutes } from './routes/sessions.js';
+import { chatHistoryRoutes } from './routes/chat-history.js';
 import { subagentRoutes } from './routes/subagents.js';
 import { shellRoutes } from './routes/shells.js';
 
@@ -119,11 +121,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     await app.register(pairingAgentRoutes, services);
     await app.register(pairingUserRoutes, services);
     await app.register(sessionRoutes, services);
+    await app.register(chatHistoryRoutes, services);
     await app.register(subagentRoutes, services);
     await app.register(shellRoutes, services);
     await app.register(agentGateway, services);
     await app.register(clientGateway, services);
     await app.register(retentionJob, services);
+    await app.register(chatProjectionJob, services);
     await app.register(commandRoutes, services);
     await app.register(approvalRoutes, services);
     await app.register(commandExpiryJob, services);

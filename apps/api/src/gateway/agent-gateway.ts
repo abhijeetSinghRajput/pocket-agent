@@ -265,8 +265,15 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
             );
           } catch (err) {
             if (err instanceof InvalidAgentEvent) return reject(err.message);
-            if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
-              return ack(msg.eventId); // concurrent replay already stored it
+            if (
+              err instanceof Prisma.PrismaClientKnownRequestError &&
+              err.code === 'P2002' &&
+              (await ctx.prisma.agentEvent.findFirst({
+                where: { eventId: msg.eventId, deviceId: device.id },
+                select: { id: true },
+              }))
+            ) {
+              return ack(msg.eventId); // only acknowledge a concurrent replay that actually committed
             }
             // Not acked → the agent resends after reconnecting. Logged without any email preview
             // the frame carried (a database error can quote what it was writing).

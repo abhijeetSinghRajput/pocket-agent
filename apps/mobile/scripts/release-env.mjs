@@ -6,6 +6,7 @@ import path from 'node:path';
 export const releaseEnv = () => ({
   ...process.env,
   EXPO_PUBLIC_API_URL: process.env.EXPO_PUBLIC_API_URL || 'https://pocket-agent-api.onrender.com',
+  EXPO_PUBLIC_PROJECTED_CHAT_HISTORY: process.env.EXPO_PUBLIC_PROJECTED_CHAT_HISTORY ?? 'true',
   GOOGLE_SERVICES_JSON: './google-services.json',
 });
 

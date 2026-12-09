@@ -85,6 +85,48 @@ export function toEventDto(e: EventRow): AgentEventDto {
   };
 }
 
+export async function addChatPermissionDecisions(prisma: Pick<AppContext['prisma'], 'approval' | 'auditLog'>, sessionId: string, events: AgentEventDto[]): Promise<void> {
+  // The PC reports where the request was answered. The approval records the actual answer.
+  const resolved = events.filter(
+    (e) =>
+      e.eventType === 'agent.permission.resolved' &&
+      e.payload['outcome'] === 'remote' &&
+      typeof e.payload['requestId'] === 'string',
+  );
+  if (resolved.length) {
+    const approvals = await prisma.approval.findMany({
+      where: {
+        sessionId,
+        requestId: { in: resolved.map((e) => String(e.payload['requestId'])) },
+      },
+      select: { id: true, requestId: true, decision: true },
+    });
+    const allowed = approvals.filter((a) => a.decision === 'allow').map((a) => a.id);
+    const audit = allowed.length
+      ? await prisma.auditLog.findMany({
+          where: { targetType: 'approval', targetId: { in: allowed }, action: 'approval.decided' },
+          select: { targetId: true, metadata: true },
+        })
+      : [];
+    const remembered = new Set(
+      audit
+        .filter(
+          (a) =>
+            typeof (a.metadata as { rememberedForSession?: unknown } | null)?.rememberedForSession ===
+            'string',
+        )
+        .map((a) => a.targetId),
+    );
+    const decisions = new Map(
+      approvals.map((a) => [a.requestId, remembered.has(a.id) ? 'allow-session' : a.decision]),
+    );
+    for (const e of resolved) {
+      const decision = decisions.get(String(e.payload['requestId']));
+      if (decision) e.payload = { ...e.payload, decision };
+    }
+  }
+}
+
 /** Newest first; cursor = id of the last event on the previous page. */
 async function eventPage(
   ctx: AppContext,
@@ -107,47 +149,7 @@ async function eventPage(
       : {}),
   });
   const events = rows.map((r) => toEventDto(r as EventRow));
-  if (typeof where.sessionId === 'string') {
-    // The PC reports where the request was answered. The approval records the actual answer.
-    const resolved = events.filter(
-      (e) =>
-        e.eventType === 'agent.permission.resolved' &&
-        e.payload['outcome'] === 'remote' &&
-        typeof e.payload['requestId'] === 'string',
-    );
-    if (resolved.length) {
-      const approvals = await ctx.prisma.approval.findMany({
-        where: {
-          sessionId: where.sessionId,
-          requestId: { in: resolved.map((e) => String(e.payload['requestId'])) },
-        },
-        select: { id: true, requestId: true, decision: true },
-      });
-      const allowed = approvals.filter((a) => a.decision === 'allow').map((a) => a.id);
-      const audit = allowed.length
-        ? await ctx.prisma.auditLog.findMany({
-            where: { targetType: 'approval', targetId: { in: allowed }, action: 'approval.decided' },
-            select: { targetId: true, metadata: true },
-          })
-        : [];
-      const remembered = new Set(
-        audit
-          .filter(
-            (a) =>
-              typeof (a.metadata as { rememberedForSession?: unknown } | null)?.rememberedForSession ===
-              'string',
-          )
-          .map((a) => a.targetId),
-      );
-      const decisions = new Map(
-        approvals.map((a) => [a.requestId, remembered.has(a.id) ? 'allow-session' : a.decision]),
-      );
-      for (const e of resolved) {
-        const decision = decisions.get(String(e.payload['requestId']));
-        if (decision) e.payload = { ...e.payload, decision };
-      }
-    }
-  }
+  if (typeof where.sessionId === 'string') await addChatPermissionDecisions(ctx.prisma, where.sessionId, events);
   return {
     events,
     nextCursor: rows.length === limit ? rows[rows.length - 1]!.id : null,

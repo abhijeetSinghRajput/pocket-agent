@@ -25,6 +25,17 @@ export const EnvSchema = z.object({
   REDIS_KEY_PREFIX: z.string().default('pocket-agent:'),
   /** Agent events older than this are deleted (audit logs are kept). */
   EVENT_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(30),
+  /** Build chat history projections for comparison while clients continue reading the event log. */
+  CHAT_PROJECTION_SHADOW_ENABLED: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
+  CHAT_PROJECTION_INCREMENTAL_ENABLED: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
+  CHAT_PROJECTED_HISTORY_ANDROID: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+  CHAT_PROJECTED_HISTORY_WEB: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
   /**
    * Firebase service-account JSON file for sending web push (FCM HTTP v1). Optional: without it,
    * notifications are still recorded and shown in the app, just not pushed. Keep the file outside
@@ -94,7 +105,15 @@ export class EnvError extends Error {
 
 /** Parses and validates configuration. Error messages name the variable, never its value. */
 export function loadEnv(source: Record<string, string | undefined> = process.env): Env {
-  const result = EnvSchema.safeParse(source);
+  // The hosted release opts in by default. Each flag can still be disabled independently.
+  const productionDefault = source['NODE_ENV'] === 'production' ? 'true' : undefined;
+  const result = EnvSchema.safeParse({
+    ...source,
+    CHAT_PROJECTION_SHADOW_ENABLED: source['CHAT_PROJECTION_SHADOW_ENABLED'] ?? productionDefault,
+    CHAT_PROJECTION_INCREMENTAL_ENABLED: source['CHAT_PROJECTION_INCREMENTAL_ENABLED'] ?? productionDefault,
+    CHAT_PROJECTED_HISTORY_ANDROID: source['CHAT_PROJECTED_HISTORY_ANDROID'] ?? productionDefault,
+    CHAT_PROJECTED_HISTORY_WEB: source['CHAT_PROJECTED_HISTORY_WEB'] ?? productionDefault,
+  });
   if (!result.success) {
     throw new EnvError(result.error.issues.map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`));
   }

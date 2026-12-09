@@ -2,6 +2,7 @@ import { ShellsChip } from '@/features/chat/shells';
 import {
   agentName,
   buildChat,
+  projectedChatItems,
   chatMatches,
   isBusy,
   pendingQuestion,
@@ -43,6 +44,7 @@ import { SessionInfo } from '@/features/chat/session-info';
 import { thumbUrl } from '@/features/chat/sent-attachments';
 import { SessionAvatar } from '@/features/sessions/badges';
 import { markRead, useApprovals, useCommands, useDevices, useEventFeed, useSession } from '@/lib/data';
+import { useProjectedHistory } from '@/lib/projected-history';
 import { chatLink } from '@/lib/links';
 import { foreground, useLiveConnection, useLiveEvents, useLiveRefresh } from '@/lib/live';
 import { ease, enter } from '@/lib/motion';
@@ -275,7 +277,14 @@ export function ChatScreen({ id }: { id: string }) {
   const router = useRouter();
   useMarkChatRead(id);
   const { state, refresh } = useSession(id);
-  const feed = useEventFeed(`/sessions/${id}/events`);
+  const projected = useProjectedHistory(id);
+  const legacy = useEventFeed(`/sessions/${id}/events`, projected.useLegacy);
+  const feed = projected.useLegacy ? legacy : {
+    events: projected.data?.context ?? [], status: projected.data ? 'ready' : 'loading',
+    error: projected.error, hasMore: Boolean(projected.data?.nextCursor),
+    oldestAt: projected.data?.messages.at(-1)?.at, loadingMore: projected.loadingMore,
+    loadMore: projected.loadMore, refreshHead: projected.refreshHead,
+  };
   useHeaderInStep(id, feed.events, state.data?.status);
   const approvals = useApprovals('pending');
   // A question from Claude waiting for this chat (the first one, if several).
@@ -382,10 +391,11 @@ export function ChatScreen({ id }: { id: string }) {
       ...(w.files.length ? { attachments: w.files } : {}),
       local: w.error ? 'failed' : 'waiting',
     }));
-    return outbox.rekey([...buildChat(feed.events, sent, { compact: true }), ...held, ...outbox.items(all)]);
+    const history = projected.data ? projectedChatItems(id, projected.data, sent) : buildChat(feed.events, sent, { compact: true });
+    return outbox.rekey([...history, ...held, ...outbox.items(all)]);
     // `outbox.items` reads `outbox.outgoing`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [feed.events, feed.hasMore, feed.oldestAt, commands.state.data, outbox.outgoing, waiting, hidden]);
+  }, [id, projected.data, feed.events, feed.hasMore, feed.oldestAt, commands.state.data, outbox.outgoing, waiting, hidden]);
   // Claude already answered (too fast for its status to be seen here): nothing is on its way.
   if (
     sentAt !== null &&
@@ -585,10 +595,11 @@ export function ChatScreen({ id }: { id: string }) {
                       typing={typingKind(s) ?? (sending ? 'sending' : null)}
                       bottomInset={dock}
                       jumpKey={jump}
+                      onOlder={projected.data && feed.hasMore && !feed.loadingMore && !feed.error ? feed.loadMore : undefined}
                       header={
-                        feed.hasMore ? (
+                        feed.hasMore && (!projected.data || feed.loadingMore || feed.error) ? (
                           <Button
-                            label={feed.loadingMore ? 'Loading…' : 'Load older messages'}
+                            label={feed.loadingMore ? 'Loading…' : projected.error && projected.data ? 'Retry older messages' : 'Load older messages'}
                             variant="outline"
                             size="sm"
                             disabled={feed.loadingMore}

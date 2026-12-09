@@ -32,6 +32,8 @@ import { Button } from '@/components/ui/button';
 import { apiRequest, NOT_FOUND_MESSAGE } from '@/lib/api';
 import { useBackToClose } from '@/components/ui/dialog';
 import { buildChat } from '@/lib/chat';
+import { projectedChatItems } from '@pocket-agent/core';
+import { useProjectedHistory } from '@/lib/projected-history';
 import { formatDate, timeAgo } from '@/lib/format';
 import { useLiveRefresh } from '@/lib/live';
 import { useEventFeed } from '@/lib/use-event-feed';
@@ -212,7 +214,14 @@ export function AgentDetail({ id }: { id: string }) {
     [id],
   );
   const { state, refresh } = usePoll(['session', id], fetcher, 30_000);
-  const feed = useEventFeed(`/sessions/${id}/events`);
+  const projected = useProjectedHistory(id);
+  const legacy = useEventFeed(`/sessions/${id}/events`, projected.useLegacy);
+  const feed = projected.useLegacy ? legacy : {
+    events: projected.data?.context ?? [], status: projected.data ? 'ready' : 'loading',
+    error: projected.error, hasMore: Boolean(projected.data?.nextCursor),
+    oldestAt: projected.data?.messages.at(-1)?.at, loadingMore: projected.loadingMore,
+    loadMore: projected.loadMore, refreshHead: projected.refreshHead,
+  };
   useHeaderInStep(id, feed.events, state.data?.status);
   const approvals = useApprovals('pending');
   // A question from Claude waiting for this chat (the first one, if several).
@@ -235,8 +244,8 @@ export function AgentDetail({ id }: { id: string }) {
     // the ones from the loaded stretch, so your messages and Claude's replies always line up.
     const all = commands.state.data ?? [];
     const sent = feed.hasMore && feed.oldestAt ? all.filter((c) => c.createdAt >= feed.oldestAt!) : all;
-    return buildChat(feed.events, sent, { compact: true });
-  }, [feed.events, feed.hasMore, feed.oldestAt, commands.state.data]);
+    return projected.data ? projectedChatItems(id, projected.data, sent) : buildChat(feed.events, sent, { compact: true });
+  }, [id, projected.data, feed.events, feed.hasMore, feed.oldestAt, commands.state.data]);
 
   if (state.status === 'loading') {
     return (
@@ -365,8 +374,9 @@ export function AgentDetail({ id }: { id: string }) {
               question ? items.filter((i) => !(i.kind === 'question' && i.state === 'running')) : items
             }
             typing={typingKind(s)}
+            onOlder={projected.data && feed.hasMore && !feed.loadingMore && !feed.error ? feed.loadMore : undefined}
             header={
-              feed.hasMore && (
+              feed.hasMore && (!projected.data || feed.loadingMore || feed.error) && (
                 <Button
                   variant="outline"
                   size="sm"
@@ -374,7 +384,7 @@ export function AgentDetail({ id }: { id: string }) {
                   disabled={feed.loadingMore}
                   onClick={() => void feed.loadMore()}
                 >
-                  {feed.loadingMore ? 'Loading…' : 'Load older messages'}
+                  {feed.loadingMore ? 'Loading…' : projected.error && projected.data ? 'Retry older messages' : 'Load older messages'}
                 </Button>
               )
             }

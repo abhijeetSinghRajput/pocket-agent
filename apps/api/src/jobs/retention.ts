@@ -11,11 +11,22 @@ export async function pruneEvents(ctx: AppContext): Promise<number> {
   for (;;) {
     const ids = await ctx.prisma.agentEvent.findMany({
       where: { createdAt: { lt: cutoff } },
-      select: { id: true },
+      select: { id: true, sessionId: true },
       take: BATCH,
     });
     if (!ids.length) return total;
-    const r = await ctx.prisma.agentEvent.deleteMany({ where: { id: { in: ids.map((x) => x.id) } } });
+    const where = { id: { in: ids.map((x) => x.id) } };
+    const r = ctx.env.CHAT_PROJECTION_SHADOW_ENABLED
+      ? await ctx.prisma.$transaction(async (tx) => {
+          const sessions = [...new Set(ids.flatMap(({ sessionId }) => (sessionId ? [sessionId] : [])))];
+          // Fence in-flight replays before removing their source rows. Only replay previously queued chats.
+          await tx.chatProjectionWork.updateMany({
+            where: { sessionId: { in: sessions } },
+            data: { revision: { increment: 1 }, pending: true, fullReplay: true },
+          });
+          return tx.agentEvent.deleteMany({ where });
+        })
+      : await ctx.prisma.agentEvent.deleteMany({ where });
     total += r.count;
   }
 }

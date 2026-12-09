@@ -1,7 +1,9 @@
 'use client';
 
-import { agentName, emailDraftParts, executionStepText, tokensText } from '@pocket-agent/core';
-import type { CommandStatus } from '@pocket-agent/protocol';
+import { agentName, emailDraftParts, executionIndicator, executionStepText, activityDetailPath, projectedActivitySteps, tokensText } from '@pocket-agent/core';
+import { ChatActivityDetail, type CommandStatus } from '@pocket-agent/protocol';
+import { useQuery } from '@tanstack/react-query';
+import { apiRequest } from '@/lib/api';
 import {
   ArrowDown,
   Check,
@@ -24,7 +26,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { ClaudeSpinner } from '@/components/agents/claude-spinner';
+import { PixelSpinner } from '@/components/agents/pixel-spinner';
 import { SentAttachments } from '@/components/agents/attachments';
 import { Markdown } from '@/components/agents/markdown';
 import { EmailCard } from '@/components/agents/email-card';
@@ -381,90 +383,25 @@ function DaySeparator({ at }: { at: string }) {
   );
 }
 
-const VERBS = [
-  'Churning',
-  'Perusing',
-  'Forming',
-  'Herding',
-  'Cooking',
-  'Pondering',
-  'Brewing',
-  'Mulling',
-  'Crafting',
-  'Tinkering',
-  'Percolating',
-  'Conjuring',
-  'Simmering',
-  'Whirring',
-  'Ruminating',
-  'Noodling',
-  'Musing',
-  'Computing',
-  'Spinning',
-  'Wrangling',
-  'Marinating',
-  'Synthesizing',
-];
-
 function elapsed(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
 }
 
-/**
- * "✻ Churning… (12s)" — a breathing star, a rotating verb and shimmering text while Claude works.
- * All the ticking lives in this tiny component, so the conversation itself never re-renders for it.
- */
-/** One step of typing `to` over `from`: `i` letters are already the new word. */
-export function typeOver(from: string, to: string, i: number): string {
-  // First the new letters replace the old ones from the left…
-  if (i <= to.length) return to.slice(0, i) + from.slice(i);
-  // …then what is left of a longer old word is deleted from the end.
-  return to + from.slice(to.length, Math.max(to.length, from.length - (i - to.length)));
-}
-
-const TYPE_STEP_MS = 55;
-
+/** The current turn is active. Its timer updates independently from the conversation. */
 export function TypingIndicator({ kind, since }: { kind: 'working' | 'starting'; since: string | null }) {
   const agent = useContext(AgentName);
-  const [start] = useState(() => (since ? Math.min(Date.parse(since), Date.now()) : Date.now()));
-  const [now, setNow] = useState(() => Date.now());
-  // What is on screen: mid-change it is part new word, part old.
-  const [shown, setShown] = useState(() => VERBS[Math.floor(Math.random() * VERBS.length)]!);
-  /** The verb being shown or typed towards. */
-  const current = useRef(shown);
-
+  const [mounted] = useState(() => Date.now());
+  const [now, setNow] = useState(mounted);
+  const start = Math.min(Date.parse(since ?? '') || mounted, now);
   useEffect(() => {
     const clock = window.setInterval(() => setNow(Date.now()), 1000);
-    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    let typing: number | undefined;
-    // Every few seconds the next verb is typed over the current one, like a typewriter.
-    const words = window.setInterval(() => {
-      const from = current.current;
-      let to = from;
-      while (to === from) to = VERBS[Math.floor(Math.random() * VERBS.length)]!;
-      current.current = to;
-      if (reduce) return setShown(to);
-      let i = 0;
-      const steps = Math.max(to.length, from.length);
-      window.clearInterval(typing);
-      typing = window.setInterval(() => {
-        i += 1;
-        setShown(typeOver(from, to, i));
-        if (i >= steps) window.clearInterval(typing);
-      }, TYPE_STEP_MS);
-    }, 3500);
-    return () => {
-      window.clearInterval(clock);
-      window.clearInterval(words);
-      window.clearInterval(typing);
-    };
+    return () => window.clearInterval(clock);
   }, []);
-
-  const word = kind === 'starting' ? 'Starting' : shown;
+  const word = kind === 'starting' ? 'Starting' : 'Working';
   return (
     <div className="flex items-center gap-2 py-1 text-sm" role="status" data-testid="typing-indicator">
-      <ClaudeSpinner className="text-base text-primary" />
+      <PixelSpinner phase="thinking" />
       <span className="shimmer-text font-medium" aria-hidden>
         {word}…
       </span>
@@ -543,7 +480,17 @@ function renderItems(items: ChatItem[], agent: string): ReactNode[] {
 
 function ActivityRow({ item }: { item: Of<'activity'> }) {
   const [open, setOpen] = useState(false);
-  const status = item.state === 'running' ? 'Running' : item.state === 'failed' ? 'Failed' : 'Completed';
+  const target = item.detail;
+  const detail = useQuery({
+    queryKey: ['chat-activity', target?.sessionId, target?.turnId, target?.version],
+    enabled: open && !!target,
+    staleTime: Infinity,
+    queryFn: ({ signal }) => apiRequest(activityDetailPath(target!), ChatActivityDetail, { signal }),
+  });
+  const steps = target ? (detail.data ? projectedActivitySteps(detail.data) : []) : item.steps;
+  const indicator = item.indicator ?? executionIndicator({ ...item, steps });
+  const status = indicator?.label ?? (item.state === 'failed' ? 'Failed' : 'Completed');
+  const hasError = item.failed > 0 || item.state === 'failed';
   return (
     <li>
       <button
@@ -553,18 +500,13 @@ function ActivityRow({ item }: { item: Of<'activity'> }) {
         onClick={() => setOpen(true)}
         className="flex max-w-full items-center gap-2 rounded-md py-1.5 text-left text-sm text-muted-foreground hover:text-foreground"
       >
-        <span
-          className={cn(
-            'size-2 shrink-0 rounded-full',
-            item.failed || item.state === 'failed'
-              ? 'bg-destructive'
-              : item.state === 'running'
-                ? 'bg-primary'
-                : 'bg-success',
-          )}
-        />
+        {indicator ? (
+          <PixelSpinner phase={indicator.phase} size={15} />
+        ) : (
+          <span className={cn('size-2 shrink-0 rounded-full', hasError ? 'bg-destructive' : 'bg-success')} />
+        )}
         <span className="truncate">{item.title}</span>
-        <span className={cn('shrink-0 text-xs', item.failed && 'text-destructive')}>
+        <span className={cn('shrink-0 text-xs', hasError && 'text-destructive')}>
           {status}
           {item.failed ? ` · ${item.failed} failed` : ''}
         </span>
@@ -580,7 +522,9 @@ function ActivityRow({ item }: { item: Of<'activity'> }) {
         placement="bottom"
       >
         <ol className="flex max-h-[60dvh] flex-col gap-3 overflow-y-auto pr-2">
-          {item.steps.map((step) =>
+          {target && detail.isPending && <li role="status">Loading activity…</li>}
+          {target && detail.isError && <li><button type="button" onClick={() => void detail.refetch()}>Retry activity</button></li>}
+          {steps.map((step) =>
             step.kind === 'tool' ? (
               <li key={step.key}>
                 <details className="rounded-lg bg-card p-3">
@@ -628,11 +572,13 @@ export function ChatMessages({
   typing,
   header,
   footer,
+  onOlder,
 }: {
   items: ChatItem[];
   typing: 'working' | 'starting' | null;
   header?: ReactNode;
   footer?: ReactNode;
+  onOlder?: () => void;
 }) {
   const agent = useContext(AgentName);
   const queued = items.filter((i): i is Of<'user'> => isQueued(i));
@@ -646,6 +592,7 @@ export function ChatMessages({
   }, []);
   const scroller = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
+  const readingAnchor = useRef<{ node: Element; top: number } | null>(null);
   const prev = useRef<{ first: string | null; height: number }>({ first: null, height: 0 });
   const previousMessage = useRef<string | undefined>(undefined);
   const [away, setAway] = useState(false);
@@ -655,7 +602,10 @@ export function ChatMessages({
     if (!el) return;
     const first = items[0]?.key ?? null;
     const message = items.findLast((item) => item.kind === 'assistant' || item.kind === 'user')?.key;
-    if (prev.current.first && first !== prev.current.first && !atBottom.current) {
+    const anchor = readingAnchor.current;
+    if (anchor?.node.isConnected && !atBottom.current) {
+      el.scrollTop += anchor.node.getBoundingClientRect().top - anchor.top;
+    } else if (prev.current.first && first !== prev.current.first && !atBottom.current) {
       el.scrollTop += el.scrollHeight - prev.current.height; // older messages were added on top
     } else if (atBottom.current && (!prev.current.first || message !== previousMessage.current)) {
       el.scrollTop = el.scrollHeight;
@@ -677,6 +627,15 @@ export function ChatMessages({
           const el = e.currentTarget;
           atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
           setAway(!atBottom.current);
+          if (!atBottom.current && el.scrollTop <= 48 && onOlder) {
+            const top = el.getBoundingClientRect().top;
+            const node = Array.from(el.querySelector('[data-testid="timeline"]')?.children ?? [])
+              .find((child) => child.getBoundingClientRect().bottom > top);
+            if (node) readingAnchor.current = { node, top: node.getBoundingClientRect().top };
+            onOlder();
+          } else {
+            readingAnchor.current = null;
+          }
         }}
         className="relative h-full overflow-y-auto overscroll-contain"
       >

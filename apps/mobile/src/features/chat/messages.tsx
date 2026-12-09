@@ -879,13 +879,9 @@ export function AskedQuestions({
   );
 }
 
-function PermissionRow({ item, ...join }: { item: Of<'permission'> } & Join) {
-  const { c } = useTheme();
-  return (
-    <Step dot={c.warning} dotTop={14} {...join}>
-      <PermissionMessage item={item} />
-    </Step>
-  );
+/** A permission is its own card at full width: no dot or line to the steps around it. */
+function PermissionRow({ item }: { item: Of<'permission'> }) {
+  return <PermissionMessage item={item} />;
 }
 
 function PermissionMessage({ item }: { item: Of<'permission'> }) {
@@ -1112,13 +1108,12 @@ type Row =
   | { type: 'typing'; key: 'typing'; kind: TypingKind; since: string | null };
 
 /** Part of the agent's turn (a reply, or a step of its work). */
-const inTurn = (i: ChatItem) => i.kind === 'assistant' || isStep(i);
+const inTurn = (i: ChatItem) => i.kind === 'assistant' || i.kind === 'permission' || isStep(i);
 /** Drawn as a step, with a dot on the line joining it to its neighbours. */
 const isStep = (i: ChatItem) =>
   i.kind === 'tool' ||
   i.kind === 'thought' ||
-  i.kind === 'question' ||
-  i.kind === 'permission';
+  i.kind === 'question';
 
 /**
  * The conversation as list rows: a separator whenever the day changes, consecutive steps joined by
@@ -1204,7 +1199,7 @@ function RowContent({ row }: { row: Row }) {
     case 'question':
       return <QuestionCard item={item} {...join} />;
     case 'permission':
-      return <PermissionRow item={item} {...join} />;
+      return <PermissionRow item={item} />;
     case 'control':
       return <Pill>{controlText(item.command, agent)}</Pill>;
     case 'notice':

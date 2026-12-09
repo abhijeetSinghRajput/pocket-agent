@@ -31,7 +31,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 import { API_URL, apiRequest, authHeaders } from '@/lib/api';
 import { dur, ease, enter, exit, settleSpring } from '@/lib/motion';
-import { fonts, radius, useTheme } from '@/lib/theme';
+import { alpha, fonts, radius, useTheme } from '@/lib/theme';
 import { Press, T, tap } from '@/ui/core';
 
 /** The same words as the web app's lib/attachments. */
@@ -285,11 +285,11 @@ function UploadingTile({ file, single, fg }: { file: UploadingFile; single: bool
         right: 0,
         bottom: 0,
         height: 3,
-        backgroundColor: 'rgba(255, 255, 255, 0.25)',
+        backgroundColor: alpha(fg, 0.25),
       }}
     >
       <Animated.View
-        style={[{ height: 3, width: '100%', backgroundColor: WHITE, transformOrigin: 'left' }, bar]}
+        style={[{ height: 3, width: '100%', backgroundColor: fg, transformOrigin: 'left' }, bar]}
       />
     </View>
   );

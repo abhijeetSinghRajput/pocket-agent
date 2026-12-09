@@ -393,8 +393,7 @@ function UserMessage({ item }: { item: Of<'user'> }) {
               style={{
                 fontFamily: fonts.semibold,
                 fontSize: 13,
-                color: c.bubbleOutForeground,
-                textDecorationLine: 'underline',
+                color: c.bubbleOutLink,
               }}
             >
               {open ? 'Show less' : 'Read more'}

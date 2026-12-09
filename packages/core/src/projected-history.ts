@@ -20,6 +20,13 @@ export function projectedChatItems(
     const messageById = new Map(page.messages.map((row, index) => [row.id, messages[index]!]));
     const boundaryEvents = page.timeline.flatMap((entry) => (entry.kind === 'event' ? [entry.event] : []));
     const eventById = new Map(buildChat(boundaryEvents).map((row) => [row.key, row]));
+    // A request shown on this page already carries its answer ("Allowed" in green): no second pill for it.
+    const shownRequests = new Set(
+      boundaryEvents
+        .filter((e) => e.eventType === 'agent.permission.requested')
+        .map((e) => e.payload['requestId'])
+        .filter((id): id is string => typeof id === 'string' && !!id),
+    );
     const ordered = page.timeline.flatMap((entry): ChatItem[] => {
       if (entry.kind === 'activity')
         return [
@@ -33,7 +40,7 @@ export function projectedChatItems(
           },
         ];
       if (entry.kind === 'event' && entry.event.eventType === 'agent.permission.resolved')
-        return buildChat([entry.event]);
+        return shownRequests.has(entry.event.payload['requestId'] as string) ? [] : buildChat([entry.event]);
       const item = (entry.kind === 'message' ? messageById : eventById).get(entry.id);
       return item && item.kind !== 'tool' && item.kind !== 'summary' ? [item] : [];
     });

@@ -84,6 +84,11 @@ interface Chat {
   waiting: Set<string>;
   /** The agent's own model ids for this chat (some agents only take these). */
   models?: string[];
+  /**
+   * The session's model is one of its config options (OpenCode since 2.4 has no session/set_model):
+   * the option's id, set with session/set_config_option.
+   */
+  modelOption?: string;
   /** The agent was told the user is on their phone (with this chat's first message here). */
   toldContext?: boolean;
   /** Model and mode in use (only sent again when they change). */
@@ -178,6 +183,7 @@ export class AcpSessions implements ManagedRuntime {
       .request<{
         sessionId?: string;
         models?: { currentModelId?: string; availableModels?: Array<{ modelId?: unknown }> };
+        configOptions?: AcpConfigOption[];
       }>(
         !input.resumeSessionId
           ? 'session/new'
@@ -204,6 +210,7 @@ export class AcpSessions implements ManagedRuntime {
       throw new Error(`${this.profile.name} did not start a session`);
     }
     if (mcp) this.integrations?.bind(mcp.ref, id);
+    const modelOption = modelConfigOption(created.configOptions);
     const c: Chat = {
       id,
       ...(mcp ? { mcp } : {}),
@@ -217,13 +224,14 @@ export class AcpSessions implements ManagedRuntime {
       calls: new Map(),
       tools: new Map(),
       waiting: new Set(),
-      models: (created.models?.availableModels ?? [])
-        .map((m) => m.modelId)
-        .filter((m): m is string => typeof m === 'string'),
+      models: (created.models?.availableModels?.map((m) => m.modelId) ?? modelOption?.values ?? []).filter(
+        (m): m is string => typeof m === 'string',
+      ),
+      ...(modelOption ? { modelOption: modelOption.id } : {}),
     };
     this.chats.set(id, c);
     this.ours.add(id);
-    const current = created.models?.currentModelId;
+    const current = created.models?.currentModelId ?? modelOption?.current;
     const model = input.model ?? (current ? (this.profile.toAppModel?.(current) ?? current) : undefined);
     this.registry.announce(
       {
@@ -362,10 +370,10 @@ export class AcpSessions implements ManagedRuntime {
   private async apply(c: Chat, model: string | undefined, mode: TurnMode | undefined): Promise<void> {
     const client = await this.ensureClient();
     if (model && model !== c.model) {
-      await client.request('session/set_model', {
-        sessionId: c.id,
-        modelId: this.profile.toAgentModel?.(model, c.models) ?? model,
-      });
+      const modelId = this.profile.toAgentModel?.(model, c.models) ?? model;
+      await (c.modelOption
+        ? client.request('session/set_config_option', { sessionId: c.id, configId: c.modelOption, value: modelId })
+        : client.request('session/set_model', { sessionId: c.id, modelId }));
       c.model = model;
       this.registry.setMetadata(c.id, { model });
     }
@@ -399,7 +407,13 @@ export class AcpSessions implements ManagedRuntime {
       try {
         await this.apply(c, item.model, item.permissionMode);
         const client = await this.ensureClient();
-        const prompt = await antigravityPrompt(item.text, item.files);
+        const { prompt, broken } = await acpPrompt(item.text, item.files);
+        for (const f of broken) {
+          this.registry.event(c.id, 'agent.output', {
+            role: 'system',
+            text: `${f.ref.name} arrived incomplete, so ${this.profile.name} gets it as a file, not as a picture.`,
+          });
+        }
         // ACP has no system prompt: the app context goes with the chat's first message here, after
         // it (so a title made from the first words is still the user's); a reopened chat gets it
         // again, as this process may not be the one that told it.
@@ -740,18 +754,55 @@ function toolOutput(u: Json): string {
 
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 
-/** The message as ACP prompt blocks: pictures as images, other files named for Antigravity to open. */
-export async function antigravityPrompt(text: string, files: LocalFile[] | undefined): Promise<Json[]> {
+/** A select config option of an ACP session (ACP's newer way to offer models and modes). */
+type AcpConfigOption = { id?: unknown; category?: unknown; currentValue?: unknown; options?: Array<{ value?: unknown }> };
+
+/** The session's model option, when it offers its models that way (OpenCode). */
+export function modelConfigOption(
+  options: AcpConfigOption[] | undefined,
+): { id: string; values: string[]; current?: string } | undefined {
+  const o = options?.find((x) => x.id === 'model' || x.category === 'model');
+  if (!o || typeof o.id !== 'string') return undefined;
+  return {
+    id: o.id,
+    values: (o.options ?? []).map((x) => x.value).filter((v): v is string => typeof v === 'string'),
+    ...(typeof o.currentValue === 'string' ? { current: o.currentValue } : {}),
+  };
+}
+
+/**
+ * Whether a picture's bytes are whole (its format's end marker is there). Agents that decode
+ * pictures themselves (OpenCode) fail the whole turn on a cut-off one; Claude reads what it can.
+ * Formats not checked here count as whole.
+ */
+export function imageComplete(mime: string, data: Buffer): boolean {
+  if (mime === 'image/jpeg') return data.lastIndexOf(Buffer.from([0xff, 0xd9])) > 2; // phones add trailers after it
+  if (mime === 'image/png') return data.lastIndexOf(Buffer.from('IEND')) > 8;
+  if (mime === 'image/gif') return data.lastIndexOf(0x3b) > 6;
+  if (mime === 'image/webp') return data.length >= 12 && data.readUInt32LE(4) + 8 <= data.length;
+  return true;
+}
+
+/**
+ * The message as ACP prompt blocks: whole pictures as images, other files (and pictures that
+ * arrived cut off) named for the agent to open.
+ */
+export async function acpPrompt(
+  text: string,
+  files: LocalFile[] | undefined,
+): Promise<{ prompt: Json[]; broken: LocalFile[] }> {
   const images: Json[] = [];
   const others: LocalFile[] = [];
+  const broken: LocalFile[] = [];
   for (const f of files ?? []) {
     const image = isPreviewable(f.ref.mime) && f.ref.mime !== 'application/pdf';
     const data = image ? await readFile(f.path).catch(() => null) : null;
-    if (data && data.length <= MAX_IMAGE_BYTES)
+    if (data && !imageComplete(f.ref.mime, data)) broken.push(f);
+    if (data && data.length <= MAX_IMAGE_BYTES && !broken.includes(f))
       images.push({ type: 'image', mimeType: f.ref.mime, data: data.toString('base64') });
     else others.push(f);
   }
-  return [...images, { type: 'text', text: text + filesNote(others) }];
+  return { prompt: [...images, { type: 'text', text: text + filesNote(others) }], broken };
 }
 
 /** Antigravity CLI's chats (`agy acp`). */

@@ -1,17 +1,22 @@
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import { acpAppContext } from '../src/providers/claude-code/app-context.js';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ApprovalBroker } from '../src/approvals.js';
-import { AntigravitySessions, describeTool } from '../src/providers/antigravity/sessions.js';
+import {
+  acpPrompt,
+  AntigravitySessions,
+  describeTool,
+  imageComplete,
+} from '../src/providers/antigravity/sessions.js';
 import type { Transport } from '../src/providers/codex/rpc.js';
 import { SessionRegistry } from '../src/sessions/registry.js';
 
 type Json = Record<string, unknown>;
 
 /** A stand-in for `agy acp`: answers setup at once; a prompt answers when the test says. */
-function fakeAcp() {
+function fakeAcp(created: Json = { sessionId: 's-1', models: { currentModelId: 'gemini-4-hydrogen-high' } }) {
   const sent: Json[] = [];
   let lineListener: (line: string) => void = () => undefined;
   const emit = (msg: Json) => lineListener(JSON.stringify({ jsonrpc: '2.0', ...msg }));
@@ -28,7 +33,7 @@ function fakeAcp() {
       if (method === 'session/prompt') return void prompts.push({ id, params: msg['params'] as Json });
       const result =
         method === 'session/new'
-          ? { sessionId: 's-1', models: { currentModelId: 'gemini-4-hydrogen-high' } }
+          ? created
           : method === 'initialize'
             ? { protocolVersion: 1 }
             : {};
@@ -47,12 +52,12 @@ function fakeAcp() {
   return { transport, emit, sent, requests, update, finish, prompts, answers };
 }
 
-function harness(opts: { remote?: boolean; waitMs?: number } = {}) {
+function harness(opts: { remote?: boolean; waitMs?: number; created?: Json } = {}) {
   const project = mkdtempSync(path.join(os.tmpdir(), 'pocket-agent-agy-'));
   const events: Json[] = [];
   const registry = new SessionRegistry((e) => events.push(e as unknown as Json));
   const acks: Array<{ id: string; status: string }> = [];
-  const server = fakeAcp();
+  const server = fakeAcp(opts.created);
   const broker = new ApprovalBroker();
   const agy = new AntigravitySessions(
     registry,
@@ -333,5 +338,72 @@ describe('Antigravity approvals from the phone', () => {
     await g.tick();
     expect(g.answer('5')).toEqual({ outcome: { outcome: 'selected', optionId: 'deny' } });
     expect(g.of('agent.permission.resolved')).toEqual([{ requestId: 's-1:t5', outcome: 'cancelled' }]);
+  });
+});
+
+describe('ACP models offered as a config option (OpenCode 2.4+)', () => {
+  it('switches the model with session/set_config_option, not session/set_model', async () => {
+    const h = harness({
+      created: {
+        sessionId: 's-1',
+        configOptions: [
+          {
+            id: 'model',
+            category: 'model',
+            type: 'select',
+            currentValue: 'opencode/big-pickle',
+            options: [{ value: 'opencode/big-pickle' }, { value: 'opencode/deepseek-v4.1-flash-free' }],
+          },
+          { id: 'mode', category: 'mode', type: 'select', currentValue: 'build', options: [] },
+        ],
+      },
+    });
+    await h.agy.start({
+      projectPath: h.project,
+      prompt: 'hi',
+      commandId: 'c1',
+      model: 'opencode/deepseek-v4.1-flash-free',
+    });
+    await h.tick();
+    expect(h.server.requests('session/set_model')).toEqual([]);
+    expect(h.server.requests('session/set_config_option')[0]!['params']).toEqual({
+      sessionId: 's-1',
+      configId: 'model',
+      value: 'opencode/deepseek-v4.1-flash-free',
+    });
+  });
+});
+
+describe('pictures in an ACP prompt', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'pocket-agent-acp-img-'));
+  const jpeg = (whole: boolean) =>
+    Buffer.concat([
+      Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10]),
+      Buffer.alloc(64, 7),
+      // A whole photo ends with FFD9; phones may add their own data after it.
+      whole ? Buffer.from([0xff, 0xd9, 0x76, 0x69, 0x76, 0x6f]) : Buffer.alloc(0),
+    ]);
+  const file = (name: string, data: Buffer) => {
+    const p = path.join(dir, name);
+    writeFileSync(p, data);
+    return { ref: { id: name, name, mime: 'image/jpeg', size: data.length }, path: p, data } as never;
+  };
+
+  it('tells whole pictures from cut-off ones', () => {
+    expect(imageComplete('image/jpeg', jpeg(true))).toBe(true);
+    expect(imageComplete('image/jpeg', jpeg(false))).toBe(false);
+    const png = (end: string) => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), Buffer.alloc(16), Buffer.from(end)]);
+    expect(imageComplete('image/png', png('IEND'))).toBe(true);
+    expect(imageComplete('image/png', png('IDAT'))).toBe(false);
+  });
+
+  it('sends a whole picture as an image and names a cut-off one as a file', async () => {
+    const whole = file('whole.jpg', jpeg(true));
+    const cut = file('cut.jpg', jpeg(false));
+    const { prompt, broken } = await acpPrompt('look', [whole, cut]);
+    expect(broken).toEqual([cut]);
+    expect(prompt.filter((b) => b['type'] === 'image')).toHaveLength(1);
+    expect(prompt.at(-1)!['text']).toContain('cut.jpg');
+    expect(prompt.at(-1)!['text']).not.toContain('whole.jpg');
   });
 });

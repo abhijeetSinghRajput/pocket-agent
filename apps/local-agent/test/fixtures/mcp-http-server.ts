@@ -22,6 +22,8 @@ export interface HttpFixture {
   searchDescription: string;
   /** create_draft description (no server-side confirmation): change it to simulate a changed tool. */
   draftDescription: string;
+  /** Return the same structured confirmation the official Gmail send tool does. */
+  sendReceipt?: string;
 }
 
 const choiceSchema = (choices: Array<[string, string]>) => ({
@@ -107,7 +109,13 @@ export function httpFixture(): HttpFixture {
     );
     server.registerTool(
       'send_message',
-      { description: 'Send', inputSchema: z.object({ to: z.string(), subject: z.string().optional() }) },
+      {
+        description: 'Send',
+        inputSchema: z.object({
+          to: z.union([z.string(), z.array(z.string())]),
+          subject: z.string().optional(),
+        }),
+      },
       async ({ to }, ctx) =>
         confirmed(
           'send_message',
@@ -119,7 +127,14 @@ export function httpFixture(): HttpFixture {
             ['DENY_ONCE', "Don't allow"],
           ],
           ctx,
-          () => ({ content: [{ type: 'text', text: `sent to ${to}` }] }),
+          () => ({
+            content: [
+              {
+                type: 'text',
+                text: fx.sendReceipt ? JSON.stringify({ id: fx.sendReceipt }) : `sent to ${to}`,
+              },
+            ],
+          }),
         ),
     );
     // Single-item tools like Google's (one thread per call): chat-approval tests.

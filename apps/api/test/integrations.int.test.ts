@@ -96,6 +96,74 @@ const inject = (
   payload?: unknown,
 ) => t.app.inject({ method, url, headers: browser(cookie), ...(payload ? { payload } : {}) });
 
+it('lists the user’s Gmail senders, validates the selection, and waits for the PC receipt', async () => {
+  const s = await setup('3.5.3');
+  const personalId = randomUUID();
+  const workId = randomUUID();
+  const personalEmail = 'personal@example.com';
+  const workEmail = 'work@example.com';
+  const connection = (id: string, connectionId: string, email: string): IntegrationMirror => ({
+    ...gmail,
+    id,
+    connectionId,
+    canSendEmail: true,
+    google: { signedIn: true, email },
+    status: { ...gmail.status, state: 'ready' },
+    identity: {
+      kind: 'email',
+      display: email,
+      email,
+      verified: true,
+      avatarUrl: 'https://lh3.googleusercontent.com/photo',
+    },
+  });
+  await s.snapshot(17, {
+    integrations: [
+      connection('gmail', personalId, personalEmail),
+      connection('gmail_work', workId, workEmail),
+    ],
+  });
+  await waitFor(async () => (await s.view()).revision === 17);
+  const senders = await t.app.inject({ url: '/integrations/gmail/senders', headers: browser(s.cookie) });
+  expect(senders.json()).toEqual([
+    expect.objectContaining({ connectionId: personalId, email: personalEmail, available: true }),
+    expect.objectContaining({ connectionId: workId, email: workEmail, available: true }),
+  ]);
+  const url = `/devices/${s.deviceId}/integrations/${workId}/gmail/send`;
+  const body = {
+    idempotencyKey: randomUUID(),
+    senderEmail: workEmail,
+    draft: { to: ['to@example.com'], subject: 'Hello', body: 'Text' },
+  };
+  const refused = await inject('POST', url, s.cookie, { ...body, senderEmail: personalEmail });
+  expect(refused.json().error).toBe('account_mismatch');
+
+  const [response, forwarded] = await Promise.all([
+    inject('POST', url, s.cookie, body),
+    s.answer(() => ({ ok: true, emailReceipt: { messageId: 'gmail-confirmed', senderEmail: workEmail } })),
+  ]);
+  expect(forwarded.request).toMatchObject({
+    action: 'gmail_send',
+    integrationId: 'gmail_work',
+    connectionId: workId,
+    senderEmail: workEmail,
+  });
+  expect(response.json()).toEqual({ messageId: 'gmail-confirmed', senderEmail: workEmail });
+  const replay = await inject(
+    'POST',
+    `/devices/${s.deviceId}/integrations/${personalId}/gmail/send`,
+    s.cookie,
+    { ...body, senderEmail: personalEmail },
+  );
+  expect(replay.json().error).toBe('replayed');
+
+  const [failure] = await Promise.all([
+    inject('POST', url, s.cookie, { ...body, idempotencyKey: randomUUID() }),
+    s.answer(() => ({ ok: false, error: { code: 'delivery_unknown', message: 'No confirmation' } })),
+  ]);
+  expect(failure.json().error).toBe('delivery_unknown');
+});
+
 describe('notification settings stay readable by released apps', () => {
   it('the settings list only the five toggleable categories (in-app-only ones are always on)', async () => {
     const s = await setup();

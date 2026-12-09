@@ -5,7 +5,9 @@ import {
   controlText,
   dayLabel,
   daysAgo,
+  executionStepText,
   isQueued,
+  emailDraftParts,
   readAnswer,
   SHELL_TOOLS,
   TOOL_STATE,
@@ -22,6 +24,7 @@ import {
   ArrowDown,
   Check,
   CheckCheck,
+  ChevronRight,
   CircleAlert,
   CircleCheck,
   Clock,
@@ -78,12 +81,14 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MatchAnchor, SearchQuery, useMark } from '@/features/chat/search-mark';
 import { Markdown } from '@/features/chat/markdown';
+import { EmailCard } from '@/features/chat/email-card';
 import { SelectTextSheet } from '@/features/chat/select-text-sheet';
 import { SentAttachments } from '@/features/chat/sent-attachments';
 import { dur, ease, enter, exit, STAGGER } from '@/lib/motion';
 import { alpha, fonts, radius, useTheme, type Colors } from '@/lib/theme';
 import { CopyIconButton } from '@/ui/copy';
 import { LabelSeparator } from '@/ui/separator';
+import { Sheet } from '@/ui/sheet';
 import { Divider, Dot, Press, T, thud } from '@/ui/core';
 
 type Of<K extends ChatItem['kind']> = Extract<ChatItem, { kind: K }>;
@@ -1253,7 +1258,9 @@ function RowContent({ row }: { row: Row }) {
     case 'user':
       return <UserMessage item={item} />;
     case 'assistant':
-      return <AssistantMessage item={item} {...join} />;
+      return <AssistantRow item={item} {...join} />;
+    case 'activity':
+      return <ActivityRow item={item} />;
     case 'tool':
       return <ToolStep item={item} {...join} />;
     case 'thought':
@@ -1275,6 +1282,117 @@ function RowContent({ row }: { row: Row }) {
     case 'summary':
       return <TurnSummary item={item} />;
   }
+}
+
+function AssistantRow({ item, ...join }: { item: Of<'assistant'> } & Join) {
+  const mail = emailDraftParts(item.text);
+  if (!mail) return <AssistantMessage item={item} {...join} />;
+  return (
+    <View style={{ gap: 12 }}>
+      {mail.before && <Markdown text={mail.before} />}
+      <EmailCard draft={mail.draft} messageId={item.key} />
+      {mail.after && <Markdown text={mail.after} />}
+    </View>
+  );
+}
+
+function ActivityTool({ item }: { item: Of<'tool'> }) {
+  const [expanded, setExpanded] = useState(false);
+  const { c } = useTheme();
+  return (
+    <View style={{ gap: 6 }}>
+      <Press
+        accessibilityRole="button"
+        accessibilityState={{ expanded }}
+        onPress={() => setExpanded(!expanded)}
+        style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 7 }}
+      >
+        <Dot
+          color={item.state === 'failed' ? c.destructive : item.state === 'running' ? c.primary : c.success}
+        />
+        <T variant="smallMedium" style={{ flex: 1 }}>
+          {item.toolName}
+          {item.target ? ` · ${item.target}` : ''}
+        </T>
+        <T tone={item.state === 'failed' ? 'danger' : 'muted'} variant="small">
+          {TOOL_STATE[item.state]}
+        </T>
+        <ChevronRight color={c.mutedForeground} size={16} />
+      </Press>
+      {expanded && (
+        <View style={{ gap: 8, paddingLeft: 14 }}>
+          {item.input && (
+            <Text selectable style={[MONO, { color: c.foreground }]}>
+              {item.input}
+            </Text>
+          )}
+          {item.output && (
+            <Text
+              selectable
+              style={[MONO, { color: item.state === 'failed' ? c.destructive : c.foreground }]}
+            >
+              {item.output}
+            </Text>
+          )}
+        </View>
+      )}
+    </View>
+  );
+}
+
+function ActivityRow({ item }: { item: Of<'activity'> }) {
+  const { c } = useTheme();
+  const [open, setOpen] = useState(false);
+  const status = item.state === 'running' ? 'Running' : item.state === 'failed' ? 'Failed' : 'Completed';
+  const color =
+    item.failed || item.state === 'failed' ? c.destructive : item.state === 'running' ? c.primary : c.success;
+  return (
+    <>
+      <Press
+        testID="execution-activity"
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        onPress={() => setOpen(true)}
+        style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 7, gap: 8 }}
+      >
+        <Dot color={color} />
+        <T variant="small" tone="muted" numberOfLines={1} style={{ flexShrink: 1 }}>
+          {item.title}
+        </T>
+        <T variant="small" tone={item.failed ? 'danger' : 'muted'}>
+          {status}
+          {item.failed ? ` · ${item.failed} failed` : ''}
+        </T>
+        <ChevronRight color={c.mutedForeground} size={16} />
+      </Press>
+      {item.errorPreview && (
+        <T variant="small" tone="danger" numberOfLines={1} style={{ paddingLeft: 15 }}>
+          {item.errorPreview}
+        </T>
+      )}
+      <Sheet open={open} onClose={() => setOpen(false)} title={item.title} description={status}>
+        <ScrollView
+          style={{ maxHeight: 480 }}
+          contentContainerStyle={{ gap: 10 }}
+          keyboardShouldPersistTaps="handled"
+        >
+          {item.steps.map((step) =>
+            step.kind === 'tool' ? (
+              <ActivityTool key={step.key} item={step} />
+            ) : (
+              <T
+                key={step.key}
+                variant="small"
+                tone={step.kind === 'notice' && step.tone === 'danger' ? 'danger' : 'muted'}
+              >
+                {executionStepText(step)}
+              </T>
+            ),
+          )}
+        </ScrollView>
+      </Sheet>
+    </>
+  );
 }
 
 /** Where a path ends: its file name, and the folder it is in (short). */
@@ -1527,9 +1645,11 @@ export function ChatMessages({
     following.current = Date.now() + 4000;
     list.current?.scrollToOffset({ offset: 0, animated: true });
   }, [jumpKey]);
+  const newestMessage = items.findLast((item) => item.kind === 'assistant' || item.kind === 'user')?.key;
   useEffect(() => {
-    if (Date.now() < following.current) list.current?.scrollToOffset({ offset: 0, animated: true });
-  }, [rows]);
+    if (Date.now() < following.current || atBottom.current)
+      list.current?.scrollToOffset({ offset: 0, animated: Date.now() < following.current });
+  }, [newestMessage]);
 
   // Searching: the match being shown is brought to the middle of the screen.
   const current = search?.current ?? null;
@@ -1615,7 +1735,7 @@ export function ChatMessages({
           renderItem={renderItem}
           keyExtractor={rowKey}
           // Scrolled up, new messages don't move what you are reading; at the bottom they come in.
-          maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: NEAR_BOTTOM }}
+          maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
           initialNumToRender={14}
           maxToRenderPerBatch={10}
           // Rows are heavy (Markdown, code): keep fewer screens mounted around what is visible.

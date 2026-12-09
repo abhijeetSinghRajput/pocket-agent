@@ -21,6 +21,7 @@ export type AuditAction =
   // MCP integrations (Milestone 4): names and switches only, never values or secrets.
   | 'integration.added'
   | 'integration.changed'
+  | 'integration.email_sent'
   | 'integration.removed'
   | 'integration.tested'
   | 'integration.refused'

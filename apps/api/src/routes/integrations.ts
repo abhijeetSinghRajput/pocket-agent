@@ -1,5 +1,6 @@
 import {
   capabilitiesFor,
+  gmailSender,
   isPendingSetup,
   labelProblem,
   providerOf,
@@ -19,12 +20,16 @@ import {
   VerifyKeyRequest,
   type IntegrationChangeResponse,
   ManagedGoogleRequest,
+  EmailReceipt,
+  GmailSenders,
+  SendEmail,
 } from '@pocket-agent/protocol';
+import { createHash } from 'node:crypto';
 import type { Device } from '../generated/prisma/client.js';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { requireTrustedOrigin, requireUser } from '../auth/session.js';
-import { limit } from '../context.js';
+import { limit, redisKey } from '../context.js';
 import { pcOnline } from '../devices/ask-pc.js';
 import {
   completeGoogleSignIn,
@@ -125,6 +130,80 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
   const user = requireUser(ctx);
   const trusted = requireTrustedOrigin(ctx);
   const change = { preHandler: [trusted, user], config: limit(ctx, 30) };
+
+  app.get('/integrations/gmail/senders', { preHandler: user, config: limit(ctx, 30) }, async (req) => {
+    const devices = await ctx.prisma.device.findMany({ where: { userId: req.user!.id, revokedAt: null } });
+    const byDevice = await Promise.all(
+      devices.map(async (device) => {
+        const online = await pcOnline(ctx, device);
+        return storedMirror(device).integrations.flatMap((account) => {
+          const sender = gmailSender(account);
+          if (!sender) return [];
+          const unavailableReason = !account.canSendEmail
+            ? 'Update Pocket Agent on this PC to send.'
+            : !online
+              ? 'This PC is offline.'
+              : undefined;
+          return [
+            {
+              ...sender,
+              deviceId: device.id,
+              deviceName: device.name,
+              available: !unavailableReason,
+              unavailableReason,
+            },
+          ];
+        });
+      }),
+    );
+    return GmailSenders.parse(byDevice.flat());
+  });
+
+  app.post('/devices/:id/integrations/:iid/gmail/send', change, async (req, reply) => {
+    const params = ItemParams.safeParse(req.params);
+    const body = SendEmail.safeParse(req.body);
+    if (!params.success || !body.success || !ConnectionId.safeParse(params.data.iid).success)
+      return invalid(reply);
+    try {
+      const user = req.user!;
+      const device = await ownedDevice(ctx, user.id, params.data.id);
+      const target = connectionTarget(device, params.data.iid);
+      const sender = target.mirror && gmailSender(target.mirror);
+      if (
+        !sender ||
+        !target.connectionId ||
+        sender.email.toLowerCase() !== body.data.senderEmail.toLowerCase()
+      )
+        throw new IntegrationError(409, 'account_mismatch', 'The selected Gmail account changed.');
+      if (!target.mirror?.canSendEmail)
+        throw new IntegrationError(409, 'not_supported', 'Update Pocket Agent on this PC to send email.');
+      const request = {
+        action: 'gmail_send' as const,
+        integrationId: target.integrationId,
+        connectionId: target.connectionId,
+        senderEmail: sender.email,
+        draft: body.data.draft,
+      };
+      const key = redisKey(ctx, 'email-send', user.id, body.data.idempotencyKey);
+      const binding = createHash('sha256')
+        .update(JSON.stringify([device.id, request]))
+        .digest('hex');
+      const reserved = await ctx.redis.set(key, binding, 'EX', 24 * 60 * 60, 'NX');
+      if (!reserved && (await ctx.redis.get(key)) !== binding)
+        throw new IntegrationError(
+          409,
+          'replayed',
+          'This send already belongs to a different account or message.',
+        );
+      const result = await runIntegrationRequest(ctx, user, device, body.data.idempotencyKey, request);
+      const receipt = EmailReceipt.safeParse(result.emailReceipt);
+      if (!receipt.success || receipt.data.senderEmail !== sender.email)
+        throw new IntegrationError(502, 'delivery_unknown', 'Gmail did not confirm delivery.');
+      return receipt.data;
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
 
   app.get('/devices/:id/integrations', { preHandler: user, config: limit(ctx, 120) }, async (req, reply) => {
     const p = Params.safeParse(req.params);

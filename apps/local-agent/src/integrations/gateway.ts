@@ -1,7 +1,8 @@
 import type { CallToolResult, ElicitRequest, ElicitResult, Tool } from '@modelcontextprotocol/client';
 import { baseName, composeName, gatedPolicy, isReadOnlyTool, providerName } from '@pocket-agent/core';
-import type { IntegrationMirror } from '@pocket-agent/protocol';
+import { EmailReceipt, type EmailDraft, type IntegrationMirror } from '@pocket-agent/protocol';
 import { completeOf, providerFor, type Accounts } from './accounts.js';
+import { GMAIL_MCP_URL } from './catalog.js';
 import {
   allowsAgent,
   isPending,
@@ -515,6 +516,60 @@ export class McpGateway {
    */
   callToolFromTerminal(id: string, name: string, args: Record<string, unknown>): Promise<CallToolResult> {
     return this.runTool(id, { terminal: true }, name, args);
+  }
+
+  /** The phone confirmed this specific message and sender. Agent-driven calls still ask normally. */
+  async sendEmailFromApp(id: string, senderEmail: string, draft: EmailDraft) {
+    const { config, upstream } = this.require(id);
+    if (
+      config.template !== 'gmail' ||
+      config.auth.kind !== 'google' ||
+      config.transport.type !== 'http' ||
+      config.transport.url !== GMAIL_MCP_URL ||
+      !config.enabled ||
+      isPending(config)
+    )
+      return { error: 'This Gmail account is unavailable.' };
+    const tool = (await upstream.tools()).find((item) => item.name === 'send_message');
+    if (!tool || this.policyFor(config, tool) === 'off')
+      return { error: 'Sending email is disabled for this Gmail account.' };
+    const tokens = new GoogleTokenSource(
+      this.opts.vault,
+      id,
+      this.opts.fetch,
+      Date.now,
+      this.opts.googleBroker,
+    );
+    const pinnedAccessToken = await tokens.accessToken(senderEmail);
+    const current = this.configs.get(id);
+    if (!current?.enabled || isPending(current) || this.policyFor(current, tool) === 'off')
+      return { error: 'This Gmail account changed before sending.' };
+    try {
+      const result = await upstream.call('send_message', draft, true, undefined, { pinnedAccessToken });
+      this.audit(id, 'send_message', 'app', result.isError ? 'ran (tool error)' : 'ran');
+      if (result.isError)
+        return { error: 'Gmail returned an error. Check Sent before trying again.', unknown: true };
+      const candidates: unknown[] = [result.structuredContent];
+      for (const part of result.content ?? []) {
+        if (part.type !== 'text') continue;
+        try {
+          candidates.push(JSON.parse(part.text));
+        } catch {
+          /* Only a structured Gmail receipt confirms delivery. */
+        }
+      }
+      for (const candidate of candidates) {
+        if (!candidate || typeof candidate !== 'object') continue;
+        const receipt = EmailReceipt.safeParse({
+          messageId: 'id' in candidate ? candidate.id : undefined,
+          senderEmail,
+        });
+        if (receipt.success) return { receipt: receipt.data };
+      }
+    } catch {
+      this.audit(id, 'send_message', 'app', 'delivery unconfirmed');
+    }
+    return { error: 'Gmail did not confirm delivery. Check Sent before sending again.', unknown: true };
   }
 
   private async runTool(

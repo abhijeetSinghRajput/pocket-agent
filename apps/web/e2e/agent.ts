@@ -44,6 +44,8 @@ export function cli(env: NodeJS.ProcessEnv, ...args: string[]): string {
 export function relay(env: { POCKET_AGENT_HOME: string }, payload: object): void {
   execFileSync(process.execPath, [RELAY, '--pocket-agent-hook', '--home', env.POCKET_AGENT_HOME], {
     input: JSON.stringify(payload),
+    // These fixtures represent a standalone Claude session even when a managed chat runs the test.
+    env: { ...process.env, POCKET_AGENT_MANAGED_SESSION: undefined, CLAUDE_ENV_FILE: undefined },
   });
 }
 

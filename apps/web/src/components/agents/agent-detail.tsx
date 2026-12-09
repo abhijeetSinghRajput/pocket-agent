@@ -235,7 +235,7 @@ export function AgentDetail({ id }: { id: string }) {
     // the ones from the loaded stretch, so your messages and Claude's replies always line up.
     const all = commands.state.data ?? [];
     const sent = feed.hasMore && feed.oldestAt ? all.filter((c) => c.createdAt >= feed.oldestAt!) : all;
-    return buildChat(feed.events, sent);
+    return buildChat(feed.events, sent, { compact: true });
   }, [feed.events, feed.hasMore, feed.oldestAt, commands.state.data]);
 
   if (state.status === 'loading') {

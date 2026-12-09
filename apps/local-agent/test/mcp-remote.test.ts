@@ -10,6 +10,7 @@ import {
 } from '@pocket-agent/protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IntegrationConfig } from '../src/integrations/config.js';
+import { GMAIL_MCP_URL } from '../src/integrations/catalog.js';
 import { McpGateway } from '../src/integrations/gateway.js';
 import { emailOf, PhoneSignIns } from '../src/integrations/google-oauth.js';
 import type { Resolver } from '../src/integrations/net-guard.js';
@@ -42,7 +43,7 @@ function idToken(claims: Record<string, unknown>): string {
   return `${b({ alg: 'RS256' })}.${b(claims)}.sig`;
 }
 
-async function pc(opts: { now?: () => number } = {}) {
+async function pc(opts: { now?: () => number; emailApprovalsEnabled?: () => boolean } = {}) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'pa-remote-'));
   const store = IntegrationStore.inHome(home);
   const vault = Vault.inHome(home, testProtector);
@@ -86,6 +87,7 @@ async function pc(opts: { now?: () => number } = {}) {
     log,
     fetch: fetchFn,
     resolver,
+    ...(opts.emailApprovalsEnabled ? { emailApprovalsEnabled: opts.emailApprovalsEnabled } : {}),
     ...(opts.now ? { now: opts.now } : {}),
   });
   cleanups.push(async () => {
@@ -115,6 +117,62 @@ const signedIn = {
   expiresAt: Date.now() + 3_600_000,
   obtainedAt: 'x',
 };
+
+it('sends only from the confirmed Gmail connection and makes replays safe', async () => {
+  let approvals = false;
+  const p = await pc({ emailApprovalsEnabled: () => approvals });
+  const workId = 'gmail_work';
+  const personalId = 'gmail_home';
+  const work = { connectionId: randomUUID(), email: 'work@example.com', accessToken: 'token-work' };
+  const personal = { connectionId: randomUUID(), email: 'home@example.com', accessToken: 'token-home' };
+  for (const [id, user] of [
+    [workId, work],
+    [personalId, personal],
+  ] as const) {
+    await p.store.add({
+      id,
+      connectionId: user.connectionId,
+      name: 'Gmail',
+      provider: 'gmail',
+      template: 'gmail',
+      transport: { type: 'http', url: GMAIL_MCP_URL, headers: {} },
+      auth: { kind: 'google', scopes: ['https://www.googleapis.com/auth/gmail.send'] },
+    });
+    await p.vault.setGoogleTokens(id, { ...signedIn, email: user.email, accessToken: user.accessToken });
+  }
+  await p.gateway.reload();
+  const request = {
+    action: 'gmail_send' as const,
+    integrationId: workId,
+    connectionId: work.connectionId,
+    senderEmail: work.email,
+    draft: { to: ['to@example.com'], subject: 'Hello', body: 'Approved body' },
+  };
+  expect(err(await p.ask(request))).toBe('policy_refused');
+  approvals = true;
+  expect(err(await p.ask({ ...request, senderEmail: personal.email }))).toBe('policy_refused');
+  expect(err(await p.ask({ ...request, connectionId: personal.connectionId }))).toBe('not_found');
+  expect(p.fx.executed).toEqual([]);
+
+  p.fx.sendReceipt = 'sent-message-id';
+  p.fx.authHeaders.length = 0;
+  const requestId = randomUUID();
+  const result = await p.ask(request, { requestId });
+  expect(result.emailReceipt).toEqual({ messageId: 'sent-message-id', senderEmail: work.email });
+  expect(await p.ask(request, { requestId })).toMatchObject(result);
+  expect(
+    err(await p.ask({ ...request, draft: { ...request.draft, subject: 'Different' } }, { requestId })),
+  ).toBe('replayed');
+  expect(p.fx.executed).toEqual(['send_message']);
+  expect(p.fx.answers).toContainEqual({ tool: 'send_message', choice: 'ALLOW_ONCE' });
+  expect(new Set(p.fx.authHeaders)).toEqual(new Set(['Bearer token-work']));
+
+  p.fx.sendReceipt = undefined;
+  const uncertain = randomUUID();
+  expect(err(await p.ask(request, { requestId: uncertain }))).toBe('delivery_unknown');
+  expect(err(await p.ask(request, { requestId: uncertain }))).toBe('delivery_unknown');
+  expect(p.fx.executed).toEqual(['send_message', 'send_message']);
+});
 
 describe('what the phone may add', () => {
   it('Gmail needs the Google client set up on the PC first; then it is added as a trusted catalog integration', async () => {

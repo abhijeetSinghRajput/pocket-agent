@@ -18,7 +18,7 @@ export function AgentTranscriptScreen({ sessionId, toolUseId }: { sessionId: str
   const insets = useSafeAreaInsets();
   const { state } = useSubagent(sessionId, toolUseId);
   const data = state.data;
-  const items = useMemo(() => (data ? buildChat(data.events, []) : []), [data]);
+  const items = useMemo(() => (data ? buildChat(data.events, [], { compact: true }) : []), [data]);
   const running = data ? !data.agent.finished : false;
 
   return (

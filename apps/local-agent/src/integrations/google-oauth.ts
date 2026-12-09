@@ -320,9 +320,11 @@ export class GoogleTokenSource {
     return idToken && client ? googleIdentityOf(idToken, client.clientId, this.now()) : null;
   }
 
-  async accessToken(): Promise<string> {
+  async accessToken(expectedEmail?: string): Promise<string> {
     const tokens = await this.vault.getGoogleTokens(this.integrationId);
     if (!tokens) throw new NeedsAuthError('Not signed in to Google yet');
+    if (expectedEmail && tokens.email?.toLowerCase() !== expectedEmail.toLowerCase())
+      throw new NeedsAuthError('This Gmail connection no longer matches the selected sender.');
     if (tokens.accessToken && tokens.expiresAt && tokens.expiresAt - REFRESH_MARGIN_MS > this.now()) {
       return tokens.accessToken;
     }

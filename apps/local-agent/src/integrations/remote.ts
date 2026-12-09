@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { capabilitiesFor, labelProblem } from '@pocket-agent/core';
@@ -59,7 +59,7 @@ import type { GoogleBroker } from './google-broker.js';
 const LOG_TTL_MS = 24 * 60 * 60_000;
 const LOG_MAX = 2000;
 
-type Answer = IntegrationResultPayload;
+type Answer = IntegrationResultPayload & { sendBinding?: string };
 
 /** requestId → answer, persisted, 24 h, at most 2,000. */
 export class RequestLog {
@@ -105,6 +105,7 @@ export class RequestLog {
 
 export interface RemoteDeps {
   googleBroker?: GoogleBroker;
+  emailApprovalsEnabled?: () => boolean;
   home: string;
   store: IntegrationStore;
   vault: Vault;
@@ -168,6 +169,7 @@ export class IntegrationRemote {
   }
 
   private async handleNow(p: IntegrationRequestPayload): Promise<Answer> {
+    if (p.request.action === 'gmail_send') return this.sendGmail(p, p.request);
     const earlier = await this.requests.get(p.requestId);
     if (earlier) return earlier; // a repeat: the same answer, nothing done again
     let answer: Answer;
@@ -205,6 +207,59 @@ export class IntegrationRemote {
       `integration request ${p.request.action}${'integrationId' in p.request && p.request.integrationId ? ` ${p.request.integrationId}` : ''}: ${answer.ok ? 'done' : answer.error!.code}`,
     );
     if (changed) this.deps.onChanged();
+    return answer;
+  }
+
+  private async sendGmail(
+    p: IntegrationRequestPayload,
+    request: Extract<IntegrationAction, { action: 'gmail_send' }>,
+  ): Promise<Answer> {
+    const { store, gateway } = this.deps;
+    const file = await store.read();
+    const result = { requestId: p.requestId, revision: file.revision };
+    const fail = (code: IntegrationErrorCode, message: string): Answer => ({
+      ...result,
+      ok: false,
+      error: { code, message },
+    });
+    if (p.deviceId !== this.deps.deviceId) return fail('invalid', 'This request is for another PC.');
+    const key = `email:${p.requestId}`;
+    const sendBinding = createHash('sha256').update(JSON.stringify(request)).digest('hex');
+    const previous = await this.requests.get(key);
+    if (previous) {
+      const { sendBinding: recordedBinding, ...recorded } = previous;
+      return recordedBinding === sendBinding
+        ? recorded
+        : fail('replayed', 'This send already belongs to a different account or message.');
+    }
+    if (!file.phoneChanges || !this.deps.emailApprovalsEnabled?.())
+      return fail('policy_refused', 'Email approvals or changes from the app are turned off on this PC.');
+    const config = file.integrations.find(
+      (item) => item.id === request.integrationId && item.connectionId === request.connectionId,
+    );
+    if (!config?.enabled || config.template !== 'gmail' || isPending(config))
+      return fail('not_found', 'That Gmail account is no longer connected.');
+    // Write ahead of the external operation. After an interruption, the same request can recover
+    // a receipt, but can never send the message a second time.
+    const unknown = fail('delivery_unknown', 'Delivery was not confirmed. Check Sent before sending again.');
+    await this.requests.put(key, { ...unknown, sendBinding });
+    let answer: Answer;
+    try {
+      const sent = await gateway.sendEmailFromApp(config.id, request.senderEmail, request.draft);
+      answer = sent.receipt
+        ? { ...result, ok: true, emailReceipt: sent.receipt }
+        : sent.unknown
+          ? fail('delivery_unknown', sent.error)
+          : fail('policy_refused', sent.error);
+    } catch {
+      // A throw here means preflight could not open the selected connection. The gateway converts
+      // all failures after calling Gmail into an unknown delivery outcome.
+      answer = fail(
+        'policy_refused',
+        'The selected Gmail account could not be opened. Reconnect it and retry.',
+      );
+    }
+    await this.requests.put(key, { ...answer, sendBinding });
     return answer;
   }
 
@@ -255,6 +310,8 @@ export class IntegrationRemote {
     const need = (): IntegrationConfig => existing ?? refuse('not_found', 'No such integration on this PC');
 
     switch (r.action) {
+      case 'gmail_send':
+        return refuse('invalid', 'Send must use the email request path');
       case 'add': {
         const template = TEMPLATES[r.template]!;
         if (r.template === 'gmail' && !this.deps.googleBroker && !(await vault.getGoogleClient())) {

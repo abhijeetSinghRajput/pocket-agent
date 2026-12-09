@@ -420,6 +420,7 @@ export class AgentService {
     );
     this.integrationRemote = new IntegrationRemote({
       googleBroker,
+      emailApprovalsEnabled: () => this.policy.remoteApproval,
       home: opts.home,
       store: integrationStore,
       vault: integrationVault,

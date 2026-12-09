@@ -261,7 +261,7 @@ export function SubagentDetail({ sessionId, toolUseId }: { sessionId: string; to
 export function SubagentTranscript({ sessionId, toolUseId }: { sessionId: string; toolUseId: string }) {
   const { state } = useSubagent(sessionId, toolUseId);
   const data = state.data;
-  const items = useMemo(() => (data ? buildChat(data.events, []) : []), [data]);
+  const items = useMemo(() => (data ? buildChat(data.events, [], { compact: true }) : []), [data]);
   const running = data ? !data.agent.finished : false;
   return (
     <div className="flex h-[var(--chat-height,100dvh)] flex-col overflow-hidden bg-background">

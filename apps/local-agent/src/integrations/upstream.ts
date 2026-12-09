@@ -50,6 +50,7 @@ export interface CallContext {
   /** Who made the call and from which chat, so a server's question reaches the right chat. */
   agent?: string;
   sessionRef?: string;
+  pinnedAccessToken?: string;
   signal?: AbortSignal;
 }
 
@@ -168,7 +169,7 @@ export class Upstream {
     args: Record<string, unknown>,
     approvedByUser: boolean,
     signal?: AbortSignal,
-    caller: { agent?: string; sessionRef?: string } = {},
+    caller: { agent?: string; sessionRef?: string; pinnedAccessToken?: string } = {},
   ): Promise<CallToolResult> {
     const client = await this.ensure();
     const ctx: CallContext = { tool, args, approvedByUser, ...caller, ...(signal ? { signal } : {}) };
@@ -409,14 +410,17 @@ export class Upstream {
       this.deps.fetch ??
       (config.allowPrivateNetwork ? fetch : (this.guarded ??= guardedFetch(this.deps.resolver)));
     const authed: FetchFn = async (input, init) => {
+      const pinned = this.calls.getStore()?.pinnedAccessToken;
       const send = async () => {
         const headers = new Headers(init?.headers);
         for (const [k, v] of Object.entries(staticHeaders)) headers.set(k, v);
         if ((config.auth.kind === 'google' || config.oauth) && this.deps.accessToken) {
-          const token = await this.deps.accessToken().catch((err: Error) => {
-            if (err instanceof NeedsAuthError) this.authFailure = err;
-            throw err;
-          });
+          const token =
+            pinned ??
+            (await this.deps.accessToken().catch((err: Error) => {
+              if (err instanceof NeedsAuthError) this.authFailure = err;
+              throw err;
+            }));
           if (token) headers.set('authorization', `Bearer ${token}`);
         }
         return baseFetch(input, { ...init, headers });
@@ -426,6 +430,7 @@ export class Upstream {
       // before doing anything, so sending it again is safe.
       if (
         res.status === 401 &&
+        !pinned &&
         (config.auth.kind === 'google' || config.oauth) &&
         this.deps.invalidateToken
       ) {

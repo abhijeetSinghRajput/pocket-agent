@@ -14,3 +14,4 @@ export * from './connector-icons.js';
 export * from './grants.js';
 export * from './links.js';
 export * from './shells.js';
+export * from './email.js';

@@ -1,4 +1,5 @@
 import type { AgentEventDto, CommandDto } from '@pocket-agent/protocol';
+import { emailBodyText, parseEmailDraft } from '@pocket-agent/core';
 import { describe, expect, it } from 'vitest';
 import { answerText } from '@/components/approvals/approval-card';
 import { typeOver } from '@/components/agents/chat-messages';
@@ -31,6 +32,63 @@ function cmd(sec: number, over: Partial<CommandDto>): CommandDto {
   };
 }
 const bash = JSON.stringify({ command: 'pnpm test' });
+
+describe('compact execution activity', () => {
+  it('keeps the same row through the turn and retains detail, errors and approvals', () => {
+    const read = ev(2, 'agent.tool.started', {
+      toolUseId: 'read',
+      toolName: 'Read',
+      input: '{"file_path":"report.pdf"}',
+    });
+    const events = [
+      ev(1, 'agent.output', { role: 'user', text: 'Check the report' }),
+      read,
+      ev(3, 'agent.tool.completed', { toolUseId: 'read', output: 'file content' }),
+      ev(4, 'agent.output', { role: 'assistant', text: 'Checking the title.' }),
+      ev(5, 'agent.permission.requested', { requestId: 'req', toolName: 'Bash', input: bash }),
+      ev(6, 'agent.tool.failed', { toolName: 'Bash', input: bash, error: 'Command failed' }),
+      ev(7, 'agent.error', { message: 'Check the log' }),
+      ev(8, 'agent.output', { role: 'assistant', text: 'Final reply.' }),
+      ev(9, 'agent.session.updated', { status: 'WaitingForInput' }),
+    ];
+    const before = buildChat(events.slice(0, 2), [], { compact: true }).find(
+      (row) => row.kind === 'activity',
+    );
+    const after = buildChat(events, [], { compact: true });
+    const activity = after.find((row) => row.kind === 'activity');
+    expect(before).toMatchObject({ state: 'running', key: `activity-${read.id}` });
+    expect(activity).toMatchObject({
+      key: before?.key,
+      state: 'failed',
+      title: 'Read 1 file · Ran 1 command',
+    });
+    expect(activity?.steps.map((step) => step.kind)).toEqual([
+      'tool',
+      'assistant',
+      'permission',
+      'tool',
+      'notice',
+    ]);
+    expect(activity?.steps).toContainEqual(expect.objectContaining({ output: 'Command failed' }));
+    expect(after.map((row) => row.kind)).toEqual(['user', 'activity', 'permission', 'notice', 'assistant']);
+  });
+});
+
+describe('email drafts', () => {
+  it('requires explicit fields and preserves links, recipients and message text', () => {
+    const raw =
+      'To: a@example.com\nCC: b@example.com\nBCC: c@example.com\nSubject: Hello\n\nTry [Android](https://example.com/app).';
+    expect(parseEmailDraft(raw)).toEqual({
+      to: ['a@example.com'],
+      cc: ['b@example.com'],
+      bcc: ['c@example.com'],
+      subject: 'Hello',
+      body: 'Try [Android](https://example.com/app).',
+    });
+    expect(emailBodyText(parseEmailDraft(raw)!.body)).toBe('Try Android (https://example.com/app).');
+    expect(parseEmailDraft('To coordinate a meeting, share an agenda.')).toBeNull();
+  });
+});
 
 describe('buildChat', () => {
   it('orders the conversation oldest first, whatever order the feed comes in', () => {

@@ -261,6 +261,7 @@ const PC_ERRORS: Record<string, [number, string]> = {
   unexpected_host: [422, 'unexpected_host'],
   not_supported: [409, 'not_supported'],
   failed: [502, 'failed'],
+  delivery_unknown: [502, 'delivery_unknown'],
   duplicate_account: [409, 'duplicate_account'],
   account_mismatch: [409, 'account_mismatch'],
   label_taken: [409, 'label_taken'],
@@ -444,6 +445,7 @@ const AUDIT_ACTION: Record<IntegrationAction['action'], AuditAction> = {
   copy_policies: 'integration.changed',
   complete_setup: 'integration.setup_completed',
   set_default: 'integration.default_changed',
+  gmail_send: 'integration.email_sent',
 };
 
 const NOTICE: Partial<Record<IntegrationAction['action'], string>> = {

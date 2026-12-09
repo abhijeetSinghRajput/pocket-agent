@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { EmailDraft, EmailReceipt, SendEmail } from './email.js';
 import { ProviderId } from './enums.js';
 
 /**
@@ -207,6 +208,7 @@ export const IntegrationMirror = z.object({
     .optional(),
   /** Increases with every change to this connection (per-connection compare-and-set). */
   connectionRevision: z.number().int().nonnegative().optional(),
+  canSendEmail: z.literal(true).optional(),
   /** Last successful connection or test. */
   lastOkAt: z.iso.datetime({ offset: true }).nullable().optional(),
   /** This provider's default account for reading. */
@@ -307,6 +309,13 @@ export const IntegrationAction = z.discriminatedUnion('action', [
     code: z.string().min(1).max(2048),
   }),
   z.object({ action: z.literal('google_signout'), ...target }),
+  z.object({
+    action: z.literal('gmail_send'),
+    integrationId: Id,
+    connectionId: ConnectionId,
+    senderEmail: SendEmail.shape.senderEmail,
+    draft: EmailDraft,
+  }),
   // Milestone 6 (PCs from 3.2.0; sent only after `integrations.v2` is announced):
   z.object({ action: z.literal('probe'), ...target }),
   z.object({ action: z.literal('oauth_device_start'), ...target }),
@@ -382,6 +391,7 @@ export const IntegrationErrorCode = z.enum([
   'unexpected_host',
   'not_supported',
   'failed',
+  'delivery_unknown',
   // Milestone 7
   'duplicate_account',
   'account_mismatch',
@@ -397,6 +407,7 @@ export const IntegrationResultPayload = z.object({
   error: z.object({ code: IntegrationErrorCode, message: z.string().max(300) }).optional(),
   /** The PC's revision after this request (or now, when nothing changed). */
   revision: z.number().int().nonnegative(),
+  emailReceipt: EmailReceipt.optional(),
   /** The integration as it is now (add / update / test / sign-in). */
   integration: IntegrationMirror.optional(),
   /** google_start / oauth_start: the consent page. */

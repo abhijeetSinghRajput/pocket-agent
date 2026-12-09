@@ -52,15 +52,15 @@ test('a Claude Code session streams into the dashboard live, survives a reconnec
   relay(env, hooks['UserPromptSubmit']!);
   const card = page.getByTestId('session-card').filter({ hasText: 'checkout-service' });
   await expect(card).toBeVisible({ timeout: 10_000 });
-  await expect(card.getByTestId('session-status')).toHaveAttribute('data-status', 'Running');
+  await expect.poll(async () => (await sessionsFor(page, sid))[0]?.status).toBe('Running');
   await expect(card).toContainText('Run this exact bash command');
 
   // A tool needs permission → the card says so.
   relay(env, hooks['PreToolUse']!);
   relay(env, hooks['PermissionRequest']!);
-  await expect(card.getByTestId('session-status')).toHaveAttribute('data-status', 'WaitingForPermission', {
-    timeout: 10_000,
-  });
+  await expect
+    .poll(async () => (await sessionsFor(page, sid))[0]?.status, { timeout: 10_000 })
+    .toBe('WaitingForPermission');
 
   // The chat: honest capabilities (Session info) + live conversation.
   await card.click();
@@ -80,8 +80,15 @@ test('a Claude Code session streams into the dashboard live, survives a reconnec
   relay(env, hooks['PostToolUse']!);
   relay(env, hooks['Stop']!);
   await expect(timeline).toContainText('Answered on the PC', { timeout: 10_000 });
-  await expect(timeline.locator('[data-tool-state="done"]')).toContainText('Bash');
-  await expect(timeline).toContainText('The command ran and printed');
+  const activity = timeline.getByTestId('execution-activity');
+  await expect(activity).toHaveCount(1);
+  await expect(activity).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByTestId('execution-sheet')).toHaveCount(0);
+  await activity.click();
+  const steps = page.getByTestId('execution-sheet');
+  await steps.getByText(/Bash.*finished/).click();
+  await expect(steps.getByText(/Shell cwd was reset/)).toBeVisible();
+  await page.keyboard.press('Escape');
   // The conversation scrolls inside the chat; the page itself never grows a scrollbar.
   const size = page.viewportSize()!;
   await page.setViewportSize({ width: 400, height: 420 });

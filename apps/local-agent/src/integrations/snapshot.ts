@@ -211,6 +211,7 @@ export function mirrorOf(
       checkedAt: status.connectedAt ? new Date(status.connectedAt).toISOString() : null,
     },
     tools,
+    ...(config.template === 'gmail' && config.auth.kind === 'google' ? { canSendEmail: true } : {}),
     ...((): Partial<IntegrationMirror> => {
       const connection = connectionOf(config, status, stored, extras);
       const icons = extras.icons?.(config.id);

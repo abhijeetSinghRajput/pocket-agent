@@ -1,11 +1,12 @@
 'use client';
 
-import { agentName, tokensText } from '@pocket-agent/core';
+import { agentName, emailDraftParts, executionStepText, tokensText } from '@pocket-agent/core';
 import type { CommandStatus } from '@pocket-agent/protocol';
 import {
   ArrowDown,
   Check,
   CheckCheck,
+  ChevronRight,
   CircleAlert,
   CircleCheck,
   Clock,
@@ -26,6 +27,8 @@ import {
 import { ClaudeSpinner } from '@/components/agents/claude-spinner';
 import { SentAttachments } from '@/components/agents/attachments';
 import { Markdown } from '@/components/agents/markdown';
+import { EmailCard } from '@/components/agents/email-card';
+import { Sheet } from '@/components/ui/sheet';
 import {
   isQueued,
   readAnswer,
@@ -486,8 +489,23 @@ function renderItems(items: ChatItem[], agent: string): ReactNode[] {
       case 'user':
         out.push(<UserMessage key={item.key} item={item} />);
         break;
-      case 'assistant':
-        out.push(<AssistantMessage key={item.key} item={item} />);
+      case 'assistant': {
+        const mail = emailDraftParts(item.text);
+        out.push(
+          mail ? (
+            <li key={item.key} className="flex flex-col gap-3">
+              {mail.before && <Markdown text={mail.before} />}
+              <EmailCard draft={mail.draft} messageId={item.key} />
+              {mail.after && <Markdown text={mail.after} />}
+            </li>
+          ) : (
+            <AssistantMessage key={item.key} item={item} />
+          ),
+        );
+        break;
+      }
+      case 'activity':
+        out.push(<ActivityRow key={item.key} item={item} />);
         break;
       case 'tool':
         out.push(<ToolStep key={item.key} item={item} />);
@@ -523,6 +541,84 @@ function renderItems(items: ChatItem[], agent: string): ReactNode[] {
   return out;
 }
 
+function ActivityRow({ item }: { item: Of<'activity'> }) {
+  const [open, setOpen] = useState(false);
+  const status = item.state === 'running' ? 'Running' : item.state === 'failed' ? 'Failed' : 'Completed';
+  return (
+    <li>
+      <button
+        type="button"
+        data-testid="execution-activity"
+        aria-expanded={open}
+        onClick={() => setOpen(true)}
+        className="flex max-w-full items-center gap-2 rounded-md py-1.5 text-left text-sm text-muted-foreground hover:text-foreground"
+      >
+        <span
+          className={cn(
+            'size-2 shrink-0 rounded-full',
+            item.failed || item.state === 'failed'
+              ? 'bg-destructive'
+              : item.state === 'running'
+                ? 'bg-primary'
+                : 'bg-success',
+          )}
+        />
+        <span className="truncate">{item.title}</span>
+        <span className={cn('shrink-0 text-xs', item.failed && 'text-destructive')}>
+          {status}
+          {item.failed ? ` · ${item.failed} failed` : ''}
+        </span>
+        <ChevronRight className="size-4 shrink-0" aria-hidden />
+      </button>
+      {item.errorPreview && <p className="truncate pl-4 text-xs text-destructive">{item.errorPreview}</p>}
+      <Sheet
+        open={open}
+        onOpenChange={setOpen}
+        title={item.title}
+        description={status}
+        testId="execution-sheet"
+        placement="bottom"
+      >
+        <ol className="flex max-h-[60dvh] flex-col gap-3 overflow-y-auto pr-2">
+          {item.steps.map((step) =>
+            step.kind === 'tool' ? (
+              <li key={step.key}>
+                <details className="rounded-lg bg-card p-3">
+                  <summary
+                    className={cn(
+                      'cursor-pointer break-words text-sm font-medium',
+                      step.state === 'failed' && 'text-destructive',
+                    )}
+                  >
+                    {step.toolName}
+                    {step.target ? ` · ${step.target}` : ''} · {TOOL_STATE[step.state]}
+                  </summary>
+                  {step.input && (
+                    <pre className="mt-2 whitespace-pre-wrap break-words text-xs">{step.input}</pre>
+                  )}
+                  {step.output && (
+                    <pre className="mt-2 whitespace-pre-wrap break-words text-xs">{step.output}</pre>
+                  )}
+                </details>
+              </li>
+            ) : (
+              <li
+                key={step.key}
+                className={cn(
+                  'text-sm text-muted-foreground',
+                  step.kind === 'notice' && step.tone === 'danger' && 'text-destructive',
+                )}
+              >
+                {executionStepText(step)}
+              </li>
+            ),
+          )}
+        </ol>
+      </Sheet>
+    </li>
+  );
+}
+
 /**
  * The scrolling conversation. Sticks to the bottom while you are there (new messages scroll into
  * view); scrolled up, it stays put and offers a jump back. Loading older messages keeps your place.
@@ -551,18 +647,21 @@ export function ChatMessages({
   const scroller = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
   const prev = useRef<{ first: string | null; height: number }>({ first: null, height: 0 });
+  const previousMessage = useRef<string | undefined>(undefined);
   const [away, setAway] = useState(false);
 
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
     const first = items[0]?.key ?? null;
+    const message = items.findLast((item) => item.kind === 'assistant' || item.kind === 'user')?.key;
     if (prev.current.first && first !== prev.current.first && !atBottom.current) {
       el.scrollTop += el.scrollHeight - prev.current.height; // older messages were added on top
-    } else if (atBottom.current) {
+    } else if (atBottom.current && (!prev.current.first || message !== previousMessage.current)) {
       el.scrollTop = el.scrollHeight;
     }
     prev.current = { first, height: el.scrollHeight };
+    previousMessage.current = message;
   }, [items, typing]);
 
   const toBottom = () => {

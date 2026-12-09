@@ -470,9 +470,9 @@ const DOT_LEFT = 0;
 const STEP_INDENT = 22;
 
 /**
- * One step of Claude's side of the conversation, drawn like the editor: a dot on a vertical line
- * that joins consecutive steps. `dotTop` is where the first line of text sits; `joinAbove` and
- * `joinBelow` draw the hairline to the neighbouring steps (through the row gap).
+ * One step of Claude's side of the conversation, drawn like the editor: an optional dot on a
+ * vertical line that joins consecutive steps. `dotTop` is where the first line of text sits;
+ * `joinAbove` and `joinBelow` draw the hairline to the neighbouring steps (through the row gap).
  */
 function Step({
   dot,
@@ -483,7 +483,7 @@ function Step({
   children,
   testID,
 }: {
-  dot: string;
+  dot?: string;
   pulse?: boolean;
   dotTop?: number;
   joinAbove: boolean;
@@ -521,19 +521,21 @@ function Step({
           }}
         />
       )}
-      <View
-        aria-hidden
-        style={{
-          position: 'absolute',
-          left: DOT_LEFT - 3,
-          top: dotTop - 3,
-          padding: 3,
-          borderRadius: 99,
-          backgroundColor: c.background,
-        }}
-      >
-        <Dot color={dot} size={DOT} pulse={pulse} />
-      </View>
+      {dot && (
+        <View
+          aria-hidden
+          style={{
+            position: 'absolute',
+            left: DOT_LEFT - 3,
+            top: dotTop - 3,
+            padding: 3,
+            borderRadius: 99,
+            backgroundColor: c.background,
+          }}
+        >
+          <Dot color={dot} size={DOT} pulse={pulse} />
+        </View>
+      )}
       {children}
     </View>
   );
@@ -743,40 +745,39 @@ const QUESTION_STATE = {
 } as const;
 
 /** Claude asking the user something (AskUserQuestion), shown like the question card in VS Code. */
-function QuestionCard({ item, ...join }: { item: Of<'question'> } & Join) {
+function QuestionCard({ item }: { item: Of<'question'> }) {
   const { c } = useTheme();
   const st = QUESTION_STATE[item.state];
   return (
-    <Step dot={c.primary} dotTop={14} {...join} testID="question-card">
-      <View
-        style={{
-          borderRadius: radius.lg,
-          backgroundColor: c.card,
-          paddingHorizontal: 14,
-          paddingVertical: 12,
-        }}
-      >
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <MessageCircleQuestion size={16} color={c.primary} strokeWidth={2.2} />
-          <T variant="smallMedium" style={{ fontFamily: fonts.semibold, fontSize: 13 }}>
-            {item.questions.length > 1 ? `${item.questions.length} questions` : 'Question'}
-          </T>
-          <T
-            variant="captionMedium"
-            tone={st.tone}
-            style={{ marginLeft: 'auto', textAlign: 'right', flexShrink: 1 }}
-          >
-            {st.text}
-          </T>
-        </View>
-        {item.questions.length === 0 && (
-          <T variant="small" tone="muted" style={{ marginTop: 8 }}>
-            Claude asked you a question. Update Pocket Agent on the PC to see it here.
-          </T>
-        )}
-        <AskedQuestions questions={item.questions} answers={item.answers} />
+    <View
+      testID="question-card"
+      style={{
+        borderRadius: radius.lg,
+        backgroundColor: c.card,
+        paddingHorizontal: 14,
+        paddingVertical: 12,
+      }}
+    >
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <MessageCircleQuestion size={16} color={c.primary} strokeWidth={2.2} />
+        <T variant="smallMedium" style={{ fontFamily: fonts.semibold, fontSize: 13 }}>
+          {item.questions.length > 1 ? `${item.questions.length} questions` : 'Question'}
+        </T>
+        <T
+          variant="captionMedium"
+          tone={st.tone}
+          style={{ marginLeft: 'auto', textAlign: 'right', flexShrink: 1 }}
+        >
+          {st.text}
+        </T>
       </View>
-    </Step>
+      {item.questions.length === 0 && (
+        <T variant="small" tone="muted" style={{ marginTop: 8 }}>
+          Claude asked you a question. Update Pocket Agent on the PC to see it here.
+        </T>
+      )}
+      <AskedQuestions questions={item.questions} answers={item.answers} />
+    </View>
   );
 }
 
@@ -902,11 +903,7 @@ function PermissionMessage({ item }: { item: Of<'permission'> }) {
     >
       <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
         <ShieldAlert size={16} color={c.warning} style={{ marginTop: 2 }} />
-        <T
-          variant="smallMedium"
-          numberOfLines={hasDisclosure && !open ? 3 : undefined}
-          style={{ flex: 1 }}
-        >
+        <T variant="smallMedium" numberOfLines={hasDisclosure && !open ? 3 : undefined} style={{ flex: 1 }}>
           {heading}
         </T>
       </View>
@@ -1108,12 +1105,10 @@ type Row =
   | { type: 'typing'; key: 'typing'; kind: TypingKind; since: string | null };
 
 /** Part of the agent's turn (a reply, or a step of its work). */
-const inTurn = (i: ChatItem) => i.kind === 'assistant' || i.kind === 'permission' || isStep(i);
+const inTurn = (i: ChatItem) =>
+  i.kind === 'assistant' || i.kind === 'permission' || i.kind === 'question' || isStep(i);
 /** Drawn as a step, with a dot on the line joining it to its neighbours. */
-const isStep = (i: ChatItem) =>
-  i.kind === 'tool' ||
-  i.kind === 'thought' ||
-  i.kind === 'question';
+const isStep = (i: ChatItem) => i.kind === 'tool' || i.kind === 'thought';
 
 /**
  * The conversation as list rows: a separator whenever the day changes, consecutive steps joined by
@@ -1197,7 +1192,7 @@ function RowContent({ row }: { row: Row }) {
         </Step>
       );
     case 'question':
-      return <QuestionCard item={item} {...join} />;
+      return <QuestionCard item={item} />;
     case 'permission':
       return <PermissionRow item={item} />;
     case 'control':
@@ -1290,6 +1285,7 @@ function ActivityRow({ item }: { item: Of<'activity'> }) {
   const indicator = item.indicator ?? executionIndicator({ ...item, steps });
   const status = indicator?.label ?? (item.state === 'failed' ? 'Failed' : 'Completed');
   const hasError = item.failed > 0 || item.state === 'failed';
+  const errorPreview = item.errorPreview?.replace(/^Exit code (?:-?\d+|\?)$/i, '');
   return (
     <>
       <Press
@@ -1313,9 +1309,9 @@ function ActivityRow({ item }: { item: Of<'activity'> }) {
         </T>
         <ChevronRight color={c.mutedForeground} size={16} />
       </Press>
-      {item.errorPreview && (
+      {!!errorPreview && (
         <T variant="small" tone="danger" numberOfLines={1} style={{ paddingLeft: 15 }}>
-          {item.errorPreview}
+          {errorPreview}
         </T>
       )}
       <Sheet open={open} onClose={() => setOpen(false)} title={item.title} description={status}>
@@ -1324,8 +1320,14 @@ function ActivityRow({ item }: { item: Of<'activity'> }) {
           contentContainerStyle={{ gap: 10 }}
           keyboardShouldPersistTaps="handled"
         >
-          {target && detail.isPending && <T variant="small" tone="muted">Loading activity…</T>}
-          {target && detail.isError && <Button label="Retry activity" onPress={() => void detail.refetch()} />}
+          {target && detail.isPending && (
+            <T variant="small" tone="muted">
+              Loading activity…
+            </T>
+          )}
+          {target && detail.isError && (
+            <Button label="Retry activity" onPress={() => void detail.refetch()} />
+          )}
           {steps.map((step) =>
             step.kind === 'tool' ? (
               <ActivityTool key={step.key} item={step} />
@@ -1696,8 +1698,16 @@ export function ChatMessages({
           // Rows are heavy (Markdown, code): keep fewer screens mounted around what is visible.
           windowSize={7}
           onScroll={onScroll}
-          onScrollBeginDrag={() => { scrolled.current = true; }}
-          onEndReached={onOlder ? () => { if (scrolled.current) onOlder(); } : undefined}
+          onScrollBeginDrag={() => {
+            scrolled.current = true;
+          }}
+          onEndReached={
+            onOlder
+              ? () => {
+                  if (scrolled.current) onOlder();
+                }
+              : undefined
+          }
           onEndReachedThreshold={0.12}
           scrollEventThrottle={32}
           keyboardShouldPersistTaps="handled"

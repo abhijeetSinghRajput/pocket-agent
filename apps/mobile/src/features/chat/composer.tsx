@@ -8,6 +8,7 @@ import {
   deliveryHint,
   END_TEXT,
   isBusy,
+  isOpen,
   modelLock,
   QUICK_REPLIES,
   type QuickReply,
@@ -56,7 +57,17 @@ async function control(session: AgentSessionDto, action: 'interrupt' | 'stop'): 
     method: 'POST',
     body: { idempotencyKey: newId() },
   });
-  return command.status === 'Failed' ? commandError(command) : null;
+  if (action === 'interrupt') return command.status === 'Failed' ? commandError(command) : null;
+
+  // The stop response creates a command. The PC confirms when it has run.
+  let stop = command;
+  const deadline = Date.parse(stop.expiresAt);
+  while (isOpen(stop.status) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    ({ command: stop } = await apiRequest(`/commands/${stop.id}`, CommandResponse));
+  }
+  if (stop.status === 'Completed') return null;
+  return commandError(stop) ?? 'Your PC did not confirm the session ended in time.';
 }
 
 /** The model picked for this chat. A model the PC no longer offers is never sent. */
@@ -657,7 +668,15 @@ export function Composer({
 // ── Session controls ─────────────────────────────────────────────────────────
 
 /** Interrupt / end, inside Session info. Ending asks first, in place. */
-export function SessionControls({ session, onDone }: { session: AgentSessionDto; onDone: () => void }) {
+export function SessionControls({
+  session,
+  onDone,
+  onEnded,
+}: {
+  session: AgentSessionDto;
+  onDone: () => void;
+  onEnded: () => void;
+}) {
   const { c } = useTheme();
   const [confirmStop, setConfirmStop] = useState(false);
   const [busy, setBusy] = useState<'interrupt' | 'stop' | null>(null);
@@ -669,8 +688,10 @@ export function SessionControls({ session, onDone }: { session: AgentSessionDto;
     setError(null);
     thud();
     try {
-      setError(await control(session, action));
-      onDone();
+      const failed = await control(session, action);
+      setError(failed);
+      if (action === 'interrupt') onDone();
+      else if (!failed) onEnded();
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -701,7 +722,13 @@ export function SessionControls({ session, onDone }: { session: AgentSessionDto;
             </T>
           </View>
           <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 8 }}>
-            <Button label="Cancel" variant="outline" size="sm" onPress={() => setConfirmStop(false)} />
+            <Button
+              label="Cancel"
+              variant="outline"
+              size="sm"
+              disabled={!!busy}
+              onPress={() => setConfirmStop(false)}
+            />
             <Button
               label={busy === 'stop' ? 'Ending…' : 'End session'}
               variant="destructive"
@@ -756,7 +783,7 @@ export function SessionControls({ session, onDone }: { session: AgentSessionDto;
 }
 
 /** Header button: ends the session (after asking). Only shown when this session can be ended. */
-export function EndSessionButton({ session, onDone }: { session: AgentSessionDto; onDone: () => void }) {
+export function EndSessionButton({ session, onEnded }: { session: AgentSessionDto; onEnded: () => void }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -769,8 +796,10 @@ export function EndSessionButton({ session, onDone }: { session: AgentSessionDto
     try {
       const failed = await control(session, 'stop');
       setError(failed);
-      if (!failed) setOpen(false);
-      onDone();
+      if (!failed) {
+        setOpen(false);
+        onEnded();
+      }
     } catch (err) {
       setError((err as Error).message);
     } finally {

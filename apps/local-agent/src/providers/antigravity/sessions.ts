@@ -74,7 +74,7 @@ interface Chat {
   busy: boolean;
   interrupted: boolean;
   closed: boolean;
-  /** Antigravity's reply so far, in pieces (said as one message). */
+  /** The main agent's reply so far, in pieces (said as one message). */
   text: string;
   /** What is known of each tool call so far (its details come in pieces). */
   calls: Map<string, Json>;
@@ -484,7 +484,7 @@ export class AcpSessions implements ManagedRuntime {
     this.registry.end(c.id, reason);
   }
 
-  /** Antigravity's reply so far, said as one message (before a tool call, and at the turn's end). */
+  /** The main agent's reply so far, said as one message (before a tool call, and at the turn's end). */
   private flushText(c: Chat): void {
     const text = c.text.trim();
     c.text = '';
@@ -498,8 +498,17 @@ export class AcpSessions implements ManagedRuntime {
     const u = (params['update'] ?? {}) as Json;
     switch (u['sessionUpdate']) {
       case 'agent_message_chunk': {
+        if (this.profile.provider === 'copilot') {
+          // Copilot uses the same session for the main agent and its subagents.
+          const meta = u['_meta'] as Json | undefined;
+          const copilot = meta?.['github.com/copilot'] as Json | undefined;
+          const agentId = copilot?.['agentId'];
+          if (typeof agentId === 'string' && agentId.length > 0) return;
+        }
         const content = (u['content'] ?? {}) as Json;
-        if (content['type'] === 'text' && typeof content['text'] === 'string') c.text += content['text'];
+        if (content['type'] === 'text' && typeof content['text'] === 'string') {
+          c.text += content['text'];
+        }
         return;
       }
       case 'tool_call':

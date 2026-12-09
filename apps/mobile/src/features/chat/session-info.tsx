@@ -69,11 +69,13 @@ export function SessionInfo({
   open,
   onClose,
   onChange,
+  onEnded,
 }: {
   session: AgentSessionDto;
   open: boolean;
   onClose: () => void;
   onChange: () => void;
+  onEnded: () => void;
 }) {
   const { c } = useTheme();
   const { height } = useWindowDimensions();
@@ -144,7 +146,7 @@ export function SessionInfo({
           testID="session-actions"
           style={{ paddingTop: 12, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border }}
         >
-          <SessionControls session={s} onDone={onChange} />
+          <SessionControls session={s} onDone={onChange} onEnded={onEnded} />
         </View>
       )}
     </Sheet>

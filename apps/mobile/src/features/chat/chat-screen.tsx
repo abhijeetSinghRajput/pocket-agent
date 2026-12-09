@@ -19,7 +19,7 @@ import {
   type NotificationPage,
 } from '@pocket-agent/protocol';
 import { useQueryClient } from '@tanstack/react-query';
-import { useRouter } from 'expo-router';
+import { useNavigation, useRouter } from 'expo-router';
 import { ArrowLeft, Search } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AppState, BackHandler, View } from 'react-native';
@@ -175,12 +175,12 @@ function Header({
   session: s,
   onInfo,
   onSearch,
-  onChange,
+  onEnded,
 }: {
   session: AgentSessionDto;
   onInfo: () => void;
   onSearch: () => void;
-  onChange: () => void;
+  onEnded: () => void;
 }) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
@@ -252,7 +252,7 @@ function Header({
         onPress={onSearch}
         testID="chat-search-open"
       />
-      <EndSessionButton session={s} onDone={onChange} />
+      <EndSessionButton session={s} onEnded={onEnded} />
     </View>
   );
 }
@@ -275,6 +275,7 @@ export function ChatScreen({ id }: { id: string }) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const navigation = useNavigation();
   useMarkChatRead(id);
   const { state, refresh } = useSession(id);
   const projected = useProjectedHistory(id);
@@ -518,6 +519,9 @@ export function ChatScreen({ id }: { id: string }) {
   }
 
   const s = state.data;
+  const ended = () => {
+    if (navigation.isFocused()) router.dismissTo('/');
+  };
   const changed = () => {
     void refresh();
     void feed.refreshHead();
@@ -554,12 +558,18 @@ export function ChatScreen({ id }: { id: string }) {
           session={s}
           onInfo={() => setInfoOpen(true)}
           onSearch={() => setSearching(true)}
-          onChange={changed}
+          onEnded={ended}
         />
       )}
       <ConnectionStrip />
       <ChatGrantsStrip session={s} events={feed.events} onChange={changed} />
-      <SessionInfo session={s} open={infoOpen} onClose={() => setInfoOpen(false)} onChange={changed} />
+      <SessionInfo
+        session={s}
+        open={infoOpen}
+        onClose={() => setInfoOpen(false)}
+        onChange={changed}
+        onEnded={ended}
+      />
 
       {/*
         The keyboard pushes the composer up and the list shrinks with it. The composer already pads

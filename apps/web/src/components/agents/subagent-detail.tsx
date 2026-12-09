@@ -93,7 +93,11 @@ function Prompt({ text }: { text: string }) {
 /** One tool call, as the editor lists it: a status dot, the tool, what it used. */
 function ToolRow({ tool }: { tool: Tool }) {
   const dot =
-    tool.state === 'running' ? 'bg-primary animate-pulse' : tool.state === 'done' ? 'bg-success' : 'bg-destructive';
+    tool.state === 'running'
+      ? 'bg-primary animate-pulse'
+      : tool.state === 'done'
+        ? 'bg-success'
+        : 'bg-destructive';
   return (
     <div
       aria-label={`${tool.toolName} ${tool.target}, ${tool.state}`}
@@ -125,7 +129,9 @@ export function SubagentDetail({ sessionId, toolUseId }: { sessionId: string; to
   const { state, refresh } = useSubagent(sessionId, toolUseId);
   const [retrying, setRetrying] = useState(false);
   // Its summary comes with the agent map (already loaded, also while the PC is offline).
-  const summary = useWorkers().state.data?.find((w) => w.sessionId === sessionId && w.id === toolUseId)?.summary;
+  const summary = useWorkers().state.data?.find(
+    (w) => w.sessionId === sessionId && w.id === toolUseId,
+  )?.summary;
   const data = state.data;
   const items = useMemo(() => (data ? buildChat(data.events, []) : []), [data]);
 
@@ -148,7 +154,10 @@ export function SubagentDetail({ sessionId, toolUseId }: { sessionId: string; to
         }
       />
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-        <div data-testid="agent-detail" className="stagger mx-auto flex max-w-3xl flex-col gap-[22px] p-4 pb-12 sm:px-6">
+        <div
+          data-testid="agent-detail"
+          className="stagger mx-auto flex max-w-3xl flex-col gap-[22px] p-4 pb-12 sm:px-6"
+        >
           {state.status === 'loading' && <Loading />}
           {state.error && (
             <div className="flex flex-col gap-2.5">
@@ -178,7 +187,11 @@ export function SubagentDetail({ sessionId, toolUseId }: { sessionId: string; to
           {/* What it is doing this moment (refreshes as the chat reports its steps). */}
           {now && (
             <Section title="Now">
-              <p key={now} data-testid="agent-detail-now" className="roll-in line-clamp-3 font-mono text-[13px] leading-[19px]">
+              <p
+                key={now}
+                data-testid="agent-detail-now"
+                className="roll-in line-clamp-3 font-mono text-[13px] leading-[19px]"
+              >
                 {now}
               </p>
             </Section>

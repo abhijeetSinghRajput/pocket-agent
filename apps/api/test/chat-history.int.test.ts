@@ -13,6 +13,7 @@ import {
   ProviderId,
 } from '@pocket-agent/protocol';
 import { randomUUID } from 'node:crypto';
+import type { ChatItem } from '@pocket-agent/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { replayNextChatProjection } from '../src/jobs/chat-projection.js';
 import { ingestSessionEvent, isSessionEvent } from '../src/sessions/ingest.js';
@@ -325,5 +326,81 @@ describe('flagged projected chat history', () => {
     ]);
     expect((await detail(blocks[1]!.id)).events[0]?.payload['output']).toBe('file result');
     expect((await ready(c.id)).timeline).toEqual(completed.timeline);
+  });
+
+  it('keeps every reply written between commands as its own message while the turn streams live', async () => {
+    const c = await chat();
+    let clock = 100;
+    const live = async (kind: string, payload: Record<string, unknown>, sameMs = false) => {
+      await c.send(kind, payload, sameMs ? clock : ++clock);
+      await replayNextChatProjection(t.ctx, { incremental: true, sessionId: c.id });
+    };
+    await c.send('agent.output', { role: 'user', text: 'Publish it' }, ++clock);
+    await replayNextChatProjection(t.ctx, { sessionId: c.id });
+    const tool = (id: string, sameMs = false) =>
+      live(
+        'agent.tool.started',
+        { toolName: 'Bash', toolUseId: id, input: '{"command":"npm whoami"}' },
+        sameMs,
+      );
+    const done = (id: string) =>
+      live('agent.tool.completed', { toolName: 'Bash', toolUseId: id, input: '{}', output: 'ok' });
+    // A reply and the command it introduces can arrive in the same millisecond (one Claude message).
+    await live('agent.output', { role: 'assistant', text: 'npm is not logged in.' });
+    await tool('a', true);
+    await done('a');
+    await live('agent.output', { role: 'assistant', text: 'Open https://www.npmjs.com/login and approve.' });
+    await tool('b', true);
+    await done('b');
+    await live('agent.session.updated', { externalSessionId: c.ext, status: 'Running' });
+    await tool('c');
+    await done('c');
+    await live('agent.output', { role: 'assistant', text: 'Waiting for your approval.' });
+    await live('agent.output', { role: 'assistant', text: 'The link is above.' });
+    await tool('d');
+    await done('d');
+    await live('agent.output', { role: 'assistant', text: 'Published.' });
+    await live('agent.turn.usage', { inputTokens: 5, outputTokens: 2 });
+    await live('agent.session.updated', { externalSessionId: c.ext, status: 'WaitingForInput' });
+
+    const replies = [
+      'npm is not logged in.',
+      'Open https://www.npmjs.com/login and approve.',
+      'Waiting for your approval.',
+      'The link is above.',
+      'Published.',
+    ];
+    const shape = (items: ChatItem[]) =>
+      items.flatMap((item) =>
+        item.kind === 'assistant'
+          ? [item.text]
+          : item.kind === 'activity'
+            ? [`[${item.title}]`]
+            : item.kind === 'user'
+              ? [`> ${item.text}`]
+              : [],
+      );
+    const expected = [
+      '> Publish it',
+      replies[0],
+      '[Ran 1 command]',
+      replies[1],
+      '[Ran 1 command]',
+      '[Ran 1 command]',
+      replies[2],
+      replies[3],
+      '[Ran 1 command]',
+      replies[4],
+    ];
+    const head = await ready(c.id);
+    expect(shape(projectedChatItems(c.id, head, []))).toEqual(expected);
+    // The app's own grouping (no server history) shows the same.
+    const raw = EventPage.parse((await get(`/sessions/${c.id}/events`)).json());
+    expect(shape(buildChat(raw.events, [], { compact: true }))).toEqual(expected);
+    // A full rebuild gives the same rows, without duplicates.
+    await replayNextChatProjection(t.ctx, { sessionId: c.id });
+    const rebuilt = await ready(c.id);
+    expect(rebuilt.timeline).toEqual(head.timeline);
+    expect(rebuilt.messages.map(({ id }) => id).sort()).toEqual(head.messages.map(({ id }) => id).sort());
   });
 });

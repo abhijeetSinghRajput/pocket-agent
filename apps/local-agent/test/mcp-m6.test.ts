@@ -214,7 +214,12 @@ describe('probe: what a server needs (plan §2.1)', () => {
   it('401 without metadata → manual, NOT "needs an API key" (owner decision §10.6)', async () => {
     const net = fakeNet({ 'https://mcp.example.com/mcp': () => new Response('no', { status: 401 }) });
     const r = await probeServer('https://mcp.example.com/mcp', net.fetch);
-    expect(r).toEqual({ kind: 'manual', signInUnavailable: null, serverDocs: null });
+    expect(r).toEqual({
+      kind: 'manual',
+      signInUnavailable: null,
+      serverDocs: null,
+      detectedBy: 'initialize',
+    });
   });
 
   it('server errors and non-MCP answers → unknown', async () => {
@@ -734,6 +739,7 @@ describe('mirror and requests (plan §2.7)', () => {
       failure: { kind: 'insufficient_scope', scopes: ['repo'] },
       serverDocs: null,
       checkedAt: '2026-12-07T10:00:00.000Z',
+      clientSource: 'shared',
     });
     const text = JSON.stringify(m);
     for (const secret of ['gho_SECRET', 'ghr_SECRET', 'Forbidden', 'DEV-SECRET'])

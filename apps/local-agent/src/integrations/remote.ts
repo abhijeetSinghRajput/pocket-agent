@@ -3,11 +3,15 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   capabilitiesFor,
+  classifyChallenge,
   connectorById,
   connectorFor,
   labelProblem,
   managedScopes,
+  nextAuthState,
+  stickyProbeKind,
   type ConnectorDefinition,
+  type RequestKind,
   type ManagedStrategy,
 } from '@pocket-agent/core';
 import { openSealedSecret, SealError } from '@pocket-agent/core/sealed-secret';
@@ -34,7 +38,7 @@ import { checkConversion, ConvertRefusal, convertToConnector } from './convert.j
 import { isPending, type IntegrationConfig, type IntegrationInput } from './config.js';
 import type { McpGateway } from './gateway.js';
 import { exchangeCodeWithIdentity, type FetchFn, type PhoneSignIns } from './google-oauth.js';
-import { probeServer } from './auth-probe.js';
+import { probeServer, type DetectedBy } from './auth-probe.js';
 import { BlockedAddressError, guardedFetch, resolveChecked, type Resolver } from './net-guard.js';
 import {
   OAuthFlowError,
@@ -811,23 +815,88 @@ export class IntegrationRemote {
   }
 
   /** Checks how the server authenticates and keeps the result (best effort: never fails the request). */
-  private async probeAndStore(id: string): Promise<void> {
+  private async probeAndStore(
+    id: string,
+    at: { resourceMetadata?: string; detectedBy?: DetectedBy; challenged?: boolean } = {},
+  ): Promise<void> {
     const config = await this.deps.store.get(id);
     if (!config || config.transport.type === 'stdio' || config.auth.kind === 'google') return;
     const result = await probeServer(config.transport.url, this.fetchFor(config), {
       template: config.template,
+      ...(at.resourceMetadata ? { resourceMetadata: at.resourceMetadata } : {}),
+      ...(at.detectedBy ? { detectedBy: at.detectedBy } : {}),
     }).catch(() => null);
     if (!result) return;
+    const now = new Date(this.now()).toISOString();
     await this.deps.store.update(id, (c) => {
+      // Sticky (M8.3): once a challenge was seen, a later probe never makes the server "no sign-in" again.
+      const seen = c.probe?.authRequiredSeenAt ?? (at.challenged ? now : undefined);
+      const kind = stickyProbeKind(result.kind, seen ?? null);
       c.probe = {
-        kind: result.kind,
+        kind,
         signInUnavailable: result.signInUnavailable,
         serverDocs: result.serverDocs,
-        checkedAt: new Date((this.deps.now ?? Date.now)()).toISOString(),
+        checkedAt: now,
+        ...(result.detectedBy ? { detectedBy: result.detectedBy } : {}),
+        ...(kind === 'none' && result.provisional ? { provisional: true } : {}),
+        ...(seen ? { authRequiredSeenAt: seen } : {}),
+        ...(at.challenged
+          ? { lastRediscoveryAt: now }
+          : c.probe?.lastRediscoveryAt
+            ? { lastRediscoveryAt: c.probe.lastRediscoveryAt }
+            : {}),
+        ...(result.suggestedConnector ? { suggestedConnector: result.suggestedConnector } : {}),
       };
       if (result.oauth) c.oauth = result.oauth;
     });
     await this.deps.gateway.reload();
+  }
+
+  /**
+   * An authentication challenge on any request to a connection (M8.3: initialize, tools/list, tools/call, the
+   * stream). Connections with a sign-in refresh themselves (upstream); a pasted key is reported as rejected. A
+   * server with no credentials is re-discovered, at most once per 10 minutes, and is never "no sign-in" again.
+   * Runs in the request queue, so it never races a change from the app.
+   */
+  onAuthChallenge(
+    id: string,
+    input: { status: number; wwwAuthenticate: string | null; requestKind: RequestKind },
+  ): Promise<void> {
+    const run = this.queue.then(async () => {
+      const config = await this.deps.store.get(id);
+      if (!config || config.transport.type === 'stdio' || config.auth.kind === 'google') return;
+      const challenge = classifyChallenge({ ...input, serverUrl: config.transport.url });
+      if (!challenge) return;
+      const vault = await this.deps.vault.read().catch(() => null);
+      const stored = vault?.integrations[id];
+      const credential =
+        config.oauth && stored?.oauth ? 'oauth' : config.secrets.length && stored?.secrets ? 'key' : null;
+      const out = nextAuthState(
+        {
+          credential,
+          refreshed: false,
+          authRequiredSeenAt: config.probe?.authRequiredSeenAt ?? null,
+          lastRediscoveryAt: config.probe?.lastRediscoveryAt ?? null,
+        },
+        challenge,
+        this.now(),
+      );
+      if (out.action === 'rediscover') {
+        await this.probeAndStore(id, {
+          ...(challenge.resourceMetadata ? { resourceMetadata: challenge.resourceMetadata } : {}),
+          detectedBy: input.requestKind === 'tools/list' ? 'tools-list' : 'tool-call',
+          challenged: true,
+        });
+        this.deps.onChanged();
+      } else if (!config.probe?.authRequiredSeenAt && config.probe) {
+        await this.deps.store.update(id, (c) => {
+          if (c.probe) c.probe.authRequiredSeenAt = out.authRequiredSeenAt;
+        });
+        this.deps.onChanged();
+      }
+    });
+    this.queue = run.catch((err: Error) => this.deps.log?.('warn', `challenge ${id}: ${err.message}`));
+    return run.catch(() => undefined);
   }
 
   /** Managed sign-in scopes of a connection's registry connector (Gmail's equal MANAGED_GOOGLE_SCOPES). */

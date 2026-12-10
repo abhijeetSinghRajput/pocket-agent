@@ -440,6 +440,8 @@ export class AgentService {
       log: opts.log,
       accounts: opened.accounts,
     });
+    // M8.3: a challenge on any request re-checks how the server signs in (rate-limited, sticky).
+    this.integrations.onAuthChallenge = (id, c) => void this.integrationRemote.onAuthChallenge(id, c);
     this.integrations.onChanged = () => this.scheduleSnapshot();
     // Integration approvals go to the phone through the same path as every other approval.
     this.integrations.approver = new PhoneApprover({

@@ -106,6 +106,17 @@ export const ProbeInfo = z.object({
   /** A documentation link the server advertised (https only). */
   serverDocs: z.string().max(300).nullable().default(null),
   checkedAt: z.string(),
+  // ---- Milestone 8.3 (3.6.0+; optional: older PCs drop them when they rewrite the file)
+  /** Where sign-in was detected. */
+  detectedBy: z.enum(['initialize', 'tools-list', 'well-known', 'tool-call']).optional(),
+  /** `kind: none` not yet proven by a tool call that succeeded without credentials. */
+  provisional: z.boolean().optional(),
+  /** First authentication challenge ever seen: afterwards never `none` again (sticky). */
+  authRequiredSeenAt: z.string().optional(),
+  /** Last re-discovery after a runtime challenge (at most one per 10 minutes). */
+  lastRediscoveryAt: z.string().optional(),
+  /** The registry connector this server is (switch to it to sign in). */
+  suggestedConnector: z.string().max(40).nullable().optional(),
 });
 export type ProbeInfo = z.infer<typeof ProbeInfo>;
 

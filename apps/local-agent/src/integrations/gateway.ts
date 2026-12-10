@@ -1,3 +1,4 @@
+import type { RequestKind } from '@pocket-agent/core';
 import type { CallToolResult, ElicitRequest, ElicitResult, Tool } from '@modelcontextprotocol/client';
 import { baseName, composeName, gatedPolicy, isReadOnlyTool, providerName } from '@pocket-agent/core';
 import { EmailReceipt, type EmailDraft, type IntegrationMirror } from '@pocket-agent/protocol';
@@ -216,6 +217,10 @@ export class McpGateway {
   private providerSettings: IntegrationsFile['providers'] = {};
   private identities = new Map<string, NonNullable<IntegrationMirror['identity']>>();
   approver: Approver;
+  /** Authentication challenges from any connection (M8.3); set by the service to the request handler. */
+  onAuthChallenge:
+    | ((id: string, c: { status: number; wwwAuthenticate: string | null; requestKind: RequestKind }) => void)
+    | null = null;
   /** Chat approvals ("Allow for this chat"), in memory only. */
   readonly grants: ChatGrants;
 
@@ -986,6 +991,7 @@ export class McpGateway {
       ...(tokens && accessToken ? { accessToken, invalidateToken: () => tokens.invalidate() } : {}),
       onElicitation: (prompt, call) => this.onElicitation(config.id, prompt, call),
       onTools: (tools) => this.onTools(config.id, tools),
+      onAuthChallenge: (c) => this.onAuthChallenge?.(config.id, c),
       ...(this.opts.fetch ? { fetch: this.opts.fetch } : {}),
       ...(this.opts.log ? { log: this.opts.log } : {}),
       ...(this.opts.version ? { clientVersion: this.opts.version } : {}),

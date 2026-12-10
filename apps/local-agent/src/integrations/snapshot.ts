@@ -174,6 +174,16 @@ function connectionOf(
     serverDocs: config.probe?.serverDocs ?? null,
     checkedAt: config.probe?.checkedAt ?? null,
     ...(suggestedConnectorOf(config) ? { suggestedConnector: suggestedConnectorOf(config) } : {}),
+    // M8.3: how sign-in was detected, whether "none" is still unproven, and the sticky first challenge.
+    ...(config.probe?.detectedBy ? { detectedBy: config.probe.detectedBy } : {}),
+    ...(config.probe?.provisional ? { provisional: true } : {}),
+    ...(config.probe?.authRequiredSeenAt ? { authRequiredSeenAt: config.probe.authRequiredSeenAt } : {}),
+    ...(o
+      ? {
+          clientSource:
+            o.method === 'device' ? ('shared' as const) : o.registrationEndpoint ? ('dcr' as const) : null,
+        }
+      : {}),
   };
 }
 

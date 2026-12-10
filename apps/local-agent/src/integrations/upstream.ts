@@ -1,3 +1,4 @@
+import type { RequestKind } from '@pocket-agent/core';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   Client,
@@ -72,6 +73,11 @@ export interface UpstreamDeps {
   resolver?: Resolver;
   /** Every fresh tool list, before it is used (tool fingerprints, plan §9.4). */
   onTools?: (tools: Tool[]) => void;
+  /**
+   * An authentication challenge (401, or 403) on any request (M8.3): initialize, tools/list, tools/call, the
+   * stream. Not awaited: a call never waits for re-discovery.
+   */
+  onAuthChallenge?: (c: { status: number; wwwAuthenticate: string | null; requestKind: RequestKind }) => void;
   fetch?: FetchFn;
   log?: (level: 'info' | 'warn', msg: string) => void;
   now?: () => number;
@@ -445,6 +451,17 @@ export class Upstream {
           .then((t) => this.redact(t).slice(0, 300))
           .catch(() => '');
         this.authSignal = { status: res.status, wwwAuthenticate: res.headers.get('www-authenticate'), body };
+        if (res.status !== 400) {
+          try {
+            this.deps.onAuthChallenge?.({
+              status: res.status,
+              wwwAuthenticate: res.headers.get('www-authenticate'),
+              requestKind: requestKindOf(init),
+            });
+          } catch {
+            /* reporting never breaks the request */
+          }
+        }
       } else if (res.ok) {
         this.authSignal = null;
       }
@@ -454,6 +471,20 @@ export class Upstream {
     return t.type === 'http'
       ? new StreamableHTTPClientTransport(url, { fetch: authed })
       : new SSEClientTransport(url, { fetch: authed });
+  }
+}
+
+/** Which MCP exchange a request is (its JSON-RPC method; a GET is the event stream). */
+function requestKindOf(init: RequestInit | undefined): RequestKind {
+  if ((init?.method ?? 'GET').toUpperCase() === 'GET') return 'stream';
+  try {
+    const m =
+      typeof init?.body === 'string' ? (JSON.parse(init.body) as { method?: unknown }).method : undefined;
+    // `server/discover` is the 2026 protocol's handshake (what `initialize` was).
+    if (m === 'initialize' || m === 'server/discover') return 'initialize';
+    return m === 'tools/list' || m === 'tools/call' ? m : 'other';
+  } catch {
+    return 'other';
   }
 }
 

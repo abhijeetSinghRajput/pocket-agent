@@ -13,6 +13,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { Circle, Defs, LinearGradient, Path, Stop, Svg } from 'react-native-svg';
+import { RunningTerminal } from '@/ui/running-terminal';
 import { alpha, radius, useTheme, type Colors } from '@/lib/theme';
 import { AgentsIcon } from '@/ui/agents-icon';
 import { Dot, T, type Tone } from '@/ui/core';
@@ -381,7 +382,7 @@ export function SessionAvatar({
           {working ? (
             <PresenceSpinner color={dotColor(c, s.variant)} size={d.dot - 2} />
           ) : terminalRunning ? (
-            <SquareTerminal size={d.dot + 2} color={c.success} strokeWidth={2.4} />
+            <RunningTerminal size={d.dot + 2} color={c.success} />
           ) : (
             <Dot color={dotColor(c, s.variant)} size={d.dot - 4} pulse={s.pulse} />
           )}

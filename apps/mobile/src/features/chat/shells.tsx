@@ -3,14 +3,26 @@ import * as Clipboard from 'expo-clipboard';
 import { ArrowDown, Check, ChevronRight, Copy, Square, SquareTerminal } from 'lucide-react-native';
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { ScrollView, Text, useWindowDimensions, View } from 'react-native';
-import Animated, { useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
+import Animated, {
+  cancelAnimation,
+  Easing,
+  interpolate,
+  useAnimatedStyle,
+  useDerivedValue,
+  useReducedMotion,
+  useSharedValue,
+  withRepeat,
+  withTiming,
+} from 'react-native-reanimated';
 import { cleanTerminal, elapsed } from '@pocket-agent/core';
 import { stopShell, useShellOutput, useShells } from '@/lib/shells';
 import { ease, enter } from '@/lib/motion';
 import { fonts, radius, useTheme } from '@/lib/theme';
 import { Button, IconButton, Press, T, tap } from '@/ui/core';
 import { Notice, Skeleton } from '@/ui/feedback';
+import { RunningTerminal } from '@/ui/running-terminal';
 import { Sheet } from '@/ui/sheet';
+import { SHIMMER_WIDTH, ShimmerLetter } from '@/ui/shimmer-letter';
 
 /**
  * Live shells in a chat: a "2 shells running" chip above the message box; tapped, a sheet with the shell's
@@ -39,6 +51,50 @@ function Pulse({ color }: { color: string }) {
   }, [o]);
   const style = useAnimatedStyle(() => ({ opacity: o.value }));
   return <Animated.View style={[{ width: 7, height: 7, borderRadius: 4, backgroundColor: color }, style]} />;
+}
+
+/** "2 shells running" with a soft highlight sweeping through it; plain text with reduced motion. */
+function ShellRunningLabel({ text }: { text: string }) {
+  const { c } = useTheme();
+  const reduce = useReducedMotion();
+  const progress = useSharedValue(0);
+  const letters = [...text];
+  const count = letters.length;
+  const position = useDerivedValue(() =>
+    interpolate(
+      progress.get(),
+      [0, 0.07, 0.18, 1],
+      [-SHIMMER_WIDTH, -SHIMMER_WIDTH, count + SHIMMER_WIDTH, count + SHIMMER_WIDTH],
+    ),
+  );
+
+  useEffect(() => {
+    if (reduce) return;
+    progress.set(withRepeat(withTiming(1, { duration: 3000, easing: Easing.linear }), -1));
+    return () => cancelAnimation(progress);
+  }, [progress, reduce]);
+
+  if (reduce)
+    return (
+      <T variant="smallMedium" tone="muted">
+        {text}
+      </T>
+    );
+  // The chip's button already announces the label: the animated letters are decoration only.
+  return (
+    <View aria-hidden importantForAccessibility="no-hide-descendants" style={{ flexDirection: 'row' }}>
+      {letters.map((char, index) => (
+        <ShimmerLetter
+          key={index}
+          char={char}
+          index={index}
+          position={position}
+          base={c.mutedForeground}
+          light={c.foreground}
+        />
+      ))}
+    </View>
+  );
 }
 
 function statusLine(s: ShellInfo, now: number): string {
@@ -96,8 +152,8 @@ function RunningShells({
             borderColor: c.border,
           }}
         >
-          <Pulse color={c.success} />
-          <T variant="smallMedium">{label}</T>
+          <RunningTerminal size={15} color={c.success} />
+          <ShellRunningLabel text={label} />
         </Press>
       </Animated.View>
       <Sheet

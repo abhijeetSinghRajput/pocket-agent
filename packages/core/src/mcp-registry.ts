@@ -400,8 +400,9 @@ export const CONNECTOR_DEFINITIONS: readonly ConnectorDefinition[] = [
     match: { templates: [], hosts: ['mcp.deepwiki.com'] },
   },
   {
-    // Planned (M8.2 turns it on): Google's Calendar MCP server, signed in with Pocket Agent's Google app. The scopes
-    // cover all 9 tools (test/fixtures/google-calendar-auth.json: Google's own per-tool metadata, 2026-12-10).
+    // Active since M8.2: Google's Calendar MCP server, signed in with Pocket Agent's Google app. Its catalog listing
+    // stays catalog v2 only, behind its server switch and bound completion. The scopes cover all 9 tools
+    // (test/fixtures/google-calendar-auth.json: Google's own per-tool metadata, 2026-12-10).
     id: 'google-calendar',
     catalog: {
       template: 'google_calendar',
@@ -425,7 +426,7 @@ export const CONNECTOR_DEFINITIONS: readonly ConnectorDefinition[] = [
       },
       sensitive: ['create_event', 'update_event', 'delete_event', 'respond_to_event'],
     },
-    release: 'planned',
+    release: 'active',
     auth: [
       {
         kind: 'managed',

@@ -82,9 +82,22 @@ describe('catalog v2 (apps that ask for it)', () => {
     });
   });
 
-  it('never lists planned Google Calendar, whatever the switches say (M8.2 turns it on)', () => {
-    for (const bound of [false, true]) {
-      expect(v2(on, bound).catalog.map((e) => e.template)).not.toContain('google_calendar');
-    }
+  it('lists Google Calendar only with its switch on, bound completion required and a 3.6.0+ PC', () => {
+    const has = (flags: Record<string, boolean>, bound: boolean, over: Partial<Device> = {}) =>
+      v2(flags, bound, over).catalog.some((e) => e.template === 'google_calendar');
+    expect(has({}, false)).toBe(false);
+    expect(has(on, false)).toBe(false);
+    expect(has({}, true)).toBe(false);
+    expect(has(on, true, { agentVersion: '3.5.7' })).toBe(false);
+    expect(has(on, true)).toBe(true);
+    expect(v2(on, true).catalog.map((e) => e.template)).toEqual([
+      'gmail',
+      'google_calendar',
+      'github',
+      'filesystem',
+      'remote',
+    ]);
+    // Catalog v1 never changes, whatever the switches say.
+    expect(JSON.stringify(integrationsView(device(), true).catalog)).toBe(recorded);
   });
 });

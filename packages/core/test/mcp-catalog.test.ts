@@ -103,6 +103,7 @@ describe('listing and template validation', () => {
     expect(ACTIVE_CONNECTORS.filter((d) => d.catalog).map((d) => d.id)).toEqual([
       'github',
       'gmail',
+      'google-calendar',
       'filesystem',
     ]);
   });

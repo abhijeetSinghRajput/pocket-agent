@@ -63,14 +63,15 @@ describe('registry auth strategies', () => {
     expect(managedScopes(managedOf(def('gmail')))).toEqual(MANAGED_GOOGLE_SCOPES);
   });
 
-  it('keeps planned Google Calendar out of every existing lookup', () => {
-    expect(def('google-calendar').release).toBe('planned');
-    expect(connectorById('google-calendar')).toBeNull();
-    expect(ACTIVE_CONNECTORS.some((d) => d.id === 'google-calendar')).toBe(false);
-    expect(connectorFor({ url: 'https://calendarmcp.googleapis.com/mcp/v1' })).toBeNull();
-    expect(connectorFor({ template: 'google_calendar' })).toBeNull();
-    expect(PROVIDER_CAPABILITIES['google-calendar']).toBeUndefined();
-    expect(capabilitiesFor('google-calendar').identity).toBe('none');
+  it('has Google Calendar active since M8.2, and keeps planned entries out of every lookup', () => {
+    expect(def('google-calendar').release).toBe('active');
+    expect(connectorById('google-calendar')?.id).toBe('google-calendar');
+    expect(connectorFor({ url: 'https://calendarmcp.googleapis.com/mcp/v1' })?.id).toBe('google-calendar');
+    expect(connectorFor({ template: 'google_calendar' })?.id).toBe('google-calendar');
+    expect(PROVIDER_CAPABILITIES['google-calendar']?.identity).toBe('oidc');
+    expect(capabilitiesFor('google-calendar').identity).toBe('oidc');
+    // The planned mechanism itself: only active entries reach the lookups.
+    expect(ACTIVE_CONNECTORS).toEqual(CONNECTOR_DEFINITIONS.filter((d) => d.release === 'active'));
   });
 
   it('asks Calendar scopes that cover every Calendar tool (Google’s own per-tool metadata)', () => {

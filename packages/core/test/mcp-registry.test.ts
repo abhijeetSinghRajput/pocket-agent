@@ -20,7 +20,8 @@ import {
 
 /**
  * Every lookup that existed before the registry (M8.1.1), recorded from the code at 03728cd
- * (test/fixtures/registry-baseline.json). The registry must reproduce them exactly.
+ * (test/fixtures/registry-baseline.json), evaluated on the SAME recorded inputs. Since M8.2 the only allowed
+ * differences are Google Calendar becoming active (`calendarDelta`): anything else is a regression.
  */
 const baseline = JSON.parse(
   readFileSync(new URL('./fixtures/registry-baseline.json', import.meta.url), 'utf8'),
@@ -28,21 +29,12 @@ const baseline = JSON.parse(
 
 const json = (v: unknown) => (v === undefined ? null : (JSON.parse(JSON.stringify(v)) as unknown));
 
+type In = { in: unknown; out: unknown };
+const inputsOf = (key: string) => (baseline[key] as In[]).map((x) => x.in);
+
+/** The recorded lookups, recomputed now on the recorded inputs. */
 function currentLookups() {
-  const ids = [...CONNECTORS.map((c) => c.id), 'filesystem', 'remote:example.com', 'custom-x', 'unknown', ''];
-  const templates = ['gmail', 'github', 'filesystem', 'remote', 'custom', 'google_calendar', ''];
-  const urls = [
-    ...CONNECTORS.flatMap((c) => c.hosts.map((h) => `https://${h}/mcp`)),
-    'https://MCP.NOTION.COM./mcp',
-    'http://mcp.notion.com/mcp',
-    'https://mcp.notion.com:8443/mcp',
-    'https://user:pw@mcp.notion.com/mcp',
-    'https://evil.mcp.notion.com/mcp',
-    'https://mcp.notion.com.evil.com/mcp',
-    'https://calendarmcp.googleapis.com/mcp/v1',
-    'not a url',
-    null,
-  ];
+  const ids = Object.keys(baseline['capabilitiesFor'] as object);
   return {
     CONNECTORS: json(CONNECTORS),
     PROVIDER_CAPABILITIES: json(PROVIDER_CAPABILITIES),
@@ -53,39 +45,93 @@ function currentLookups() {
     sharedSignInFor: Object.fromEntries(ids.map((i) => [i, json(sharedSignInFor(i))])),
     credentialGuideFor: Object.fromEntries(ids.map((i) => [i, json(credentialGuideFor(i))])),
     providerName: Object.fromEntries(ids.map((i) => [i, providerName(i, 'fallback')])),
-    connectorFor: [
-      ...templates.map((t) => ({ in: { template: t }, out: connectorFor({ template: t })?.id ?? null })),
-      ...urls.map((u) => ({ in: { url: u }, out: connectorFor({ url: u })?.id ?? null })),
-      {
-        in: { template: 'gmail', url: 'https://api.githubcopilot.com/' },
-        out: connectorFor({ template: 'gmail', url: 'https://api.githubcopilot.com/' })?.id ?? null,
-      },
-    ],
-    mcpHost: urls.map((u) => ({ in: u, out: mcpHost(u) })),
-    providerOf: [
-      { id: 'gmail', template: 'gmail', url: 'https://gmailmcp.googleapis.com/mcp/v1' },
-      { id: 'fs', template: 'filesystem', url: null },
-      { id: 'n1', template: 'remote', url: 'https://mcp.notion.com/mcp' },
-      { id: 'r1', template: 'remote', url: 'https://calendarmcp.googleapis.com/mcp/v1' },
-      { id: 'my_tool', template: 'custom', url: null },
-      { id: 'x', template: 'remote', url: 'https://a.example', provider: 'github' },
-    ].map((m) => ({ in: m, out: providerOf(m) })),
+    connectorFor: (inputsOf('connectorFor') as { template?: string; url?: string | null }[]).map((i) => ({
+      in: i,
+      out: connectorFor(i)?.id ?? null,
+    })),
+    mcpHost: (inputsOf('mcpHost') as (string | null)[]).map((u) => ({ in: u, out: mcpHost(u) })),
+    providerOf: (inputsOf('providerOf') as Parameters<typeof providerOf>[0][]).map((m) => ({
+      in: m,
+      out: providerOf(m),
+    })),
   };
 }
 
-describe('MCP registry: the lookups derived from it are unchanged', () => {
-  it('reproduces every pre-registry lookup exactly', () => {
-    expect(currentLookups()).toEqual(baseline);
+const CALENDAR_URL = 'https://calendarmcp.googleapis.com/mcp/v1';
+
+/** The baseline with exactly the M8.2 change applied: Google Calendar is an active connector. */
+function calendarDelta(): Record<string, unknown> {
+  const e = structuredClone(baseline) as Record<string, unknown> & {
+    CONNECTORS: unknown[];
+    PROVIDER_CAPABILITIES: Record<string, unknown>;
+    PROVIDER_READ_TOOLS: Record<string, unknown>;
+    connectorFor: { in: { template?: string; url?: string | null }; out: string | null }[];
+    providerOf: {
+      in: { id: string; template: string; url: string | null; provider?: string };
+      out: string;
+    }[];
+  };
+  e.CONNECTORS.push(json(CONNECTORS.find((c) => c.id === 'google-calendar')));
+  e.PROVIDER_CAPABILITIES['google-calendar'] = json(PROVIDER_CAPABILITIES['google-calendar']);
+  e.PROVIDER_READ_TOOLS['google-calendar'] = [
+    'list_calendars',
+    'list_events',
+    'get_event',
+    'search_events',
+    'suggest_time',
+  ];
+  for (const x of e.connectorFor) {
+    if (x.in.template === 'google_calendar' || (!x.in.template && x.in.url === CALENDAR_URL)) {
+      x.out = 'google-calendar';
+    }
+  }
+  // A record with no stored provider (only possible before Milestone 7) is now grouped as Google Calendar.
+  // Stored providers always win: an existing connection keeps "remote:calendarmcp.googleapis.com".
+  for (const x of e.providerOf) if (!x.in.provider && x.in.url === CALENDAR_URL) x.out = 'google-calendar';
+  return e;
+}
+
+describe('MCP registry: the lookups derived from it change only by Google Calendar', () => {
+  it('reproduces every pre-registry lookup, plus exactly the Google Calendar entries', () => {
+    expect(currentLookups()).toEqual(calendarDelta());
   });
 
-  it.each(Object.keys(baseline))('%s is unchanged', (name) => {
-    expect((currentLookups() as Record<string, unknown>)[name]).toEqual(baseline[name]);
+  it.each(Object.keys(baseline))('%s differs from the baseline only by Google Calendar', (name) => {
+    expect((currentLookups() as Record<string, unknown>)[name]).toEqual(calendarDelta()[name]);
   });
 
-  it('keeps CONNECTORS in the same order with exactly the same fields', () => {
-    expect(CONNECTORS.map((c) => c.id)).toEqual(
-      (baseline['CONNECTORS'] as { id: string }[]).map((c) => c.id),
-    );
+  it('describes Google Calendar exactly', () => {
+    const c = CONNECTORS.find((x) => x.id === 'google-calendar')!;
+    expect(c).toMatchObject({
+      name: 'Google Calendar',
+      templates: ['google_calendar'],
+      hosts: ['calendarmcp.googleapis.com'],
+      website: 'https://calendar.google.com',
+    });
+    expect(c.icon?.paths).toHaveLength(9);
+    expect(c.asset?.source).toBe('https://commons.wikimedia.org/wiki/File:Google_Calendar_icon_(2020).svg');
+    expect(capabilitiesFor('google-calendar')).toMatchObject({ identity: 'oidc', multiple: true });
+    expect(sharedSignInFor('google-calendar')).toBeNull();
+    expect(credentialGuideFor('google-calendar')).toBeNull();
+    expect(providerName('google-calendar', 'x')).toBe('Google Calendar');
+  });
+
+  it('keeps an existing connection’s stored provider (no automatic regrouping)', () => {
+    expect(
+      providerOf({
+        id: 'google_calendar',
+        template: 'remote',
+        url: CALENDAR_URL,
+        provider: 'remote:calendarmcp.googleapis.com',
+      }),
+    ).toBe('remote:calendarmcp.googleapis.com');
+  });
+
+  it('keeps the earlier CONNECTORS order and fields, with Google Calendar appended', () => {
+    expect(CONNECTORS.map((c) => c.id)).toEqual([
+      ...(baseline['CONNECTORS'] as { id: string }[]).map((c) => c.id),
+      'google-calendar',
+    ]);
     for (const c of CONNECTORS) {
       expect(Object.keys(c).sort()).toEqual(['asset', 'hosts', 'icon', 'id', 'name', 'templates', 'website']);
     }

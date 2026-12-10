@@ -47,13 +47,29 @@ function current() {
   ) as Record<string, unknown>;
 }
 
+/** The baseline with exactly the M8.2 change: Google Calendar is a template too (catalog order: after Gmail). */
+function withCalendar(): Record<string, unknown> {
+  const e = structuredClone(baseline) as Record<string, unknown> & {
+    ids: string[];
+    meta: { id: string; title: string; description: string; needs: string }[];
+  };
+  e.ids = ['gmail', 'google_calendar', 'github', 'filesystem'];
+  e.meta.splice(1, 0, {
+    id: 'google_calendar',
+    title: 'Google Calendar',
+    description: "Google's official Calendar MCP server. Connect with your Google account.",
+    needs: 'google-sign-in',
+  });
+  return e;
+}
+
 describe('PC templates from the registry', () => {
-  it('reproduce everything recorded before the registry', () => {
-    expect(current()).toEqual(baseline);
+  it('reproduce everything recorded before the registry, plus exactly the Google Calendar template', () => {
+    expect(current()).toEqual(withCalendar());
   });
 
-  it.each(Object.keys(baseline))('%s is unchanged', (key) => {
-    expect(current()[key]).toEqual(baseline[key]);
+  it.each(Object.keys(baseline))('%s differs from the baseline only by Google Calendar', (key) => {
+    expect(current()[key]).toEqual(withCalendar()[key]);
   });
 
   it('build fresh arrays (a caller changing one never changes the registry)', () => {
@@ -62,7 +78,20 @@ describe('PC templates from the registry', () => {
     expect(cat.TEMPLATES['gmail']!.build({}).sensitive).not.toContain('x');
   });
 
-  it('do not build planned connectors yet', () => {
-    expect(cat.TEMPLATES['google_calendar']).toBeUndefined();
+  it('build Google Calendar from the registry (Google sign-in, its scopes, its sensitive tools)', () => {
+    expect(cat.TEMPLATES['google_calendar']!.build({})).toEqual({
+      id: 'google_calendar',
+      name: 'Google Calendar',
+      template: 'google_calendar',
+      transport: { type: 'http', url: 'https://calendarmcp.googleapis.com/mcp/v1', headers: {} },
+      auth: {
+        kind: 'google',
+        scopes: [
+          'https://www.googleapis.com/auth/calendar.events',
+          'https://www.googleapis.com/auth/calendar.calendarlist.readonly',
+        ],
+      },
+      sensitive: ['create_event', 'update_event', 'delete_event', 'respond_to_event'],
+    });
   });
 });

@@ -179,6 +179,12 @@ describe('status', () => {
       label: 'Access refused',
       hint: expect.stringContaining('Sign in again'),
     });
+    const google = {
+      ...gh(conn({ failure: { kind: 'forbidden', scopes: [] } })),
+      auth: 'google' as const,
+      google: { signedIn: true, email: null },
+    };
+    expect(integrationStatus(google).hint).toMatch(/API isn’t enabled.*Reconnect with Google/);
     expect(integrationStatus(gh(conn({ kind: 'manual', signIn: null })))).toMatchObject({
       label: 'Needs a key',
     });

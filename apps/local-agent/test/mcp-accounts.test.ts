@@ -702,20 +702,64 @@ describe('copy once, defaults, revisions, removal', () => {
     expect(file.integrations.map((c) => c.id)).toEqual([b.id]);
   });
 
-  it('a successful Test keeps the mirror on the current revision, so the next sign-out is not stale (live bug)', async () => {
+  it('the mirror always carries the stored revision: Test, label, default, sign-out, PC-side change, remove (live bug)', async () => {
     const { p, a } = await two(await newHome());
     await p.o.vault.setSecret(a.id, 'Authorization', 'tok-personal');
     await p.gateway.reload();
-    const before = (await p.o.store.require(a.id)).connectionRevision!;
+    const snap = () => buildSnapshot({ store: p.o.store, vault: p.o.vault, gateway: p.gateway });
+    // What the app reads for this connection, and what the PC checks against.
+    const mirrored = async () => (await snap()).integrations.find((x) => x.id === a.id)?.connectionRevision;
+    const stored = async () => (await p.o.store.require(a.id)).connectionRevision;
+    const inSync = async () => {
+      const m = await mirrored();
+      expect(m).toBe(await stored());
+      return m!;
+    };
+
+    // Test: writes "last worked" (revision +1).
+    const r0 = await inSync();
     expect(code(await p.ask({ action: 'test', integrationId: a.id }))).toBe('ok');
-    const stored = (await p.o.store.require(a.id)).connectionRevision!;
-    expect(stored).toBeGreaterThan(before);
-    // What the app reads (the gateway's view, sent in the mirror) is the stored revision.
-    const shown = p.gateway.parts().find((x) => x.config.id === a.id)!.config.connectionRevision;
-    expect(shown).toBe(stored);
+    const r1 = await inSync();
+    expect(r1).toBeGreaterThan(r0);
+    // Label, sent with the mirrored revision.
     expect(
-      code(await p.ask({ action: 'google_signout', integrationId: a.id }, { ifConnectionRevision: shown })),
+      code(
+        await p.ask({ action: 'update', integrationId: a.id, label: 'Home' }, { ifConnectionRevision: r1 }),
+      ),
     ).toBe('ok');
+    const r2 = await inSync();
+    // Default account: its own revision, mirrored from the file too.
+    const before = await snap();
+    expect(
+      code(
+        await p.ask({
+          action: 'set_default',
+          provider: 'gmail',
+          connectionId: a.connectionId!,
+          ifDefaultsRevision: before.defaultsRevision!,
+        }),
+      ),
+    ).toBe('ok');
+    expect((await snap()).defaultsRevision).toBe((await p.o.store.read()).defaultsRevision);
+    // Sign-out (a touch: revision +1, no reload of the gateway).
+    const r3 = await inSync();
+    expect(
+      code(await p.ask({ action: 'google_signout', integrationId: a.id }, { ifConnectionRevision: r3 })),
+    ).toBe('ok');
+    const r4 = await inSync();
+    expect(r4).toBeGreaterThan(r3);
+    // A change made on the PC itself (CLI, another process): the gateway hasn't reloaded, the mirror still matches.
+    await p.o.store.update(a.id, (c) => {
+      c.lastOkAt = new Date().toISOString();
+    });
+    const r5 = await inSync();
+    expect(r5).toBeGreaterThan(r4);
+    // Removal with the mirrored revision.
+    expect(code(await p.ask({ action: 'remove', integrationId: a.id }, { ifConnectionRevision: r5 }))).toBe(
+      'ok',
+    );
+    expect((await snap()).integrations.some((x) => x.id === a.id)).toBe(false);
+    expect(r2).toBeGreaterThan(r1);
   });
 
   it('per-connection revisions: a change to one account never stales the other; replays do nothing twice', async () => {

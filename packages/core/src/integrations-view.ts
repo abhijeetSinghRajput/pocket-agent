@@ -216,9 +216,12 @@ function liveStatus(i: IntegrationMirror): IntegrationStatusView {
     };
     // A sign-in or key card explains the rest; these two need words of their own (Google connections have no card).
     const hint: Partial<Record<typeof conn.failure.kind, string>> = {
-      insufficient_scope: 'Sign in again and allow everything it asks for.',
+      insufficient_scope:
+        'Some access wasn’t granted. Sign in again and allow everything it asks for, then Test.',
       forbidden:
-        'The service refused this sign-in. Sign in again; if it keeps happening, the service hasn’t allowed this access yet.',
+        i.auth === 'google'
+          ? 'Google refused this account’s access to the service. Usually its API isn’t enabled for Pocket Agent yet, or a Google Workspace admin blocks it. Tap Reconnect with Google, then Test; if it still fails, the service has to be enabled first.'
+          : 'The service refused this sign-in: the account may not have access, or the service blocks this app. Sign in again (with an account that has access), then Test.',
     };
     return { label: label[conn.failure.kind], tone: 'danger', hint: hint[conn.failure.kind] ?? null };
   }

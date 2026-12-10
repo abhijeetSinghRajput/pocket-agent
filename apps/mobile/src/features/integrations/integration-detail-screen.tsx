@@ -199,6 +199,10 @@ export function IntegrationDetailScreen({
     serverDocs: i.connection?.serverDocs ?? null,
   });
 
+  // Pocket Agent's own Google sign-in can't be used with this PC (not Windows, or its agent is too old).
+  const managedOff = data?.managedGoogle === false;
+  // The owner chose (or this connection already uses) a developer's own Google client.
+  const ownClient = (googleMode ?? i.google?.mode) === 'custom';
   const signIn = () =>
     void act('google', async () => {
       const mode = googleSignInMode({
@@ -386,13 +390,15 @@ export function IntegrationDetailScreen({
             ) : (
               <>
                 <T variant="small" tone="muted">
-                  Connect your Google account to this PC. You can add an optional account label afterward.
+                  {managedOff
+                    ? 'Signing in with Google needs a Windows PC with an up-to-date Pocket Agent. Update it on the PC (pocket-agent update), then come back here.'
+                    : 'Connect your Google account to this PC. You can add an optional account label afterward.'}
                 </T>
                 <Button
                   label="Connect with Google"
                   style={{ marginTop: 10 }}
                   loading={busy === 'google'}
-                  disabled={disabled}
+                  disabled={disabled || (managedOff && ownClient !== true)}
                   testID="google-sign-in"
                   onPress={signIn}
                 />
@@ -406,15 +412,13 @@ export function IntegrationDetailScreen({
                     {advancedGoogle && (
                       <>
                         <Toggle
-                          label="Use my own OAuth client"
-                          value={data?.managedGoogle === false || (googleMode ?? i.google?.mode) === 'custom'}
-                          disabled={data?.managedGoogle === false}
+                          label="Developers: use my own OAuth client"
+                          value={ownClient}
                           onChange={(value) => setGoogleMode(value ? 'custom' : 'managed')}
                         />
                         <T variant="small" tone="muted">
-                          {data?.managedGoogle === false
-                            ? 'Connecting with Pocket Agent isn’t available for this PC yet, so the Google client configured on this PC is used.'
-                            : 'Custom OAuth uses the Google client configured on this PC. Leave this off to connect with Pocket Agent.'}
+                          Only for developers who set up their own Google OAuth client on this PC. Leave this
+                          off to sign in with Google through Pocket Agent.
                         </T>
                       </>
                     )}

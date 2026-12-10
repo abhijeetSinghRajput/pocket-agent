@@ -665,7 +665,10 @@ Developers with their own Google client: ${bold('pocket-agent mcp google client 
       if (config.auth.kind !== 'google') fail(`${id} does not use Google sign-in.`);
       const client = await vault.getGoogleClient();
       if (!client)
-        fail('No Google client on this PC yet: pocket-agent mcp google client --file <client_secret.json>');
+        fail(
+          `Sign in from the Pocket Agent app instead: Integrations → ${config.name} → Connect with Google.
+(This command is for developers with their own Google client: pocket-agent mcp google client --file <client_secret.json>)`,
+        );
       const pending = buildAuthUrl(client, signInScopes(config.auth.scopes));
       console.log(`Open this address and approve:\n\n${pending.url}\n`);
       let code: string;

@@ -271,8 +271,14 @@ export async function buildSnapshot(deps: {
     providers: file.providers,
     ...deps.extras,
   };
+  // Each connection as stored now (its revision, label, settings), with the gateway's live status. The gateway's own
+  // copy can trail the file after a write (a Test's "last worked", a sign-out's touch, a CLI change); a mirror built
+  // from it would hand the app an old revision, and its next guarded change would be refused as stale.
+  const stored = new Map(file.integrations.map((c) => [c.id, c]));
   const integrations = validMirrors(
-    deps.gateway.parts().map(({ config, status }) => mirrorOf(config, status, vault, extras)),
+    deps.gateway
+      .parts()
+      .map(({ config, status }) => mirrorOf(stored.get(config.id) ?? config, status, vault, extras)),
     deps.log,
   ).slice(0, 50);
   const migrated = file.integrations.some((c) => c.connectionId);

@@ -56,6 +56,7 @@ export const INTEGRATION_ERROR_CODES = [
   'setup_incomplete',
   // Milestone 8: a registry connector's server added as a custom one
   'use_connector',
+  'not_available',
   // the app's network
   'unreachable',
   'bad_response',
@@ -113,6 +114,7 @@ const MESSAGES: Record<IntegrationErrorKey, string> = {
   account_mismatch:
     'You signed in with a different account than this connection uses. Nothing changed; sign in with the same account.',
   label_taken: 'Another account here already has this name. Pick a different one.',
+  not_available: 'This isn’t available yet.',
   use_connector:
     'Pocket Agent knows this service: add it from the catalog (or switch the existing connection) to sign in with it.',
   setup_expired: 'This setup took longer than 24 hours and was removed. Add the account again.',

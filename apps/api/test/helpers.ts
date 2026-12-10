@@ -37,6 +37,8 @@ export async function startTestApp(
     integrationWaitMs?: number;
     chatProjectionShadowEnabled?: boolean;
     chatProjectionIncrementalEnabled?: boolean;
+    /** Extra environment for this app (e.g. Milestone 8 switches). */
+    env?: Record<string, string>;
   } = {},
 ): Promise<TestApp> {
   const env = loadEnv({
@@ -47,11 +49,20 @@ export async function startTestApp(
     PUBLIC_API_URL: 'https://api.test',
     CHAT_PROJECTION_SHADOW_ENABLED: opts.chatProjectionShadowEnabled ? 'true' : 'false',
     CHAT_PROJECTION_INCREMENTAL_ENABLED: opts.chatProjectionIncrementalEnabled ? 'true' : 'false',
+    ...opts.env,
   });
   const prisma = createPrisma(env.DATABASE_URL);
   const redis = createRedis(env.REDIS_URL);
   await redis.connect();
-  const { push, google, storage, chatProjectionShadowEnabled: _shadow, chatProjectionIncrementalEnabled: _incremental, ...rest } = opts;
+  const {
+    push,
+    google,
+    storage,
+    chatProjectionShadowEnabled: _shadow,
+    chatProjectionIncrementalEnabled: _incremental,
+    env: _env,
+    ...rest
+  } = opts;
   const ctx: AppContext & typeof rest = { env, prisma, redis, now: () => new Date(), ...rest };
   const app = await buildApp({
     env,

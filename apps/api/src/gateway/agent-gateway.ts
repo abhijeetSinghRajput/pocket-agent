@@ -5,6 +5,8 @@ import {
   INTEGRATIONS_V2_FEATURE,
   INTEGRATIONS_V3_AGENT_VERSION,
   INTEGRATIONS_V3_FEATURE,
+  INTEGRATIONS_V4_AGENT_VERSION,
+  INTEGRATIONS_V4_FEATURE,
   CHAT_GRANTS_FEATURE,
   GRANTS_AGENT_VERSION,
   versionBelow,
@@ -242,6 +244,10 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
                     INTEGRATIONS_FEATURE,
                     ...(v2 ? [INTEGRATIONS_V2_FEATURE] : []),
                     ...(v3 ? [INTEGRATIONS_V3_FEATURE] : []),
+                    // 3.6.0+ learn about Milestone 8 (registry connectors, conversion).
+                    ...(!versionBelow(msg.payload.agentVersion, INTEGRATIONS_V4_AGENT_VERSION)
+                      ? [INTEGRATIONS_V4_FEATURE]
+                      : []),
                     // 3.4.0+ report a chat's MCP chat approvals (agent.grants.updated).
                     ...(!versionBelow(msg.payload.agentVersion, GRANTS_AGENT_VERSION)
                       ? [CHAT_GRANTS_FEATURE]

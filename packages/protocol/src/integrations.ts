@@ -611,6 +611,10 @@ export const SignInStartRequest = IntegrationActionRequest.extend({
 });
 export type SignInStartRequest = z.infer<typeof SignInStartRequest>;
 
+/** The app asks to switch a custom remote server to its registry connector (M8.2; a revision is required). */
+export const ConvertRequest = IntegrationActionRequest.extend({ connector: ProviderKey });
+export type ConvertRequest = z.infer<typeof ConvertRequest>;
+
 /**
  * The answer to a start: a one-time Pocket Agent launch link (bound completion: it sets the browser-binding cookie,
  * then goes to the provider), or the provider's consent URL for older apps while the server still allows them.

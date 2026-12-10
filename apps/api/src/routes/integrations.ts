@@ -1,5 +1,7 @@
 import {
   capabilitiesFor,
+  connectorById,
+  connectorFor,
   gmailSender,
   isPendingSetup,
   labelProblem,
@@ -9,6 +11,7 @@ import {
 } from '@pocket-agent/core';
 import {
   AddIntegrationRequest,
+  ConvertRequest,
   CompleteSetupRequest,
   ConnectionId,
   CopyPoliciesRequest,
@@ -52,6 +55,8 @@ import {
   startGoogleSignIn,
   startOAuthSignIn,
   verifyKey,
+  catalogFlags,
+  connectorGate,
 } from '../integrations/service.js';
 import type { NotifyServices } from '../notifications/service.js';
 import { authenticateDevice } from '../auth/device-auth.js';
@@ -224,7 +229,7 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
           ? {
               catalog: {
                 version: 2 as const,
-                flags: { CATALOG_GOOGLE_CALENDAR: ctx.env.CATALOG_GOOGLE_CALENDAR },
+                flags: catalogFlags(ctx.env),
                 boundCompletionRequired: ctx.env.OAUTH_BOUND_COMPLETION_REQUIRED,
               },
             }
@@ -242,10 +247,20 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
     if (!b.success) return invalid(reply, b.error.issues[0]?.message);
     try {
       const device = await ownedDevice(ctx, req.user!.id, p.data.id);
+      // Catalog v2 connectors (Milestone 8, e.g. Google Calendar): only while switched on, and on 3.6.0+ PCs.
+      if (b.data.template !== 'remote') {
+        const listing = connectorFor({ template: b.data.template });
+        if (!listing || connectorById(listing.id)?.catalog?.since !== 1) {
+          connectorGate(ctx, device, listing?.id ?? b.data.template);
+        }
+      }
       // "Add another account" (Milestone 7): 3.4.0+ PCs only, and only for providers that allow it.
       if (b.data.connection) {
         requireV3(device);
-        const caps = b.data.template === 'remote' ? REMOTE_PROVIDER : capabilitiesFor(b.data.template);
+        const caps =
+          b.data.template === 'remote'
+            ? REMOTE_PROVIDER
+            : capabilitiesFor(connectorFor({ template: b.data.template })?.id ?? b.data.template);
         if (!caps.multiple || !caps.addFromPhone)
           throw new IntegrationError(409, 'not_supported', 'This integration has one connection per PC.');
       }
@@ -376,6 +391,33 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
       }
     },
   );
+
+  // Milestone 8.2: switch a custom remote server to its registry connector, in place (only on the owner's request;
+  // the PC keeps its handle, connection id, name and tool settings). Gated like adding that connector.
+  app.post('/devices/:id/integrations/:iid/convert', change, async (req, reply) => {
+    const p = ItemParams.safeParse(req.params);
+    const b = ConvertRequest.safeParse(req.body);
+    if (!p.success) return reply.code(404).send({ error: 'not_found' });
+    if (!b.success) return invalid(reply, b.error.issues[0]?.message);
+    try {
+      const device = await ownedDevice(ctx, req.user!.id, p.data.id);
+      const def = connectorGate(ctx, device, b.data.connector);
+      const revisions = requiredRevisions(device, b.data);
+      if (!revisions) return invalid(reply, REVISION_REQUIRED);
+      const t = connectionTarget(device, p.data.iid);
+      const a = await runIntegrationRequest(
+        ctx,
+        req.user!,
+        device,
+        b.data.idempotencyKey,
+        { action: 'convert_to_connector', ...targetFields(t), connector: def.id },
+        revisions,
+      );
+      return { revision: a.revision, integration: a.integration ?? null } satisfies IntegrationChangeResponse;
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
 
   app.post('/devices/:id/integrations/:iid/google/signout', change, async (req, reply) => {
     const p = ItemParams.safeParse(req.params);

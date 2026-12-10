@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import {
   catalogV1,
+  connectorById,
   catalogV2,
   checkIconBytes,
   findConnection,
@@ -17,6 +18,7 @@ import {
   INTEGRATIONS_AGENT_VERSION,
   INTEGRATIONS_V2_AGENT_VERSION,
   INTEGRATIONS_V3_AGENT_VERSION,
+  INTEGRATIONS_V4_AGENT_VERSION,
   managedGoogleSupported,
   ProviderKey,
   ProviderSettings,
@@ -227,6 +229,36 @@ export function integrationsView(
       agentVersion: device.agentVersion,
     }),
   };
+}
+
+/** The server switches of catalog connectors (Milestone 8), by switch name. */
+export const catalogFlags = (env: Services['env']): Readonly<Record<string, boolean>> => ({
+  CATALOG_GOOGLE_CALENDAR: env.CATALOG_GOOGLE_CALENDAR,
+});
+
+/**
+ * May this PC be asked to add, or convert to, a switched registry connector (Milestone 8.2)? Only while its server
+ * switch is on and bound completion is required (the v3 release gate), and only on 3.6.0+ PCs.
+ */
+export function connectorGate(
+  ctx: Pick<Services, 'env'>,
+  device: Pick<Device, 'agentVersion'>,
+  connectorId: string,
+) {
+  const def = connectorById(connectorId);
+  const flag = def?.catalog?.flag;
+  const on = flag !== undefined && catalogFlags(ctx.env)[flag] === true;
+  if (!def || !on || !ctx.env.OAUTH_BOUND_COMPLETION_REQUIRED) {
+    throw new IntegrationError(409, 'not_available', 'This isn’t available yet.');
+  }
+  if (versionBelow(device.agentVersion, INTEGRATIONS_V4_AGENT_VERSION)) {
+    throw new IntegrationError(
+      409,
+      'agent_outdated',
+      `${def.name} needs Pocket Agent ${INTEGRATIONS_V4_AGENT_VERSION} or newer on the PC. Run pocket-agent update there.`,
+    );
+  }
+  return def;
 }
 
 /** Managed Google sign-in can be used with this PC (the server's configuration is passed in). */

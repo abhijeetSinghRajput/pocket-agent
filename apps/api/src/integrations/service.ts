@@ -700,6 +700,20 @@ export function startGoogleSignIn(
       'Pocket Agent sign-in with Google needs a Windows PC for now, where Google tokens are kept in Windows secure storage.',
     );
   }
+  // PCs before 3.6.0 always ask Gmail's scope for managed sign-in, whatever the connection is (found with the real
+  // 3.5.7 agent, M8.2 review): only Gmail connections get managed sign-in there, so no consent screen ever asks for
+  // Gmail access on behalf of another service (e.g. a converted Google Calendar after a rollback).
+  if (
+    mode === 'managed' &&
+    versionBelow(device.agentVersion, INTEGRATIONS_V4_AGENT_VERSION) &&
+    providerOfTarget(target) !== 'gmail'
+  ) {
+    throw new IntegrationError(
+      409,
+      'agent_outdated',
+      `Signing in to this service with Pocket Agent needs Pocket Agent ${INTEGRATIONS_V4_AGENT_VERSION} or newer on the PC. Run pocket-agent update there.`,
+    );
+  }
   const managed =
     mode === 'managed'
       ? { clientId: managedGoogleClient(ctx).clientId, nonce: randomBytes(32).toString('base64url') }

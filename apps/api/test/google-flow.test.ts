@@ -175,6 +175,42 @@ describe('Google HTTP onboarding and device boundary', () => {
     expect(f.requests[0]).not.toHaveProperty('managed');
   });
 
+  it('never sends managed sign-in for a non-Gmail connection to a PC before 3.6.0 (it would ask Gmail scopes)', async () => {
+    const f = await setup();
+    const mirror = f.device.integrations as { integrations: Record<string, unknown>[] };
+    mirror.integrations.push({
+      ...mirror.integrations[0],
+      id: 'google_calendar',
+      name: 'Google Calendar',
+      template: 'google_calendar',
+      url: 'https://calendarmcp.googleapis.com/mcp/v1',
+      provider: 'google-calendar',
+    });
+    const start = (authMode: 'managed' | 'custom') =>
+      f.app.inject({
+        method: 'POST',
+        url: `/devices/${f.device.id}/integrations/google_calendar/google/start`,
+        headers: f.headers,
+        payload: { idempotencyKey: randomUUID(), authMode },
+      });
+    f.device.agentVersion = '3.5.7';
+    const refused = await start('managed');
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json().error).toBe('agent_outdated');
+    expect(f.requests).toHaveLength(0);
+    // The PC's own (custom) client asks the connection's own scopes even on 3.5.7: still allowed.
+    expect((await start('custom')).statusCode).toBe(200);
+    // Gmail keeps managed sign-in on older PCs.
+    expect((await f.start('managed')).statusCode).toBe(200);
+    // From 3.6.0 the PC asks each connector's own scopes.
+    f.device.agentVersion = '3.6.0';
+    expect((await start('managed')).statusCode).toBe(200);
+    const sent = f.requests.filter(
+      (r) => r.action === 'google_start' && r.integrationId === 'google_calendar',
+    );
+    expect(sent.map((r) => (r.action === 'google_start' ? Boolean(r.managed) : null))).toEqual([false, true]);
+  });
+
   it('keeps the legacy app on custom OAuth and rejects managed sign-in on an old PC before relaying', async () => {
     const f = await setup();
     f.device.agentVersion = '3.5.1';

@@ -1,5 +1,8 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import {
+  checkLaunch,
+  HANDLE_TTL_MS,
+  LAUNCH_TTL_MS,
   catalogV1,
   connectorById,
   catalogV2,
@@ -36,6 +39,7 @@ import { Prisma, type Device } from '../generated/prisma/client.js';
 import { audit, type AuditAction } from '../lib/audit.js';
 import { notify, type NotifyServices } from '../notifications/service.js';
 import { notifyUser } from '../realtime/bus.js';
+import { sha256Hex, verifyCallbackBinding, verifyCompletion } from './oauth-binding.js';
 import { codeHash, exchangeKey, managedGoogleClient, type GoogleExchangeTicket } from './google-broker.js';
 
 /**
@@ -620,6 +624,9 @@ interface OAuthState {
   pendingRequestId: string;
   createdAt: number;
   expiresAt: number;
+  /** Bound completion (M8.4): SHA-256 of the starting app's secret, and of the launch's browser cookie. */
+  completionHash?: string;
+  bindingHash?: string;
 }
 
 const stateKey = (ctx: Pick<AppContext, 'env'>, state: string) => redisKey(ctx, 'oauth-state', state);
@@ -673,9 +680,10 @@ export function startOAuthSignIn(
   device: Device,
   target: ConnectionTarget,
   requestId: string,
-): Promise<{ authUrl: string; expiresAt: string }> {
+  completionHash?: string,
+): Promise<SignInStart> {
   requireV2(device);
-  return startSignIn(ctx, user, device, target, requestId, 'oauth');
+  return startSignIn(ctx, user, device, target, requestId, 'oauth', undefined, completionHash);
 }
 
 export function startGoogleSignIn(
@@ -685,7 +693,8 @@ export function startGoogleSignIn(
   target: ConnectionTarget,
   requestId: string,
   mode: 'managed' | 'custom' = 'custom',
-): Promise<{ authUrl: string; expiresAt: string }> {
+  completionHash?: string,
+): Promise<SignInStart> {
   if (mode === 'managed' && versionBelow(device.agentVersion, MANAGED_GOOGLE_AGENT_VERSION)) {
     throw new IntegrationError(
       409,
@@ -718,7 +727,7 @@ export function startGoogleSignIn(
     mode === 'managed'
       ? { clientId: managedGoogleClient(ctx).clientId, nonce: randomBytes(32).toString('base64url') }
       : undefined;
-  return startSignIn(ctx, user, device, target, requestId, 'google', managed);
+  return startSignIn(ctx, user, device, target, requestId, 'google', managed, completionHash);
 }
 
 async function startSignIn(
@@ -729,7 +738,12 @@ async function startSignIn(
   requestId: string,
   kind: 'google' | 'oauth',
   managed?: { clientId: string; nonce: string },
-): Promise<{ authUrl: string; expiresAt: string }> {
+  completionHash?: string,
+): Promise<SignInStart> {
+  // Bound completion (M8.4): once required, only apps that complete their sign-ins themselves may start one.
+  if (ctx.env.OAUTH_BOUND_COMPLETION_REQUIRED && !completionHash) {
+    throw new IntegrationError(409, 'app_outdated', 'Update the Pocket Agent app to sign in.');
+  }
   const redirectUri =
     callbackUrl(ctx, kind) ??
     (() => {
@@ -752,6 +766,7 @@ async function startSignIn(
     pendingRequestId,
     createdAt: now,
     expiresAt: now + OAUTH_TTL_S * 1000,
+    ...(completionHash ? { completionHash } : {}),
   };
   // One pending sign-in per connection: a new start invalidates the previous state (of that connection only).
   const previous = await ctx.redis.getset(pendingKey(ctx, device.id, pendingRef(target)), state);
@@ -768,7 +783,19 @@ async function startSignIn(
       ...(managed ? { managed } : {}),
     });
     if (!answer.authUrl) throw new IntegrationError(502, 'failed', 'The PC did not return a sign-in page.');
-    return { authUrl: answer.authUrl, expiresAt: new Date(record.expiresAt).toISOString() };
+    const expiresAt = new Date(record.expiresAt).toISOString();
+    if (!completionHash) return { authUrl: answer.authUrl, expiresAt };
+    // Bound: the app never sees the provider's URL, only a one-time launch link (Layer 1).
+    const token = random256();
+    await ctx.redis.set(
+      launchKey(ctx, token),
+      JSON.stringify({ state, authUrl: answer.authUrl, expiresAt: Date.now() + LAUNCH_TTL_MS }),
+      'PX',
+      LAUNCH_TTL_MS,
+    );
+    const launchUrl = new URL('/integrations/oauth/launch', redirectUri);
+    launchUrl.searchParams.set('t', token);
+    return { launchUrl: launchUrl.toString(), expiresAt };
   } catch (err) {
     await ctx.redis.del(stateKey(ctx, state));
     throw err;
@@ -782,23 +809,240 @@ async function startSignIn(
 export function completeGoogleSignIn(
   ctx: Services,
   q: { state?: string; code?: string; iss?: string; error?: string },
-): Promise<{ ok: boolean; message: string; deviceId?: string; integrationId?: string }> {
-  return completeSignIn(ctx, q, 'google');
+  cookie?: string,
+): Promise<CallbackResult> {
+  return completeSignIn(ctx, q, 'google', cookie);
 }
 
 /** Any provider's redirect (M6): same rules; the PC checks `iss` against the issuer it used. */
 export function completeOAuthSignIn(
   ctx: Services,
   q: { state?: string; code?: string; iss?: string; error?: string },
-): Promise<{ ok: boolean; message: string; deviceId?: string; integrationId?: string }> {
-  return completeSignIn(ctx, q, 'oauth');
+  cookie?: string,
+): Promise<CallbackResult> {
+  return completeSignIn(ctx, q, 'oauth', cookie);
+}
+
+/** A start's answer: the provider's page (older apps, while allowed) or a one-time launch link (bound). */
+export type SignInStart = { authUrl?: string; launchUrl?: string; expiresAt: string };
+
+/** The callback's outcome: a result page, or (bound flow) the destination disclosure to confirm. */
+export type CallbackResult = {
+  ok: boolean;
+  message: string;
+  deviceId?: string;
+  integrationId?: string;
+  disclosure?: Disclosure;
+};
+
+// ---------------------------------------------------------------- bound completion (M8.1 addendum v3, M8.4)
+
+/** Keys of the bound flow: always by SHA-256 of the random value, so a Redis dump reveals no usable link. */
+const launchKey = (ctx: Pick<AppContext, 'env'>, token: string) =>
+  redisKey(ctx, 'oauth-launch', sha256Hex(token));
+const confirmKey = (ctx: Pick<AppContext, 'env'>, id: string) =>
+  redisKey(ctx, 'oauth-confirm', sha256Hex(id));
+const handleKey = (ctx: Pick<AppContext, 'env'>, handle: string) =>
+  redisKey(ctx, 'oauth-handle', sha256Hex(handle));
+const random256 = () => randomBytes(32).toString('base64url');
+const RANDOM_256 = /^[A-Za-z0-9_-]{43}$/;
+
+interface BoundResult {
+  /** The callback's state (single use, already consumed). */
+  s: OAuthState;
+  state: string;
+  code: string;
+  iss?: string;
+  createdAt: number;
+}
+
+/** "m•••@example.com": enough for the owner to recognise their own account, nothing more. */
+function maskEmail(email: string | null | undefined): string {
+  if (!email) return 'a Pocket Agent account';
+  const [name = '', domain = ''] = email.split('@');
+  return `${name.slice(0, 1)}•••@${domain}`;
+}
+
+/**
+ * The one-time launch link (60 s): binds the sign-in to the browser that opens it with a host-only cookie, then
+ * goes to the provider. Null: unknown, used or expired link (nothing set).
+ */
+export async function launchSignIn(
+  ctx: Services,
+  token: string,
+): Promise<{ cookie: string; location: string } | null> {
+  if (!RANDOM_256.test(token)) return null;
+  const raw = await ctx.redis.getdel(launchKey(ctx, token));
+  if (!raw) return null;
+  const launch = JSON.parse(raw) as { state: string; authUrl: string; expiresAt: number };
+  if (!checkLaunch({ expiresAt: launch.expiresAt, usedAt: null }, Date.now()).ok) return null;
+  const stateRaw = await ctx.redis.get(stateKey(ctx, launch.state));
+  if (!stateRaw) return null;
+  const s = JSON.parse(stateRaw) as OAuthState;
+  if (!s.completionHash || s.bindingHash) return null;
+  const cookie = random256();
+  s.bindingHash = sha256Hex(cookie);
+  await ctx.redis.set(stateKey(ctx, launch.state), JSON.stringify(s), 'KEEPTTL');
+  return { cookie, location: launch.authUrl };
+}
+
+/** What the callback page shows before anything is connected (Layer 3): whose account and which PC. */
+export interface Disclosure {
+  confirmId: string;
+  account: string;
+  pc: string;
+  service: string;
+}
+
+/**
+ * The provider's redirect in the bound flow: C2 (the browser that launched it), then the destination disclosure.
+ * Nothing is relayed to any PC here; the code waits under a single-use confirmation id (120 s).
+ */
+async function boundCallback(
+  ctx: Services,
+  s: OAuthState,
+  q: { state: string; code: string; iss?: string },
+  cookie: string | undefined,
+  device: Device,
+): Promise<{ ok: false; message: string } | { ok: true; message: string; disclosure: Disclosure }> {
+  if (!verifyCallbackBinding(cookie, s.bindingHash ?? null).ok) {
+    return {
+      ok: false,
+      message:
+        'This sign-in was finished in a different browser than the one Pocket Agent opened, so nothing was connected. Start again from the app.',
+    };
+  }
+  const user = await ctx.prisma.user.findUnique({ where: { id: s.userId }, select: { email: true } });
+  const confirmId = random256();
+  const pending: BoundResult = {
+    s,
+    state: q.state,
+    code: q.code,
+    ...(q.iss !== undefined ? { iss: q.iss } : {}),
+    createdAt: Date.now(),
+  };
+  await ctx.redis.set(confirmKey(ctx, confirmId), JSON.stringify(pending), 'PX', HANDLE_TTL_MS);
+  const mirror = storedMirror(device).integrations.find((i) => i.id === s.integrationId);
+  return {
+    ok: true,
+    message: '',
+    disclosure: {
+      confirmId,
+      account: maskEmail(user?.email),
+      pc: device.name,
+      service: mirror?.name ?? (s.kind === 'oauth' ? 'this service' : 'Google'),
+    },
+  };
+}
+
+/**
+ * The owner confirmed (or cancelled) on the disclosure page, in the same browser (C2 again). Confirm: a single-use
+ * handle (120 s) for the fixed app return address. Cancel, or anything wrong: nothing is kept.
+ */
+export async function confirmSignIn(
+  ctx: Services,
+  confirmId: string,
+  cookie: string | undefined,
+  cancel: boolean,
+): Promise<{ ok: true; handle: string } | { ok: false; message: string }> {
+  if (!RANDOM_256.test(confirmId)) return { ok: false, message: 'This sign-in link is not valid.' };
+  const raw = await ctx.redis.getdel(confirmKey(ctx, confirmId));
+  if (!raw)
+    return { ok: false, message: 'This sign-in expired or was already used. Start again from the app.' };
+  const pending = JSON.parse(raw) as BoundResult;
+  if (!verifyCallbackBinding(cookie, pending.s.bindingHash ?? null).ok) {
+    return {
+      ok: false,
+      message: 'This sign-in was started in a different browser, so nothing was connected.',
+    };
+  }
+  if (cancel) return { ok: false, message: 'Cancelled. Nothing was connected.' };
+  const handle = random256();
+  await ctx.redis.set(
+    handleKey(ctx, handle),
+    JSON.stringify({ ...pending, createdAt: Date.now() }),
+    'PX',
+    HANDLE_TTL_MS,
+  );
+  return { ok: true, handle };
+}
+
+/**
+ * The starting app completes the sign-in (K1–K4 on the server, never trusted to the app or the PC). The handle is
+ * consumed by any attempt. Only now is the code relayed to the PC (and, for managed Google, the exchange ticket
+ * created).
+ */
+export async function completeBoundSignIn(
+  ctx: Services,
+  user: { id: string },
+  body: { handle: string; completionSecret: string },
+): Promise<{ revision: number; integration: IntegrationMirror | null }> {
+  const raw = await ctx.redis.getdel(handleKey(ctx, body.handle));
+  const rec = raw ? (JSON.parse(raw) as BoundResult) : null;
+  const device = rec
+    ? await ctx.prisma.device.findFirst({
+        where: { id: rec.s.deviceId, userId: rec.s.userId, revokedAt: null },
+      })
+    : null;
+  const check = verifyCompletion({
+    handle: rec ? { expiresAt: rec.createdAt + HANDLE_TTL_MS, usedAt: null } : null,
+    sessionUserId: user.id,
+    stateUserId: rec?.s.userId ?? '',
+    secret: body.completionSecret,
+    completionHash: rec?.s.completionHash ?? null,
+    deviceOwned: device !== null,
+    now: Date.now(),
+  });
+  if (!check.ok) {
+    if (check.reason === 'not_found' || check.reason === 'used' || check.reason === 'expired') {
+      throw new IntegrationError(410, 'signin_expired', 'This sign-in expired or was already used.');
+    }
+    throw new IntegrationError(
+      403,
+      'signin_refused',
+      'This sign-in was started from another account, app or PC.',
+    );
+  }
+  const { s, state, code, iss } = rec!;
+  try {
+    if (s.managed) {
+      const ticket: GoogleExchangeTicket = {
+        ...s.managed,
+        deviceId: s.deviceId,
+        userId: s.userId,
+        integrationId: s.integrationId,
+        codeHash: codeHash(code),
+      };
+      await ctx.redis.set(exchangeKey(ctx, s.pendingRequestId), JSON.stringify(ticket), 'EX', 60);
+    }
+    const answer = await runIntegrationRequest(
+      ctx,
+      user,
+      device!,
+      randomUUID(),
+      (s.kind ?? 'google') === 'google'
+        ? { action: 'google_code', ...targetFields(s), state, pendingRequestId: s.pendingRequestId, code }
+        : {
+            action: 'oauth_code',
+            ...targetFields(s),
+            state,
+            pendingRequestId: s.pendingRequestId,
+            code,
+            ...(iss !== undefined ? { iss } : {}),
+          },
+    );
+    return { revision: answer.revision, integration: answer.integration ?? null };
+  } finally {
+    if (s.managed) await ctx.redis.del(exchangeKey(ctx, s.pendingRequestId));
+  }
 }
 
 async function completeSignIn(
   ctx: Services,
   q: { state?: string; code?: string; iss?: string; error?: string },
   kind: 'google' | 'oauth',
-): Promise<{ ok: boolean; message: string; deviceId?: string; integrationId?: string }> {
+  cookie?: string,
+): Promise<CallbackResult> {
   if (!q.state || !/^[A-Za-z0-9_-]{43}$/.test(q.state))
     return { ok: false, message: 'This sign-in link is not valid.' };
   const raw = await ctx.redis.getdel(stateKey(ctx, q.state));
@@ -832,6 +1076,16 @@ async function completeSignIn(
     where: { id: s.deviceId, userId: s.userId, revokedAt: null },
   });
   if (!device) return { ok: false, message: 'This PC is no longer connected to your account.' };
+  // Bound completion: C2, then the destination disclosure; the code reaches the PC only when the app completes.
+  if (s.completionHash) {
+    return boundCallback(
+      ctx,
+      s,
+      { state: q.state, code: q.code, ...(q.iss !== undefined ? { iss: q.iss } : {}) },
+      cookie,
+      device,
+    );
+  }
   try {
     if (s.managed) {
       const ticket: GoogleExchangeTicket = {

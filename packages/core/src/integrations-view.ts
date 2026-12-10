@@ -48,6 +48,8 @@ export const INTEGRATION_ERROR_CODES = [
   'browser_mismatch',
   'signin_expired',
   'signin_refused',
+  // Milestone 8.4: the managed broker (PC-facing; listed so every route code has words)
+  'connector_mismatch',
   // Milestone 7 (several accounts per provider)
   'duplicate_account',
   'account_mismatch',
@@ -108,6 +110,7 @@ const MESSAGES: Record<IntegrationErrorKey, string> = {
   signin_expired: 'This sign-in expired or was already used. Start again from the app.',
   signin_refused:
     'This sign-in was started from another account, app or PC, so it wasn’t connected. Start it from your own app.',
+  connector_mismatch: 'This connection changed on the PC. Sign in to it again.',
   delivery_unknown:
     'Gmail didn’t confirm the email was sent. Check your Sent folder before sending it again.',
   duplicate_account: 'This account is already connected on this PC. Sign in with a different account.',

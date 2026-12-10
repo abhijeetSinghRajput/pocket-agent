@@ -31,7 +31,9 @@ export function createGoogleBroker(
       if (data?.error === 'needs_auth')
         throw new NeedsAuthError('Google authorization expired. Reconnect this account.');
       if (data?.error === 'missing_scope')
-        throw new Error('Gmail access was not granted. Connect again and allow Gmail access.');
+        throw new Error('Google did not grant the access this connection needs. Connect again and allow it.');
+      if (data?.error === 'scope_not_allowed')
+        throw new Error('Google granted more access than this connection allows. Connect again.');
       // Never propagate a server response that might echo credentials.
       throw new Error('Google connection could not be completed. Try again or reconnect the account.');
     }

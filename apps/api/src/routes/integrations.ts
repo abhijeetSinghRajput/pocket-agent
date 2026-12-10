@@ -1,4 +1,6 @@
 import {
+  OAUTH_BINDING_COOKIE,
+  OAUTH_BINDING_COOKIE_ATTRIBUTES,
   capabilitiesFor,
   connectorById,
   connectorFor,
@@ -7,6 +9,7 @@ import {
   labelProblem,
   providerOf,
   REMOTE_PROVIDER,
+  type ManagedStrategy,
   setupExpired,
 } from '@pocket-agent/core';
 import {
@@ -22,7 +25,9 @@ import {
   UpdateIntegrationRequest,
   VerifyKeyRequest,
   type IntegrationChangeResponse,
-  ManagedGoogleRequest,
+  ManagedOAuthRequest,
+  OAuthCompleteRequest,
+  SignInStartRequest,
   EmailReceipt,
   GmailSenders,
   SendEmail,
@@ -35,8 +40,12 @@ import { requireTrustedOrigin, requireUser } from '../auth/session.js';
 import { limit, redisKey } from '../context.js';
 import { pcOnline } from '../devices/ask-pc.js';
 import {
+  completeBoundSignIn,
   completeGoogleSignIn,
   completeOAuthSignIn,
+  confirmSignIn,
+  launchSignIn,
+  type CallbackResult,
   connectionTarget,
   iconFor,
   integrationsView,
@@ -125,12 +134,20 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
       reply.header('Cache-Control', 'no-store');
       const auth = await authenticateDevice(ctx, req.headers.authorization);
       if (!auth.ok) return reply.code(401).send({ error: 'unauthenticated' });
-      const body = ManagedGoogleRequest.safeParse(req.body);
+      const body = ManagedOAuthRequest.safeParse(req.body);
       if (!body.success) return invalid(reply);
       const connection = storedMirror(auth.device).integrations.find((i) => i.id === body.data.integrationId);
       if (!connection || connection.auth !== 'google') return reply.code(404).send({ error: 'not_found' });
+      // The scopes are the connector's the server knows this connection as; a PC naming another is refused.
+      const connector = providerOf(connection);
+      const def = connectorById(connector);
+      const strategy = def?.auth.find(
+        (s): s is ManagedStrategy => s.kind === 'managed' && s.provider === (body.data.provider ?? 'google'),
+      );
+      if ((body.data.connector !== undefined && body.data.connector !== connector) || !def || !strategy)
+        return reply.code(409).send({ error: 'connector_mismatch' });
       try {
-        return await googleBroker(ctx, auth.device, body.data);
+        return await googleBroker(ctx, auth.device, body.data, { name: def.name, strategy });
       } catch (err) {
         return sendError(reply, err);
       }
@@ -373,9 +390,10 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
     { preHandler: [trusted, user], config: limit(ctx, 10) },
     async (req, reply) => {
       const p = ItemParams.safeParse(req.params);
-      const b = IntegrationActionRequest.safeParse(req.body);
+      const b = SignInStartRequest.safeParse(req.body);
       if (!p.success) return reply.code(404).send({ error: 'not_found' });
       if (!b.success) return invalid(reply);
+      reply.header('cache-control', 'no-store');
       try {
         const device = await ownedDevice(ctx, req.user!.id, p.data.id);
         return await startGoogleSignIn(
@@ -385,6 +403,7 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
           connectionTarget(device, p.data.iid),
           b.data.idempotencyKey,
           b.data.authMode,
+          b.data.completionHash,
         );
       } catch (err) {
         return sendError(reply, err);
@@ -559,9 +578,10 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
     { preHandler: [trusted, user], config: limit(ctx, 10) },
     async (req, reply) => {
       const p = ItemParams.safeParse(req.params);
-      const b = IntegrationActionRequest.safeParse(req.body);
+      const b = SignInStartRequest.safeParse(req.body);
       if (!p.success) return reply.code(404).send({ error: 'not_found' });
       if (!b.success) return invalid(reply);
+      reply.header('cache-control', 'no-store');
       try {
         const device = await ownedDevice(ctx, req.user!.id, p.data.id);
         return await startOAuthSignIn(
@@ -570,6 +590,7 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
           device,
           connectionTarget(device, p.data.iid),
           b.data.idempotencyKey,
+          b.data.completionHash,
         );
       } catch (err) {
         return sendError(reply, err);
@@ -694,35 +715,119 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
       .send(icon.data);
   });
 
-  const callbackPage = (reply: FastifyReply, result: { ok: boolean; message: string }) => {
-    const back = `${ctx.env.GOOGLE_MCP_APP_SCHEME}://integrations`;
+  // ---------------------------------------------------------------- sign-in pages (phone's browser)
+  // Every page: no caching, no referrer, no third-party resources, not framable. Query strings never reach the logs.
+
+  const appReturn = (path: string) => `${ctx.env.GOOGLE_MCP_APP_SCHEME}://${path}`;
+  const BASE_CSP = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'";
+  const pageHeaders = (reply: FastifyReply, csp = BASE_CSP) =>
     reply
       .header('cache-control', 'no-store')
       .header('referrer-policy', 'no-referrer')
-      .header('content-security-policy', "default-src 'none'; style-src 'unsafe-inline'")
+      .header('content-security-policy', csp)
       .header('x-content-type-options', 'nosniff')
-      .type('text/html; charset=utf-8')
-      .code(result.ok ? 200 : 400);
-    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pocket Agent</title>
-<style>body{font-family:system-ui,sans-serif;background:#111;color:#eee;display:grid;place-items:center;min-height:90vh;margin:0}main{max-width:22rem;padding:1.5rem;text-align:center}a{display:inline-block;margin-top:1rem;padding:.7rem 1.2rem;border-radius:.7rem;background:#f97316;color:#111;text-decoration:none;font-weight:600}</style></head>
-<body><main><h1>${result.ok ? 'Signed in' : 'Not signed in'}</h1><p>${escape(result.message)}</p><a href="${back}">Back to Pocket Agent</a></main></body></html>`;
+      .header('x-frame-options', 'DENY')
+      .type('text/html; charset=utf-8');
+  const page = (title: string, body: string) =>
+    `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Pocket Agent</title>
+<style>body{font-family:system-ui,sans-serif;background:#111;color:#eee;display:grid;place-items:center;min-height:90vh;margin:0}main{max-width:22rem;padding:1.5rem;text-align:center}a,button{display:inline-block;margin-top:1rem;padding:.7rem 1.2rem;border-radius:.7rem;border:0;background:#f97316;color:#111;text-decoration:none;font:inherit;font-weight:600}button.quiet{background:#333;color:#eee;margin-left:.5rem}dl{text-align:left;background:#1c1c1c;border-radius:.7rem;padding:.8rem 1rem}dt{color:#aaa;font-size:.85rem}dd{margin:0 0 .5rem}</style></head>
+<body><main><h1>${escape(title)}</h1>${body}</main></body></html>`;
+
+  const callbackPage = (reply: FastifyReply, result: { ok: boolean; message: string }) => {
+    pageHeaders(reply).code(result.ok ? 200 : 400);
+    return page(
+      result.ok ? 'Signed in' : 'Not signed in',
+      `<p>${escape(result.message)}</p><a href="${appReturn('integrations')}">Back to Pocket Agent</a>`,
+    );
   };
+
+  // Layer 3 of bound completion: before anything is connected, whose account and which PC it goes to.
+  const callbackResult = (reply: FastifyReply, result: CallbackResult) => {
+    const d = result.disclosure;
+    if (!d) return callbackPage(reply, result);
+    pageHeaders(reply, `${BASE_CSP}; form-action 'self' ${ctx.env.GOOGLE_MCP_APP_SCHEME}:`).code(200);
+    return page(
+      'Connect to your PC?',
+      `<p>You signed in to <b>${escape(d.service)}</b>. Pocket Agent will connect it to:</p>
+<dl><dt>Pocket Agent account</dt><dd>${escape(d.account)}</dd><dt>PC</dt><dd>${escape(d.pc)}</dd></dl>
+<p>Continue only if you started this sign-in in your own Pocket Agent app. If someone sent you a link, cancel.</p>
+<form method="post" action="/integrations/oauth/confirm"><input type="hidden" name="confirm" value="${escape(d.confirmId)}"><button name="action" value="confirm">Connect</button><button class="quiet" name="action" value="cancel">Cancel</button></form>`,
+    );
+  };
+
+  const cookieName = OAUTH_BINDING_COOKIE.name;
+  const clearCookie = `${cookieName}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`;
+
+  // The one-time launch link the app opens (bound completion, Layer 1): binds this browser, then the provider.
+  app.get('/integrations/oauth/launch', { config: limit(ctx, 20) }, async (req, reply) => {
+    const q = z.object({ t: z.string().max(100) }).safeParse(req.query);
+    const launch = q.success ? await launchSignIn(ctx, q.data.t) : null;
+    if (!launch) {
+      return callbackPage(reply, {
+        ok: false,
+        message: 'This sign-in link expired or was already used. Start again from the app.',
+      });
+    }
+    return reply
+      .header('cache-control', 'no-store')
+      .header('referrer-policy', 'no-referrer')
+      .header('set-cookie', `${cookieName}=${launch.cookie}; ${OAUTH_BINDING_COOKIE_ATTRIBUTES}`)
+      .redirect(launch.location, 302);
+  });
 
   // Google's redirect after a sign-in started from the phone: a page in the phone's browser.
   app.get('/integrations/google/callback', { config: limit(ctx, 20) }, async (req, reply) => {
     const q = CallbackQuery.safeParse(req.query);
-    const result = q.success
-      ? await completeGoogleSignIn(ctx, q.data)
+    const result: CallbackResult = q.success
+      ? await completeGoogleSignIn(ctx, q.data, req.cookies[cookieName])
       : { ok: false, message: 'This sign-in link is not valid.' };
-    return callbackPage(reply, result);
+    return callbackResult(reply, result);
   });
 
   // Any provider's redirect (Milestone 6). The PC checks `iss` against the issuer it used.
   app.get('/integrations/oauth/callback', { config: limit(ctx, 20) }, async (req, reply) => {
     const q = CallbackQuery.safeParse(req.query);
-    const result = q.success
-      ? await completeOAuthSignIn(ctx, q.data)
+    const result: CallbackResult = q.success
+      ? await completeOAuthSignIn(ctx, q.data, req.cookies[cookieName])
       : { ok: false, message: 'This sign-in link is not valid.' };
-    return callbackPage(reply, result);
+    return callbackResult(reply, result);
   });
+
+  // The disclosure page's answer (same browser: C2 again). Only this route reads a form body.
+  await app.register(async (scope) => {
+    scope.addContentTypeParser(
+      'application/x-www-form-urlencoded',
+      { parseAs: 'string', bodyLimit: 1024 },
+      (_req, body, done) => done(null, Object.fromEntries(new URLSearchParams(body as string))),
+    );
+    scope.post('/integrations/oauth/confirm', { config: limit(ctx, 20) }, async (req, reply) => {
+      reply.header('set-cookie', clearCookie);
+      const b = z
+        .object({ confirm: z.string().max(100), action: z.enum(['confirm', 'cancel']) })
+        .safeParse(req.body);
+      if (!b.success) return callbackPage(reply, { ok: false, message: 'This sign-in link is not valid.' });
+      const r = await confirmSignIn(ctx, b.data.confirm, req.cookies[cookieName], b.data.action === 'cancel');
+      if (!r.ok) return callbackPage(reply, r);
+      return reply
+        .header('cache-control', 'no-store')
+        .header('referrer-policy', 'no-referrer')
+        .redirect(`${appReturn('integrations/oauth-return')}?handle=${r.handle}`, 303);
+    });
+  });
+
+  // The starting app completes the sign-in (K1–K4, checked here). Only now does the PC receive the code.
+  app.post(
+    '/integrations/oauth/complete',
+    { preHandler: [trusted, user], config: limit(ctx, 10) },
+    async (req, reply) => {
+      reply.header('cache-control', 'no-store');
+      const b = OAuthCompleteRequest.safeParse(req.body);
+      if (!b.success) return invalid(reply);
+      try {
+        return (await completeBoundSignIn(ctx, req.user!, b.data)) satisfies IntegrationChangeResponse;
+      } catch (err) {
+        return sendError(reply, err);
+      }
+    },
+  );
 }

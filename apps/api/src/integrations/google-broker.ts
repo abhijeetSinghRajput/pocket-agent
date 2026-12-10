@@ -1,10 +1,7 @@
 import { createHash } from 'node:crypto';
 import { OAuth2Client } from 'google-auth-library';
-import {
-  MANAGED_GOOGLE_SCOPES,
-  ManagedGoogleResult,
-  type ManagedGoogleRequest,
-} from '@pocket-agent/protocol';
+import { managedScopes, type ManagedStrategy } from '@pocket-agent/core';
+import { ManagedGoogleResult, type ManagedGoogleRequest } from '@pocket-agent/protocol';
 import type { AppContext } from '../context.js';
 import { redisKey } from '../context.js';
 
@@ -51,6 +48,26 @@ export interface GoogleExchangeTicket {
   codeHash: string;
 }
 
+/** Google reports the identity scopes by their long names. */
+const SCOPE_ALIASES: Readonly<Record<string, string>> = {
+  'https://www.googleapis.com/auth/userinfo.email': 'email',
+  'https://www.googleapis.com/auth/userinfo.profile': 'profile',
+};
+const normaliseScopes = (scope: string) =>
+  scope
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((x) => SCOPE_ALIASES[x] ?? x);
+
+/**
+ * The connector whose scopes a managed Google grant must match (M8.4): every required scope granted, nothing beyond
+ * what the registry allows for it. Decided by the server from its own record of the connection, never by the PC.
+ */
+export interface ManagedGrantRules {
+  name: string;
+  strategy: ManagedStrategy;
+}
+
 const verifier = new OAuth2Client();
 export const verifyGoogleIdToken = async (idToken: string, audience: string) =>
   (await verifier.verifyIdToken({ idToken, audience })).getPayload();
@@ -60,6 +77,7 @@ export async function googleBroker(
   ctx: Context,
   device: { id: string; userId: string },
   request: ManagedGoogleRequest,
+  rules: ManagedGrantRules,
   deps = { fetch, verify: verifyGoogleIdToken },
 ): Promise<ManagedGoogleResult> {
   const client = managedGoogleClient(ctx);
@@ -156,12 +174,21 @@ export async function googleBroker(
     )
       throw new Error();
     // OAuth permits omission when the granted scope is unchanged from the request/original grant.
-    const scope = typeof data['scope'] === 'string' ? data['scope'] : MANAGED_GOOGLE_SCOPES.join(' ');
-    if (!scope.split(' ').includes(MANAGED_GOOGLE_SCOPES[3]!))
+    const allowed = managedScopes(rules.strategy);
+    const scope = typeof data['scope'] === 'string' ? data['scope'] : allowed.join(' ');
+    const granted = new Set(normaliseScopes(scope));
+    if (!rules.strategy.scopes.required.every((x) => granted.has(x)))
       throw new GoogleBrokerError(
         400,
         'missing_scope',
-        'Gmail access was not granted. Connect again and allow Gmail access.',
+        `${rules.name} access was not granted. Connect again and allow ${rules.name} access.`,
+      );
+    // Never hand the PC a token that can do more than this connector was reviewed for.
+    if ([...granted].some((x) => !allowed.includes(x)))
+      throw new GoogleBrokerError(
+        400,
+        'scope_not_allowed',
+        'Google granted more access than this connection allows. Connect again.',
       );
     if (request.grant === 'code' && typeof data['refresh_token'] !== 'string') throw new Error();
     return ManagedGoogleResult.parse({

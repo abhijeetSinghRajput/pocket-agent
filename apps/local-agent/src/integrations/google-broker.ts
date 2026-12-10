@@ -1,7 +1,8 @@
-import { deviceAuthHeader, ManagedGoogleResult, type ManagedGoogleRequest } from '@pocket-agent/protocol';
+import { deviceAuthHeader, ManagedGoogleResult, type ManagedOAuthRequest } from '@pocket-agent/protocol';
 import { NeedsAuthError } from './google-oauth.js';
 
-export type GoogleBroker = (request: ManagedGoogleRequest) => Promise<ManagedGoogleResult>;
+/** Every managed Google request (M8: it may name its connector; servers before M8.4 ignore that). */
+export type GoogleBroker = (request: ManagedOAuthRequest) => Promise<ManagedGoogleResult>;
 
 /** Uses only the paired server; neither a provider nor a token can choose the destination. */
 export function createGoogleBroker(

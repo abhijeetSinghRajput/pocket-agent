@@ -8,6 +8,7 @@ import {
   ConnectionInfo,
   ConvertToConnectorAction,
   IntegrationAction,
+  IntegrationErrorCode,
   IntegrationActionRequest,
   IntegrationMirror,
   IntegrationRequestPayload,
@@ -68,14 +69,17 @@ describe('existing payloads are unchanged', () => {
     }
   });
 
-  it('does not add convert_to_connector to the actions a PC can be sent yet', () => {
+  it('sends convert_to_connector and Google Calendar adds as PC actions since M8.2 (PCs from 3.6.0)', () => {
     expect(
-      IntegrationAction.safeParse({
+      IntegrationAction.parse({
         action: 'convert_to_connector',
         integrationId: 'x_y',
-        connector: 'gmail',
-      }).success,
-    ).toBe(false);
+        connector: 'google-calendar',
+      }),
+    ).toEqual({ action: 'convert_to_connector', integrationId: 'x_y', connector: 'google-calendar' });
+    expect(IntegrationAction.safeParse({ action: 'add', template: 'google_calendar' }).success).toBe(true);
+    expect(IntegrationAction.safeParse({ action: 'add', template: 'notion' }).success).toBe(false);
+    expect(IntegrationErrorCode.options).toContain('use_connector');
   });
 });
 

@@ -1,4 +1,12 @@
-import { authFailureFrom, baseName, composeName, providerName, type IconRef } from '@pocket-agent/core';
+import {
+  authFailureFrom,
+  baseName,
+  composeName,
+  connectorById,
+  connectorFor,
+  providerName,
+  type IconRef,
+} from '@pocket-agent/core';
 import {
   IntegrationMirror,
   MAX_FRAME_BYTES,
@@ -165,7 +173,19 @@ function connectionOf(
     failure,
     serverDocs: config.probe?.serverDocs ?? null,
     checkedAt: config.probe?.checkedAt ?? null,
+    ...(suggestedConnectorOf(config) ? { suggestedConnector: suggestedConnectorOf(config) } : {}),
   };
+}
+
+/**
+ * The registry connector a custom remote server is (exact host, Pocket Agent's own sign-in), so the app can offer to
+ * switch it (M8.2). Only reported: nothing about the stored connection changes until the owner converts it.
+ */
+export function suggestedConnectorOf(config: IntegrationConfig): string | null {
+  if (config.template !== 'remote' || config.transport.type === 'stdio') return null;
+  const known = connectorFor({ url: config.transport.url });
+  const def = known ? connectorById(known.id) : null;
+  return def?.auth.some((x) => x.kind === 'managed') ? def.id : null;
 }
 
 export function mirrorOf(

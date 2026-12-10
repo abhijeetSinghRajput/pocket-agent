@@ -8,6 +8,7 @@ import { capabilitiesFor, labelProblem } from '@pocket-agent/core';
 import { bearerOf, credentialAccount, githubAccount, googleAccount } from './account-verify.js';
 import { credentialMaterial, freshIds, providerFor } from './accounts.js';
 import { TEMPLATES } from './catalog.js';
+import { checkConversion, convertToConnector } from './convert.js';
 import { IntegrationId, isPending, type IntegrationInput, type ToolPolicy } from './config.js';
 import type { GrantInfo } from './chat-grants.js';
 import { McpGateway, type ApprovalRequest, type Approver } from './gateway.js';
@@ -261,7 +262,7 @@ export function registerMcpCommands(program: Command): void {
 
   mcp
     .command('add-template')
-    .description('Add a ready-made integration (gmail, github, filesystem)')
+    .description('Add a ready-made integration (gmail, google_calendar, github, filesystem)')
     .argument('<template>')
     .option('--id <id>', 'integration id (default: the template name, or a new one for another account)')
     .option('--label <label>', 'a name for this account, e.g. Work (several accounts of one service)')
@@ -394,6 +395,39 @@ export function registerMcpCommands(program: Command): void {
       // Only this connection: its credentials and verified account go; other accounts are not touched.
       if (!(await (await ready(home)).accounts.remove(id))) fail(`No integration "${id}".`);
       line('ok', 'Removed', id);
+      await reloadAgent(home);
+    });
+
+  mcp
+    .command('convert')
+    .argument('<id>')
+    .requiredOption('--to <connector>', 'the built-in connector, e.g. google-calendar')
+    .description(
+      'Switch a custom remote server to its built-in connector, keeping its name, tools and settings (only when you run this)',
+    )
+    .action(async (id: string, o: { to: string }) => {
+      const home = agentHome();
+      const opened = await ready(home);
+      const config = await opened.store.require(id).catch((err: Error) => fail(err.message));
+      let def: ReturnType<typeof checkConversion>;
+      try {
+        def = checkConversion(config, o.to, 'cli');
+      } catch (err) {
+        fail((err as Error).message);
+      }
+      if (!def) {
+        line('ok', 'Already', `${id} is ${o.to}; nothing changed`);
+        return;
+      }
+      const converted = await convertToConnector(
+        { store: opened.store, vault: opened.vault, accounts: opened.accounts },
+        config,
+        def,
+      ).catch((err: Error) => fail(err.message));
+      line('ok', 'Switched', `${converted.id} → ${def.name} (same name, tools and settings)`);
+      console.log(
+        `Next: sign in again (${bold(`pocket-agent mcp google login ${converted.id}`)}, or from the app)`,
+      );
       await reloadAgent(home);
     });
 

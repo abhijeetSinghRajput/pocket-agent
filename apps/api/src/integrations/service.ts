@@ -271,6 +271,7 @@ const PC_ERRORS: Record<string, [number, string]> = {
   label_taken: [409, 'label_taken'],
   setup_expired: [410, 'setup_expired'],
   setup_incomplete: [409, 'setup_incomplete'],
+  use_connector: [409, 'use_connector'],
 };
 
 /** Milestone 7 actions need PC agent 3.4.0+. */
@@ -425,6 +426,8 @@ export function auditMetadata(request: IntegrationAction): Prisma.InputJsonValue
       return { integrationId: request.integrationId, ...conn, label: request.label };
     case 'set_default':
       return { provider: request.provider, connectionId: request.connectionId };
+    case 'convert_to_connector':
+      return { integrationId: request.integrationId, ...conn, connector: request.connector };
     default:
       return 'integrationId' in request ? { integrationId: request.integrationId, ...conn } : {};
   }
@@ -450,6 +453,7 @@ const AUDIT_ACTION: Record<IntegrationAction['action'], AuditAction> = {
   complete_setup: 'integration.setup_completed',
   set_default: 'integration.default_changed',
   gmail_send: 'integration.email_sent',
+  convert_to_connector: 'integration.changed',
 };
 
 const NOTICE: Partial<Record<IntegrationAction['action'], string>> = {

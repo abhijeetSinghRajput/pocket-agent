@@ -1,0 +1,128 @@
+{
+  "version": 1,
+  "revision": 12,
+  "phoneChanges": true,
+  "integrations": [
+    {
+      "id": "google_calendar",
+      "name": "Google Calendar",
+      "template": "remote",
+      "enabled": true,
+      "transport": {
+        "type": "http",
+        "url": "https://calendarmcp.googleapis.com/mcp/v1",
+        "headers": {}
+      },
+      "secrets": [],
+      "auth": {
+        "kind": "none"
+      },
+      "agents": "all",
+      "tools": {},
+      "sensitive": [],
+      "createdAt": "2026-12-10T03:17:56.408Z",
+      "origin": "phone",
+      "trust": "untrusted",
+      "allowPrivateNetwork": false,
+      "fingerprints": {
+        "list_calendars": "c730b631940b0c98dc5edad02efb1ec6f099ce20859981c4ac3c9c83ffdd0840",
+        "list_events": "88fcdad9f4d6303c3ab69f8d9b012b3415891015a8bcfbfda0c41ebaa2cf5cba",
+        "get_event": "1956fe6ae53dd4693d4c7269f08f620da718c5a3448fcb984b1c494ea00bb3fb",
+        "search_events": "98dcbe90eb345d1b678a817d60c1bebee89fad60f90eab9c52f38795c0771309",
+        "suggest_time": "23c7a1b7a6fb713caeb3a3b51c24c76fdc22a30c8ec2c007eeedd82e707172b0",
+        "create_event": "fdb94e06043846f889b5d70c41580c4d48f62150ade2a5cfaeb66987c08b9d65",
+        "update_event": "86af42269db79aed1d3619d89d5a7bb4af7c73535bc7ce896049071c7762a127",
+        "delete_event": "82f5e4f02d9ae1f1c73824696600458ff497715ed4a3daad5b2c0deffa56833e",
+        "respond_to_event": "e7353e8afe11f6ebf4b43ce2998097151c84fcb6fe238eb183e614f4086ce601"
+      },
+      "changedTools": [],
+      "probe": {
+        "kind": "none",
+        "signInUnavailable": null,
+        "serverDocs": null,
+        "checkedAt": "2026-12-10T03:17:56.851Z"
+      },
+      "connectionId": "01a25df5-2438-72ac-99fa-77bc00a791d5",
+      "provider": "remote:calendarmcp.googleapis.com",
+      "connectionRevision": 3,
+      "lastOkAt": "2026-12-10T03:19:25.460Z"
+    },
+    {
+      "id": "gmail_hm5888xb",
+      "name": "Gmail",
+      "template": "gmail",
+      "enabled": true,
+      "transport": {
+        "type": "http",
+        "url": "https://gmailmcp.googleapis.com/mcp/v1",
+        "headers": {}
+      },
+      "secrets": [],
+      "auth": {
+        "kind": "google",
+        "scopes": [
+          "https://www.googleapis.com/auth/gmail.readonly",
+          "https://www.googleapis.com/auth/gmail.compose",
+          "https://www.googleapis.com/auth/gmail.modify"
+        ],
+        "mode": "custom"
+      },
+      "agents": "all",
+      "tools": {
+        "search_threads": "allow"
+      },
+      "sensitive": ["send_message"],
+      "createdAt": "2026-12-08T19:04:09.438Z",
+      "origin": "phone",
+      "trust": "trusted",
+      "allowPrivateNetwork": false,
+      "fingerprints": {},
+      "changedTools": [],
+      "connectionId": "01a1b2c3-0000-7000-8000-000000000001",
+      "provider": "gmail",
+      "label": null,
+      "connectionRevision": 5,
+      "accountError": null,
+      "lastOkAt": "2026-12-08T19:05:00.298Z"
+    },
+    {
+      "id": "linear_work",
+      "name": "Linear",
+      "template": "remote",
+      "enabled": true,
+      "transport": {
+        "type": "http",
+        "url": "https://mcp.linear.app/mcp",
+        "headers": {}
+      },
+      "secrets": [
+        {
+          "name": "Authorization",
+          "target": "header",
+          "prefix": "Bearer "
+        }
+      ],
+      "auth": {
+        "kind": "none"
+      },
+      "agents": "all",
+      "tools": {},
+      "sensitive": [],
+      "createdAt": "2026-12-09T10:00:00.000Z",
+      "origin": "phone",
+      "trust": "untrusted",
+      "allowPrivateNetwork": false,
+      "fingerprints": {},
+      "changedTools": [],
+      "connectionId": "01a1b2c3-0000-7000-8000-000000000002",
+      "provider": "linear",
+      "connectionRevision": 1
+    }
+  ],
+  "providers": {},
+  "defaultsRevision": 0,
+  "retired": {
+    "connectionIds": [],
+    "handles": []
+  }
+}

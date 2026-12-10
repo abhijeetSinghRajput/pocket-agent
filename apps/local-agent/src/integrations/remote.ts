@@ -1,7 +1,15 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { capabilitiesFor, labelProblem } from '@pocket-agent/core';
+import {
+  capabilitiesFor,
+  connectorById,
+  connectorFor,
+  labelProblem,
+  managedScopes,
+  type ConnectorDefinition,
+  type ManagedStrategy,
+} from '@pocket-agent/core';
 import { openSealedSecret, SealError } from '@pocket-agent/core/sealed-secret';
 import type {
   IntegrationAction,
@@ -22,6 +30,7 @@ import {
   type VerifiedAccount,
 } from './accounts.js';
 import { TEMPLATES } from './catalog.js';
+import { checkConversion, ConvertRefusal, convertToConnector } from './convert.js';
 import { isPending, type IntegrationConfig, type IntegrationInput } from './config.js';
 import type { McpGateway } from './gateway.js';
 import { exchangeCodeWithIdentity, type FetchFn, type PhoneSignIns } from './google-oauth.js';
@@ -40,7 +49,6 @@ import { mirrorOf, type MirrorExtras } from './snapshot.js';
 import type { IntegrationStore } from './store.js';
 import { toolFingerprint } from './tool-fingerprint.js';
 import type { OAuthTokens, Vault } from './vault.js';
-import { MANAGED_GOOGLE_SCOPES } from '@pocket-agent/protocol';
 import type { GoogleBroker } from './google-broker.js';
 
 /**
@@ -55,6 +63,13 @@ import type { GoogleBroker } from './google-broker.js';
  * - Every request id is remembered for 24 hours with its answer: a repeat gets the same answer
  *   and does nothing again (plan §9.6). Remove, secret and sign-out need the current revision.
  */
+
+/** The active registry connector Pocket Agent signs in to itself (managed), for an exact registry host. */
+function managedConnectorFor(url: string): ConnectorDefinition | null {
+  const known = connectorFor({ url });
+  const def = known ? connectorById(known.id) : null;
+  return def?.auth.some((x) => x.kind === 'managed') ? def : null;
+}
 
 const LOG_TTL_MS = 24 * 60 * 60_000;
 const LOG_MAX = 2000;
@@ -313,14 +328,19 @@ export class IntegrationRemote {
       case 'gmail_send':
         return refuse('invalid', 'Send must use the email request path');
       case 'add': {
-        const template = TEMPLATES[r.template]!;
-        if (r.template === 'gmail' && !this.deps.googleBroker && !(await vault.getGoogleClient())) {
+        const template = TEMPLATES[r.template] ?? refuse('not_supported', 'This PC has no such template');
+        if (
+          template.needs === 'google-sign-in' &&
+          !this.deps.googleBroker &&
+          !(await vault.getGoogleClient())
+        ) {
           refuse(
             'not_configured',
             'Set up the Google client on the PC first: pocket-agent mcp google client --file <client.json>',
           );
         }
-        const provider = r.template;
+        // The registry connector of the template (gmail → gmail, google_calendar → google-calendar).
+        const provider = connectorFor({ template: r.template })?.id ?? r.template;
         let input: IntegrationInput;
         if (r.connection) {
           // "Add another account" (Milestone 7): fresh ids, pending until finished, never usable before that.
@@ -359,6 +379,14 @@ export class IntegrationRemote {
         const url = new URL(r.url);
         if (url.protocol !== 'https:' || url.username || url.password || (url.port && url.port !== '443')) {
           refuse('invalid', 'Remote servers from the app must be https:// on port 443');
+        }
+        // A service Pocket Agent signs in to itself (exact registry host): add the connector, not a custom server.
+        const known = managedConnectorFor(url.toString());
+        if (known) {
+          refuse(
+            'use_connector',
+            `${known.name} is built in: add it from the catalog to sign in with Google`,
+          );
         }
         try {
           await resolveChecked(url.hostname, this.deps.resolver);
@@ -475,7 +503,7 @@ export class IntegrationRemote {
         const url = this.deps.signIns.start(
           config.id,
           client,
-          r.managed ? MANAGED_GOOGLE_SCOPES : config.auth.kind === 'google' ? config.auth.scopes : [],
+          r.managed ? this.managedScopesOf(config) : config.auth.kind === 'google' ? config.auth.scopes : [],
           {
             state: r.state,
             pendingRequestId: r.pendingRequestId,
@@ -499,6 +527,8 @@ export class IntegrationRemote {
               pendingRequestId: r.pendingRequestId,
               code: r.code,
               verifier: pending.verifier,
+              // Which connector's scopes apply (the broker checks them per connector from M8.4).
+              ...(connectorById(providerFor(config)) ? { connector: providerFor(config) } : {}),
             });
             if (result.clientId !== pending.managed.clientId || !result.refreshToken)
               refuse('oauth_failed', 'Google connection could not be verified');
@@ -628,6 +658,24 @@ export class IntegrationRemote {
           await revokeTokens(this.fetchFor(config), config.oauth, tokens).catch(() => false);
         await vault.setOAuthTokens(config.id, undefined);
         await store.transact(() => undefined);
+        await gateway.reconnect(config.id);
+        return { changed: true, integrationId: config.id };
+      }
+      case 'convert_to_connector': {
+        const config = need();
+        try {
+          const def = checkConversion(config, r.connector, 'phone');
+          // Already this connector: nothing to do (a repeated conversion never changes anything).
+          if (!def) return { changed: false, integrationId: config.id };
+          await convertToConnector(this.deps, config, def);
+        } catch (err) {
+          if (err instanceof ConvertRefusal) refuse(err.code, err.message);
+          throw err;
+        }
+        this.deps.signIns.cancel(config.id);
+        this.deps.devices?.cancel(config.id);
+        this.deps.codes?.cancel(config.id);
+        await gateway.reload();
         await gateway.reconnect(config.id);
         return { changed: true, integrationId: config.id };
       }
@@ -780,6 +828,15 @@ export class IntegrationRemote {
       if (result.oauth) c.oauth = result.oauth;
     });
     await this.deps.gateway.reload();
+  }
+
+  /** Managed sign-in scopes of a connection's registry connector (Gmail's equal MANAGED_GOOGLE_SCOPES). */
+  private managedScopesOf(config: IntegrationConfig): string[] {
+    const managed = connectorById(providerFor(config))?.auth.find(
+      (x): x is ManagedStrategy => x.kind === 'managed',
+    );
+    if (!managed) refuse('not_supported', `${config.name} has no Pocket Agent sign-in`);
+    return managedScopes(managed!);
   }
 
   private freeId(base: string, all: IntegrationConfig[], retired: string[] = []): string {

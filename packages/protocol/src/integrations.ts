@@ -283,11 +283,23 @@ const NewConnection = z.object({ label: ConnectionLabel.optional() });
  */
 const target = { integrationId: Id, connectionId: ConnectionId.optional() };
 
+/**
+ * Turn a custom remote server into its registry connector in place (Milestone 8.2, PCs from 3.6.0; sent only after
+ * `integrations.v4` is announced). The connection keeps its handle, connection id, name and tool settings.
+ */
+export const ConvertToConnectorAction = z.object({
+  action: z.literal('convert_to_connector'),
+  ...target,
+  connector: ProviderKey,
+});
+export type ConvertToConnectorAction = z.infer<typeof ConvertToConnectorAction>;
+
 /** What the app asks a PC to do (plan §4). `requestId` is the app's idempotency key. */
 export const IntegrationAction = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('add'),
-    template: z.enum(['gmail', 'github']),
+    /** `google_calendar`: PCs from 3.6.0 only (the server checks before sending). */
+    template: z.enum(['gmail', 'github', 'google_calendar']),
     integrationId: Id.optional(),
     connection: NewConnection.optional(),
   }),
@@ -353,6 +365,8 @@ export const IntegrationAction = z.discriminatedUnion('action', [
   }),
   z.object({ action: z.literal('oauth_cancel'), ...target }),
   z.object({ action: z.literal('oauth_signout'), ...target }),
+  // Milestone 8 (PCs from 3.6.0; sent only after `integrations.v4` is announced):
+  ConvertToConnectorAction,
   z.object({
     action: z.literal('secret_set'),
     ...target,
@@ -415,6 +429,8 @@ export const IntegrationErrorCode = z.enum([
   'label_taken',
   'setup_expired',
   'setup_incomplete',
+  // Milestone 8: this server is a registry connector; add or convert it as that connector instead
+  'use_connector',
 ]);
 export type IntegrationErrorCode = z.infer<typeof IntegrationErrorCode>;
 
@@ -535,7 +551,7 @@ const idempotencyKey = z.uuid();
 export const AddIntegrationRequest = z.discriminatedUnion('template', [
   z.object({
     idempotencyKey,
-    template: z.enum(['gmail', 'github']),
+    template: z.enum(['gmail', 'github', 'google_calendar']),
     integrationId: Id.optional(),
     /** Milestone 7: add another account (PCs from 3.4.0). */
     connection: NewConnection.optional(),
@@ -636,17 +652,6 @@ export const BindingErrorCode = z.enum([
   'signin_refused',
 ]);
 export type BindingErrorCode = z.infer<typeof BindingErrorCode>;
-
-/**
- * Turn a custom remote server into its registry connector in place (M8.2 implements it on the PC; not part of
- * `IntegrationAction` until then, so no PC can be sent it before it understands it).
- */
-export const ConvertToConnectorAction = z.object({
-  action: z.literal('convert_to_connector'),
-  ...target,
-  connector: ProviderKey,
-});
-export type ConvertToConnectorAction = z.infer<typeof ConvertToConnectorAction>;
 
 /** `ifRevision` (PC-wide, every PC) or, for 3.4.0+ PCs, `ifConnectionRevision` is required. */
 export const SetSecretRequest = z

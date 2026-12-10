@@ -160,6 +160,15 @@ export class IdentityVault {
     });
   }
 
+  /** Puts one entry back exactly where it was (undoing a removal: M8.2 conversion's all-or-nothing rollback). */
+  restoreEntry(handle: string, entry: IdentityEntry | undefined, index: number): Promise<void> {
+    return this.update((d) => {
+      const rest = Object.entries(d.entries).filter(([k]) => k !== handle);
+      if (entry) rest.splice(Math.min(Math.max(index, 0), rest.length), 0, [handle, Entry.parse(entry)]);
+      d.entries = Object.fromEntries(rest);
+    });
+  }
+
   removeEntry(handle: string): Promise<void> {
     return this.update((d) => {
       delete d.entries[handle];

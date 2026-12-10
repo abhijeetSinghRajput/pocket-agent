@@ -148,6 +148,37 @@ export class IntegrationStore {
     return this.change(fn, opts);
   }
 
+  /**
+   * As `transact`, but all-or-nothing including the Milestone 7 backup (used by conversion, M8.2): if the backup
+   * can't be written, the previous file is put back byte for byte, the backup is re-written for it (best effort),
+   * and the error is thrown. `fn` may throw to change nothing.
+   */
+  transactStrict<T>(fn: (file: IntegrationsFile) => T | Promise<T>): Promise<T> {
+    const run = this.queue.then(async () => {
+      const previousText = await readFile(this.file, 'utf8').catch((err: NodeJS.ErrnoException) => {
+        if (err.code === 'ENOENT') return null;
+        throw err;
+      });
+      const previous = await this.read();
+      const file = await this.read();
+      const result = await fn(file);
+      file.revision += 1;
+      await this.write(file);
+      if (this.afterWrite) {
+        try {
+          await this.afterWrite(IntegrationsFile.parse(file));
+        } catch (err) {
+          if (previousText !== null) await this.writeText(previousText);
+          await this.afterWrite(previous).catch((e: Error) => this.onAfterWriteError?.(e));
+          throw err;
+        }
+      }
+      return result;
+    });
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
   private change<T>(
     fn: (file: IntegrationsFile) => T | Promise<T>,
     opts: { write?: (result: T) => boolean } = {},
@@ -170,12 +201,14 @@ export class IntegrationStore {
   }
 
   private async write(file: IntegrationsFile): Promise<void> {
+    await this.writeText(`${JSON.stringify(IntegrationsFile.parse(file), null, 2)}\n`);
+  }
+
+  /** Writes the file's exact text atomically (a temporary file, then a rename). */
+  private async writeText(text: string): Promise<void> {
     await mkdir(path.dirname(this.file), { recursive: true });
     const tmp = `${this.file}.${randomBytes(6).toString('hex')}.tmp`;
-    await writeFile(tmp, `${JSON.stringify(IntegrationsFile.parse(file), null, 2)}\n`, {
-      encoding: 'utf8',
-      mode: 0o600,
-    });
+    await writeFile(tmp, text, { encoding: 'utf8', mode: 0o600 });
     await renameRetrying(tmp, this.file);
   }
 }

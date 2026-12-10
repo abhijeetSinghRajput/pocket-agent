@@ -247,6 +247,22 @@ export class Vault {
     });
   }
 
+  /**
+   * Puts one integration's entry back exactly where it was in the vault (undoing a removal: M8.2 conversion's
+   * all-or-nothing rollback). `entry` undefined: it had none, so none is left.
+   */
+  restoreIntegration(
+    id: string,
+    entry: VaultData['integrations'][string] | undefined,
+    index: number,
+  ): Promise<void> {
+    return this.update((d) => {
+      const rest = Object.entries(d.integrations).filter(([k]) => k !== id);
+      if (entry) rest.splice(Math.min(Math.max(index, 0), rest.length), 0, [id, structuredClone(entry)]);
+      d.integrations = Object.fromEntries(rest);
+    });
+  }
+
   /** Forgets everything stored for an integration (when it is removed). */
   removeIntegration(id: string): Promise<void> {
     return this.update((d) => {

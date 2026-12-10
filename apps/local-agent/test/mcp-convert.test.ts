@@ -260,44 +260,114 @@ describe('converting it, explicitly', () => {
     expect(await p.fileText()).toBe(before);
   });
 
-  it('changes nothing at all when the store write fails (atomic)', async () => {
-    const p = await pc({
-      edit: (f) => {
-        f.integrations[0]!.secrets = [{ name: 'Authorization', target: 'header', prefix: 'Bearer ' }];
-      },
+  describe('all or nothing: any failing step leaves everything exactly as before', () => {
+    /** A Calendar connection with a pasted token, OAuth tokens and a verified identity, among others. */
+    async function seeded() {
+      const p = await pc({
+        edit: (f) => {
+          f.integrations[0]!.secrets = [{ name: 'Authorization', target: 'header', prefix: 'Bearer ' }];
+        },
+      });
+      await p.vault.setGoogleTokens('gmail_hm5888xb', { refreshToken: 'gmail-refresh', obtainedAt: 'x' });
+      await p.vault.setSecret(CAL, 'Authorization', 'old-pasted-token');
+      await p.vault.setOAuthTokens(CAL, { accessToken: 'a', clientId: 'c', obtainedAt: 'x' });
+      await p.vault.setSecret('linear_work', 'Authorization', 'linear-token');
+      const entry = (connectionId: string, provider: string) =>
+        ({
+          connectionId,
+          provider,
+          scheme: 'credential',
+          subjectKey: null,
+          display: null,
+          kind: 'server',
+          createdAt: '2026-12-10T03:17:56.408Z',
+          verifiedAt: '2026-12-10T03:20:00.000Z',
+        }) as never;
+      await p.identities.setEntry('linear_work', entry('x', 'linear'));
+      await p.identities.setEntry(CAL, entry(CAL_ID, 'remote:calendarmcp.googleapis.com'));
+      await p.identities.setEntry('other', entry('y', 'linear'));
+      await p.accounts.writeBackup(await p.store.read());
+      return p;
+    }
+    /** Everything conversion may touch: file bytes, decrypted vault and identities (with their order), backup. */
+    const state = async (p: Awaited<ReturnType<typeof seeded>>) => ({
+      file: await p.fileText(),
+      vault: JSON.stringify((await p.vault.read()).integrations),
+      identities: JSON.stringify(await p.identities.entries()),
+      backup: JSON.stringify((await p.backup.newest())?.entries.find((e) => e.handle === CAL)),
     });
-    await p.vault.setSecret(CAL, 'Authorization', 'old-pasted-token');
-    const file = await p.fileText();
-    const vault = await p.vaultText();
-    const identities = await p.identities.entries();
-    (p.store as unknown as { write: () => Promise<void> }).write = async () => {
-      throw new Error('disk full');
-    };
-    const r = await p.ask(convert());
-    expect(r.ok).toBe(false);
-    expect(r.error?.code).toBe('failed');
-    expect(await p.fileText()).toBe(file);
-    expect(await p.vaultText()).toBe(vault);
-    expect(await p.identities.entries()).toEqual(identities);
-    expect((await p.vault.read()).integrations[CAL]?.secrets?.['Authorization']).toBe('old-pasted-token');
-  });
 
-  it('keeps the conversion when only the clean-up of old credentials fails (inert leftover, logged)', async () => {
-    const p = await pc({
-      edit: (f) => {
-        f.integrations[0]!.secrets = [{ name: 'Authorization', target: 'header', prefix: 'Bearer ' }];
-      },
+    it('when removing the old credentials fails', async () => {
+      const p = await seeded();
+      const before = await state(p);
+      p.vault.removeIntegration = async () => {
+        throw new Error('vault locked');
+      };
+      const r = await p.ask(convert());
+      expect(r.error?.code).toBe('failed');
+      expect(await state(p)).toEqual(before);
     });
-    await p.vault.setSecret(CAL, 'Authorization', 'old-pasted-token');
-    p.vault.removeIntegration = async () => {
-      throw new Error('vault locked');
-    };
-    const r = await p.ask(convert());
-    expect(r.ok).toBe(true);
-    const after = (await p.record(CAL))!;
-    expect(after.secrets).toEqual([]); // the leftover token is no longer referenced by anything
-    expect(after.auth.kind).toBe('google');
-    expect(p.logs.some((l) => l.includes('old credentials not removed'))).toBe(true);
+
+    it('when removing the old identity fails (the credentials are put back in place)', async () => {
+      const p = await seeded();
+      const before = await state(p);
+      p.identities.removeEntry = async () => {
+        throw new Error('identity store locked');
+      };
+      const r = await p.ask(convert());
+      expect(r.error?.code).toBe('failed');
+      expect(await state(p)).toEqual(before);
+    });
+
+    it('when writing the record fails', async () => {
+      const p = await seeded();
+      const before = await state(p);
+      (p.store as unknown as { write: () => Promise<void> }).write = async () => {
+        throw new Error('disk full');
+      };
+      const r = await p.ask(convert());
+      expect(r.error?.code).toBe('failed');
+      expect(await state(p)).toEqual(before);
+      expect((await p.vault.read()).integrations[CAL]?.secrets?.['Authorization']).toBe('old-pasted-token');
+    });
+
+    it('when writing the metadata backup fails (the record is put back byte for byte)', async () => {
+      const p = await seeded();
+      const before = await state(p);
+      expect(JSON.parse(before.backup)).toMatchObject({ provider: 'remote:calendarmcp.googleapis.com' });
+      const real = p.store.afterWrite!;
+      let calls = 0;
+      p.store.afterWrite = async (f) => {
+        calls++;
+        if (calls === 1) throw new Error('backup disk full');
+        return real(f);
+      };
+      const r = await p.ask(convert());
+      expect(r.error?.code).toBe('failed');
+      expect(await state(p)).toEqual(before);
+    });
+
+    it('a stale request touches nothing at all (refused before any removal)', async () => {
+      const p = await seeded();
+      const before = await state(p);
+      const remove = vi.spyOn(p.vault, 'removeIntegration');
+      const r = await p.ask(convert(), { ifConnectionRevision: 2 });
+      expect(r.error?.code).toBe('stale');
+      expect(remove).not.toHaveBeenCalled();
+      expect(await state(p)).toEqual(before);
+    });
+
+    it('and when it succeeds, the old credentials and identity are gone and the backup is the new record', async () => {
+      const p = await seeded();
+      expect((await p.ask(convert())).ok).toBe(true);
+      expect((await p.vault.read()).integrations[CAL]).toBeUndefined();
+      expect(await p.identities.entry(CAL)).toBeUndefined();
+      expect((await p.backup.newest())?.entries.find((e) => e.handle === CAL)).toMatchObject({
+        provider: 'google-calendar',
+        credentialFingerprint: null,
+        subjectKey: null,
+      });
+    });
   });
 
   it('removes only this connection’s own credentials and identity (vault isolation)', async () => {

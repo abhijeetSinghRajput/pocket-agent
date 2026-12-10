@@ -90,9 +90,12 @@ export interface ConvertDeps {
 }
 
 /**
- * One atomic store change, then (only if it was written) this connection's own credentials and verified identity
- * are removed: they belonged to the old provider. A failed write changes nothing at all; a failed clean-up leaves
- * inert leftovers (the record no longer references them) and is logged. Returns the converted record.
+ * All or nothing (M8.2 review): this connection's own vault entry and verified identity (they belonged to the old
+ * provider) are kept in memory and removed first; then the converted record is written together with the
+ * Milestone 7 backup (`transactStrict`). If any of these steps fails, exactly what was removed is put back, so the
+ * record, the backup, the vault and the identities are as before, and the error is thrown. Only a hard crash between
+ * the removal and the write can leave the record unconverted without its old credential (fails safe: nothing leaks,
+ * no wrong account is used; the owner pastes the token again). Returns the converted record.
  */
 export async function convertToConnector(
   deps: ConvertDeps,
@@ -101,41 +104,86 @@ export async function convertToConnector(
 ): Promise<IntegrationConfig> {
   const t = def.template!;
   const oldProvider = providerFor(config);
-  const converted = await deps.store.transact((file) => {
-    const at = file.integrations.findIndex((i) => i.id === config.id);
-    const prev = file.integrations[at];
-    if (!prev || prev.connectionId !== config.connectionId) {
-      throw new ConvertRefusal('not_found', 'No such integration on this PC');
-    }
-    if ((prev.connectionRevision ?? 0) !== (config.connectionRevision ?? 0)) {
-      throw new ConvertRefusal('stale', 'This connection changed meanwhile; reload and try again');
-    }
-    const next = structuredClone(prev);
-    next.template = def.catalog!.template;
-    next.provider = def.id;
-    next.trust = 'trusted';
-    next.auth = { kind: 'google', scopes: [...(t.google?.scopes ?? [])] };
-    next.sensitive = [...new Set([...prev.sensitive, ...(t.sensitive ?? [])])];
-    next.secrets = [];
-    delete next.oauth;
-    delete next.probe;
-    next.accountError = null;
-    next.connectionRevision = (prev.connectionRevision ?? 0) + 1;
-    const parsed = IntegrationConfig.parse(next);
-    file.integrations[at] = parsed;
-    // It stops being the old provider's default (the new provider's default follows the usual rules).
-    const defaults = file.providers[oldProvider];
-    if (defaults && prev.connectionId && defaults.defaultConnectionId === prev.connectionId) {
-      defaults.defaultConnectionId = null;
-      file.defaultsRevision += 1;
-    }
-    return parsed;
-  });
-  try {
-    await deps.vault.removeIntegration(config.id);
-    await deps.accounts?.forget(config.id);
-  } catch (err) {
-    deps.log?.('warn', `convert ${config.id}: old credentials not removed (${(err as Error).message})`);
+  const identities = deps.accounts?.deps.identities;
+  // Refuse a stale request before touching anything (checked again inside the write, against a race).
+  const current = await deps.store.get(config.id);
+  if (!current || current.connectionId !== config.connectionId) {
+    throw new ConvertRefusal('not_found', 'No such integration on this PC');
   }
-  return converted;
+  if ((current.connectionRevision ?? 0) !== (config.connectionRevision ?? 0)) {
+    throw new ConvertRefusal('stale', 'This connection changed meanwhile; reload and try again');
+  }
+  // What is removed, kept to be put back exactly (same entry, same position).
+  const vaultEntries = (await deps.vault.read()).integrations;
+  const vaultEntry = vaultEntries[config.id] ? structuredClone(vaultEntries[config.id]) : undefined;
+  const vaultIndex = Object.keys(vaultEntries).indexOf(config.id);
+  const idEntries = identities ? await identities.entries() : {};
+  const idEntry = idEntries[config.id] ? structuredClone(idEntries[config.id]) : undefined;
+  const idIndex = Object.keys(idEntries).indexOf(config.id);
+  let vaultRemoved = false;
+  let idRemoved = false;
+  let writing = false;
+  try {
+    if (vaultEntry) {
+      await deps.vault.removeIntegration(config.id);
+      vaultRemoved = true;
+    }
+    if (idEntry && identities) {
+      await identities.removeEntry(config.id);
+      idRemoved = true;
+    }
+    writing = true;
+    return await deps.store.transactStrict((file) => {
+      const at = file.integrations.findIndex((i) => i.id === config.id);
+      const prev = file.integrations[at];
+      if (!prev || prev.connectionId !== config.connectionId) {
+        throw new ConvertRefusal('not_found', 'No such integration on this PC');
+      }
+      if ((prev.connectionRevision ?? 0) !== (config.connectionRevision ?? 0)) {
+        throw new ConvertRefusal('stale', 'This connection changed meanwhile; reload and try again');
+      }
+      const next = structuredClone(prev);
+      next.template = def.catalog!.template;
+      next.provider = def.id;
+      next.trust = 'trusted';
+      next.auth = { kind: 'google', scopes: [...(t.google?.scopes ?? [])] };
+      next.sensitive = [...new Set([...prev.sensitive, ...(t.sensitive ?? [])])];
+      next.secrets = [];
+      delete next.oauth;
+      delete next.probe;
+      next.accountError = null;
+      next.connectionRevision = (prev.connectionRevision ?? 0) + 1;
+      const parsed = IntegrationConfig.parse(next);
+      file.integrations[at] = parsed;
+      // It stops being the old provider's default (the new provider's default follows the usual rules).
+      const defaults = file.providers[oldProvider];
+      if (defaults && prev.connectionId && defaults.defaultConnectionId === prev.connectionId) {
+        defaults.defaultConnectionId = null;
+        file.defaultsRevision += 1;
+      }
+      return parsed;
+    });
+  } catch (err) {
+    if (idRemoved) {
+      await identities!
+        .restoreEntry(config.id, idEntry, idIndex)
+        .catch((e: Error) =>
+          deps.log?.('warn', `convert ${config.id}: identity not restored (${e.message})`),
+        );
+    }
+    if (vaultRemoved) {
+      await deps.vault
+        .restoreIntegration(config.id, vaultEntry, vaultIndex)
+        .catch((e: Error) =>
+          deps.log?.('warn', `convert ${config.id}: credentials not restored (${e.message})`),
+        );
+    }
+    // The backup describes the restored state again (its credential fingerprint and identity included).
+    if (writing && (vaultRemoved || idRemoved)) {
+      await deps.accounts
+        ?.writeBackup(await deps.store.read())
+        .catch((e: Error) => deps.log?.('warn', `convert ${config.id}: backup not re-synced (${e.message})`));
+    }
+    throw err;
+  }
 }

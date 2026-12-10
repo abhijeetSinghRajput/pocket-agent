@@ -1,11 +1,11 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import {
-  capabilitiesFor,
+  catalogV1,
+  catalogV2,
   checkIconBytes,
   findConnection,
   isPendingSetup,
   providerOf,
-  REMOTE_PROVIDER,
   setupExpired,
 } from '@pocket-agent/core';
 import {
@@ -24,6 +24,7 @@ import {
   type IntegrationAction,
   type IntegrationResultPayload,
   type IntegrationsResponse,
+  type IntegrationsResponseV2,
   type IntegrationsSnapshotPayload,
 } from '@pocket-agent/protocol';
 import { z } from 'zod';
@@ -49,37 +50,8 @@ const PC_INTEGRATION_WAIT_MS = 40_000;
 const OAUTH_TTL_S = 600;
 const MANAGED_GOOGLE_AGENT_VERSION = '3.5.3';
 
-export const CATALOG: IntegrationsResponse['catalog'] = [
-  {
-    template: 'gmail',
-    title: 'Gmail',
-    description: "Google's official Gmail MCP server.",
-    fromPhone: true,
-    capabilities: capabilitiesFor('gmail'),
-  },
-  {
-    template: 'github',
-    title: 'GitHub',
-    description: "GitHub's official remote MCP server: sign in with GitHub, or use a token.",
-    fromPhone: true,
-    capabilities: capabilitiesFor('github'),
-  },
-  {
-    template: 'filesystem',
-    title: 'Filesystem',
-    description:
-      'Folders on your PC. Set up on the PC: pocket-agent mcp add-template filesystem --folder <path>',
-    fromPhone: false,
-    capabilities: capabilitiesFor('filesystem'),
-  },
-  {
-    template: 'remote',
-    title: 'Custom remote MCP',
-    description: 'Any https MCP server. Not checked by Pocket Agent: every tool asks you first.',
-    fromPhone: true,
-    capabilities: REMOTE_PROVIDER,
-  },
-];
+/** Catalog v1, built from the registry: exactly what every app has always received (golden test). */
+export const CATALOG: IntegrationsResponse['catalog'] = catalogV1();
 
 /** What the server keeps of a PC's snapshot (Device.integrations). Never secrets. */
 const StoredMirror = z.object({
@@ -203,8 +175,14 @@ export async function storeSnapshot(
 export function integrationsView(
   device: Device,
   online: boolean,
-  opts: { includePending?: boolean; now?: number; managedGoogleConfigured?: boolean } = {},
-): IntegrationsResponse {
+  opts: {
+    includePending?: boolean;
+    now?: number;
+    managedGoogleConfigured?: boolean;
+    /** Apps that ask for catalog v2 (`?catalog=2`); others always get v1. */
+    catalog?: { version: 2; flags: Readonly<Record<string, boolean>>; boundCompletionRequired: boolean };
+  } = {},
+): IntegrationsResponse | IntegrationsResponseV2 {
   const supported = !versionBelow(device.agentVersion, INTEGRATIONS_AGENT_VERSION);
   const mirror = storedMirror(device);
   const now = opts.now ?? Date.now();
@@ -213,7 +191,8 @@ export function integrationsView(
   );
   const multiAccount = supportsMultiAccount(device);
   const key = StoredKey.safeParse(device.integrationKey);
-  return {
+  const managedGoogle = managedGoogleAvailable(device, opts.managedGoogleConfigured === true);
+  const view: IntegrationsResponse = {
     supported,
     online,
     revision: device.integrationsRevision,
@@ -221,7 +200,8 @@ export function integrationsView(
     phoneChanges: mirror.phoneChanges,
     integrations,
     multiAccount,
-    managedGoogle: managedGoogleAvailable(device, opts.managedGoogleConfigured === true),
+    managedGoogle,
+    managed: { google: managedGoogle },
     ...(multiAccount && mirror.providers ? { providers: mirror.providers } : {}),
     ...(multiAccount && mirror.defaultsRevision !== undefined
       ? { defaultsRevision: mirror.defaultsRevision }
@@ -236,6 +216,16 @@ export function integrationsView(
         }
       : null,
     catalog: CATALOG,
+  };
+  if (opts.catalog?.version !== 2) return view;
+  return {
+    ...view,
+    catalogVersion: 2,
+    catalog: catalogV2({
+      flags: opts.catalog.flags,
+      boundCompletionRequired: opts.catalog.boundCompletionRequired,
+      agentVersion: device.agentVersion,
+    }),
   };
 }
 

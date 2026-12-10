@@ -1,5 +1,10 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { createEvent, IntegrationsResponse, type IntegrationMirror } from '@pocket-agent/protocol';
+import {
+  createEvent,
+  IntegrationsResponse,
+  IntegrationsResponseV2,
+  type IntegrationMirror,
+} from '@pocket-agent/protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   browser,
@@ -615,5 +620,41 @@ describe('Google sign-in from the phone (plan §9.3)', () => {
     expect((await callback({ state: s.state, code: 'c', iss: 'https://accounts.google.com' })).body).toMatch(
       /expired or was already used/,
     );
+  });
+});
+
+describe('catalog negotiation (M8.1.4)', () => {
+  it('sends catalog v1 unless the app asks for v2, and v2 only when asked', async () => {
+    const s = await setup('3.5.7');
+    await s.snapshot(1);
+    const v1 = await s.get();
+    expect(v1.statusCode).toBe(200);
+    const body1 = v1.json() as Record<string, unknown>;
+    expect(IntegrationsResponse.safeParse(body1).success).toBe(true);
+    expect('catalogVersion' in body1).toBe(false);
+    expect((body1['catalog'] as { template: string }[]).map((e) => e.template)).toEqual([
+      'gmail',
+      'github',
+      'filesystem',
+      'remote',
+    ]);
+    const v2 = await t.app.inject({
+      method: 'GET',
+      url: `/devices/${s.deviceId}/integrations?catalog=2&include=pending`,
+      headers: browser(s.cookie),
+    });
+    expect(v2.statusCode).toBe(200);
+    const body2 = IntegrationsResponseV2.parse(v2.json());
+    expect(body2.catalogVersion).toBe(2);
+    expect(body2.catalog.map((e) => e.connector)).toEqual(['gmail', 'github', 'filesystem', null]);
+    // Switches are off in tests and Calendar is planned: never listed.
+    expect(body2.catalog.some((e) => e.template === 'google_calendar')).toBe(false);
+    // An unknown catalog value is just v1.
+    const other = await t.app.inject({
+      method: 'GET',
+      url: `/devices/${s.deviceId}/integrations?catalog=3`,
+      headers: browser(s.cookie),
+    });
+    expect('catalogVersion' in (other.json() as object)).toBe(false);
   });
 });

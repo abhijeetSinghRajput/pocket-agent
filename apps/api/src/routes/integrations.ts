@@ -69,7 +69,11 @@ const ItemParams = z.object({
   iid: z.union([z.string().regex(/^[a-z][a-z0-9_]{1,31}$/), ConnectionId]),
 });
 const SecretParams = ItemParams.extend({ name: z.string().min(1).max(128) });
-const ListQuery = z.object({ include: z.literal('pending').optional() });
+const ListQuery = z.object({
+  include: z.literal('pending').optional(),
+  /** Apps that understand catalog v2 (Milestone 8); anything else gets catalog v1. */
+  catalog: z.literal('2').optional(),
+});
 const RemoveQuery = z.object({
   idempotencyKey: z.uuid(),
   ifRevision: z.coerce.number().int().nonnegative().optional(),
@@ -209,12 +213,22 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
     const p = Params.safeParse(req.params);
     if (!p.success) return reply.code(404).send({ error: 'not_found' });
     // Pending connections only for apps that know what they are (Milestone 7); older apps never see them.
-    const includePending = ListQuery.safeParse(req.query).data?.include === 'pending';
+    const query = ListQuery.safeParse(req.query).data;
+    const includePending = query?.include === 'pending';
     try {
       const device = await ownedDevice(ctx, req.user!.id, p.data.id);
       return integrationsView(device, await pcOnline(ctx, device), {
         includePending,
         managedGoogleConfigured: managedGoogleConfigured(ctx),
+        ...(query?.catalog === '2'
+          ? {
+              catalog: {
+                version: 2 as const,
+                flags: { CATALOG_GOOGLE_CALENDAR: ctx.env.CATALOG_GOOGLE_CALENDAR },
+                boundCompletionRequired: ctx.env.OAUTH_BOUND_COMPLETION_REQUIRED,
+              },
+            }
+          : {}),
       });
     } catch (err) {
       return sendError(reply, err);

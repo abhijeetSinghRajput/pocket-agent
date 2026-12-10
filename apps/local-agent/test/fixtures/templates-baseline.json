@@ -1,0 +1,189 @@
+{
+  "ids": ["gmail", "github", "filesystem"],
+  "meta": [
+    {
+      "id": "gmail",
+      "title": "Gmail",
+      "description": "Google's official Gmail MCP server. Connect with your Google account.",
+      "needs": "google-sign-in"
+    },
+    {
+      "id": "github",
+      "title": "GitHub",
+      "description": "GitHub's official remote MCP server, with a personal access token.",
+      "needs": "secret"
+    },
+    {
+      "id": "filesystem",
+      "title": "Filesystem",
+      "description": "The reference filesystem MCP server, limited to the folders you choose.",
+      "needs": "nothing"
+    }
+  ],
+  "builds": {
+    "gmail": {
+      "ok": {
+        "id": "gmail",
+        "name": "Gmail",
+        "template": "gmail",
+        "transport": {
+          "type": "http",
+          "url": "https://gmailmcp.googleapis.com/mcp/v1",
+          "headers": {}
+        },
+        "auth": {
+          "kind": "google",
+          "scopes": [
+            "https://www.googleapis.com/auth/gmail.readonly",
+            "https://www.googleapis.com/auth/gmail.compose",
+            "https://www.googleapis.com/auth/gmail.modify"
+          ]
+        },
+        "sensitive": [
+          "send_message",
+          "reply",
+          "forward",
+          "trash_message",
+          "trash_thread",
+          "mark_message_spam",
+          "mark_thread_spam",
+          "create_filter",
+          "apply_sensitive_message_label",
+          "apply_sensitive_thread_label",
+          "unlabel_message",
+          "unlabel_thread",
+          "update_message_labels"
+        ]
+      }
+    },
+    "gmail2": {
+      "ok": {
+        "id": "gmail_2",
+        "name": "Gmail",
+        "template": "gmail",
+        "transport": {
+          "type": "http",
+          "url": "https://gmailmcp.googleapis.com/mcp/v1",
+          "headers": {}
+        },
+        "auth": {
+          "kind": "google",
+          "scopes": [
+            "https://www.googleapis.com/auth/gmail.readonly",
+            "https://www.googleapis.com/auth/gmail.compose",
+            "https://www.googleapis.com/auth/gmail.modify"
+          ]
+        },
+        "sensitive": [
+          "send_message",
+          "reply",
+          "forward",
+          "trash_message",
+          "trash_thread",
+          "mark_message_spam",
+          "mark_thread_spam",
+          "create_filter",
+          "apply_sensitive_message_label",
+          "apply_sensitive_thread_label",
+          "unlabel_message",
+          "unlabel_thread",
+          "update_message_labels"
+        ]
+      }
+    },
+    "github": {
+      "ok": {
+        "id": "github",
+        "name": "GitHub",
+        "template": "github",
+        "transport": {
+          "type": "http",
+          "url": "https://api.githubcopilot.com/mcp/",
+          "headers": {}
+        },
+        "secrets": [
+          {
+            "name": "Authorization",
+            "target": "header",
+            "prefix": "Bearer "
+          }
+        ],
+        "sensitive": ["merge_pull_request", "push_files", "delete_file", "create_or_update_file"]
+      }
+    },
+    "github2": {
+      "ok": {
+        "id": "gh_work",
+        "name": "GitHub",
+        "template": "github",
+        "transport": {
+          "type": "http",
+          "url": "https://api.githubcopilot.com/mcp/",
+          "headers": {}
+        },
+        "secrets": [
+          {
+            "name": "Authorization",
+            "target": "header",
+            "prefix": "Bearer "
+          }
+        ],
+        "sensitive": ["merge_pull_request", "push_files", "delete_file", "create_or_update_file"]
+      }
+    },
+    "fs": {
+      "ok": {
+        "id": "filesystem",
+        "name": "Filesystem",
+        "template": "filesystem",
+        "transport": {
+          "type": "stdio",
+          "command": "npx",
+          "args": ["-y", "@modelcontextprotocol/server-filesystem@2.4.2", "C:\\work", "D:\\x y"],
+          "env": {}
+        }
+      }
+    },
+    "fs2": {
+      "ok": {
+        "id": "docs",
+        "name": "Filesystem",
+        "template": "filesystem",
+        "transport": {
+          "type": "stdio",
+          "command": "npx",
+          "args": ["-y", "@modelcontextprotocol/server-filesystem@2.4.2", "/home/a"],
+          "env": {}
+        }
+      }
+    },
+    "fsNone": {
+      "error": "choose at least one folder (--folder <path>)"
+    },
+    "fsEmpty": {
+      "error": "choose at least one folder (--folder <path>)"
+    }
+  },
+  "GMAIL_MCP_URL": "https://gmailmcp.googleapis.com/mcp/v1",
+  "GMAIL_SCOPES": [
+    "https://www.googleapis.com/auth/gmail.readonly",
+    "https://www.googleapis.com/auth/gmail.compose",
+    "https://www.googleapis.com/auth/gmail.modify"
+  ],
+  "GMAIL_SENSITIVE": [
+    "send_message",
+    "reply",
+    "forward",
+    "trash_message",
+    "trash_thread",
+    "mark_message_spam",
+    "mark_thread_spam",
+    "create_filter",
+    "apply_sensitive_message_label",
+    "apply_sensitive_thread_label",
+    "unlabel_message",
+    "unlabel_thread",
+    "update_message_labels"
+  ],
+  "FILESYSTEM_PACKAGE": "@modelcontextprotocol/server-filesystem@2.4.2"
+}

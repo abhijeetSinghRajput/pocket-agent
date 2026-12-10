@@ -1,0 +1,63 @@
+[
+  {
+    "template": "gmail",
+    "title": "Gmail",
+    "description": "Google's official Gmail MCP server.",
+    "fromPhone": true,
+    "capabilities": {
+      "multiple": true,
+      "identity": "oidc",
+      "reconnect": true,
+      "independentPermissions": true,
+      "defaultForReading": true,
+      "noun": { "one": "account", "many": "accounts" },
+      "addFromPhone": true,
+      "authentication": { "defaultMode": "managed", "modes": ["managed", "custom"] }
+    }
+  },
+  {
+    "template": "github",
+    "title": "GitHub",
+    "description": "GitHub's official remote MCP server: sign in with GitHub, or use a token.",
+    "fromPhone": true,
+    "capabilities": {
+      "multiple": true,
+      "identity": "github",
+      "reconnect": true,
+      "independentPermissions": true,
+      "defaultForReading": true,
+      "noun": { "one": "account", "many": "accounts" },
+      "addFromPhone": true
+    }
+  },
+  {
+    "template": "filesystem",
+    "title": "Filesystem",
+    "description": "Folders on your PC. Set up on the PC: pocket-agent mcp add-template filesystem --folder <path>",
+    "fromPhone": false,
+    "capabilities": {
+      "multiple": true,
+      "identity": "folders",
+      "reconnect": false,
+      "independentPermissions": true,
+      "defaultForReading": false,
+      "noun": { "one": "folder set", "many": "folder sets" },
+      "addFromPhone": false
+    }
+  },
+  {
+    "template": "remote",
+    "title": "Custom remote MCP",
+    "description": "Any https MCP server. Not checked by Pocket Agent: every tool asks you first.",
+    "fromPhone": true,
+    "capabilities": {
+      "multiple": true,
+      "identity": "credential",
+      "reconnect": true,
+      "independentPermissions": true,
+      "defaultForReading": true,
+      "noun": { "one": "server", "many": "servers" },
+      "addFromPhone": true
+    }
+  }
+]

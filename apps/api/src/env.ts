@@ -34,8 +34,14 @@ export const EnvSchema = z.object({
     .enum(['true', 'false'])
     .default('false')
     .transform((v) => v === 'true'),
-  CHAT_PROJECTED_HISTORY_ANDROID: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
-  CHAT_PROJECTED_HISTORY_WEB: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+  CHAT_PROJECTED_HISTORY_ANDROID: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
+  CHAT_PROJECTED_HISTORY_WEB: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
   /**
    * Firebase service-account JSON file for sending web push (FCM HTTP v1). Optional: without it,
    * notifications are still recorded and shown in the app, just not pushed. Keep the file outside
@@ -69,6 +75,20 @@ export const EnvSchema = z.object({
    * without it, signing in to Google from the phone is unavailable.
    */
   PUBLIC_API_URL: z.url().optional(),
+  /**
+   * Bound completion of browser sign-ins (M8.1 addendum v3): when true, starts without the app's completion hash
+   * are refused and every sign-in is completed by the starting app. Release gate: switched catalog connectors are
+   * never listed while this is off.
+   */
+  OAUTH_BOUND_COMPLETION_REQUIRED: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
+  /** Lists Google Calendar in catalog v2 (only together with OAUTH_BOUND_COMPLETION_REQUIRED). */
+  CATALOG_GOOGLE_CALENDAR: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
   /** Managed Google MCP credentials. Never sent to clients (only the public client ID is shared). */
   GOOGLE_MCP_CLIENT_ID: z.string().min(1).optional(),
   GOOGLE_MCP_CLIENT_SECRET: z.string().min(1).optional(),

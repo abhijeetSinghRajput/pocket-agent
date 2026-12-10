@@ -64,9 +64,59 @@ export const MANAGED_PROVIDERS: Readonly<Record<ManagedProviderId, ManagedProvid
   },
 };
 
+/** How a connector appears in the app's "Add integration" catalog. */
+export interface CatalogListing {
+  template: string;
+  title: string;
+  /** The app's wording. */
+  description: string;
+  /** Position in the catalog (the custom remote server is always last). */
+  order: number;
+  /** Can be added from the phone (Filesystem: on the PC only). */
+  fromPhone: boolean;
+  /** 1: every app (fixed template list); 2: only apps that ask for catalog v2. */
+  since: 1 | 2;
+  /** Server switch that must be on; such entries also need bound completion to be required (v3 release gate). */
+  flag?: string;
+  /** Oldest PC agent that can add it. */
+  agentVersion?: string;
+}
+
+/** What the PC builds for a catalog template (its integration config), and the CLI's wording. */
+export interface TemplateDefinition {
+  /** What the owner provides afterwards (CLI). */
+  needs: 'google-sign-in' | 'secret' | 'nothing';
+  cliDescription: string;
+  transport:
+    | { type: 'http'; url: string }
+    /** A program on the PC run with `npx -y <package> <folders…>`, pinned (never "latest"). */
+    | { type: 'stdio'; command: 'npx'; package: string; folders: true };
+  /** Google sign-in on the PC: the scopes asked for with a custom (developer) client. */
+  google?: { scopes: readonly string[] };
+  /** Secrets the server needs, by name (values only ever in the PC's vault). */
+  secrets?: readonly { name: string; target: 'header' | 'env'; prefix?: string }[];
+  /** Tools sensitive whatever the server's annotations say. */
+  sensitive?: readonly string[];
+}
+
+/** The catalog's last entry: any https MCP server (not a registry connector). */
+export const CUSTOM_REMOTE_LISTING = {
+  template: 'remote',
+  title: 'Custom remote MCP',
+  description: 'Any https MCP server. Not checked by Pocket Agent: every tool asks you first.',
+  fromPhone: true,
+} as const;
+
+/** The templates every installed app knows (catalog v1); anything else is catalog v2 only. */
+export const CATALOG_V1_TEMPLATES = ['gmail', 'github', 'filesystem', 'remote'] as const;
+
 export interface ConnectorDefinition {
   /** Stable provider key (grouping, defaults, vault provider); never reused. */
   id: string;
+  /** Listed in the app's catalog. */
+  catalog?: CatalogListing;
+  /** Built by the PC for its catalog template. */
+  template?: TemplateDefinition;
   /** `service`: a remote MCP service; `local`: a program on the PC (not matched by host). */
   kind: 'service' | 'local';
   /**
@@ -185,6 +235,21 @@ const GOOGLE_TOKENS_ONLY =
 export const CONNECTOR_DEFINITIONS: readonly ConnectorDefinition[] = [
   {
     id: 'github',
+    catalog: {
+      template: 'github',
+      title: 'GitHub',
+      description: "GitHub's official remote MCP server: sign in with GitHub, or use a token.",
+      order: 20,
+      fromPhone: true,
+      since: 1,
+    },
+    template: {
+      needs: 'secret',
+      cliDescription: "GitHub's official remote MCP server, with a personal access token.",
+      transport: { type: 'http', url: 'https://api.githubcopilot.com/mcp/' },
+      secrets: [{ name: 'Authorization', target: 'header', prefix: 'Bearer ' }],
+      sensitive: ['merge_pull_request', 'push_files', 'delete_file', 'create_or_update_file'],
+    },
     release: 'active',
     auth: [{ kind: 'shared' }, { kind: 'manual' }],
     kind: 'service',
@@ -198,6 +263,43 @@ export const CONNECTOR_DEFINITIONS: readonly ConnectorDefinition[] = [
   },
   {
     id: 'gmail',
+    catalog: {
+      template: 'gmail',
+      title: 'Gmail',
+      description: "Google's official Gmail MCP server.",
+      order: 10,
+      fromPhone: true,
+      since: 1,
+    },
+    template: {
+      needs: 'google-sign-in',
+      cliDescription: "Google's official Gmail MCP server. Connect with your Google account.",
+      transport: { type: 'http', url: 'https://gmailmcp.googleapis.com/mcp/v1' },
+      google: {
+        scopes: [
+          'https://www.googleapis.com/auth/gmail.readonly',
+          'https://www.googleapis.com/auth/gmail.compose',
+          'https://www.googleapis.com/auth/gmail.modify',
+        ],
+      },
+      // Sensitive whatever Google's annotations say: Google does not mark send_message, reply or forward as
+      // destructive (verified 2026-12-06).
+      sensitive: [
+        'send_message',
+        'reply',
+        'forward',
+        'trash_message',
+        'trash_thread',
+        'mark_message_spam',
+        'mark_thread_spam',
+        'create_filter',
+        'apply_sensitive_message_label',
+        'apply_sensitive_thread_label',
+        'unlabel_message',
+        'unlabel_thread',
+        'update_message_labels',
+      ],
+    },
     release: 'active',
     auth: [
       {
@@ -301,6 +403,28 @@ export const CONNECTOR_DEFINITIONS: readonly ConnectorDefinition[] = [
     // Planned (M8.2 turns it on): Google's Calendar MCP server, signed in with Pocket Agent's Google app. The scopes
     // cover all 9 tools (test/fixtures/google-calendar-auth.json: Google's own per-tool metadata, 2026-12-10).
     id: 'google-calendar',
+    catalog: {
+      template: 'google_calendar',
+      title: 'Google Calendar',
+      description: "Google's official Calendar MCP server.",
+      order: 15,
+      fromPhone: true,
+      since: 2,
+      flag: 'CATALOG_GOOGLE_CALENDAR',
+      agentVersion: '3.6.0',
+    },
+    template: {
+      needs: 'google-sign-in',
+      cliDescription: "Google's official Calendar MCP server. Connect with your Google account.",
+      transport: { type: 'http', url: 'https://calendarmcp.googleapis.com/mcp/v1' },
+      google: {
+        scopes: [
+          'https://www.googleapis.com/auth/calendar.events',
+          'https://www.googleapis.com/auth/calendar.calendarlist.readonly',
+        ],
+      },
+      sensitive: ['create_event', 'update_event', 'delete_event', 'respond_to_event'],
+    },
     release: 'planned',
     auth: [
       {
@@ -327,6 +451,26 @@ export const CONNECTOR_DEFINITIONS: readonly ConnectorDefinition[] = [
   {
     // Local folders, set up on the PC only (D7): granting disk access is the owner's decision there.
     id: 'filesystem',
+    catalog: {
+      template: 'filesystem',
+      title: 'Filesystem',
+      description:
+        'Folders on your PC. Set up on the PC: pocket-agent mcp add-template filesystem --folder <path>',
+      order: 30,
+      fromPhone: false,
+      since: 1,
+    },
+    template: {
+      needs: 'nothing',
+      cliDescription: 'The reference filesystem MCP server, limited to the folders you choose.',
+      transport: {
+        type: 'stdio',
+        command: 'npx',
+        // Pinned: a template never runs "latest" of a package.
+        package: '@modelcontextprotocol/server-filesystem@2.4.2',
+        folders: true,
+      },
+    },
     release: 'active',
     auth: [{ kind: 'none' }],
     kind: 'local',
@@ -391,7 +535,16 @@ export function validateRegistry(defs: readonly ConnectorDefinition[] = CONNECTO
   const ids = new Set<string>();
   const templates = new Map<string, string>();
   const hosts = new Map<string, string>();
+  const listed = new Map<string, string>();
   for (const d of defs) {
+    if (d.catalog) {
+      const other = listed.get(d.catalog.template);
+      if (other)
+        problems.push(
+          `connector "${d.id}": catalog template "${d.catalog.template}" already listed by "${other}"`,
+        );
+      listed.set(d.catalog.template, d.id);
+    }
     const at = `connector "${d.id}"`;
     if (!ID.test(d.id)) problems.push(`${at}: id must be lower-case letters, digits or -, up to 40`);
     if (ids.has(d.id)) problems.push(`${at}: duplicate id`);
@@ -435,6 +588,7 @@ export function validateRegistry(defs: readonly ConnectorDefinition[] = CONNECTO
       problems.push(`${at}: read tools must be unique names`);
     }
     problems.push(...authProblems(d).map((p) => `${at}: ${p}`));
+    problems.push(...listingProblems(d).map((p) => `${at}: ${p}`));
   }
   return problems;
 }
@@ -485,6 +639,56 @@ function authProblems(d: ConnectorDefinition): string[] {
   }
   if (d.sharedSignIn && !kinds.includes('shared'))
     out.push('sharedSignIn is set but no `shared` strategy uses it');
+  return out;
+}
+
+const FLAG = /^[A-Z][A-Z0-9_]{1,63}$/;
+const VERSION = /^\d+\.\d+\.\d+$/;
+const PINNED_PACKAGE = /@\d+\.\d+\.\d+$/;
+
+/** Catalog listings and PC templates (M8.1.4): consistent with the connector's own templates and hosts. */
+function listingProblems(d: ConnectorDefinition): string[] {
+  const out: string[] = [];
+  const c = d.catalog;
+  if (c) {
+    if (!d.match.templates.includes(c.template))
+      out.push(`catalog template "${c.template}" is not one of its templates`);
+    if (c.since === 1 && !(CATALOG_V1_TEMPLATES as readonly string[]).includes(c.template)) {
+      out.push(
+        `catalog v1 can only list ${CATALOG_V1_TEMPLATES.join(', ')} (installed apps parse that list)`,
+      );
+    }
+    if (!c.title.trim() || !c.description.trim())
+      out.push('a catalog listing needs its title and description');
+    if (c.flag !== undefined && !FLAG.test(c.flag)) out.push('a catalog switch is an UPPER_CASE name');
+    if (c.since === 2 && c.flag === undefined) out.push('a catalog v2 listing needs its server switch');
+    if (c.agentVersion !== undefined && !VERSION.test(c.agentVersion)) out.push('agentVersion must be x.y.z');
+    if (!d.template) out.push('a catalog listing needs the template the PC builds');
+  }
+  const t = d.template;
+  if (t) {
+    if (!c) out.push('a PC template needs its catalog listing');
+    if (!t.cliDescription.trim()) out.push('a template needs its CLI description');
+    if (t.transport.type === 'http') {
+      if (!isHttps(t.transport.url)) out.push('a template URL must be https');
+      else if (!d.match.hosts.includes(new URL(t.transport.url).host)) {
+        out.push('a template URL must be on one of the connector’s hosts');
+      }
+      if (t.secrets?.some((x) => x.target !== 'header'))
+        out.push('an HTTP server takes secrets as headers only');
+    } else {
+      if (d.kind !== 'local') out.push('a program on the PC is a local connector');
+      if (!PINNED_PACKAGE.test(t.transport.package)) out.push('a package must be pinned to an exact version');
+      if (t.secrets?.some((x) => x.target !== 'env'))
+        out.push('a program takes secrets as environment variables only');
+    }
+    if (t.google && !d.auth.some((x) => x.kind === 'managed' && x.provider === 'google')) {
+      out.push('Google scopes need a managed Google strategy');
+    }
+    if (t.google?.scopes.some((x) => !SCOPE.test(x))) out.push('template scopes must be scope tokens');
+    const sens = t.sensitive ?? [];
+    if (new Set(sens).size !== sens.length) out.push('sensitive tools must be unique');
+  }
   return out;
 }
 

@@ -14,6 +14,7 @@ export * from './mcp-registry.js';
 export * from './mcp-auth.js';
 export * from './connection-lifecycle.js';
 export * from './oauth-completion.js';
+export * from './mcp-catalog.js';
 export * from './connectors.js';
 export * from './connection-guide.js';
 export * from './connector-icons.js';

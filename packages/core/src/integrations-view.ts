@@ -97,7 +97,7 @@ const MESSAGES: Record<IntegrationErrorKey, string> = {
   seal_failed: 'The PC couldn’t open the token. Verify this PC again and re-enter it.',
   blocked_address:
     'That address points to a private or local network. Only public https servers can be added from the phone.',
-  oauth_failed: 'Google sign-in didn’t complete. Try again.',
+  oauth_failed: 'The sign-in didn’t complete. Try again.',
   not_configured:
     'Google sign-in is not configured. Try again later, or check your custom OAuth settings if you use your own client.',
   unexpected_host:

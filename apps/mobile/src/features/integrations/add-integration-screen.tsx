@@ -1,24 +1,40 @@
-import { remoteHost, remoteUrlProblem } from '@pocket-agent/core';
+import {
+  catalogEntries,
+  connectMethod,
+  connectMethodLabel,
+  connectorFor,
+  remoteHost,
+  remoteUrlProblem,
+} from '@pocket-agent/core';
 import { useRouter } from 'expo-router';
-import { ChevronRight, FolderOpen, GitBranch, Globe, Mail, TriangleAlert } from 'lucide-react-native';
+import { ChevronRight, FolderOpen, Globe, TriangleAlert } from 'lucide-react-native';
 import { useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ConnectorIcon } from '@/features/integrations/connector-icon';
 import { changesBlocked } from '@/features/integrations/integrations-list-screen';
 import { Banner, Command, Section } from '@/features/integrations/parts';
-import { friendly, useIntegrationActions, useIntegrations } from '@/lib/integrations';
+import { ApiClientError } from '@/lib/api';
+import {
+  ADD_TEMPLATES,
+  friendly,
+  useIntegrationActions,
+  useIntegrations,
+  type AddTemplate,
+} from '@/lib/integrations';
 import { useTheme } from '@/lib/theme';
 import { Button, Card, Divider, IconTile, Press, T, buzz } from '@/ui/core';
 import { Notice, Skeleton } from '@/ui/feedback';
 import { Field } from '@/ui/form';
 import { NavBar } from '@/ui/screen';
 
-const ICONS = { gmail: Mail, github: GitBranch, filesystem: FolderOpen, remote: Globe } as const;
-
 type Step = { kind: 'catalog' } | { kind: 'remote' } | { kind: 'warning'; name: string; url: string };
 
-/** Add an integration (plan §3.2): Gmail, GitHub, a custom remote server; Filesystem from the PC only. */
+/**
+ * Add an integration (plan §3.2; Milestone 8.5): the registry's connectors this PC and server allow (catalog v2), each
+ * connected the way its registry entry says (Google, a browser sign-in, a code, a key, or on the PC), and the
+ * custom remote server.
+ */
 export function AddIntegrationScreen({ deviceId }: { deviceId: string }) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
@@ -30,20 +46,45 @@ export function AddIntegrationScreen({ deviceId }: { deviceId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
-  const [showFs, setShowFs] = useState(false);
+  const [pcOnly, setPcOnly] = useState<string | null>(null);
   const data = state.data;
   const blocked = data ? changesBlocked(data) : null;
 
-  const openDetail = (iid: string) =>
-    router.replace({ pathname: '/devices/[id]/integrations/[iid]', params: { id: deviceId, iid } });
+  const openDetail = (iid: string, connect = false) =>
+    router.replace({
+      pathname: '/devices/[id]/integrations/[iid]',
+      params: { id: deviceId, iid, ...(connect ? { connect: '1' } : {}) },
+    });
+  const entries = data ? catalogEntries(data.catalog) : [];
+  const managed = data?.managed ?? (data?.managedGoogle === undefined ? {} : { google: data.managedGoogle });
+  // The custom server's address belongs to a registry connector this PC can add: offer that instead.
+  const [useInstead, setUseInstead] = useState<{ template: AddTemplate; title: string } | null>(null);
 
-  const run = async (what: string, fn: () => Promise<{ id: string } | null | undefined>) => {
+  const run = async (
+    what: string,
+    fn: () => Promise<{ id: string } | null | undefined>,
+    opts: { connect?: boolean } = {},
+  ) => {
     setPending(what);
     setError(null);
+    setUseInstead(null);
     try {
-      const added = await friendly(fn);
+      const added = await friendly(async () => {
+        try {
+          return await fn();
+        } catch (err) {
+          if (err instanceof ApiClientError && err.code === 'use_connector') {
+            const known = connectorFor({ url: step.kind === 'warning' ? step.url : null });
+            const entry = entries.find(
+              (e) => e.connector === known?.id && ADD_TEMPLATES.includes(e.template),
+            );
+            if (entry) setUseInstead({ template: entry.template as AddTemplate, title: entry.title });
+          }
+          throw err;
+        }
+      });
       buzz(true);
-      if (added) openDetail(added.id);
+      if (added) openDetail(added.id, opts.connect);
       else router.back();
     } catch (err) {
       setError((err as Error).message);
@@ -76,6 +117,19 @@ export function AddIntegrationScreen({ deviceId }: { deviceId: string }) {
             </T>
           </Banner>
           {error && <Notice>{error}</Notice>}
+          {useInstead && (
+            <Button
+              label={`Add ${useInstead.title} instead`}
+              size="lg"
+              full
+              loading={pending === useInstead.template}
+              disabled={!!pending || !!blocked}
+              testID="use-connector"
+              onPress={() =>
+                void run(useInstead.template, () => actions.add(useInstead.template), { connect: true })
+              }
+            />
+          )}
           <Button
             label="I trust it, add server"
             size="lg"
@@ -153,13 +207,16 @@ export function AddIntegrationScreen({ deviceId }: { deviceId: string }) {
         {error && <Notice>{error}</Notice>}
         {data && (
           <Card style={{ overflow: 'hidden' }}>
-            {data.catalog.map((item, n) => {
-              const Icon = ICONS[item.template];
+            {entries.map((item, n) => {
+              const method = connectMethod(item, managed);
+              const addable = ADD_TEMPLATES.includes(item.template);
               const onPress = () => {
-                if (item.template === 'filesystem') return setShowFs((v) => !v);
+                if (method.kind === 'pc_only')
+                  return setPcOnly((v) => (v === item.template ? null : item.template));
                 if (item.template === 'remote') return setStep({ kind: 'remote' });
-                const template = item.template;
-                void run(template, () => actions.add(template));
+                if (!addable) return setError('Update the Pocket Agent app to add this connector.');
+                const template = item.template as AddTemplate;
+                void run(template, () => actions.add(template), { connect: true });
               };
               return (
                 <View key={item.template}>
@@ -167,21 +224,24 @@ export function AddIntegrationScreen({ deviceId }: { deviceId: string }) {
                   <Press
                     accessibilityRole="button"
                     accessibilityLabel={item.title}
-                    disabled={!!pending || (!!blocked && item.template !== 'filesystem')}
+                    disabled={!!pending || (!!blocked && method.kind !== 'pc_only')}
                     onPress={onPress}
                     scale={0.98}
                     testID={`catalog-${item.template}`}
                     style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }}
                   >
-                    {item.template === 'gmail' || item.template === 'github' ? (
+                    {item.connector && method.kind !== 'pc_only' ? (
                       <ConnectorIcon integration={{ template: item.template, url: null }} />
                     ) : (
-                      <IconTile icon={Icon} tone="muted" />
+                      <IconTile icon={method.kind === 'pc_only' ? FolderOpen : Globe} tone="muted" />
                     )}
                     <View style={{ flex: 1, minWidth: 0 }}>
                       <T variant="bodyMedium">{item.title}</T>
                       <T variant="small" tone="muted">
-                        {item.fromPhone ? item.description : 'Set up on your PC'}
+                        {item.description}
+                      </T>
+                      <T variant="caption" tone="muted" style={{ marginTop: 2 }}>
+                        {connectMethodLabel(method)}
                       </T>
                     </View>
                     {pending === item.template ? (
@@ -192,12 +252,23 @@ export function AddIntegrationScreen({ deviceId }: { deviceId: string }) {
                       <ChevronRight size={18} color={c.mutedForeground} />
                     )}
                   </Press>
-                  {item.template === 'filesystem' && showFs && (
+                  {pcOnly === item.template && (
                     <View style={{ paddingHorizontal: 16, paddingBottom: 16, gap: 8 }}>
-                      <T variant="small" tone="muted">
-                        Folders are chosen on the PC itself, never from the phone. Run there:
-                      </T>
-                      <Command>{'pocket-agent mcp add-template filesystem --folder <path>'}</Command>
+                      {item.template === 'filesystem' ? (
+                        <>
+                          <T variant="small" tone="muted">
+                            Folders are chosen on the PC itself, never from the phone. Run there:
+                          </T>
+                          <Command>{'pocket-agent mcp add-template filesystem --folder <path>'}</Command>
+                        </>
+                      ) : (
+                        <T variant="small" tone="muted">
+                          {`${item.title} is set up on the PC itself. Run there:`}
+                        </T>
+                      )}
+                      {item.template !== 'filesystem' && (
+                        <Command>{`pocket-agent mcp add-template ${item.template}`}</Command>
+                      )}
                     </View>
                   )}
                 </View>

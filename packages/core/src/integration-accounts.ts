@@ -320,7 +320,8 @@ export function googleSignInMode(o: {
   chosen?: GoogleSignInMode | null;
   saved?: GoogleSignInMode | null;
   managedAvailable?: boolean;
-  defaultMode?: GoogleSignInMode;
+  /** A connector whose default is a pasted key (`manual`) has no Google default: managed when usable. */
+  defaultMode?: GoogleSignInMode | 'manual';
 }): GoogleSignInMode {
   if (o.chosen) return o.chosen;
   if (o.saved === 'custom') return 'custom';

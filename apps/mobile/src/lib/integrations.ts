@@ -4,6 +4,9 @@ import {
   IntegrationChangeResponse,
   IntegrationMirror,
   IntegrationsResponse,
+  IntegrationsResponseV2,
+  SignInStartResponse,
+  AddIntegrationRequest,
   type ProviderId,
   type ToolPolicyValue,
 } from '@pocket-agent/protocol';
@@ -28,12 +31,19 @@ const key = (deviceId: string) => ['integrations', deviceId] as const;
 const base = (deviceId: string) => `/devices/${encodeURIComponent(deviceId)}/integrations`;
 const newKey = () => Crypto.randomUUID();
 
+/** Catalog v2 (Milestone 8: every registry connector this PC can add, and how it signs in), else v1. */
+const IntegrationsReply = z.union([IntegrationsResponseV2, IntegrationsResponse]);
+
 /** The mirror plus the newest revision any answer has reported. */
-export type IntegrationsView = IntegrationsResponse & { knownRevision: number };
+export type IntegrationsView = z.infer<typeof IntegrationsReply> & { knownRevision: number };
 
 /** Unfinished "add account" setups are included (Milestone 7; servers before that ignore the query). */
 export function fetchIntegrations(deviceId: string, signal?: AbortSignal) {
-  return apiRequest(`${base(deviceId)}?include=pending`, IntegrationsResponse, signal ? { signal } : {});
+  return apiRequest(
+    `${base(deviceId)}?include=pending&catalog=2`,
+    IntegrationsReply,
+    signal ? { signal } : {},
+  );
 }
 
 export function useIntegrations(deviceId: string) {
@@ -108,6 +118,9 @@ export function integrationErrorText(err: unknown): string {
 }
 
 const ChangeResponse = IntegrationChangeResponse;
+/** The registry templates the phone can add (the custom remote server has its own call). */
+export type AddTemplate = Exclude<z.infer<typeof AddIntegrationRequest>['template'], 'remote'>;
+export const ADD_TEMPLATES: readonly string[] = AddIntegrationRequest.options[0].shape.template.options;
 const DeviceStartResponse = z.object({
   revision: z.number().int(),
   integration: IntegrationMirror.nullable(),
@@ -124,7 +137,8 @@ const VerifyResponse = z.object({ verified: z.boolean() });
 export function useIntegrationActions(deviceId: string) {
   const client = useQueryClient();
   return {
-    async add(template: 'gmail' | 'github') {
+    /** A registry connector by its template (catalog v2 lists which ones this PC and server allow). */
+    async add(template: AddTemplate) {
       const r = await apiRequest(base(deviceId), ChangeResponse, {
         method: 'POST',
         body: { idempotencyKey: newKey(), template },
@@ -181,16 +195,37 @@ export function useIntegrationActions(deviceId: string) {
       return r.integration;
     },
 
-    /** The Google consent page for this PC's sign-in (opened in the browser by the screen). */
-    async googleStart(integrationId: string, authMode: 'managed' | 'custom' = 'managed'): Promise<string> {
-      const r = await apiRequest(
-        `${base(deviceId)}/${integrationId}/google/start`,
-        z.object({ authUrl: z.url(), expiresAt: z.string() }),
-        { method: 'POST', body: { idempotencyKey: newKey(), authMode } },
-      );
-      if (!/^https:\/\/accounts\.google\.com\//.test(r.authUrl))
-        throw new ApiClientError(200, 'bad_response', '');
-      return r.authUrl;
+    /** Starts a Google sign-in for this PC (Milestone 8.5: bound, see `oauth-session`). */
+    googleStart(
+      integrationId: string,
+      authMode: 'managed' | 'custom',
+      completionHash: string,
+    ): Promise<SignInStartResponse> {
+      return apiRequest(`${base(deviceId)}/${integrationId}/google/start`, SignInStartResponse, {
+        method: 'POST',
+        body: { idempotencyKey: newKey(), authMode, completionHash },
+      });
+    },
+
+    /** Finishes a bound browser sign-in (the server checks the account, secret, handle and PC). */
+    async completeSignIn(handle: string, completionSecret: string) {
+      const r = await apiRequest('/integrations/oauth/complete', ChangeResponse, {
+        method: 'POST',
+        body: { handle, completionSecret },
+      });
+      applyChange(client, deviceId, r);
+      return r.integration;
+    },
+
+    /** Switches a custom server to its registry connector, in place (name, tools and their settings kept). */
+    async convert(integrationId: string, connector: string) {
+      const revisions = await revisionsFor(client, deviceId, integrationId);
+      const r = await apiRequest(`${base(deviceId)}/${integrationId}/convert`, ChangeResponse, {
+        method: 'POST',
+        body: { idempotencyKey: newKey(), connector, ...revisions },
+      });
+      applyChange(client, deviceId, r);
+      return r.integration;
     },
 
     // ------------------------------------------------ Milestone 6 (PCs from 3.2.0)
@@ -215,15 +250,12 @@ export function useIntegrationActions(deviceId: string) {
       return r.device;
     },
 
-    /** Browser sign-in with any provider: the consent page (opened in the browser by the screen). */
-    async oauthStart(integrationId: string): Promise<string> {
-      const r = await apiRequest(
-        `${base(deviceId)}/${integrationId}/oauth/start`,
-        z.object({ authUrl: z.url(), expiresAt: z.string() }),
-        { method: 'POST', body: { idempotencyKey: newKey() } },
-      );
-      if (!/^https:\/\//.test(r.authUrl)) throw new ApiClientError(200, 'bad_response', '');
-      return r.authUrl;
+    /** Starts a browser sign-in with any provider (Milestone 8.5: bound, see `oauth-session`). */
+    oauthStart(integrationId: string, completionHash: string): Promise<SignInStartResponse> {
+      return apiRequest(`${base(deviceId)}/${integrationId}/oauth/start`, SignInStartResponse, {
+        method: 'POST',
+        body: { idempotencyKey: newKey(), completionHash },
+      });
     },
 
     async oauthCancel(integrationId: string) {

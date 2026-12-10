@@ -24,3 +24,4 @@ export * from './shells.js';
 export * from './email.js';
 export * from './execution-activity.js';
 export * from './pixel-spinners.js';
+export * from './connect-flow.js';

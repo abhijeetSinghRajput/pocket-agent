@@ -25,7 +25,7 @@ import type {
 } from '@pocket-agent/protocol';
 import { useRouter } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -48,6 +48,7 @@ import {
   sharedSignInFor,
   type CredentialGuide,
 } from '@pocket-agent/core';
+import { browserSignIn, type BrowserSignInResult } from '@/lib/oauth-session';
 import { useTheme } from '@/lib/theme';
 import { Button, Divider, T, buzz } from '@/ui/core';
 import { EmptyState, Notice, Skeleton } from '@/ui/feedback';
@@ -66,12 +67,22 @@ function tokenSlots(i: IntegrationMirror): { name: string; set: boolean }[] {
   return [];
 }
 
+/** Runs `run` once, when first drawn. */
+function AutoStart({ run }: { run: () => void }) {
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(run, []);
+  return null;
+}
+
 export function IntegrationDetailScreen({
   deviceId,
   integrationId,
+  connect = false,
 }: {
   deviceId: string;
   integrationId: string;
+  /** Start connecting at once (just added from the catalog). */
+  connect?: boolean;
 }) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
@@ -98,6 +109,8 @@ export function IntegrationDetailScreen({
   const [advancedGoogle, setAdvancedGoogle] = useState(false);
 
   const blocked = data ? changesBlocked(data) : null;
+  // `connect`: opened right after adding from the catalog; its connection starts once (see AutoStart below).
+  const [autoConnect, setAutoConnect] = useState(connect);
 
   const act = async (what: string, fn: () => Promise<unknown>, done?: string) => {
     setBusy(what);
@@ -149,13 +162,34 @@ export function IntegrationDetailScreen({
         setDeviceStart(await actions.deviceSignIn(i.id));
         return;
       }
-      const url = await actions.oauthStart(i.id);
-      await WebBrowser.openBrowserAsync(url, { showTitle: true });
-      void refresh();
+      await finishBrowserSignIn(
+        await browserSignIn({
+          start: (hash) => actions.oauthStart(i.id, hash),
+          complete: (handle, secret) => actions.completeSignIn(handle, secret),
+        }),
+      );
+    });
+  /** After a browser sign-in: connected (say so), cancelled (nothing to say), or an older server's flow. */
+  const finishBrowserSignIn = async (r: BrowserSignInResult<unknown>) => {
+    if (r.kind === 'done')
+      toast({ title: `Connected to ${service}`, tone: 'success', key: 'integration-signin' });
+    if (r.kind !== 'cancelled') await refresh();
+  };
+  // A custom server that is really a registry connector (M8.3 `suggestedConnector`): switch in place, then sign in.
+  const suggested = i.connection?.suggestedConnector
+    ? (data && 'catalogVersion' in data ? data.catalog : []).find(
+        (e) => e.connector === i.connection?.suggestedConnector,
+      )
+    : undefined;
+  const switchToConnector = () =>
+    void act('convert', async () => {
+      await actions.convert(i.id, suggested!.connector!);
+      toast({ title: `Switched to ${suggested!.title}`, tone: 'success', key: 'integration-convert' });
     });
   const setupActions = {
     probe: () => void act('probe', () => actions.probe(i.id)),
     signIn: startSignIn,
+    ...(suggested ? { switchTo: { title: suggested.title, run: switchToConnector } } : {}),
     signOut: () => setConfirmOAuthSignOut(i),
     credential: (guide: CredentialGuide) =>
       setToken({ name: 'Authorization', replace: i.secrets.some((x) => x.set), guide }),
@@ -174,10 +208,28 @@ export function IntegrationDetailScreen({
         managedAvailable: data?.managedGoogle,
         defaultMode: capabilitiesFor(providerOf(i)).authentication?.defaultMode,
       });
-      const url = await actions.googleStart(i.id, mode);
-      await WebBrowser.openBrowserAsync(url, { showTitle: true });
-      void refresh();
+      await finishBrowserSignIn(
+        await browserSignIn({
+          start: (hash) => actions.googleStart(i.id, mode, hash),
+          legacyHosts: ['accounts.google.com'],
+          complete: (handle, secret) => actions.completeSignIn(handle, secret),
+        }),
+      );
     });
+
+  // Just added: once the PC has said how this connects, start it (or nothing: a key is never asked for by itself).
+  const autoStart: (() => void) | 'skip' | null =
+    !autoConnect || disabled
+      ? null
+      : i.auth === 'google'
+        ? i.google?.signedIn
+          ? 'skip'
+          : signIn
+        : !i.connection
+          ? null
+          : i.connection.kind === 'oauth' && !i.connection.signIn?.signedIn && !i.connection.signInUnavailable
+            ? startSignIn
+            : 'skip';
 
   return (
     <View style={{ flex: 1, backgroundColor: c.background }}>
@@ -186,6 +238,14 @@ export function IntegrationDetailScreen({
         subtitle={device?.name}
         leading={<ConnectorIcon key={i.id} integration={i} size={36} />}
       />
+      {autoStart && (
+        <AutoStart
+          run={() => {
+            setAutoConnect(false);
+            if (autoStart !== 'skip') autoStart();
+          }}
+        />
+      )}
       <ScrollView
         contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: insets.bottom + 24 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}

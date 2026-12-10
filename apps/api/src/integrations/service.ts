@@ -994,6 +994,16 @@ export async function completeBoundSignIn(
     now: Date.now(),
   });
   if (!check.ok) {
+    // Who tried and why (never the handle, secret or code).
+    await audit(ctx.prisma, {
+      userId: user.id,
+      actorType: 'user',
+      actorId: user.id,
+      action: 'integration.refused',
+      targetType: 'device',
+      targetId: rec?.s.deviceId ?? null,
+      metadata: { request: 'signin_complete', reason: check.reason },
+    }).catch(() => undefined);
     if (check.reason === 'not_found' || check.reason === 'used' || check.reason === 'expired') {
       throw new IntegrationError(410, 'signin_expired', 'This sign-in expired or was already used.');
     }

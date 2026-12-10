@@ -387,6 +387,14 @@ describe.each(KINDS)('bound completion (%s)', (kind) => {
     const wrong = await f.complete(h.handle, random256());
     expect(wrong.statusCode).toBe(403);
     expect(wrong.json().error).toBe('signin_refused');
+    // Refusals are audited with the reason only (never the handle, secret or code).
+    const refused = mocks.audit.mock.calls.find(
+      (c) =>
+        (c as unknown[])[1] && ((c as unknown[])[1] as { action: string }).action === 'integration.refused',
+    ) as unknown[] | undefined;
+    expect(refused?.[1]).toMatchObject({ metadata: { request: 'signin_complete', reason: 'wrong_secret' } });
+    expect(JSON.stringify(refused)).not.toContain(h.handle);
+    expect(JSON.stringify(refused)).not.toContain(h.secret!);
     expect((await f.complete(h.handle, h.secret!)).statusCode).toBe(410);
     expect(f.codesRelayed()).toHaveLength(0);
   });

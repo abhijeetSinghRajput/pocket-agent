@@ -46,6 +46,8 @@ export interface SetupActions {
   signOut: () => void;
   /** Opens the credential sheet with a guide. */
   credential: (guide: CredentialGuide) => void;
+  /** This server is really a registry connector the owner can switch to, in place (Milestone 8.5). */
+  switchTo?: { title: string; run: () => void };
 }
 
 export function ConnectionSetupCard({
@@ -207,9 +209,29 @@ export function ConnectionSetupCard({
           </View>
         )}
 
-        {conn.kind === 'oauth' && conn.signInUnavailable && !signIn?.signedIn && (
+        {conn.kind === 'oauth' && conn.signInUnavailable && !signIn?.signedIn && actions.switchTo && (
           <View style={{ gap: 8 }}>
-            <T variant="small">{`${service} supports sign-in, but Pocket Agent can’t register with it yet.`}</T>
+            <T variant="small">
+              {`This is ${actions.switchTo.title}. Switch to Pocket Agent’s ${actions.switchTo.title} connector to sign in with Google. Its name, tools and their settings stay as they are.`}
+            </T>
+            <Button
+              label={`Switch to ${actions.switchTo.title}`}
+              size="sm"
+              loading={busy === 'convert'}
+              disabled={disabled}
+              testID="switch-connector"
+              onPress={actions.switchTo.run}
+            />
+          </View>
+        )}
+
+        {conn.kind === 'oauth' && conn.signInUnavailable && !signIn?.signedIn && !actions.switchTo && (
+          <View style={{ gap: 8 }}>
+            <T variant="small">
+              {conn.suggestedConnector
+                ? conn.signInUnavailable
+                : `${service} supports sign-in, but Pocket Agent can’t register with it yet.`}
+            </T>
             <Button
               label="Use a key or token instead"
               icon={KeyRound}

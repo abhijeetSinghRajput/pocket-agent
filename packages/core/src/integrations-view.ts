@@ -42,6 +42,7 @@ export const INTEGRATION_ERROR_CODES = [
   'unexpected_host',
   'not_supported',
   'failed',
+  'delivery_unknown',
   // Milestone 7 (several accounts per provider)
   'duplicate_account',
   'account_mismatch',
@@ -93,6 +94,8 @@ const MESSAGES: Record<IntegrationErrorKey, string> = {
     'The sign-in page is on an unexpected address, so Pocket Agent didn’t open it. Nothing was sent.',
   not_supported: 'This needs a newer Pocket Agent on the PC: run `pocket-agent update` there.',
   failed: 'The PC couldn’t do this. Try again, or check the PC.',
+  delivery_unknown:
+    'Gmail didn’t confirm the email was sent. Check your Sent folder before sending it again.',
   duplicate_account: 'This account is already connected on this PC. Sign in with a different account.',
   account_mismatch:
     'You signed in with a different account than this connection uses. Nothing changed; sign in with the same account.',

@@ -8,7 +8,7 @@ import {
   type ToolPolicyValue,
 } from '@pocket-agent/protocol';
 import { connectorFor, CONNECTORS, mcpHost } from './connectors.js';
-import { CONNECTOR_DEFINITIONS } from './mcp-registry.js';
+import { ACTIVE_CONNECTORS } from './mcp-registry.js';
 import { integrationStatus, type IntegrationStatusView, type StatusTone } from './integrations-view.js';
 
 /**
@@ -21,7 +21,7 @@ import { integrationStatus, type IntegrationStatusView, type StatusTone } from '
 
 /** By provider key, from the registry. Registry connectors without capabilities get `UNKNOWN_PROVIDER`. */
 export const PROVIDER_CAPABILITIES: Readonly<Record<string, ProviderCapabilities>> = Object.fromEntries(
-  CONNECTOR_DEFINITIONS.flatMap((d) => (d.capabilities ? [[d.id, d.capabilities] as const] : [])),
+  ACTIVE_CONNECTORS.flatMap((d) => (d.capabilities ? [[d.id, d.capabilities] as const] : [])),
 );
 
 /** A custom remote server: each address + sign-in is one instance. */
@@ -55,7 +55,7 @@ export function capabilitiesFor(provider: string): ProviderCapabilities {
  * default account for reading and the multi-account write gate. Anything not listed and not hinted is a write.
  */
 export const PROVIDER_READ_TOOLS: Readonly<Record<string, readonly string[]>> = Object.fromEntries(
-  CONNECTOR_DEFINITIONS.flatMap((d) => (d.tools?.read ? [[d.id, d.tools.read] as const] : [])),
+  ACTIVE_CONNECTORS.flatMap((d) => (d.tools?.read ? [[d.id, d.tools.read] as const] : [])),
 );
 
 // ---------------------------------------------------------------- provider of a connection

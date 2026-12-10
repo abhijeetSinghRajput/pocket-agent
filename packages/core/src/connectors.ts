@@ -1,4 +1,4 @@
-import { CONNECTOR_DEFINITIONS } from './mcp-registry.js';
+import { ACTIVE_CONNECTORS } from './mcp-registry.js';
 import { mcpHost } from './mcp-host.js';
 import type { BrandMark, BrandPath } from './connector-brands.js';
 
@@ -27,7 +27,7 @@ export interface ConnectorEntry {
 }
 
 /** The registry's services (local programs such as Filesystem are not matched by host or template here). */
-export const CONNECTORS: readonly ConnectorEntry[] = CONNECTOR_DEFINITIONS.filter(
+export const CONNECTORS: readonly ConnectorEntry[] = ACTIVE_CONNECTORS.filter(
   (d) => d.kind === 'service',
 ).map((d) => ({
   id: d.id,

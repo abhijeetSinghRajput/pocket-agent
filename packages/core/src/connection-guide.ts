@@ -1,5 +1,5 @@
 import { connectorFor, mcpHost } from './connectors.js';
-import { CONNECTOR_DEFINITIONS } from './mcp-registry.js';
+import { ACTIVE_CONNECTORS } from './mcp-registry.js';
 
 /**
  * How a connector is connected, explained to the user (docs/mcp-integrations-m6-plan.md §2). Pure functions,
@@ -59,12 +59,12 @@ export interface SharedSignIn {
 
 /** Curated credential guides, by connector id (from the registry, mcp-registry.ts). */
 const CREDENTIAL_GUIDES: Readonly<Record<string, CredentialGuide>> = Object.fromEntries(
-  CONNECTOR_DEFINITIONS.flatMap((d) => (d.credentialGuide ? [[d.id, d.credentialGuide] as const] : [])),
+  ACTIVE_CONNECTORS.flatMap((d) => (d.credentialGuide ? [[d.id, d.credentialGuide] as const] : [])),
 );
 
 /** Shared sign-ins, by connector id (plan §2.3, §11). */
 const SHARED_SIGN_INS: Readonly<Record<string, SharedSignIn>> = Object.fromEntries(
-  CONNECTOR_DEFINITIONS.flatMap((d) => (d.sharedSignIn ? [[d.id, d.sharedSignIn] as const] : [])),
+  ACTIVE_CONNECTORS.flatMap((d) => (d.sharedSignIn ? [[d.id, d.sharedSignIn] as const] : [])),
 );
 
 export const credentialGuideFor = (connectorId: string | null | undefined) =>

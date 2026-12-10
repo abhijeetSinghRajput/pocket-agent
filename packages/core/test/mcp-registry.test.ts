@@ -107,6 +107,7 @@ describe('MCP registry: contents', () => {
       'discord',
       'slack',
       'deepwiki',
+      'google-calendar',
       'filesystem',
     ]);
     expect(connectorById('filesystem')?.kind).toBe('local');
@@ -133,6 +134,8 @@ describe('MCP registry: validation', () => {
   const base = (over: Partial<ConnectorDefinition> = {}): ConnectorDefinition => ({
     id: 'example',
     kind: 'service',
+    release: 'active',
+    auth: [{ kind: 'discover' }, { kind: 'manual' }],
     name: 'Example',
     website: 'https://example.com',
     brand: { icon: null, asset: null },

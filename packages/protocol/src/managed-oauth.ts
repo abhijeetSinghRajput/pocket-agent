@@ -43,6 +43,9 @@ export type ManagedGoogleRequest = z.infer<typeof ManagedGoogleRequest>;
  */
 export const managedGoogleSupported = (platform: Platform): boolean => platform === 'windows';
 
+/** The same rule for every managed provider (M8.1.2): OS-level secure storage on the PC; Windows only today. */
+export const managedOAuthSupported = managedGoogleSupported;
+
 export const MANAGED_GOOGLE_SCOPES = [
   'openid',
   'email',

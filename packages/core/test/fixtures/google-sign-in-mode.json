@@ -1,0 +1,1129 @@
+[
+  {
+    "input": {},
+    "out": "managed"
+  },
+  {
+    "input": {
+      "defaultMode": "managed"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "defaultMode": "custom"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "managedAvailable": true
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "managedAvailable": true,
+      "defaultMode": "managed"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "managedAvailable": true,
+      "defaultMode": "custom"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "managedAvailable": false
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "managedAvailable": false,
+      "defaultMode": "managed"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "managedAvailable": false,
+      "defaultMode": "custom"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "saved": null
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "saved": null,
+      "defaultMode": "managed"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "saved": null,
+      "defaultMode": "custom"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "saved": null,
+      "managedAvailable": true
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "saved": null,
+      "managedAvailable": true,
+      "defaultMode": "managed"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "saved": null,
+      "managedAvailable": true,
+      "defaultMode": "custom"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "saved": null,
+      "managedAvailable": false
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "saved": null,
+      "managedAvailable": false,
+      "defaultMode": "managed"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "saved": null,
+      "managedAvailable": false,
+      "defaultMode": "custom"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "saved": "managed"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "saved": "managed",
+      "defaultMode": "managed"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "saved": "managed",
+      "defaultMode": "custom"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "saved": "managed",
+      "managedAvailable": true
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "saved": "managed",
+      "managedAvailable": true,
+      "defaultMode": "managed"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "saved": "managed",
+      "managedAvailable": true,
+      "defaultMode": "custom"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "saved": "managed",
+      "managedAvailable": false
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "saved": "managed",
+      "managedAvailable": false,
+      "defaultMode": "managed"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "saved": "managed",
+      "managedAvailable": false,
+      "defaultMode": "custom"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "saved": "custom"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "saved": "custom",
+      "defaultMode": "managed"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "saved": "custom",
+      "defaultMode": "custom"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "saved": "custom",
+      "managedAvailable": true
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "saved": "custom",
+      "managedAvailable": true,
+      "defaultMode": "managed"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "saved": "custom",
+      "managedAvailable": true,
+      "defaultMode": "custom"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "saved": "custom",
+      "managedAvailable": false
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "saved": "custom",
+      "managedAvailable": false,
+      "defaultMode": "managed"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "saved": "custom",
+      "managedAvailable": false,
+      "defaultMode": "custom"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": null
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": null,
+      "defaultMode": "managed"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": null,
+      "defaultMode": "custom"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": null,
+      "managedAvailable": true
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": null,
+      "managedAvailable": true,
+      "defaultMode": "managed"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": null,
+      "managedAvailable": true,
+      "defaultMode": "custom"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": null,
+      "managedAvailable": false
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": null,
+      "managedAvailable": false,
+      "defaultMode": "managed"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": null,
+      "managedAvailable": false,
+      "defaultMode": "custom"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": null,
+      "saved": null
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": null,
+      "saved": null,
+      "defaultMode": "managed"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": null,
+      "saved": null,
+      "defaultMode": "custom"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": null,
+      "saved": null,
+      "managedAvailable": true
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": null,
+      "saved": null,
+      "managedAvailable": true,
+      "defaultMode": "managed"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": null,
+      "saved": null,
+      "managedAvailable": true,
+      "defaultMode": "custom"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": null,
+      "saved": null,
+      "managedAvailable": false
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": null,
+      "saved": null,
+      "managedAvailable": false,
+      "defaultMode": "managed"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": null,
+      "saved": null,
+      "managedAvailable": false,
+      "defaultMode": "custom"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": null,
+      "saved": "managed"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": null,
+      "saved": "managed",
+      "defaultMode": "managed"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": null,
+      "saved": "managed",
+      "defaultMode": "custom"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": null,
+      "saved": "managed",
+      "managedAvailable": true
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": null,
+      "saved": "managed",
+      "managedAvailable": true,
+      "defaultMode": "managed"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": null,
+      "saved": "managed",
+      "managedAvailable": true,
+      "defaultMode": "custom"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": null,
+      "saved": "managed",
+      "managedAvailable": false
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": null,
+      "saved": "managed",
+      "managedAvailable": false,
+      "defaultMode": "managed"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": null,
+      "saved": "managed",
+      "managedAvailable": false,
+      "defaultMode": "custom"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": null,
+      "saved": "custom"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": null,
+      "saved": "custom",
+      "defaultMode": "managed"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": null,
+      "saved": "custom",
+      "defaultMode": "custom"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": null,
+      "saved": "custom",
+      "managedAvailable": true
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": null,
+      "saved": "custom",
+      "managedAvailable": true,
+      "defaultMode": "managed"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": null,
+      "saved": "custom",
+      "managedAvailable": true,
+      "defaultMode": "custom"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": null,
+      "saved": "custom",
+      "managedAvailable": false
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": null,
+      "saved": "custom",
+      "managedAvailable": false,
+      "defaultMode": "managed"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": null,
+      "saved": "custom",
+      "managedAvailable": false,
+      "defaultMode": "custom"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": "managed"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": "managed",
+      "defaultMode": "managed"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": "managed",
+      "defaultMode": "custom"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": "managed",
+      "managedAvailable": true
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": "managed",
+      "managedAvailable": true,
+      "defaultMode": "managed"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": "managed",
+      "managedAvailable": true,
+      "defaultMode": "custom"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": "managed",
+      "managedAvailable": false
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": "managed",
+      "managedAvailable": false,
+      "defaultMode": "managed"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": "managed",
+      "managedAvailable": false,
+      "defaultMode": "custom"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": "managed",
+      "saved": null
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": "managed",
+      "saved": null,
+      "defaultMode": "managed"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": "managed",
+      "saved": null,
+      "defaultMode": "custom"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": "managed",
+      "saved": null,
+      "managedAvailable": true
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": "managed",
+      "saved": null,
+      "managedAvailable": true,
+      "defaultMode": "managed"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": "managed",
+      "saved": null,
+      "managedAvailable": true,
+      "defaultMode": "custom"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": "managed",
+      "saved": null,
+      "managedAvailable": false
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": "managed",
+      "saved": null,
+      "managedAvailable": false,
+      "defaultMode": "managed"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": "managed",
+      "saved": null,
+      "managedAvailable": false,
+      "defaultMode": "custom"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": "managed",
+      "saved": "managed"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": "managed",
+      "saved": "managed",
+      "defaultMode": "managed"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": "managed",
+      "saved": "managed",
+      "defaultMode": "custom"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": "managed",
+      "saved": "managed",
+      "managedAvailable": true
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": "managed",
+      "saved": "managed",
+      "managedAvailable": true,
+      "defaultMode": "managed"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": "managed",
+      "saved": "managed",
+      "managedAvailable": true,
+      "defaultMode": "custom"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": "managed",
+      "saved": "managed",
+      "managedAvailable": false
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": "managed",
+      "saved": "managed",
+      "managedAvailable": false,
+      "defaultMode": "managed"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": "managed",
+      "saved": "managed",
+      "managedAvailable": false,
+      "defaultMode": "custom"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": "managed",
+      "saved": "custom"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": "managed",
+      "saved": "custom",
+      "defaultMode": "managed"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": "managed",
+      "saved": "custom",
+      "defaultMode": "custom"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": "managed",
+      "saved": "custom",
+      "managedAvailable": true
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": "managed",
+      "saved": "custom",
+      "managedAvailable": true,
+      "defaultMode": "managed"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": "managed",
+      "saved": "custom",
+      "managedAvailable": true,
+      "defaultMode": "custom"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": "managed",
+      "saved": "custom",
+      "managedAvailable": false
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": "managed",
+      "saved": "custom",
+      "managedAvailable": false,
+      "defaultMode": "managed"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": "managed",
+      "saved": "custom",
+      "managedAvailable": false,
+      "defaultMode": "custom"
+    },
+    "out": "managed"
+  },
+  {
+    "input": {
+      "chosen": "custom"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": "custom",
+      "defaultMode": "managed"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": "custom",
+      "defaultMode": "custom"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": "custom",
+      "managedAvailable": true
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": "custom",
+      "managedAvailable": true,
+      "defaultMode": "managed"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": "custom",
+      "managedAvailable": true,
+      "defaultMode": "custom"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": "custom",
+      "managedAvailable": false
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": "custom",
+      "managedAvailable": false,
+      "defaultMode": "managed"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": "custom",
+      "managedAvailable": false,
+      "defaultMode": "custom"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": "custom",
+      "saved": null
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": "custom",
+      "saved": null,
+      "defaultMode": "managed"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": "custom",
+      "saved": null,
+      "defaultMode": "custom"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": "custom",
+      "saved": null,
+      "managedAvailable": true
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": "custom",
+      "saved": null,
+      "managedAvailable": true,
+      "defaultMode": "managed"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": "custom",
+      "saved": null,
+      "managedAvailable": true,
+      "defaultMode": "custom"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": "custom",
+      "saved": null,
+      "managedAvailable": false
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": "custom",
+      "saved": null,
+      "managedAvailable": false,
+      "defaultMode": "managed"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": "custom",
+      "saved": null,
+      "managedAvailable": false,
+      "defaultMode": "custom"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": "custom",
+      "saved": "managed"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": "custom",
+      "saved": "managed",
+      "defaultMode": "managed"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": "custom",
+      "saved": "managed",
+      "defaultMode": "custom"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": "custom",
+      "saved": "managed",
+      "managedAvailable": true
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": "custom",
+      "saved": "managed",
+      "managedAvailable": true,
+      "defaultMode": "managed"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": "custom",
+      "saved": "managed",
+      "managedAvailable": true,
+      "defaultMode": "custom"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": "custom",
+      "saved": "managed",
+      "managedAvailable": false
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": "custom",
+      "saved": "managed",
+      "managedAvailable": false,
+      "defaultMode": "managed"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": "custom",
+      "saved": "managed",
+      "managedAvailable": false,
+      "defaultMode": "custom"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": "custom",
+      "saved": "custom"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": "custom",
+      "saved": "custom",
+      "defaultMode": "managed"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": "custom",
+      "saved": "custom",
+      "defaultMode": "custom"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": "custom",
+      "saved": "custom",
+      "managedAvailable": true
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": "custom",
+      "saved": "custom",
+      "managedAvailable": true,
+      "defaultMode": "managed"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": "custom",
+      "saved": "custom",
+      "managedAvailable": true,
+      "defaultMode": "custom"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": "custom",
+      "saved": "custom",
+      "managedAvailable": false
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": "custom",
+      "saved": "custom",
+      "managedAvailable": false,
+      "defaultMode": "managed"
+    },
+    "out": "custom"
+  },
+  {
+    "input": {
+      "chosen": "custom",
+      "saved": "custom",
+      "managedAvailable": false,
+      "defaultMode": "custom"
+    },
+    "out": "custom"
+  }
+]

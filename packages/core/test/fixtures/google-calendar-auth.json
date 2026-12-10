@@ -1,0 +1,116 @@
+{
+  "recordedAt": "2026-12-10T14:57:57.286Z",
+  "server": "https://calendarmcp.googleapis.com/mcp/v1",
+  "tools": {
+    "list_calendars": {
+      "resource": "https://calendarmcp.googleapis.com/mcp",
+      "authorization_servers": ["https://accounts.google.com/"],
+      "scopes_supported": [
+        "https://www.googleapis.com/auth/calendar",
+        "https://www.googleapis.com/auth/calendar.readonly",
+        "https://www.googleapis.com/auth/calendar.calendarlist",
+        "https://www.googleapis.com/auth/calendar.calendarlist.readonly"
+      ]
+    },
+    "list_events": {
+      "resource": "https://calendarmcp.googleapis.com/mcp",
+      "authorization_servers": ["https://accounts.google.com/"],
+      "scopes_supported": [
+        "https://www.googleapis.com/auth/calendar",
+        "https://www.googleapis.com/auth/calendar.events",
+        "https://www.googleapis.com/auth/calendar.events.readonly",
+        "https://www.googleapis.com/auth/calendar.readonly"
+      ]
+    },
+    "get_event": {
+      "resource": "https://calendarmcp.googleapis.com/mcp",
+      "authorization_servers": ["https://accounts.google.com/"],
+      "scopes_supported": [
+        "https://www.googleapis.com/auth/calendar",
+        "https://www.googleapis.com/auth/calendar.events",
+        "https://www.googleapis.com/auth/calendar.events.readonly",
+        "https://www.googleapis.com/auth/calendar.readonly"
+      ]
+    },
+    "search_events": {
+      "resource": "https://calendarmcp.googleapis.com/mcp",
+      "authorization_servers": ["https://accounts.google.com/"],
+      "scopes_supported": [
+        "https://www.googleapis.com/auth/calendar",
+        "https://www.googleapis.com/auth/calendar.events",
+        "https://www.googleapis.com/auth/calendar.events.readonly",
+        "https://www.googleapis.com/auth/calendar.readonly"
+      ]
+    },
+    "suggest_time": {
+      "resource": "https://calendarmcp.googleapis.com/mcp",
+      "authorization_servers": ["https://accounts.google.com/"],
+      "scopes_supported": [
+        "https://www.googleapis.com/auth/calendar",
+        "https://www.googleapis.com/auth/calendar.readonly",
+        "https://www.googleapis.com/auth/calendar.events",
+        "https://www.googleapis.com/auth/calendar.events.freebusy",
+        "https://www.googleapis.com/auth/calendar.freebusy"
+      ]
+    },
+    "create_event": {
+      "resource": "https://calendarmcp.googleapis.com/mcp",
+      "authorization_servers": ["https://accounts.google.com/"],
+      "scopes_supported": [
+        "https://www.googleapis.com/auth/calendar",
+        "https://www.googleapis.com/auth/calendar.events"
+      ]
+    },
+    "update_event": {
+      "resource": "https://calendarmcp.googleapis.com/mcp",
+      "authorization_servers": ["https://accounts.google.com/"],
+      "scopes_supported": [
+        "https://www.googleapis.com/auth/calendar",
+        "https://www.googleapis.com/auth/calendar.events"
+      ]
+    },
+    "delete_event": {
+      "resource": "https://calendarmcp.googleapis.com/mcp",
+      "authorization_servers": ["https://accounts.google.com/"],
+      "scopes_supported": [
+        "https://www.googleapis.com/auth/calendar",
+        "https://www.googleapis.com/auth/calendar.events"
+      ]
+    },
+    "respond_to_event": {
+      "resource": "https://calendarmcp.googleapis.com/mcp",
+      "authorization_servers": ["https://accounts.google.com/"],
+      "scopes_supported": [
+        "https://www.googleapis.com/auth/calendar",
+        "https://www.googleapis.com/auth/calendar.events"
+      ]
+    }
+  },
+  "rootPrm": {
+    "status": 200,
+    "body": {
+      "authorization_servers": ["https://accounts.google.com/"],
+      "bearer_methods_supported": ["header"],
+      "resource": "https://calendarmcp.googleapis.com/mcp/v1",
+      "scopes_supported": [
+        "https://www.googleapis.com/auth/calendar",
+        "https://www.googleapis.com/auth/calendar.acls",
+        "https://www.googleapis.com/auth/calendar.calendarlist",
+        "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+        "https://www.googleapis.com/auth/calendar.calendars",
+        "https://www.googleapis.com/auth/calendar.calendars.readonly",
+        "https://www.googleapis.com/auth/calendar.events",
+        "https://www.googleapis.com/auth/calendar.events.freebusy",
+        "https://www.googleapis.com/auth/calendar.events.readonly",
+        "https://www.googleapis.com/auth/calendar.freebusy",
+        "https://www.googleapis.com/auth/calendar.readonly",
+        "https://www.googleapis.com/auth/calendar.settings.readonly"
+      ]
+    }
+  },
+  "toolCall401": {
+    "status": 401,
+    "wwwAuthenticate": "Bearer resource_metadata=\"https://calendarmcp.googleapis.com/.well-known/oauth-protected-resource/list_calendars\"",
+    "body": "{\"id\":3,\"jsonrpc\":\"2.0\",\"result\":{\"content\":[{\"text\":\"Request is missing required authentication credential. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.\",\"type\":\"text\"}],\"isError\":true}}"
+  }
+}

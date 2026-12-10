@@ -285,7 +285,10 @@ export class IntegrationRemote {
   private async mirror(id: string): Promise<{ integration?: Answer['integration'] }> {
     const part = this.deps.gateway.parts().find((x) => x.config.id === id);
     const vault = await this.deps.vault.read().catch(() => null);
-    return part ? { integration: mirrorOf(part.config, part.status, vault, this.deps.mirrorExtras) } : {};
+    if (!part) return {};
+    // The stored record (current revision and settings), as in the snapshot; the gateway only adds live status.
+    const stored = (await this.deps.store.read()).integrations.find((c) => c.id === id) ?? part.config;
+    return { integration: mirrorOf(stored, part.status, vault, this.deps.mirrorExtras) };
   }
 
   private async apply(

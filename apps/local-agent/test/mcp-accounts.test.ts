@@ -743,10 +743,11 @@ describe('copy once, defaults, revisions, removal', () => {
     expect((await snap()).defaultsRevision).toBe((await p.o.store.read()).defaultsRevision);
     // Sign-out (a touch: revision +1, no reload of the gateway).
     const r3 = await inSync();
-    expect(
-      code(await p.ask({ action: 'google_signout', integrationId: a.id }, { ifConnectionRevision: r3 })),
-    ).toBe('ok');
+    const out = await p.ask({ action: 'google_signout', integrationId: a.id }, { ifConnectionRevision: r3 });
+    expect(code(out)).toBe('ok');
     const r4 = await inSync();
+    // The PC's direct answer to the app carries the same (stored) revision.
+    expect(out.integration?.connectionRevision).toBe(r4);
     expect(r4).toBeGreaterThan(r3);
     // A change made on the PC itself (CLI, another process): the gateway hasn't reloaded, the mirror still matches.
     await p.o.store.update(a.id, (c) => {

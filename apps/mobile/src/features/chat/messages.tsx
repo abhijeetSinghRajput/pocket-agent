@@ -1583,23 +1583,54 @@ export function ChatMessages({
     return () => clearTimeout(t);
   }, [fresh]);
 
-  const onScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    // Inverted: offset 0 is the newest message.
-    offset.current = e.nativeEvent.contentOffset.y;
-    const near = e.nativeEvent.contentOffset.y < NEAR_BOTTOM;
-    if (near !== atBottom.current) {
-      atBottom.current = near;
-      setAway(!near);
-    }
+  // Pinned to the newest message until the user scrolls away themselves. Rows, the typing line or
+  // the room under the list changing size would otherwise push the bottom out of view: keeping the
+  // visible rows in place (maintainVisibleContentPosition) moves the offset off 0 on its own.
+  const offset = useRef(0);
+  const stick = useRef(true);
+  const dragging = useRef(false);
+  // An animated jump to the bottom is under way: let it glide instead of snapping.
+  const gliding = useRef(0);
+  const pin = useCallback(() => {
+    if (stick.current && !dragging.current && Date.now() > gliding.current && offset.current !== 0)
+      list.current?.scrollToOffset({ offset: 0, animated: false });
+  }, []);
+  const onScroll = useCallback(
+    (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+      // Inverted: offset 0 is the newest message.
+      offset.current = e.nativeEvent.contentOffset.y;
+      const near = e.nativeEvent.contentOffset.y < NEAR_BOTTOM;
+      if (dragging.current) stick.current = near;
+      else if (stick.current && !near) {
+        // Moved by the list, not the user: back to the bottom.
+        pin();
+        return;
+      }
+      if (near !== atBottom.current) {
+        atBottom.current = near;
+        setAway(!near);
+      }
+    },
+    [pin],
+  );
+  const settle = useCallback(() => {
+    dragging.current = false;
+    stick.current = offset.current < NEAR_BOTTOM;
   }, []);
 
-  const toBottom = () => list.current?.scrollToOffset({ offset: 0, animated: true });
+  const toBottom = () => {
+    stick.current = true;
+    gliding.current = Date.now() + 600;
+    list.current?.scrollToOffset({ offset: 0, animated: true });
+  };
   // Sending brings you to the bottom at once, and again when the message shows up there: rows
   // arriving mid-scroll keep the visible ones in place, which would stop the first scroll short.
   const following = useRef(0);
   useEffect(() => {
     if (!jumpKey) return;
     following.current = Date.now() + 4000;
+    stick.current = true;
+    gliding.current = Date.now() + 600;
     list.current?.scrollToOffset({ offset: 0, animated: true });
   }, [jumpKey]);
   const newestMessage = items.findLast((item) => item.kind === 'assistant' || item.kind === 'user')?.key;
@@ -1611,7 +1642,6 @@ export function ChatMessages({
   // Searching: the match being shown is brought to the middle of the screen.
   const current = search?.current ?? null;
   // The found word's place: an anchor in front of each mark of the match being shown.
-  const offset = useRef(0);
   const box = useRef<ComponentRef<typeof View>>(null);
   const anchors = useRef(new Set<ComponentRef<typeof View>>());
   const anchor = useCallback((node: ComponentRef<typeof View> | null) => {
@@ -1623,6 +1653,7 @@ export function ChatMessages({
   }, []);
   useEffect(() => {
     if (!current) return;
+    stick.current = false;
     const index = rows.findIndex((r) => r.key === current);
     if (index >= 0) list.current?.scrollToIndex({ index, viewPosition: 0.5, animated: true });
     // The message is in view, but in a long one (or above the keyboard) the word may not be:
@@ -1697,10 +1728,21 @@ export function ChatMessages({
           maxToRenderPerBatch={10}
           // Rows are heavy (Markdown, code): keep fewer screens mounted around what is visible.
           windowSize={7}
+          // A short chat starts at the top (inverted, the end of the container is the top).
+          contentContainerStyle={{ flexGrow: 1, justifyContent: 'flex-end' }}
+          onContentSizeChange={pin}
+          onLayout={pin}
           onScroll={onScroll}
           onScrollBeginDrag={() => {
             scrolled.current = true;
+            dragging.current = true;
           }}
+          onScrollEndDrag={(e) => {
+            offset.current = e.nativeEvent.contentOffset.y;
+            // A fling keeps moving: decide when it stops.
+            if (!e.nativeEvent.velocity?.y) settle();
+          }}
+          onMomentumScrollEnd={settle}
           onEndReached={
             onOlder
               ? () => {

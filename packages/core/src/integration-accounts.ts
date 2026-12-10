@@ -8,6 +8,7 @@ import {
   type ToolPolicyValue,
 } from '@pocket-agent/protocol';
 import { connectorFor, CONNECTORS, mcpHost } from './connectors.js';
+import { CONNECTOR_DEFINITIONS } from './mcp-registry.js';
 import { integrationStatus, type IntegrationStatusView, type StatusTone } from './integrations-view.js';
 
 /**
@@ -18,40 +19,10 @@ import { integrationStatus, type IntegrationStatusView, type StatusTone } from '
 
 // ---------------------------------------------------------------- capabilities (plan §7)
 
-const account = { one: 'account', many: 'accounts' };
-
-const oauthAccount = (identity: ProviderCapabilities['identity']): ProviderCapabilities => ({
-  multiple: true,
-  identity,
-  reconnect: true,
-  independentPermissions: true,
-  defaultForReading: true,
-  noun: account,
-  addFromPhone: true,
-});
-
-/** By provider key. Registry connectors not listed here get `UNKNOWN_PROVIDER`. */
-export const PROVIDER_CAPABILITIES: Readonly<Record<string, ProviderCapabilities>> = {
-  gmail: {
-    ...oauthAccount('oidc'),
-    authentication: { defaultMode: 'managed', modes: ['managed', 'custom'] },
-  },
-  'google-drive': oauthAccount('oidc'),
-  github: oauthAccount('github'),
-  slack: { ...oauthAccount('registry'), noun: { one: 'workspace', many: 'workspaces' } },
-  notion: oauthAccount('registry'),
-  linear: oauthAccount('registry'),
-  discord: oauthAccount('registry'),
-  filesystem: {
-    multiple: true,
-    identity: 'folders',
-    reconnect: false,
-    independentPermissions: true,
-    defaultForReading: false,
-    noun: { one: 'folder set', many: 'folder sets' },
-    addFromPhone: false,
-  },
-};
+/** By provider key, from the registry. Registry connectors without capabilities get `UNKNOWN_PROVIDER`. */
+export const PROVIDER_CAPABILITIES: Readonly<Record<string, ProviderCapabilities>> = Object.fromEntries(
+  CONNECTOR_DEFINITIONS.flatMap((d) => (d.capabilities ? [[d.id, d.capabilities] as const] : [])),
+);
 
 /** A custom remote server: each address + sign-in is one instance. */
 export const REMOTE_PROVIDER: ProviderCapabilities = {
@@ -83,17 +54,9 @@ export function capabilitiesFor(provider: string): ProviderCapabilities {
  * Tools that only read, per provider, on top of a trusted server's `readOnlyHint` (plan §8.3). Used for the
  * default account for reading and the multi-account write gate. Anything not listed and not hinted is a write.
  */
-export const PROVIDER_READ_TOOLS: Readonly<Record<string, readonly string[]>> = {
-  gmail: [
-    'search_threads',
-    'get_thread',
-    'get_message',
-    'list_labels',
-    'list_drafts',
-    'get_draft',
-    'list_filters',
-  ],
-};
+export const PROVIDER_READ_TOOLS: Readonly<Record<string, readonly string[]>> = Object.fromEntries(
+  CONNECTOR_DEFINITIONS.flatMap((d) => (d.tools?.read ? [[d.id, d.tools.read] as const] : [])),
+);
 
 // ---------------------------------------------------------------- provider of a connection
 

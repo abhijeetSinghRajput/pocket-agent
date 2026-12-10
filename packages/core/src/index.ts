@@ -10,6 +10,7 @@ export * from './health.js';
 export * from './providers.js';
 export * from './integrations-view.js';
 export * from './integration-accounts.js';
+export * from './mcp-registry.js';
 export * from './connectors.js';
 export * from './connection-guide.js';
 export * from './connector-icons.js';

@@ -1,4 +1,5 @@
 import { connectorFor, mcpHost } from './connectors.js';
+import { CONNECTOR_DEFINITIONS } from './mcp-registry.js';
 
 /**
  * How a connector is connected, explained to the user (docs/mcp-integrations-m6-plan.md §2). Pure functions,
@@ -56,71 +57,15 @@ export interface SharedSignIn {
   account?: { url: string; field: string };
 }
 
-const GITHUB_PAT: CredentialGuide = {
-  kind: 'personal_access_token',
-  what: 'A GitHub personal access token: a password-like key you create on GitHub, limited to the repositories and permissions you choose.',
-  why: 'Your PC sends it to GitHub so your coding agents can read (and, if you allow it, change) those repositories. It stays encrypted on your PC.',
-  where: {
-    label: 'Create a token on GitHub',
-    url: 'https://github.com/settings/personal-access-tokens/new',
-    steps: [
-      'Give it a name, for example “Pocket Agent”, and an expiry date.',
-      'Repository access: “Only select repositories”, then pick the ones your agents may use.',
-      'Repository permissions: set the ones below.',
-      'Tap “Generate token” and copy it (it starts with github_pat_). GitHub shows it only once.',
-      'Paste it here.',
-    ],
-  },
-  permissions: [
-    {
-      name: 'Metadata',
-      level: 'Read-only',
-      why: 'Always needed: lets agents see the repositories exist.',
-      required: true,
-    },
-    {
-      name: 'Contents',
-      level: 'Read-only',
-      why: 'Read code and files. Choose “Read and write” only if agents should push changes.',
-      required: true,
-    },
-    {
-      name: 'Issues',
-      level: 'Read-only',
-      why: 'Read issues. “Read and write” lets agents open or update them.',
-      required: false,
-    },
-    {
-      name: 'Pull requests',
-      level: 'Read-only',
-      why: 'Read pull requests. “Read and write” lets agents open or update them.',
-      required: false,
-    },
-  ],
-  format: { prefixes: ['github_pat_', 'ghp_'], minLength: 40, maxLength: 255, example: 'github_pat_11ABC…' },
-  header: { name: 'Authorization', prefix: 'Bearer ' },
-  source: 'registry',
-};
-
-/** Curated credential guides, by connector id. */
-const CREDENTIAL_GUIDES: Record<string, CredentialGuide> = { github: GITHUB_PAT };
+/** Curated credential guides, by connector id (from the registry, mcp-registry.ts). */
+const CREDENTIAL_GUIDES: Readonly<Record<string, CredentialGuide>> = Object.fromEntries(
+  CONNECTOR_DEFINITIONS.flatMap((d) => (d.credentialGuide ? [[d.id, d.credentialGuide] as const] : [])),
+);
 
 /** Shared sign-ins, by connector id (plan §2.3, §11). */
-const SHARED_SIGN_INS: Record<string, SharedSignIn> = {
-  github: {
-    flow: 'device',
-    clientId: 'Ov23liGmlD0bNsXESjNp',
-    verificationHosts: ['github.com'],
-    scopes: ['repo'],
-    scopeNote:
-      'GitHub gives Pocket Agent access to all your repositories. Changes like pushing, merging or deleting still ask you first.',
-    revokeUrl: 'https://github.com/settings/applications',
-    limitedAlternative: 'Limit to specific repositories (use a token instead)',
-    deviceEndpoint: 'https://github.com/login/device/code',
-    tokenEndpoint: 'https://github.com/login/oauth/access_token',
-    account: { url: 'https://api.github.com/user', field: 'login' },
-  },
-};
+const SHARED_SIGN_INS: Readonly<Record<string, SharedSignIn>> = Object.fromEntries(
+  CONNECTOR_DEFINITIONS.flatMap((d) => (d.sharedSignIn ? [[d.id, d.sharedSignIn] as const] : [])),
+);
 
 export const credentialGuideFor = (connectorId: string | null | undefined) =>
   (connectorId && CREDENTIAL_GUIDES[connectorId]) || null;

@@ -31,6 +31,15 @@ export function managedGoogleClient(ctx: Pick<AppContext, 'env'>) {
     throw new GoogleBrokerError(503, 'not_configured', 'Google connection requires an HTTPS callback.');
   return { clientId, clientSecret, redirectUri };
 }
+/** Whether this server can offer managed Google sign-in (client, secret and an HTTPS callback). */
+export function managedGoogleConfigured(ctx: Pick<AppContext, 'env'>): boolean {
+  try {
+    managedGoogleClient(ctx);
+    return true;
+  } catch {
+    return false;
+  }
+}
 export const exchangeKey = (ctx: Context, id: string) => redisKey(ctx, 'google-exchange', id);
 export const codeHash = (code: string) => createHash('sha256').update(code).digest('hex');
 export interface GoogleExchangeTicket {

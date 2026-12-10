@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { Platform } from './enums.js';
 
 export const GoogleAccountIdentity = z.object({
   subject: z.string().min(1).max(255),
@@ -35,6 +36,12 @@ export const ManagedGoogleRequest = z.discriminatedUnion('grant', [
   }),
 ]);
 export type ManagedGoogleRequest = z.infer<typeof ManagedGoogleRequest>;
+
+/**
+ * Managed Google refresh tokens are only kept in OS-level secure storage on the PC. Its integration vault has
+ * that on Windows (DPAPI) only; elsewhere it is a user-only file, so managed sign-in is not offered there yet.
+ */
+export const managedGoogleSupported = (platform: Platform): boolean => platform === 'windows';
 
 export const MANAGED_GOOGLE_SCOPES = [
   'openid',

@@ -17,6 +17,7 @@ import {
   INTEGRATIONS_AGENT_VERSION,
   INTEGRATIONS_V2_AGENT_VERSION,
   INTEGRATIONS_V3_AGENT_VERSION,
+  managedGoogleSupported,
   ProviderKey,
   ProviderSettings,
   versionBelow,
@@ -202,7 +203,7 @@ export async function storeSnapshot(
 export function integrationsView(
   device: Device,
   online: boolean,
-  opts: { includePending?: boolean; now?: number } = {},
+  opts: { includePending?: boolean; now?: number; managedGoogleConfigured?: boolean } = {},
 ): IntegrationsResponse {
   const supported = !versionBelow(device.agentVersion, INTEGRATIONS_AGENT_VERSION);
   const mirror = storedMirror(device);
@@ -220,6 +221,7 @@ export function integrationsView(
     phoneChanges: mirror.phoneChanges,
     integrations,
     multiAccount,
+    managedGoogle: managedGoogleAvailable(device, opts.managedGoogleConfigured === true),
     ...(multiAccount && mirror.providers ? { providers: mirror.providers } : {}),
     ...(multiAccount && mirror.defaultsRevision !== undefined
       ? { defaultsRevision: mirror.defaultsRevision }
@@ -235,6 +237,18 @@ export function integrationsView(
       : null,
     catalog: CATALOG,
   };
+}
+
+/** Managed Google sign-in can be used with this PC (the server's configuration is passed in). */
+export function managedGoogleAvailable(
+  device: Pick<Device, 'platform' | 'agentVersion'>,
+  serverConfigured: boolean,
+): boolean {
+  return (
+    serverConfigured &&
+    managedGoogleSupported(device.platform) &&
+    !versionBelow(device.agentVersion, MANAGED_GOOGLE_AGENT_VERSION)
+  );
 }
 
 export async function ownedDevice(ctx: Services, userId: string, deviceId: string): Promise<Device> {
@@ -651,6 +665,13 @@ export function startGoogleSignIn(
       409,
       'not_supported',
       `Managed Gmail sign-in needs Pocket Agent ${MANAGED_GOOGLE_AGENT_VERSION} or newer on the PC. Run \`pocket-agent update\` there.`,
+    );
+  }
+  if (mode === 'managed' && !managedGoogleSupported(device.platform)) {
+    throw new IntegrationError(
+      409,
+      'not_supported',
+      'Pocket Agent sign-in with Google needs a Windows PC for now, where Google tokens are kept in Windows secure storage.',
     );
   }
   const managed =

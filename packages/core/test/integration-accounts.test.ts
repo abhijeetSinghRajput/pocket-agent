@@ -5,6 +5,7 @@ import {
   composeName,
   findConnection,
   gatedPolicy,
+  googleSignInMode,
   groupConnections,
   isReadOnlyTool,
   labelProblem,
@@ -266,5 +267,26 @@ describe('setup time left and account errors (app text)', () => {
     expect(accountErrorText('duplicate_account')).toMatch(/already connected/);
     expect(accountErrorText('account_mismatch')).toMatch(/different account/);
     expect(accountErrorText(null)).toBeNull();
+  });
+});
+
+describe('googleSignInMode', () => {
+  it("prefers the owner's choice, then the connection's custom client", () => {
+    expect(googleSignInMode({ chosen: 'custom', managedAvailable: true })).toBe('custom');
+    expect(googleSignInMode({ chosen: 'managed', saved: 'custom' })).toBe('managed');
+    expect(googleSignInMode({ saved: 'custom', managedAvailable: true })).toBe('custom');
+  });
+
+  it('uses managed sign-in only when this PC can use it', () => {
+    expect(googleSignInMode({ managedAvailable: true, defaultMode: 'managed' })).toBe('managed');
+    expect(googleSignInMode({ managedAvailable: false, defaultMode: 'managed' })).toBe('custom');
+    expect(googleSignInMode({ saved: 'managed', managedAvailable: false })).toBe('custom');
+    expect(googleSignInMode({ saved: 'managed', managedAvailable: true })).toBe('managed');
+  });
+
+  it('keeps the provider default when the server does not say (older servers)', () => {
+    expect(googleSignInMode({ defaultMode: 'managed' })).toBe('managed');
+    expect(googleSignInMode({ defaultMode: 'custom' })).toBe('custom');
+    expect(googleSignInMode({})).toBe('managed');
   });
 });

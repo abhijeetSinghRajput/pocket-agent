@@ -463,7 +463,10 @@ export class IntegrationRemote {
         const config = need();
         if (config.auth.kind !== 'google') refuse('invalid', 'This integration does not use Google sign-in');
         if (r.managed && !this.deps.googleBroker)
-          refuse('not_configured', 'Managed Google sign-in is unavailable');
+          refuse(
+            'not_configured',
+            'Pocket Agent sign-in with Google needs secure token storage, available on Windows PCs for now',
+          );
         const client =
           r.managed ??
           (await vault.getGoogleClient()) ??

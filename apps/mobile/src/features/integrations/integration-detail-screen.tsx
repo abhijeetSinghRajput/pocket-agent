@@ -1,6 +1,7 @@
 import {
   agentEnabled,
   capabilitiesFor,
+  googleSignInMode,
   agentProduct,
   ALL_AGENTS,
   connectionTitle,
@@ -167,8 +168,12 @@ export function IntegrationDetailScreen({
 
   const signIn = () =>
     void act('google', async () => {
-      const defaultMode = capabilitiesFor(providerOf(i)).authentication?.defaultMode;
-      const mode = googleMode ?? i.google?.mode ?? (defaultMode === 'custom' ? 'custom' : 'managed');
+      const mode = googleSignInMode({
+        chosen: googleMode,
+        saved: i.google?.mode ?? null,
+        managedAvailable: data?.managedGoogle,
+        defaultMode: capabilitiesFor(providerOf(i)).authentication?.defaultMode,
+      });
       const url = await actions.googleStart(i.id, mode);
       await WebBrowser.openBrowserAsync(url, { showTitle: true });
       void refresh();
@@ -349,12 +354,14 @@ export function IntegrationDetailScreen({
                       <>
                         <Toggle
                           label="Use my own OAuth client"
-                          value={(googleMode ?? i.google?.mode) === 'custom'}
+                          value={data?.managedGoogle === false || (googleMode ?? i.google?.mode) === 'custom'}
+                          disabled={data?.managedGoogle === false}
                           onChange={(value) => setGoogleMode(value ? 'custom' : 'managed')}
                         />
                         <T variant="small" tone="muted">
-                          Custom OAuth uses the Google client configured on this PC. Leave this off to connect
-                          with Pocket Agent.
+                          {data?.managedGoogle === false
+                            ? 'Connecting with Pocket Agent isn’t available for this PC yet, so the Google client configured on this PC is used.'
+                            : 'Custom OAuth uses the Google client configured on this PC. Leave this off to connect with Pocket Agent.'}
                         </T>
                       </>
                     )}

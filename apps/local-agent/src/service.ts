@@ -4,6 +4,7 @@ import {
   INTEGRATIONS_FEATURE,
   INTEGRATIONS_V2_FEATURE,
   CHAT_GRANTS_FEATURE,
+  managedGoogleSupported,
   type Platform,
 } from '@pocket-agent/protocol';
 import path from 'node:path';
@@ -345,7 +346,10 @@ export class AgentService {
       activeSessions: () => this.registry.live().length,
       ...(opts.heartbeatMs ? { heartbeatMs: opts.heartbeatMs } : {}),
     });
-    const googleBroker = createGoogleBroker(opts.apiUrl, opts.deviceId, opts.secret);
+    // Managed refresh tokens need OS-level secure storage: without it there is no broker (managed is refused).
+    const googleBroker = managedGoogleSupported(opts.platform)
+      ? createGoogleBroker(opts.apiUrl, opts.deviceId, opts.secret)
+      : undefined;
     const opened = openIntegrations(opts.home, { log: opts.log, googleBroker });
     const integrationStore = opened.store;
     const integrationVault = opened.vault;

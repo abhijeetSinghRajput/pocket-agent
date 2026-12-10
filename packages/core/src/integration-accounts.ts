@@ -345,3 +345,23 @@ export function isReadOnlyTool(
   if (PROVIDER_READ_TOOLS[provider]?.includes(tool.name)) return true;
   return trust === 'trusted' && tool.readOnly;
 }
+
+export type GoogleSignInMode = 'managed' | 'custom';
+
+/**
+ * Which Google client a sign-in uses: the owner's explicit choice, else the connection's own custom client, else
+ * Pocket Agent's managed sign-in when this PC can use it (`managedAvailable` from the server; unknown on older
+ * servers), else the PC's custom client.
+ */
+export function googleSignInMode(o: {
+  chosen?: GoogleSignInMode | null;
+  saved?: GoogleSignInMode | null;
+  managedAvailable?: boolean;
+  defaultMode?: GoogleSignInMode;
+}): GoogleSignInMode {
+  if (o.chosen) return o.chosen;
+  if (o.saved === 'custom') return 'custom';
+  if (o.managedAvailable === false) return 'custom';
+  if (o.saved === 'managed') return 'managed';
+  return o.defaultMode === 'custom' ? 'custom' : 'managed';
+}

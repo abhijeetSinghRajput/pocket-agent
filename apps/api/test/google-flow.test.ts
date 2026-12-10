@@ -30,6 +30,7 @@ async function setup() {
     id: deviceId,
     userId,
     name: 'PC',
+    platform: 'windows' as 'windows' | 'macos' | 'linux',
     agentVersion: '3.5.3',
     revokedAt: null as Date | null,
     secretHash: sha256('device-secret'),
@@ -184,6 +185,37 @@ describe('Google HTTP onboarding and device boundary', () => {
     expect(legacy.json().authUrl).toContain('client_id=custom-client');
     expect(f.requests[0]).not.toHaveProperty('managed');
   });
+
+  it('tells the app whether managed sign-in can be used with this PC', async () => {
+    const f = await setup();
+    const managedGoogle = async () =>
+      (
+        await f.app.inject({ method: 'GET', url: `/devices/${f.device.id}/integrations`, headers: f.headers })
+      ).json().managedGoogle;
+    expect(await managedGoogle()).toBe(true);
+    f.device.platform = 'linux';
+    expect(await managedGoogle()).toBe(false);
+    f.device.platform = 'windows';
+    f.device.agentVersion = '3.5.2';
+    expect(await managedGoogle()).toBe(false);
+    f.device.agentVersion = '3.5.3';
+    delete f.ctx.env.GOOGLE_MCP_CLIENT_SECRET;
+    expect(await managedGoogle()).toBe(false);
+  });
+
+  it.each(['macos', 'linux'] as const)(
+    'refuses managed sign-in on a %s PC before relaying (no OS-level secure token storage there)',
+    async (platform) => {
+      const f = await setup();
+      f.device.platform = platform;
+      const refused = await f.start('managed');
+      expect(refused.statusCode).toBe(409);
+      expect(refused.json().error).toBe('not_supported');
+      expect(f.requests).toHaveLength(0);
+      expect((await f.start('custom')).statusCode).toBe(200);
+      expect(f.requests[0]).not.toHaveProperty('managed');
+    },
+  );
 
   it.each(['cancel', 'issuer', 'revoked', 'offline'])(
     'does not finish a %s authorization',

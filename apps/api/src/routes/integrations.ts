@@ -55,7 +55,7 @@ import {
 } from '../integrations/service.js';
 import type { NotifyServices } from '../notifications/service.js';
 import { authenticateDevice } from '../auth/device-auth.js';
-import { GoogleBrokerError, googleBroker } from '../integrations/google-broker.js';
+import { GoogleBrokerError, googleBroker, managedGoogleConfigured } from '../integrations/google-broker.js';
 
 /**
  * MCP integrations of one PC (docs/mcp-integrations-ui-plan.md §4). Reads come from the server's
@@ -212,7 +212,10 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
     const includePending = ListQuery.safeParse(req.query).data?.include === 'pending';
     try {
       const device = await ownedDevice(ctx, req.user!.id, p.data.id);
-      return integrationsView(device, await pcOnline(ctx, device), { includePending });
+      return integrationsView(device, await pcOnline(ctx, device), {
+        includePending,
+        managedGoogleConfigured: managedGoogleConfigured(ctx),
+      });
     } catch (err) {
       return sendError(reply, err);
     }

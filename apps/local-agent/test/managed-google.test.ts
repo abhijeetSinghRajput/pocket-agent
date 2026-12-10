@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   IntegrationRequestPayload,
+  managedGoogleSupported,
   type IntegrationAction,
   type ManagedGoogleResult,
 } from '@pocket-agent/protocol';
@@ -31,16 +32,22 @@ const result = (subject: string): ManagedGoogleResult => ({
   identity: { subject, email: `${subject}@example.com`, name: subject },
 });
 
-async function setup() {
+async function setup(opts: { managed?: boolean } = {}) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'pa-managed-google-'));
   cleanup.push(() => rm(home, { recursive: true, force: true }));
   const broker = vi.fn<GoogleBroker>(async () => result('one'));
+  // A PC without OS-level secure storage has no broker (see managedGoogleSupported).
+  const googleBroker = opts.managed === false ? undefined : broker;
   const opened = openIntegrations(home, {
     vaultProtector: testProtector,
     identityProtector: testProtector,
-    googleBroker: broker,
+    ...(googleBroker ? { googleBroker } : {}),
   });
-  const gateway = new McpGateway({ ...opened, fetch: httpFixture().fetch, googleBroker: broker });
+  const gateway = new McpGateway({
+    ...opened,
+    fetch: httpFixture().fetch,
+    ...(googleBroker ? { googleBroker } : {}),
+  });
   cleanup.push(() => gateway.close());
   await gateway.reload();
   const deviceId = randomUUID();
@@ -48,7 +55,7 @@ async function setup() {
     ...opened,
     home,
     gateway,
-    googleBroker: broker,
+    ...(googleBroker ? { googleBroker } : {}),
     deviceId,
     callbackUrl: callback,
     signIns: new PhoneSignIns(),
@@ -66,6 +73,40 @@ async function setup() {
 }
 
 describe('managed Google on the PC', () => {
+  it('offers managed sign-in only where refresh tokens get OS-level secure storage', () => {
+    expect(managedGoogleSupported('windows')).toBe(true);
+    expect(managedGoogleSupported('macos')).toBe(false);
+    expect(managedGoogleSupported('linux')).toBe(false);
+  });
+
+  it('refuses managed sign-in without a broker but keeps the custom client working', async () => {
+    const f = await setup({ managed: false });
+    await f.vault.setGoogleClient({
+      clientId: 'custom.apps.googleusercontent.com',
+      clientSecret: 'custom-secret',
+    });
+    const added = await f.send({ action: 'add', template: 'gmail' });
+    expect(added.ok, JSON.stringify(added.error)).toBe(true);
+    const id = added.integration!.id;
+    const start = (managed?: { clientId: string; nonce: string }) =>
+      f.send({
+        action: 'google_start',
+        integrationId: id,
+        state: randomBytes(32).toString('base64url'),
+        pendingRequestId: randomUUID(),
+        redirectUri: callback,
+        ...(managed ? { managed } : {}),
+      });
+    const refused = await start({ clientId, nonce: 'n'.repeat(43) });
+    expect(refused.ok).toBe(false);
+    expect(refused.error?.code).toBe('not_configured');
+    expect(f.broker).not.toHaveBeenCalled();
+    expect(await f.vault.getGoogleTokens(id)).toBeUndefined();
+    const custom = await start();
+    expect(custom.ok, JSON.stringify(custom.error)).toBe(true);
+    expect(new URL(custom.authUrl!).searchParams.get('client_id')).toBe('custom.apps.googleusercontent.com');
+  });
+
   it('connects two accounts without a custom client or required label and protects reconnect identity', async () => {
     const f = await setup();
     const connect = async (subject: string, existing?: string, label?: string) => {

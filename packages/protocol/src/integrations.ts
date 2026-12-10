@@ -467,6 +467,11 @@ export const IntegrationsResponse = z.object({
   ),
   /** Milestone 7: the PC can hold several connections per provider (3.4.0+, `integrations.v3`). */
   multiAccount: z.boolean().optional(),
+  /**
+   * Pocket Agent's managed Google sign-in can be used with this PC: the server is configured for it and the PC
+   * keeps tokens in OS-level secure storage (Windows) with a new enough agent. Absent from older servers.
+   */
+  managedGoogle: z.boolean().optional(),
   providers: ProviderSettingsMap.optional(),
   defaultsRevision: z.number().int().nonnegative().optional(),
 });

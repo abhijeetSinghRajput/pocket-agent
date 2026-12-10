@@ -23,6 +23,12 @@ export const INTEGRATIONS_V2_FEATURE = 'integrations.v2';
 export const INTEGRATIONS_V3_AGENT_VERSION = '3.4.0';
 /** Announced to 3.4.0+ PCs only: connection ids, labels, pending setup, defaults (plan M7 §3.4). */
 export const INTEGRATIONS_V3_FEATURE = 'integrations.v3';
+/**
+ * First PC agent with registry connectors beyond Gmail/GitHub, conversion to a connector, and challenge handling on
+ * every request (Milestone 8). Announced only to 3.6.0+ PCs; nothing new is sent to a PC without it.
+ */
+export const INTEGRATIONS_V4_AGENT_VERSION = '3.6.0';
+export const INTEGRATIONS_V4_FEATURE = 'integrations.v4';
 
 export const IntegrationKeyId = z.string().regex(/^[0-9a-f]{32}$/);
 const Id = z.string().regex(/^[a-z][a-z0-9_]{1,31}$/);
@@ -140,6 +146,17 @@ export const ConnectionInfo = z.object({
   /** A documentation link the server advertised (https only; always shown as "Provided by <host>"). */
   serverDocs: z.string().max(300).nullable(),
   checkedAt: z.iso.datetime({ offset: true }).nullable(),
+  // ---- Milestone 8 (3.6.0+ PCs; all optional, no defaults: older PCs send none, older apps ignore them)
+  /** Where sign-in was detected: a 200 at initialize never proves a server needs none. */
+  detectedBy: z.enum(['initialize', 'tools-list', 'well-known', 'tool-call']).nullable().optional(),
+  /** `kind: none` not yet proven by a tool call that succeeded without credentials (shown as "not detected yet"). */
+  provisional: z.boolean().optional(),
+  /** First authentication challenge ever seen; afterwards the server is never treated as needing no sign-in. */
+  authRequiredSeenAt: z.iso.datetime({ offset: true }).nullable().optional(),
+  /** A registry connector this server is (exact host), e.g. a Google service added as a custom server. */
+  suggestedConnector: ProviderKey.nullable().optional(),
+  /** Which client signs in: Pocket Agent's managed app, a shared public client, a metadata document, or DCR. */
+  clientSource: z.enum(['managed', 'shared', 'cimd', 'dcr']).nullable().optional(),
 });
 export type ConnectionInfo = z.infer<typeof ConnectionInfo>;
 
@@ -442,6 +459,44 @@ export const ProviderCapabilities = z.object({
 });
 export type ProviderCapabilities = z.infer<typeof ProviderCapabilities>;
 
+/**
+ * A catalog entry as every app understands it (catalog v1). The template list is fixed: an app parses the whole
+ * response with it, so an unknown template would break its integrations screen. New connectors are only ever sent
+ * in catalog v2, to apps that ask for it (`?catalog=2`).
+ */
+export const CatalogEntry = z.object({
+  template: z.enum(['gmail', 'github', 'filesystem', 'remote']),
+  title: z.string(),
+  description: z.string(),
+  /** Filesystem is set up on the PC only. */
+  fromPhone: z.boolean(),
+  /** Milestone 7: what this provider supports (the app adapts its wording and actions). */
+  capabilities: ProviderCapabilities.optional(),
+});
+export type CatalogEntry = z.infer<typeof CatalogEntry>;
+
+/** How a catalog entry signs in, in order (the registry's strategies, no secrets or endpoints). */
+export const AuthSummary = z.object({
+  kind: z.enum(['managed', 'shared', 'discover', 'manual', 'none']),
+  provider: z.enum(['google']).optional(),
+  /** manual: the service can't accept a pasted key. */
+  unsupported: z.boolean().optional(),
+});
+export type AuthSummary = z.infer<typeof AuthSummary>;
+
+/** Catalog v2 (Milestone 8): any registry template, its connector, and how it signs in. */
+export const CatalogEntryV2 = z.object({
+  template: z.string().regex(/^[a-z][a-z0-9_]{1,31}$/),
+  /** The registry connector, or null for the custom remote server. */
+  connector: ProviderKey.nullable(),
+  title: z.string(),
+  description: z.string(),
+  fromPhone: z.boolean(),
+  capabilities: ProviderCapabilities.optional(),
+  auth: z.array(AuthSummary).max(8),
+});
+export type CatalogEntryV2 = z.infer<typeof CatalogEntryV2>;
+
 /** What the app reads: the mirror, the catalog, the PC key and its verification (plan §4). */
 export const IntegrationsResponse = z.object({
   supported: z.boolean(),
@@ -454,19 +509,11 @@ export const IntegrationsResponse = z.object({
     verified: z.boolean(),
     verifiedAt: z.iso.datetime({ offset: true }).nullable(),
   }).nullable(),
-  catalog: z.array(
-    z.object({
-      template: z.enum(['gmail', 'github', 'filesystem', 'remote']),
-      title: z.string(),
-      description: z.string(),
-      /** Filesystem is set up on the PC only. */
-      fromPhone: z.boolean(),
-      /** Milestone 7: what this provider supports (the app adapts its wording and actions). */
-      capabilities: ProviderCapabilities.optional(),
-    }),
-  ),
+  catalog: z.array(CatalogEntry),
   /** Milestone 7: the PC can hold several connections per provider (3.4.0+, `integrations.v3`). */
   multiAccount: z.boolean().optional(),
+  /** Milestone 8: per managed provider, whether Pocket Agent's own sign-in can be used with this PC. */
+  managed: z.partialRecord(z.enum(['google']), z.boolean()).optional(),
   /**
    * Pocket Agent's managed Google sign-in can be used with this PC: the server is configured for it and the PC
    * keeps tokens in OS-level secure storage (Windows) with a new enough agent. Absent from older servers.
@@ -526,6 +573,81 @@ export const IntegrationActionRequest = z.object({
   ifRevision: z.number().int().nonnegative().optional(),
   ifConnectionRevision: z.number().int().nonnegative().optional(),
 });
+/** The reply to an app that asked for catalog v2 (`?catalog=2`); apps that don't ask keep receiving v1. */
+export const IntegrationsResponseV2 = IntegrationsResponse.extend({
+  catalogVersion: z.literal(2),
+  catalog: z.array(CatalogEntryV2),
+});
+export type IntegrationsResponseV2 = z.infer<typeof IntegrationsResponseV2>;
+
+// ---------------------------------------------------------------- bound completion (M8.1 addendum v3)
+
+const Sha256Hex = z.string().regex(/^[0-9a-f]{64}$/);
+/** 32 random bytes, base64url (no padding). */
+const Random256 = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+
+/**
+ * Starting a browser sign-in (Google or any provider) from an app that completes it itself: the SHA-256 of a secret
+ * the app keeps in memory. Without it, a server that requires bound completion refuses (`app_outdated`).
+ */
+export const SignInStartRequest = IntegrationActionRequest.extend({
+  completionHash: Sha256Hex.optional(),
+});
+export type SignInStartRequest = z.infer<typeof SignInStartRequest>;
+
+/**
+ * The answer to a start: a one-time Pocket Agent launch link (bound completion: it sets the browser-binding cookie,
+ * then goes to the provider), or the provider's consent URL for older apps while the server still allows them.
+ */
+export const SignInStartResponse = z
+  .object({
+    launchUrl: z
+      .url({ protocol: /^https$/ })
+      .max(2048)
+      .optional(),
+    authUrl: z
+      .url({ protocol: /^https$/ })
+      .max(4096)
+      .optional(),
+    expiresAt: z.iso.datetime({ offset: true }),
+  })
+  .refine(
+    (r) => (r.launchUrl === undefined) !== (r.authUrl === undefined),
+    'exactly one of launchUrl / authUrl',
+  );
+export type SignInStartResponse = z.infer<typeof SignInStartResponse>;
+
+/** The app completes the consent result it received (`handle`) with the secret it kept (K1–K4 on the server). */
+export const OAuthCompleteRequest = z.object({
+  handle: Random256,
+  completionSecret: Random256,
+});
+export type OAuthCompleteRequest = z.infer<typeof OAuthCompleteRequest>;
+
+/** Refusals of bound completion as the app sees them (never which check failed beyond this). */
+export const BindingErrorCode = z.enum([
+  /** The app is too old to complete a sign-in itself; update it. */
+  'app_outdated',
+  /** The consent came back in a different browser than the one the app opened (C2). */
+  'browser_mismatch',
+  /** The consent result expired or was already used (K3). */
+  'signin_expired',
+  /** Not the account, app or PC that started this sign-in (K1, K2, K4). */
+  'signin_refused',
+]);
+export type BindingErrorCode = z.infer<typeof BindingErrorCode>;
+
+/**
+ * Turn a custom remote server into its registry connector in place (M8.2 implements it on the PC; not part of
+ * `IntegrationAction` until then, so no PC can be sent it before it understands it).
+ */
+export const ConvertToConnectorAction = z.object({
+  action: z.literal('convert_to_connector'),
+  ...target,
+  connector: ProviderKey,
+});
+export type ConvertToConnectorAction = z.infer<typeof ConvertToConnectorAction>;
+
 /** `ifRevision` (PC-wide, every PC) or, for 3.4.0+ PCs, `ifConnectionRevision` is required. */
 export const SetSecretRequest = z
   .object({

@@ -37,6 +37,30 @@ export const ManagedGoogleRequest = z.discriminatedUnion('grant', [
 ]);
 export type ManagedGoogleRequest = z.infer<typeof ManagedGoogleRequest>;
 
+/** Managed sign-in apps Pocket Agent owns (M8): Google today. */
+export const ManagedProvider = z.enum(['google']);
+export type ManagedProvider = z.infer<typeof ManagedProvider>;
+
+const managedTarget = {
+  /** Absent: Google (requests from PCs before M8). */
+  provider: ManagedProvider.optional(),
+  /** The registry connector whose scopes apply (absent: Gmail, as before M8). */
+  connector: z
+    .string()
+    .regex(/^[a-z][a-z0-9-]{0,39}$/)
+    .optional(),
+};
+
+/**
+ * A PC's request to the managed broker for any provider (M8). Every `ManagedGoogleRequest` is one, unchanged; the
+ * server answers with `ManagedGoogleResult` (the same shape for every provider).
+ */
+export const ManagedOAuthRequest = z.discriminatedUnion('grant', [
+  ManagedGoogleRequest.options[0].extend(managedTarget),
+  ManagedGoogleRequest.options[1].extend(managedTarget),
+]);
+export type ManagedOAuthRequest = z.infer<typeof ManagedOAuthRequest>;
+
 /**
  * Managed Google refresh tokens are only kept in OS-level secure storage on the PC. Its integration vault has
  * that on Windows (DPAPI) only; elsewhere it is a user-only file, so managed sign-in is not offered there yet.

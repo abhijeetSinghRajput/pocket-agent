@@ -43,6 +43,11 @@ export const INTEGRATION_ERROR_CODES = [
   'not_supported',
   'failed',
   'delivery_unknown',
+  // Milestone 8: bound completion of a browser sign-in
+  'app_outdated',
+  'browser_mismatch',
+  'signin_expired',
+  'signin_refused',
   // Milestone 7 (several accounts per provider)
   'duplicate_account',
   'account_mismatch',
@@ -94,6 +99,12 @@ const MESSAGES: Record<IntegrationErrorKey, string> = {
     'The sign-in page is on an unexpected address, so Pocket Agent didn’t open it. Nothing was sent.',
   not_supported: 'This needs a newer Pocket Agent on the PC: run `pocket-agent update` there.',
   failed: 'The PC couldn’t do this. Try again, or check the PC.',
+  app_outdated: 'Update the Pocket Agent app to sign in: this version can’t finish sign-ins safely.',
+  browser_mismatch:
+    'This sign-in was finished in a different browser than the one Pocket Agent opened. Start again from the app.',
+  signin_expired: 'This sign-in expired or was already used. Start again from the app.',
+  signin_refused:
+    'This sign-in was started from another account, app or PC, so it wasn’t connected. Start it from your own app.',
   delivery_unknown:
     'Gmail didn’t confirm the email was sent. Check your Sent folder before sending it again.',
   duplicate_account: 'This account is already connected on this PC. Sign in with a different account.',

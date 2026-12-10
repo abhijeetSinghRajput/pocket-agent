@@ -159,6 +159,24 @@ describe('connectionLifecycle', () => {
     ],
     ['signed in and working', m({ connection: conn() }), {}, 'connected'],
     [
+      'proven to need no sign-in (a tool call succeeded without credentials)',
+      m({ connection: conn({ kind: 'none', signIn: null, provisional: false }) }),
+      {},
+      'connected',
+    ],
+    [
+      'still provisional',
+      m({ connection: conn({ kind: 'none', signIn: null, provisional: true }) }),
+      {},
+      'connected_unverified',
+    ],
+    [
+      'sticky: a challenge was seen, a stale "none" never looks open',
+      m({ connection: conn({ kind: 'none', signIn: null, provisional: false, authRequiredSeenAt: T }) }),
+      {},
+      'needs_auth',
+    ],
+    [
       'a program on the PC',
       m({ template: 'filesystem', transport: 'stdio', url: null, trust: 'trusted', origin: 'cli' }),
       {},

@@ -63,6 +63,11 @@ export function connectionLifecycle(
   if (m.transport !== 'stdio' && m.auth === 'none' && !conn && m.template === 'remote') return 'discovering';
   // Answering with no credentials: unproven until a tool call succeeds (a 200 at initialize proves nothing).
   const hasCredentials = m.auth === 'google' || m.secrets.some((s) => s.set) || !!conn?.signIn?.signedIn;
-  if (m.transport !== 'stdio' && conn?.kind === 'none' && !hasCredentials) return 'connected_unverified';
+  if (m.transport !== 'stdio' && conn?.kind === 'none' && !hasCredentials) {
+    // Sticky: once a challenge was seen, a stale "none" never makes it look open again.
+    if (conn.authRequiredSeenAt) return 'needs_auth';
+    // Proven by a tool call that succeeded without credentials (3.6.0+ PCs report it).
+    return conn.provisional === false ? 'connected' : 'connected_unverified';
+  }
   return 'connected';
 }

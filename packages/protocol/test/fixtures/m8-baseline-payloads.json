@@ -1,0 +1,1111 @@
+{
+  "mirrorGmail": {
+    "schema": "IntegrationMirror",
+    "input": {
+      "id": "gmail",
+      "name": "Gmail",
+      "template": "gmail",
+      "origin": "phone",
+      "trust": "trusted",
+      "enabled": true,
+      "transport": "http",
+      "url": "https://gmailmcp.googleapis.com/mcp/v1",
+      "agents": "all",
+      "auth": "google",
+      "google": {
+        "signedIn": true,
+        "email": "owner@example.com",
+        "mode": "managed"
+      },
+      "secrets": [],
+      "status": {
+        "state": "ready",
+        "error": null,
+        "protocolVersion": "2025-06-18",
+        "checkedAt": "2026-12-10T10:00:00.000Z"
+      },
+      "tools": [
+        {
+          "name": "search_threads",
+          "policy": "allow",
+          "sensitive": false,
+          "readOnly": true
+        }
+      ],
+      "connection": {
+        "kind": "oauth",
+        "signIn": {
+          "method": "code",
+          "host": "accounts.google.com",
+          "signedIn": true,
+          "account": null,
+          "scopes": [],
+          "pending": false
+        },
+        "signInUnavailable": null,
+        "failure": null,
+        "serverDocs": null,
+        "checkedAt": null
+      },
+      "connectionId": "6f1c1f0e-2b7a-4c5e-9a40-1f2e3d4c5b6a",
+      "provider": "gmail",
+      "label": null,
+      "connectionRevision": 3,
+      "canSendEmail": true,
+      "lastOkAt": "2026-12-10T10:00:00.000Z",
+      "isDefault": true,
+      "accountError": null
+    },
+    "output": {
+      "id": "gmail",
+      "name": "Gmail",
+      "template": "gmail",
+      "origin": "phone",
+      "trust": "trusted",
+      "enabled": true,
+      "transport": "http",
+      "url": "https://gmailmcp.googleapis.com/mcp/v1",
+      "agents": "all",
+      "auth": "google",
+      "google": {
+        "signedIn": true,
+        "email": "owner@example.com",
+        "mode": "managed"
+      },
+      "secrets": [],
+      "status": {
+        "state": "ready",
+        "error": null,
+        "protocolVersion": "2025-06-18",
+        "checkedAt": "2026-12-10T10:00:00.000Z"
+      },
+      "tools": [
+        {
+          "name": "search_threads",
+          "policy": "allow",
+          "sensitive": false,
+          "readOnly": true,
+          "changed": false
+        }
+      ],
+      "connection": {
+        "kind": "oauth",
+        "signIn": {
+          "method": "code",
+          "host": "accounts.google.com",
+          "signedIn": true,
+          "account": null,
+          "scopes": [],
+          "pending": false
+        },
+        "signInUnavailable": null,
+        "failure": null,
+        "serverDocs": null,
+        "checkedAt": null
+      },
+      "connectionId": "6f1c1f0e-2b7a-4c5e-9a40-1f2e3d4c5b6a",
+      "provider": "gmail",
+      "label": null,
+      "connectionRevision": 3,
+      "canSendEmail": true,
+      "lastOkAt": "2026-12-10T10:00:00.000Z",
+      "isDefault": true,
+      "accountError": null
+    }
+  },
+  "mirrorRemote": {
+    "schema": "IntegrationMirror",
+    "input": {
+      "id": "google_calendar",
+      "name": "Google Calendar",
+      "template": "remote",
+      "origin": "phone",
+      "trust": "untrusted",
+      "enabled": true,
+      "transport": "http",
+      "url": "https://calendarmcp.googleapis.com/mcp/v1",
+      "agents": "all",
+      "auth": "none",
+      "google": null,
+      "secrets": [
+        {
+          "name": "Authorization",
+          "set": false
+        }
+      ],
+      "status": {
+        "state": "ready",
+        "error": null,
+        "protocolVersion": null,
+        "checkedAt": "2026-12-10T10:00:00.000Z"
+      },
+      "tools": [],
+      "connection": {
+        "kind": "none",
+        "signIn": null,
+        "signInUnavailable": null,
+        "failure": null,
+        "serverDocs": null,
+        "checkedAt": "2026-12-10T10:00:00.000Z"
+      },
+      "provider": "remote:calendarmcp.googleapis.com"
+    },
+    "output": {
+      "id": "google_calendar",
+      "name": "Google Calendar",
+      "template": "remote",
+      "origin": "phone",
+      "trust": "untrusted",
+      "enabled": true,
+      "transport": "http",
+      "url": "https://calendarmcp.googleapis.com/mcp/v1",
+      "agents": "all",
+      "auth": "none",
+      "google": null,
+      "secrets": [
+        {
+          "name": "Authorization",
+          "set": false
+        }
+      ],
+      "status": {
+        "state": "ready",
+        "error": null,
+        "protocolVersion": null,
+        "checkedAt": "2026-12-10T10:00:00.000Z"
+      },
+      "tools": [],
+      "connection": {
+        "kind": "none",
+        "signIn": null,
+        "signInUnavailable": null,
+        "failure": null,
+        "serverDocs": null,
+        "checkedAt": "2026-12-10T10:00:00.000Z"
+      },
+      "provider": "remote:calendarmcp.googleapis.com"
+    }
+  },
+  "mirrorGithub": {
+    "schema": "IntegrationMirror",
+    "input": {
+      "id": "github_x",
+      "name": "GitHub",
+      "template": "github",
+      "origin": "phone",
+      "trust": "trusted",
+      "enabled": true,
+      "transport": "http",
+      "url": "https://api.githubcopilot.com/mcp/",
+      "agents": "all",
+      "auth": "none",
+      "google": null,
+      "secrets": [
+        {
+          "name": "Authorization",
+          "set": true
+        }
+      ],
+      "status": {
+        "state": "needs_auth",
+        "error": "Sign in again",
+        "protocolVersion": null,
+        "checkedAt": "2026-12-10T10:00:00.000Z"
+      },
+      "tools": [],
+      "connection": {
+        "kind": "oauth",
+        "signIn": {
+          "method": "device",
+          "host": "github.com",
+          "signedIn": false,
+          "account": null,
+          "scopes": ["repo"],
+          "pending": true
+        },
+        "signInUnavailable": null,
+        "failure": {
+          "kind": "expired",
+          "scopes": []
+        },
+        "serverDocs": null,
+        "checkedAt": "2026-12-10T10:00:00.000Z"
+      },
+      "provider": "github"
+    },
+    "output": {
+      "id": "github_x",
+      "name": "GitHub",
+      "template": "github",
+      "origin": "phone",
+      "trust": "trusted",
+      "enabled": true,
+      "transport": "http",
+      "url": "https://api.githubcopilot.com/mcp/",
+      "agents": "all",
+      "auth": "none",
+      "google": null,
+      "secrets": [
+        {
+          "name": "Authorization",
+          "set": true
+        }
+      ],
+      "status": {
+        "state": "needs_auth",
+        "error": "Sign in again",
+        "protocolVersion": null,
+        "checkedAt": "2026-12-10T10:00:00.000Z"
+      },
+      "tools": [],
+      "connection": {
+        "kind": "oauth",
+        "signIn": {
+          "method": "device",
+          "host": "github.com",
+          "signedIn": false,
+          "account": null,
+          "scopes": ["repo"],
+          "pending": true
+        },
+        "signInUnavailable": null,
+        "failure": {
+          "kind": "expired",
+          "scopes": []
+        },
+        "serverDocs": null,
+        "checkedAt": "2026-12-10T10:00:00.000Z"
+      },
+      "provider": "github"
+    }
+  },
+  "response": {
+    "schema": "IntegrationsResponse",
+    "input": {
+      "supported": true,
+      "online": true,
+      "revision": 7,
+      "updatedAt": "2026-12-10T10:00:00.000Z",
+      "phoneChanges": true,
+      "integrations": [
+        {
+          "id": "gmail",
+          "name": "Gmail",
+          "template": "gmail",
+          "origin": "phone",
+          "trust": "trusted",
+          "enabled": true,
+          "transport": "http",
+          "url": "https://gmailmcp.googleapis.com/mcp/v1",
+          "agents": "all",
+          "auth": "google",
+          "google": {
+            "signedIn": true,
+            "email": "owner@example.com",
+            "mode": "managed"
+          },
+          "secrets": [],
+          "status": {
+            "state": "ready",
+            "error": null,
+            "protocolVersion": "2025-06-18",
+            "checkedAt": "2026-12-10T10:00:00.000Z"
+          },
+          "tools": [
+            {
+              "name": "search_threads",
+              "policy": "allow",
+              "sensitive": false,
+              "readOnly": true
+            }
+          ],
+          "connection": {
+            "kind": "oauth",
+            "signIn": {
+              "method": "code",
+              "host": "accounts.google.com",
+              "signedIn": true,
+              "account": null,
+              "scopes": [],
+              "pending": false
+            },
+            "signInUnavailable": null,
+            "failure": null,
+            "serverDocs": null,
+            "checkedAt": null
+          },
+          "connectionId": "6f1c1f0e-2b7a-4c5e-9a40-1f2e3d4c5b6a",
+          "provider": "gmail",
+          "label": null,
+          "connectionRevision": 3,
+          "canSendEmail": true,
+          "lastOkAt": "2026-12-10T10:00:00.000Z",
+          "isDefault": true,
+          "accountError": null
+        },
+        {
+          "id": "google_calendar",
+          "name": "Google Calendar",
+          "template": "remote",
+          "origin": "phone",
+          "trust": "untrusted",
+          "enabled": true,
+          "transport": "http",
+          "url": "https://calendarmcp.googleapis.com/mcp/v1",
+          "agents": "all",
+          "auth": "none",
+          "google": null,
+          "secrets": [
+            {
+              "name": "Authorization",
+              "set": false
+            }
+          ],
+          "status": {
+            "state": "ready",
+            "error": null,
+            "protocolVersion": null,
+            "checkedAt": "2026-12-10T10:00:00.000Z"
+          },
+          "tools": [],
+          "connection": {
+            "kind": "none",
+            "signIn": null,
+            "signInUnavailable": null,
+            "failure": null,
+            "serverDocs": null,
+            "checkedAt": "2026-12-10T10:00:00.000Z"
+          },
+          "provider": "remote:calendarmcp.googleapis.com"
+        },
+        {
+          "id": "github_x",
+          "name": "GitHub",
+          "template": "github",
+          "origin": "phone",
+          "trust": "trusted",
+          "enabled": true,
+          "transport": "http",
+          "url": "https://api.githubcopilot.com/mcp/",
+          "agents": "all",
+          "auth": "none",
+          "google": null,
+          "secrets": [
+            {
+              "name": "Authorization",
+              "set": true
+            }
+          ],
+          "status": {
+            "state": "needs_auth",
+            "error": "Sign in again",
+            "protocolVersion": null,
+            "checkedAt": "2026-12-10T10:00:00.000Z"
+          },
+          "tools": [],
+          "connection": {
+            "kind": "oauth",
+            "signIn": {
+              "method": "device",
+              "host": "github.com",
+              "signedIn": false,
+              "account": null,
+              "scopes": ["repo"],
+              "pending": true
+            },
+            "signInUnavailable": null,
+            "failure": {
+              "kind": "expired",
+              "scopes": []
+            },
+            "serverDocs": null,
+            "checkedAt": "2026-12-10T10:00:00.000Z"
+          },
+          "provider": "github"
+        }
+      ],
+      "key": null,
+      "catalog": [
+        {
+          "template": "gmail",
+          "title": "Gmail",
+          "description": "Google's official Gmail MCP server.",
+          "fromPhone": true,
+          "capabilities": {
+            "multiple": true,
+            "identity": "oidc",
+            "reconnect": true,
+            "independentPermissions": true,
+            "defaultForReading": true,
+            "noun": {
+              "one": "account",
+              "many": "accounts"
+            },
+            "addFromPhone": true,
+            "authentication": {
+              "defaultMode": "managed",
+              "modes": ["managed", "custom"]
+            }
+          }
+        },
+        {
+          "template": "github",
+          "title": "GitHub",
+          "description": "GitHub's official remote MCP server: sign in with GitHub, or use a token.",
+          "fromPhone": true,
+          "capabilities": {
+            "multiple": true,
+            "identity": "github",
+            "reconnect": true,
+            "independentPermissions": true,
+            "defaultForReading": true,
+            "noun": {
+              "one": "account",
+              "many": "accounts"
+            },
+            "addFromPhone": true
+          }
+        },
+        {
+          "template": "filesystem",
+          "title": "Filesystem",
+          "description": "Folders on your PC. Set up on the PC: pocket-agent mcp add-template filesystem --folder <path>",
+          "fromPhone": false,
+          "capabilities": {
+            "multiple": true,
+            "identity": "folders",
+            "reconnect": false,
+            "independentPermissions": true,
+            "defaultForReading": false,
+            "noun": {
+              "one": "folder set",
+              "many": "folder sets"
+            },
+            "addFromPhone": false
+          }
+        },
+        {
+          "template": "remote",
+          "title": "Custom remote MCP",
+          "description": "Any https MCP server. Not checked by Pocket Agent: every tool asks you first.",
+          "fromPhone": true,
+          "capabilities": {
+            "multiple": true,
+            "identity": "credential",
+            "reconnect": true,
+            "independentPermissions": true,
+            "defaultForReading": true,
+            "noun": {
+              "one": "server",
+              "many": "servers"
+            },
+            "addFromPhone": true
+          }
+        }
+      ],
+      "multiAccount": true,
+      "managedGoogle": true
+    },
+    "output": {
+      "supported": true,
+      "online": true,
+      "revision": 7,
+      "updatedAt": "2026-12-10T10:00:00.000Z",
+      "phoneChanges": true,
+      "integrations": [
+        {
+          "id": "gmail",
+          "name": "Gmail",
+          "template": "gmail",
+          "origin": "phone",
+          "trust": "trusted",
+          "enabled": true,
+          "transport": "http",
+          "url": "https://gmailmcp.googleapis.com/mcp/v1",
+          "agents": "all",
+          "auth": "google",
+          "google": {
+            "signedIn": true,
+            "email": "owner@example.com",
+            "mode": "managed"
+          },
+          "secrets": [],
+          "status": {
+            "state": "ready",
+            "error": null,
+            "protocolVersion": "2025-06-18",
+            "checkedAt": "2026-12-10T10:00:00.000Z"
+          },
+          "tools": [
+            {
+              "name": "search_threads",
+              "policy": "allow",
+              "sensitive": false,
+              "readOnly": true,
+              "changed": false
+            }
+          ],
+          "connection": {
+            "kind": "oauth",
+            "signIn": {
+              "method": "code",
+              "host": "accounts.google.com",
+              "signedIn": true,
+              "account": null,
+              "scopes": [],
+              "pending": false
+            },
+            "signInUnavailable": null,
+            "failure": null,
+            "serverDocs": null,
+            "checkedAt": null
+          },
+          "connectionId": "6f1c1f0e-2b7a-4c5e-9a40-1f2e3d4c5b6a",
+          "provider": "gmail",
+          "label": null,
+          "connectionRevision": 3,
+          "canSendEmail": true,
+          "lastOkAt": "2026-12-10T10:00:00.000Z",
+          "isDefault": true,
+          "accountError": null
+        },
+        {
+          "id": "google_calendar",
+          "name": "Google Calendar",
+          "template": "remote",
+          "origin": "phone",
+          "trust": "untrusted",
+          "enabled": true,
+          "transport": "http",
+          "url": "https://calendarmcp.googleapis.com/mcp/v1",
+          "agents": "all",
+          "auth": "none",
+          "google": null,
+          "secrets": [
+            {
+              "name": "Authorization",
+              "set": false
+            }
+          ],
+          "status": {
+            "state": "ready",
+            "error": null,
+            "protocolVersion": null,
+            "checkedAt": "2026-12-10T10:00:00.000Z"
+          },
+          "tools": [],
+          "connection": {
+            "kind": "none",
+            "signIn": null,
+            "signInUnavailable": null,
+            "failure": null,
+            "serverDocs": null,
+            "checkedAt": "2026-12-10T10:00:00.000Z"
+          },
+          "provider": "remote:calendarmcp.googleapis.com"
+        },
+        {
+          "id": "github_x",
+          "name": "GitHub",
+          "template": "github",
+          "origin": "phone",
+          "trust": "trusted",
+          "enabled": true,
+          "transport": "http",
+          "url": "https://api.githubcopilot.com/mcp/",
+          "agents": "all",
+          "auth": "none",
+          "google": null,
+          "secrets": [
+            {
+              "name": "Authorization",
+              "set": true
+            }
+          ],
+          "status": {
+            "state": "needs_auth",
+            "error": "Sign in again",
+            "protocolVersion": null,
+            "checkedAt": "2026-12-10T10:00:00.000Z"
+          },
+          "tools": [],
+          "connection": {
+            "kind": "oauth",
+            "signIn": {
+              "method": "device",
+              "host": "github.com",
+              "signedIn": false,
+              "account": null,
+              "scopes": ["repo"],
+              "pending": true
+            },
+            "signInUnavailable": null,
+            "failure": {
+              "kind": "expired",
+              "scopes": []
+            },
+            "serverDocs": null,
+            "checkedAt": "2026-12-10T10:00:00.000Z"
+          },
+          "provider": "github"
+        }
+      ],
+      "key": null,
+      "catalog": [
+        {
+          "template": "gmail",
+          "title": "Gmail",
+          "description": "Google's official Gmail MCP server.",
+          "fromPhone": true,
+          "capabilities": {
+            "authentication": {
+              "defaultMode": "managed",
+              "modes": ["managed", "custom"]
+            },
+            "multiple": true,
+            "identity": "oidc",
+            "reconnect": true,
+            "independentPermissions": true,
+            "defaultForReading": true,
+            "noun": {
+              "one": "account",
+              "many": "accounts"
+            },
+            "addFromPhone": true
+          }
+        },
+        {
+          "template": "github",
+          "title": "GitHub",
+          "description": "GitHub's official remote MCP server: sign in with GitHub, or use a token.",
+          "fromPhone": true,
+          "capabilities": {
+            "multiple": true,
+            "identity": "github",
+            "reconnect": true,
+            "independentPermissions": true,
+            "defaultForReading": true,
+            "noun": {
+              "one": "account",
+              "many": "accounts"
+            },
+            "addFromPhone": true
+          }
+        },
+        {
+          "template": "filesystem",
+          "title": "Filesystem",
+          "description": "Folders on your PC. Set up on the PC: pocket-agent mcp add-template filesystem --folder <path>",
+          "fromPhone": false,
+          "capabilities": {
+            "multiple": true,
+            "identity": "folders",
+            "reconnect": false,
+            "independentPermissions": true,
+            "defaultForReading": false,
+            "noun": {
+              "one": "folder set",
+              "many": "folder sets"
+            },
+            "addFromPhone": false
+          }
+        },
+        {
+          "template": "remote",
+          "title": "Custom remote MCP",
+          "description": "Any https MCP server. Not checked by Pocket Agent: every tool asks you first.",
+          "fromPhone": true,
+          "capabilities": {
+            "multiple": true,
+            "identity": "credential",
+            "reconnect": true,
+            "independentPermissions": true,
+            "defaultForReading": true,
+            "noun": {
+              "one": "server",
+              "many": "servers"
+            },
+            "addFromPhone": true
+          }
+        }
+      ],
+      "multiAccount": true,
+      "managedGoogle": true
+    }
+  },
+  "snapshot": {
+    "schema": "IntegrationsSnapshotPayload",
+    "input": {
+      "revision": 7,
+      "integrations": [
+        {
+          "id": "gmail",
+          "name": "Gmail",
+          "template": "gmail",
+          "origin": "phone",
+          "trust": "trusted",
+          "enabled": true,
+          "transport": "http",
+          "url": "https://gmailmcp.googleapis.com/mcp/v1",
+          "agents": "all",
+          "auth": "google",
+          "google": {
+            "signedIn": true,
+            "email": "owner@example.com",
+            "mode": "managed"
+          },
+          "secrets": [],
+          "status": {
+            "state": "ready",
+            "error": null,
+            "protocolVersion": "2025-06-18",
+            "checkedAt": "2026-12-10T10:00:00.000Z"
+          },
+          "tools": [
+            {
+              "name": "search_threads",
+              "policy": "allow",
+              "sensitive": false,
+              "readOnly": true
+            }
+          ],
+          "connection": {
+            "kind": "oauth",
+            "signIn": {
+              "method": "code",
+              "host": "accounts.google.com",
+              "signedIn": true,
+              "account": null,
+              "scopes": [],
+              "pending": false
+            },
+            "signInUnavailable": null,
+            "failure": null,
+            "serverDocs": null,
+            "checkedAt": null
+          },
+          "connectionId": "6f1c1f0e-2b7a-4c5e-9a40-1f2e3d4c5b6a",
+          "provider": "gmail",
+          "label": null,
+          "connectionRevision": 3,
+          "canSendEmail": true,
+          "lastOkAt": "2026-12-10T10:00:00.000Z",
+          "isDefault": true,
+          "accountError": null
+        },
+        {
+          "id": "google_calendar",
+          "name": "Google Calendar",
+          "template": "remote",
+          "origin": "phone",
+          "trust": "untrusted",
+          "enabled": true,
+          "transport": "http",
+          "url": "https://calendarmcp.googleapis.com/mcp/v1",
+          "agents": "all",
+          "auth": "none",
+          "google": null,
+          "secrets": [
+            {
+              "name": "Authorization",
+              "set": false
+            }
+          ],
+          "status": {
+            "state": "ready",
+            "error": null,
+            "protocolVersion": null,
+            "checkedAt": "2026-12-10T10:00:00.000Z"
+          },
+          "tools": [],
+          "connection": {
+            "kind": "none",
+            "signIn": null,
+            "signInUnavailable": null,
+            "failure": null,
+            "serverDocs": null,
+            "checkedAt": "2026-12-10T10:00:00.000Z"
+          },
+          "provider": "remote:calendarmcp.googleapis.com"
+        }
+      ],
+      "key": null,
+      "phoneChanges": true
+    },
+    "output": {
+      "revision": 7,
+      "integrations": [
+        {
+          "id": "gmail",
+          "name": "Gmail",
+          "template": "gmail",
+          "origin": "phone",
+          "trust": "trusted",
+          "enabled": true,
+          "transport": "http",
+          "url": "https://gmailmcp.googleapis.com/mcp/v1",
+          "agents": "all",
+          "auth": "google",
+          "google": {
+            "signedIn": true,
+            "email": "owner@example.com",
+            "mode": "managed"
+          },
+          "secrets": [],
+          "status": {
+            "state": "ready",
+            "error": null,
+            "protocolVersion": "2025-06-18",
+            "checkedAt": "2026-12-10T10:00:00.000Z"
+          },
+          "tools": [
+            {
+              "name": "search_threads",
+              "policy": "allow",
+              "sensitive": false,
+              "readOnly": true,
+              "changed": false
+            }
+          ],
+          "connection": {
+            "kind": "oauth",
+            "signIn": {
+              "method": "code",
+              "host": "accounts.google.com",
+              "signedIn": true,
+              "account": null,
+              "scopes": [],
+              "pending": false
+            },
+            "signInUnavailable": null,
+            "failure": null,
+            "serverDocs": null,
+            "checkedAt": null
+          },
+          "connectionId": "6f1c1f0e-2b7a-4c5e-9a40-1f2e3d4c5b6a",
+          "provider": "gmail",
+          "label": null,
+          "connectionRevision": 3,
+          "canSendEmail": true,
+          "lastOkAt": "2026-12-10T10:00:00.000Z",
+          "isDefault": true,
+          "accountError": null
+        },
+        {
+          "id": "google_calendar",
+          "name": "Google Calendar",
+          "template": "remote",
+          "origin": "phone",
+          "trust": "untrusted",
+          "enabled": true,
+          "transport": "http",
+          "url": "https://calendarmcp.googleapis.com/mcp/v1",
+          "agents": "all",
+          "auth": "none",
+          "google": null,
+          "secrets": [
+            {
+              "name": "Authorization",
+              "set": false
+            }
+          ],
+          "status": {
+            "state": "ready",
+            "error": null,
+            "protocolVersion": null,
+            "checkedAt": "2026-12-10T10:00:00.000Z"
+          },
+          "tools": [],
+          "connection": {
+            "kind": "none",
+            "signIn": null,
+            "signInUnavailable": null,
+            "failure": null,
+            "serverDocs": null,
+            "checkedAt": "2026-12-10T10:00:00.000Z"
+          },
+          "provider": "remote:calendarmcp.googleapis.com"
+        }
+      ],
+      "key": null,
+      "phoneChanges": true
+    }
+  },
+  "managedCode": {
+    "schema": "ManagedGoogleRequest",
+    "input": {
+      "grant": "code",
+      "integrationId": "gmail",
+      "pendingRequestId": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+      "code": "c0de",
+      "verifier": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"
+    },
+    "output": {
+      "grant": "code",
+      "integrationId": "gmail",
+      "pendingRequestId": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+      "code": "c0de",
+      "verifier": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"
+    }
+  },
+  "managedRefresh": {
+    "schema": "ManagedGoogleRequest",
+    "input": {
+      "grant": "refresh",
+      "integrationId": "gmail",
+      "clientId": "x.apps",
+      "subject": "123",
+      "refreshToken": "r"
+    },
+    "output": {
+      "grant": "refresh",
+      "integrationId": "gmail",
+      "clientId": "x.apps",
+      "subject": "123",
+      "refreshToken": "r"
+    }
+  },
+  "managedResult": {
+    "schema": "ManagedGoogleResult",
+    "input": {
+      "clientId": "x.apps",
+      "accessToken": "a",
+      "refreshToken": "r",
+      "expiresAt": 1,
+      "scope": "openid",
+      "identity": {
+        "subject": "1",
+        "email": "owner@example.com"
+      }
+    },
+    "output": {
+      "clientId": "x.apps",
+      "accessToken": "a",
+      "refreshToken": "r",
+      "expiresAt": 1,
+      "scope": "openid",
+      "identity": {
+        "subject": "1",
+        "email": "owner@example.com"
+      }
+    }
+  },
+  "actionRequestManaged": {
+    "schema": "IntegrationActionRequest",
+    "input": {
+      "idempotencyKey": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+      "authMode": "managed"
+    },
+    "output": {
+      "authMode": "managed",
+      "idempotencyKey": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+    }
+  },
+  "actionRequestLegacy": {
+    "schema": "IntegrationActionRequest",
+    "input": {
+      "idempotencyKey": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+    },
+    "output": {
+      "idempotencyKey": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+    }
+  },
+  "googleStart": {
+    "schema": "IntegrationRequestPayload",
+    "input": {
+      "requestId": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+      "deviceId": "0b8e1d2c-3a4f-4b5c-8d6e-7f8091a2b3c4",
+      "request": {
+        "action": "google_start",
+        "integrationId": "gmail",
+        "connectionId": "6f1c1f0e-2b7a-4c5e-9a40-1f2e3d4c5b6a",
+        "state": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "pendingRequestId": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+        "redirectUri": "https://api.example.com/integrations/google/callback",
+        "managed": {
+          "clientId": "x.apps",
+          "nonce": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+        }
+      }
+    },
+    "output": {
+      "requestId": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+      "deviceId": "0b8e1d2c-3a4f-4b5c-8d6e-7f8091a2b3c4",
+      "request": {
+        "action": "google_start",
+        "integrationId": "gmail",
+        "connectionId": "6f1c1f0e-2b7a-4c5e-9a40-1f2e3d4c5b6a",
+        "state": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "pendingRequestId": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+        "redirectUri": "https://api.example.com/integrations/google/callback",
+        "managed": {
+          "clientId": "x.apps",
+          "nonce": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+        }
+      }
+    }
+  },
+  "oauthCode": {
+    "schema": "IntegrationRequestPayload",
+    "input": {
+      "requestId": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+      "deviceId": "0b8e1d2c-3a4f-4b5c-8d6e-7f8091a2b3c4",
+      "request": {
+        "action": "oauth_code",
+        "integrationId": "notion",
+        "state": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "pendingRequestId": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+        "code": "c",
+        "iss": "https://mcp.notion.com"
+      }
+    },
+    "output": {
+      "requestId": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+      "deviceId": "0b8e1d2c-3a4f-4b5c-8d6e-7f8091a2b3c4",
+      "request": {
+        "action": "oauth_code",
+        "integrationId": "notion",
+        "state": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "pendingRequestId": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+        "code": "c",
+        "iss": "https://mcp.notion.com"
+      }
+    }
+  },
+  "addGmail": {
+    "schema": "IntegrationRequestPayload",
+    "input": {
+      "requestId": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+      "deviceId": "0b8e1d2c-3a4f-4b5c-8d6e-7f8091a2b3c4",
+      "request": {
+        "action": "add",
+        "template": "gmail",
+        "connection": {}
+      }
+    },
+    "output": {
+      "requestId": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+      "deviceId": "0b8e1d2c-3a4f-4b5c-8d6e-7f8091a2b3c4",
+      "request": {
+        "action": "add",
+        "template": "gmail",
+        "connection": {}
+      }
+    }
+  },
+  "resultStart": {
+    "schema": "IntegrationResultPayload",
+    "input": {
+      "requestId": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+      "ok": true,
+      "revision": 7,
+      "authUrl": "https://accounts.google.com/o/oauth2/v2/auth?x=1"
+    },
+    "output": {
+      "requestId": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+      "ok": true,
+      "revision": 7,
+      "authUrl": "https://accounts.google.com/o/oauth2/v2/auth?x=1"
+    }
+  }
+}

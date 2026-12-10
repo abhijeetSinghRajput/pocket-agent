@@ -101,17 +101,6 @@ export async function changed(ctx: Services, device: Pick<Device, 'id' | 'userId
   );
 }
 
-async function notice(ctx: Services, userId: string, deviceName: string, body: string, key: string) {
-  await notify(ctx, {
-    userId,
-    category: 'integration_changed',
-    title: `Integrations · ${deviceName}`.slice(0, 200),
-    body,
-    link: '/devices',
-    dedupeKey: key,
-  }).catch(() => undefined);
-}
-
 /**
  * A snapshot from the PC: kept only if it is not older than the one stored (atomically). A new
  * key resets verification; a changed key is never trusted silently (plan §9.1).
@@ -170,6 +159,18 @@ export async function storeSnapshot(
     );
   }
   await changed(ctx, device, snap.revision);
+}
+
+/** A security notice in the app (never a push): only for what the owner must act on, e.g. a PC key to verify. */
+async function notice(ctx: Services, userId: string, deviceName: string, body: string, key: string) {
+  await notify(ctx, {
+    userId,
+    category: 'integration_changed',
+    title: `Integrations · ${deviceName}`.slice(0, 200),
+    body,
+    link: '/devices',
+    dedupeKey: key,
+  }).catch(() => undefined);
 }
 
 /**
@@ -492,21 +493,10 @@ const AUDIT_ACTION: Record<IntegrationAction['action'], AuditAction> = {
   convert_to_connector: 'integration.changed',
 };
 
-const NOTICE: Partial<Record<IntegrationAction['action'], string>> = {
-  add: 'An integration was added from the app.',
-  add_remote: 'A remote MCP server was added from the app (untrusted: every tool asks first).',
-  update: 'Integration settings were changed from the app.',
-  remove: 'An integration was removed from the app.',
-  google_code: 'Signed in to Google for an integration.',
-  google_signout: 'Signed out of Google for an integration.',
-  secret_set: 'A token was set for an integration from the app.',
-  oauth_code: 'Signed in for an integration.',
-  oauth_signout: 'Signed out of an integration.',
-  complete_setup: 'An account was added to an integration from the app.',
-  set_default: 'The default account for reading was changed from the app.',
-};
-
-/** Runs a request for the user: PC answer, audit entry, in-app notice. */
+/**
+ * Runs a request for the user: PC answer and audit entry. No notification: the owner made this change in the app
+ * themselves (every one is in the audit log).
+ */
 export async function runIntegrationRequest(
   ctx: Services,
   user: { id: string },
@@ -526,8 +516,6 @@ export async function runIntegrationRequest(
       targetId: device.id,
       metadata: auditMetadata(request),
     });
-    const text = NOTICE[request.action];
-    if (text) await notice(ctx, user.id, device.name, text, `integration:${device.id}:${requestId}`);
     return answer;
   } catch (err) {
     if (err instanceof IntegrationError && request.action !== 'test') {

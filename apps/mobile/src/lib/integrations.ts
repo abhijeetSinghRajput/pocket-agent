@@ -34,8 +34,18 @@ const newKey = () => Crypto.randomUUID();
 /** Catalog v2 (Milestone 8: every registry connector this PC can add, and how it signs in), else v1. */
 const IntegrationsReply = z.union([IntegrationsResponseV2, IntegrationsResponse]);
 
-/** The mirror plus the newest revision any answer has reported. */
-export type IntegrationsView = z.infer<typeof IntegrationsReply> & { knownRevision: number };
+/**
+ * The mirror plus the newest revision any answer has reported, and when this phone last changed something
+ * (`changedAt`): the server's mirror trails the PC by about a second, so for a short while an older mirror must not
+ * replace what the PC already answered (the switch would jump back, then forward again).
+ */
+export type IntegrationsView = z.infer<typeof IntegrationsReply> & {
+  knownRevision: number;
+  changedAt?: number;
+};
+
+/** How long a fresher local answer wins over an older mirror (the PC's snapshot normally arrives within ~1 s). */
+const MIRROR_CATCH_UP_MS = 15_000;
 
 /** Unfinished "add account" setups are included (Milestone 7; servers before that ignore the query). */
 export function fetchIntegrations(deviceId: string, signal?: AbortSignal) {
@@ -51,8 +61,15 @@ export function useIntegrations(deviceId: string) {
   const fetcher = useCallback(
     async (signal: AbortSignal): Promise<IntegrationsView> => {
       const fresh = await fetchIntegrations(deviceId, signal);
-      const known = client.getQueryData<IntegrationsView>(key(deviceId))?.knownRevision;
-      return { ...fresh, knownRevision: newestRevision(fresh.revision, known) };
+      const cached = client.getQueryData<IntegrationsView>(key(deviceId));
+      // The mirror hasn't caught up with a change this phone just made: keep what the PC answered.
+      if (
+        cached?.changedAt !== undefined &&
+        fresh.revision < cached.knownRevision &&
+        Date.now() - cached.changedAt < MIRROR_CATCH_UP_MS
+      )
+        return cached;
+      return { ...fresh, knownRevision: newestRevision(fresh.revision, cached?.knownRevision) };
     },
     [client, deviceId],
   );
@@ -64,6 +81,21 @@ export function useIntegrations(deviceId: string) {
       e.eventType === 'device.status.changed',
   );
   return poll;
+}
+
+/** A connection as it will be after `change` (enabled, agents, tool policies), for an immediate screen. */
+function withChange(
+  i: IntegrationMirror,
+  change: { enabled?: boolean; agents?: 'all' | ProviderId[]; tools?: Record<string, ToolPolicyValue> },
+): IntegrationMirror {
+  return {
+    ...i,
+    ...(change.enabled !== undefined ? { enabled: change.enabled } : {}),
+    ...(change.agents !== undefined ? { agents: change.agents } : {}),
+    ...(change.tools
+      ? { tools: i.tools.map((t) => (change.tools![t.name] ? { ...t, policy: change.tools![t.name]! } : t)) }
+      : {}),
+  };
 }
 
 /** Puts a change's answer into the cache at once (the live refresh brings the rest). */
@@ -83,7 +115,12 @@ function applyChange(
         ? integrations.map((i) => (i.id === next.id ? next : i))
         : [...integrations, next];
     }
-    return { ...old, integrations, knownRevision: newestRevision(old.knownRevision, r.revision) };
+    return {
+      ...old,
+      integrations,
+      knownRevision: newestRevision(old.knownRevision, r.revision),
+      changedAt: Date.now(),
+    };
   });
   void client.invalidateQueries({ queryKey: key(deviceId), exact: true }, { cancelRefetch: false });
 }
@@ -168,10 +205,27 @@ export function useIntegrationActions(deviceId: string) {
       integrationId: string,
       change: { enabled?: boolean; agents?: 'all' | ProviderId[]; tools?: Record<string, ToolPolicyValue> },
     ) {
-      const r = await apiRequest(`${base(deviceId)}/${integrationId}`, ChangeResponse, {
-        method: 'PATCH',
-        body: { idempotencyKey: newKey(), ...change },
-      });
+      // Shown at once (a switch stays where the finger left it); put back if the PC refuses.
+      const before = client.getQueryData<IntegrationsView>(key(deviceId));
+      client.setQueryData<IntegrationsView>(key(deviceId), (old) =>
+        old
+          ? {
+              ...old,
+              changedAt: Date.now(),
+              integrations: old.integrations.map((i) => (i.id === integrationId ? withChange(i, change) : i)),
+            }
+          : old,
+      );
+      let r: IntegrationChangeResponse;
+      try {
+        r = await apiRequest(`${base(deviceId)}/${integrationId}`, ChangeResponse, {
+          method: 'PATCH',
+          body: { idempotencyKey: newKey(), ...change },
+        });
+      } catch (err) {
+        client.setQueryData(key(deviceId), before);
+        throw err;
+      }
       applyChange(client, deviceId, r);
       return r.integration;
     },

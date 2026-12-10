@@ -484,11 +484,14 @@ export class IntegrationRemote {
         const status = await gateway.test(config.id);
         // After a rollback: the account is verified again here, so withheld labels can come back (§9.5).
         if (config.pendingRestore) await this.deps.accounts?.verify(config).catch(() => undefined);
-        if (status.state === 'ready')
+        if (status.state === 'ready') {
           await store.update(config.id, (c) => {
             c.lastOkAt = new Date(this.now()).toISOString();
           });
-        if (config.pendingRestore) await gateway.reload();
+          // That write moved the connection's revision: the gateway (and so the mirror the app reads revisions from)
+          // must see it, or the app's next sign-out, removal or label change is refused as stale.
+          await gateway.reload();
+        } else if (config.pendingRestore) await gateway.reload();
         return { changed: true, integrationId: config.id };
       }
       case 'google_start': {

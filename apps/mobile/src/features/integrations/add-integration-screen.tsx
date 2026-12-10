@@ -68,6 +68,7 @@ export function AddIntegrationScreen({ deviceId }: { deviceId: string }) {
     setPending(what);
     setError(null);
     setUseInstead(null);
+    let unavailable = false;
     try {
       const added = await friendly(async () => {
         try {
@@ -79,6 +80,8 @@ export function AddIntegrationScreen({ deviceId }: { deviceId: string }) {
               (e) => e.connector === known?.id && ADD_TEMPLATES.includes(e.template),
             );
             if (entry) setUseInstead({ template: entry.template as AddTemplate, title: entry.title });
+            // Its connector isn't offered here yet (its server switch is off): don't point at the catalog.
+            else unavailable = true;
           }
           throw err;
         }
@@ -87,7 +90,11 @@ export function AddIntegrationScreen({ deviceId }: { deviceId: string }) {
       if (added) openDetail(added.id, opts.connect);
       else router.back();
     } catch (err) {
-      setError((err as Error).message);
+      setError(
+        unavailable
+          ? 'Pocket Agent has a built-in connector for this service, but it can’t be added from the phone yet.'
+          : (err as Error).message,
+      );
       buzz(false);
     } finally {
       setPending(null);

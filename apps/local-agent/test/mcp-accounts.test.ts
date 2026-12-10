@@ -702,6 +702,22 @@ describe('copy once, defaults, revisions, removal', () => {
     expect(file.integrations.map((c) => c.id)).toEqual([b.id]);
   });
 
+  it('a successful Test keeps the mirror on the current revision, so the next sign-out is not stale (live bug)', async () => {
+    const { p, a } = await two(await newHome());
+    await p.o.vault.setSecret(a.id, 'Authorization', 'tok-personal');
+    await p.gateway.reload();
+    const before = (await p.o.store.require(a.id)).connectionRevision!;
+    expect(code(await p.ask({ action: 'test', integrationId: a.id }))).toBe('ok');
+    const stored = (await p.o.store.require(a.id)).connectionRevision!;
+    expect(stored).toBeGreaterThan(before);
+    // What the app reads (the gateway's view, sent in the mirror) is the stored revision.
+    const shown = p.gateway.parts().find((x) => x.config.id === a.id)!.config.connectionRevision;
+    expect(shown).toBe(stored);
+    expect(
+      code(await p.ask({ action: 'google_signout', integrationId: a.id }, { ifConnectionRevision: shown })),
+    ).toBe('ok');
+  });
+
   it('per-connection revisions: a change to one account never stales the other; replays do nothing twice', async () => {
     const { p, a, b } = await two(await newHome());
     const bRev = (await p.o.store.require(b.id)).connectionRevision!;

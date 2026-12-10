@@ -298,7 +298,8 @@ export function registerMcpCommands(program: Command): void {
       line('ok', 'Added', `${added.id} (${added.name})`);
       if (t.needs === 'google-sign-in') {
         console.log(
-          `Next: ${bold('pocket-agent mcp google client --file <client_secret.json>')} (once per PC), then ${bold(`pocket-agent mcp google login ${added.id}`)}`,
+          `Next: sign in from the Pocket Agent app (Integrations → ${added.name} → Connect with Google).
+Developers with their own Google client: ${bold('pocket-agent mcp google client --file <client_secret.json>')} (once per PC), then ${bold(`pocket-agent mcp google login ${added.id}`)}`,
         );
       }
       if (t.needs === 'secret') {

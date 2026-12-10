@@ -174,6 +174,11 @@ describe('status', () => {
     expect(
       integrationStatus(gh(conn({ failure: { kind: 'insufficient_scope', scopes: ['repo'] } }))).label,
     ).toBe('Needs more access');
+    // Refused access says what to do next (live test, M8.5): Google connections have no card to explain it.
+    expect(integrationStatus(gh(conn({ failure: { kind: 'forbidden', scopes: [] } })))).toMatchObject({
+      label: 'Access refused',
+      hint: expect.stringContaining('Sign in again'),
+    });
     expect(integrationStatus(gh(conn({ kind: 'manual', signIn: null })))).toMatchObject({
       label: 'Needs a key',
     });

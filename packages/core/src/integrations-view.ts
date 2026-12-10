@@ -214,7 +214,13 @@ function liveStatus(i: IntegrationMirror): IntegrationStatusView {
       forbidden: 'Access refused',
       signin_lost: 'Sign in again',
     };
-    return { label: label[conn.failure.kind], tone: 'danger', hint: null };
+    // A sign-in or key card explains the rest; these two need words of their own (Google connections have no card).
+    const hint: Partial<Record<typeof conn.failure.kind, string>> = {
+      insufficient_scope: 'Sign in again and allow everything it asks for.',
+      forbidden:
+        'The service refused this sign-in. Sign in again; if it keeps happening, the service hasn’t allowed this access yet.',
+    };
+    return { label: label[conn.failure.kind], tone: 'danger', hint: hint[conn.failure.kind] ?? null };
   }
   if (conn?.kind === 'oauth' && conn.signIn && !conn.signIn.signedIn && !tokenSet) {
     return conn.signIn.pending

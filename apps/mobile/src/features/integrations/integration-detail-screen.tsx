@@ -112,12 +112,12 @@ export function IntegrationDetailScreen({
   // `connect`: opened right after adding from the catalog; its connection starts once (see AutoStart below).
   const [autoConnect, setAutoConnect] = useState(connect);
 
-  const act = async (what: string, fn: () => Promise<unknown>, done?: string) => {
+  // Success shows in the screen itself (no toast); only failures are toasted.
+  const act = async (what: string, fn: () => Promise<unknown>) => {
     setBusy(what);
     try {
       await friendly(fn);
       buzz(true);
-      if (done) toast({ title: done, tone: 'success', key: `integration-${what}` });
     } catch (err) {
       buzz(false);
       toast({ title: (err as Error).message, tone: 'danger', key: `integration-${what}` });
@@ -184,7 +184,6 @@ export function IntegrationDetailScreen({
   const switchToConnector = () =>
     void act('convert', async () => {
       await actions.convert(i.id, suggested!.connector!);
-      toast({ title: `Switched to ${suggested!.title}`, tone: 'success', key: 'integration-convert' });
     });
   const setupActions = {
     probe: () => void act('probe', () => actions.probe(i.id)),
@@ -265,9 +264,7 @@ export function IntegrationDetailScreen({
                 setCopiedFrom(connectionTitle(from));
               })
             }
-            onFinish={(label) =>
-              void act('finish', () => actions.completeSetup(i.id, label), `${label} added`)
-            }
+            onFinish={(label) => void act('finish', () => actions.completeSetup(i.id, label))}
           />
         )}
 
@@ -279,7 +276,7 @@ export function IntegrationDetailScreen({
             </T>
           </View>
           {/* An authentication failure is explained by the connection card, never as the server's raw text. */}
-          {status.hint && !i.connection?.failure && (
+          {status.hint && (!i.connection?.failure || i.auth === 'google') && (
             <T variant="small" tone={status.tone === 'danger' ? 'danger' : 'muted'} style={{ marginTop: 4 }}>
               {status.hint}
             </T>
@@ -324,7 +321,7 @@ export function IntegrationDetailScreen({
             loading={busy === 'test'}
             disabled={disabled}
             testID="integration-test"
-            onPress={() => void act('test', () => actions.test(i.id), 'Connection checked')}
+            onPress={() => void act('test', () => actions.test(i.id))}
           />
         </Section>
 
@@ -336,11 +333,7 @@ export function IntegrationDetailScreen({
             disabled={disabled}
             onRename={() => setRename(i)}
             onDefault={(on) =>
-              void act(
-                'default',
-                () => actions.setDefault(providerOf(i), on ? i.connectionId! : null),
-                on ? 'Default for reading set' : 'No default for reading',
-              )
+              void act('default', () => actions.setDefault(providerOf(i), on ? i.connectionId! : null))
             }
           />
         )}
@@ -365,7 +358,7 @@ export function IntegrationDetailScreen({
                     Sign in again to show which account this is.
                   </T>
                 )}
-                {i.status.state === 'needs_auth' && (
+                {(i.status.state === 'needs_auth' || i.connection?.failure) && (
                   <Button
                     label="Reconnect with Google"
                     loading={busy === 'google'}

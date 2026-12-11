@@ -188,8 +188,13 @@ describe('M9.2 patch: suggested PC ids and npx -y', () => {
     expect(cliId('com.notion/notion')).toBe('notion');
     expect(cliId('ai.smithery/smithery-notion')).toBe('smithery_notion');
     const long = cliId(`io.github.averyveryverylongpublisher/${'server-'.repeat(10)}`);
-    // The publisher keeps up to 12 characters; the name gets what's left of 32.
-    expect(long).toBe('server_server_serve_averyveryver');
+    // The publisher keeps up to 12 characters; a name too long for the rest gets a 4-character hash of the full name.
+    expect(long).toMatch(/^server_server_[0-9a-f]{4}_averyveryver$/);
+    // Two long names from one publisher that start alike (seen live in the registry) stay distinct.
+    const a = cliId('io.github.mrfentmen/birding-migration-calendar-north-america');
+    const b = cliId('io.github.mrfentmen/birding-migration-calendar-europe-and-asia');
+    expect(a).not.toBe(b);
+    expect([a, b].every((x) => x.length <= 32 && VALID.test(x))).toBe(true);
     expect(long.length).toBeLessThanOrEqual(32);
     for (const name of [
       'a.b/c',

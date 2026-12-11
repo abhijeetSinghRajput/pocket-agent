@@ -143,8 +143,12 @@ export function cliId(name: string): string {
     .replace(/_+$/, '');
   const named = publisher && !base.split('_').includes(publisher) ? publisher : '';
   const room = named ? 32 - named.length - 1 : 32;
-  const head = base.slice(0, room).replace(/_+$/, '') || 'mcp';
-  const id = named ? `${head}_${named}` : head;
+  // A name too long to keep whole gets a short hash of the full registry name, so two long names that start alike
+  // (same publisher) still get different ids.
+  const cut = base.length > room;
+  const hash = cut ? `_${createHash('sha256').update(name).digest('hex').slice(0, 4)}` : '';
+  const head = base.slice(0, room - hash.length).replace(/_+$/, '') || 'mcp';
+  const id = named ? `${head}${hash}_${named}` : `${head}${hash}`;
   return id.length >= 2 ? id : `${id}_mcp`;
 }
 

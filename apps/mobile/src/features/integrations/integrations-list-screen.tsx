@@ -1,18 +1,19 @@
 import { groupConnections, integrationErrorMessage, isPendingSetup, timeAgo } from '@pocket-agent/core';
 import type { SealReadiness } from '@pocket-agent/core/seal-guard';
 import { useRouter } from 'expo-router';
-import { ChevronRight, LayoutGrid, Plug, Plus } from 'lucide-react-native';
+import { LayoutGrid, Plug, Plus } from 'lucide-react-native';
 import { useEffect, useState, type ReactNode } from 'react';
 import { RefreshControl, ScrollView, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ConnectorIcon } from '@/features/integrations/connector-icon';
-import { Banner, Chip, Command, StatusDot } from '@/features/integrations/parts';
+import { Group, RichRow, Tag } from '@/features/integrations/detail-rows';
+import { Banner, Command, StatusDot } from '@/features/integrations/parts';
 import { useDevices } from '@/lib/data';
 import { pinStateFor, useIntegrations, type IntegrationsView } from '@/lib/integrations';
 import { enter } from '@/lib/motion';
 import { useTheme } from '@/lib/theme';
-import { Button, Card, Press, T } from '@/ui/core';
+import { Button, T } from '@/ui/core';
 import { EmptyState, Notice, Skeleton } from '@/ui/feedback';
 import { NavBar } from '@/ui/screen';
 
@@ -158,58 +159,59 @@ export function IntegrationsList({
               body="Connect Gmail, GitHub or another MCP server once, and every coding agent on this PC can use it."
             />
           ) : (
-            // One card per service (Milestone 7): its accounts are inside, on the provider screen.
-            groupConnections(data.integrations, {
-              ...(data.providers ? { providers: data.providers } : {}),
-              pcOnline: data.online,
-            }).map((g, n) => {
-              const all = g.connections;
-              const changed = all.some((i) => i.tools.some((t) => t.changed));
-              const untrusted = all.some((i) => i.trust === 'untrusted');
-              const unfinished = all.some(isPendingSetup);
-              const summary = g.activeCount === 0 ? 'Not set up yet' : `${g.status.label} · ${g.countText}`;
+            // One row per service (Milestone 7): its accounts are inside, on the provider screen.
+            (() => {
+              const groups = groupConnections(data.integrations, {
+                ...(data.providers ? { providers: data.providers } : {}),
+                pcOnline: data.online,
+              });
               return (
-                <Animated.View key={g.provider} entering={enter.rise(n)}>
-                  <Card style={{ overflow: 'hidden' }}>
-                    <Press
-                      accessibilityRole="button"
-                      accessibilityLabel={`${g.name}, ${summary}`}
-                      testID="integration-card"
-                      scale={0.98}
-                      onPress={() =>
-                        router.push({
-                          pathname: '/devices/[id]/integrations/p/[provider]',
-                          params: { id: deviceId, provider: g.provider },
-                        })
-                      }
-                      style={{ padding: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}
-                    >
-                      <ConnectorIcon integration={all[0]!} />
-                      <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-                        <T variant="bodyMedium" numberOfLines={1}>
-                          {g.name}
-                        </T>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                          <StatusDot tone={g.status.tone} />
-                          <T variant="small" tone="muted" numberOfLines={1} style={{ flexShrink: 1 }}>
-                            {summary}
-                          </T>
-                        </View>
-                        {(untrusted || changed || g.cliManaged || unfinished) && (
-                          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 2 }}>
-                            {untrusted && <Chip label="Untrusted" tone="warning" />}
-                            {changed && <Chip label="Tools changed" tone="warning" />}
-                            {unfinished && <Chip label="Setup not finished" tone="warning" />}
-                            {g.cliManaged && <Chip label="Added on the PC" />}
-                          </View>
-                        )}
-                      </View>
-                      <ChevronRight size={18} color={c.mutedForeground} />
-                    </Press>
-                  </Card>
+                <Animated.View entering={enter.rise(0)}>
+                  <Group
+                    title="CONNECTED"
+                    right={`${groups.length} ${groups.length === 1 ? 'connector' : 'connectors'}`}
+                  >
+                    {groups.map((g) => {
+                      const all = g.connections;
+                      const changed = all.some((i) => i.tools.some((t) => t.changed));
+                      const untrusted = all.some((i) => i.trust === 'untrusted');
+                      const unfinished = all.some(isPendingSetup);
+                      const summary =
+                        g.activeCount === 0 ? 'Not set up yet' : `${g.status.label} · ${g.countText}`;
+                      return (
+                        <RichRow
+                          key={g.provider}
+                          testID="integration-card"
+                          accessibilityLabel={`${g.name}, ${summary}${untrusted ? ', untrusted' : ''}`}
+                          left={<ConnectorIcon integration={all[0]!} size={40} />}
+                          title={g.name}
+                          lines={[
+                            <View key="s" style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                              <StatusDot tone={g.status.tone} />
+                              <T variant="small" tone="muted" numberOfLines={1} style={{ flexShrink: 1 }}>
+                                {summary}
+                              </T>
+                            </View>,
+                          ]}
+                          tags={[
+                            untrusted && <Tag key="u" label="Untrusted" tone="warning" />,
+                            changed && <Tag key="c" label="Tools changed" tone="warning" />,
+                            unfinished && <Tag key="f" label="Setup not finished" tone="warning" />,
+                            g.cliManaged && <Tag key="p" label="Added on the PC" />,
+                          ]}
+                          onPress={() =>
+                            router.push({
+                              pathname: '/devices/[id]/integrations/p/[provider]',
+                              params: { id: deviceId, provider: g.provider },
+                            })
+                          }
+                        />
+                      );
+                    })}
+                  </Group>
                 </Animated.View>
               );
-            })
+            })()
           )}
           {data.supported && (
             <Button

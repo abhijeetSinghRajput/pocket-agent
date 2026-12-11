@@ -358,7 +358,17 @@ function UserMessage({ item }: { item: Of<'user'> }) {
       testID={cmd ? 'command-row' : undefined}
       accessibilityLabel={status && !err ? status : undefined}
     >
+      {/* Photos and files above the bubble, as in a messenger: pictures in one line that scrolls. */}
+      {(item.attachments?.length || item.uploading?.length) && (
+        <SentAttachments
+          files={item.attachments ?? []}
+          uploading={item.uploading}
+          color={c.foreground}
+          outside
+        />
+      )}
       {/* Long-press for the message's menu (Copy, Select text). */}
+      {(!!item.text.trim() || !(item.attachments?.length || item.uploading?.length)) && (
       <Pressable
         ref={bubble}
         onLongPress={openMenu}
@@ -375,15 +385,12 @@ function UserMessage({ item }: { item: Of<'user'> }) {
           paddingVertical: 8,
         }}
       >
-        {(item.attachments || item.uploading) && (
-          <SentAttachments files={item.attachments ?? []} uploading={item.uploading} />
-        )}
         <Text
           numberOfLines={long && !open && !found ? FOLD_LINES : undefined}
           style={{
             fontFamily: fonts.regular,
-            fontSize: 15.25,
-            lineHeight: 22.5,
+            fontSize: 16,
+            lineHeight: 23.5,
             color: c.bubbleOutForeground,
           }}
         >
@@ -409,6 +416,7 @@ function UserMessage({ item }: { item: Of<'user'> }) {
           </Press>
         )}
       </Pressable>
+      )}
       {/* Under the message, as in a messenger: where it came from, the time, its tick. */}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
         <Device

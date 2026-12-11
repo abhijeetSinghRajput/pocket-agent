@@ -390,10 +390,13 @@ export function SentAttachments({
   files,
   uploading = [],
   color,
+  outside = false,
 }: {
   files: AttachmentRef[];
   uploading?: UploadingFile[];
   color?: string;
+  /** Drawn above the bubble (not inside it): the strip runs edge to edge, from the right. */
+  outside?: boolean;
 }) {
   const { c } = useTheme();
   const [viewing, setViewing] = useState<number | null>(null);
@@ -424,7 +427,10 @@ export function SentAttachments({
       .map((u) => <UploadingTile key={u.key} file={u} single={single} fg={fg} />),
   ];
   return (
-    <View testID="attachments" style={{ gap: 6, marginBottom: 6 }}>
+    <View
+      testID="attachments"
+      style={outside ? { gap: 6, alignSelf: 'stretch', alignItems: 'flex-end' } : { gap: 6, marginBottom: 6 }}
+    >
       {single || tiles.length < 2 ? (
         tiles
       ) : (
@@ -432,8 +438,12 @@ export function SentAttachments({
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
-          contentContainerStyle={{ gap: 6 }}
-          style={{ flexGrow: 0 }}
+          contentContainerStyle={
+            outside
+              ? { gap: 6, flexGrow: 1, justifyContent: 'flex-end', paddingHorizontal: 16 }
+              : { gap: 6 }
+          }
+          style={outside ? { flexGrow: 0, alignSelf: 'stretch', marginHorizontal: -16 } : { flexGrow: 0 }}
           testID="attachment-strip"
         >
           {tiles}

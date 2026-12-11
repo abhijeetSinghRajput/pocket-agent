@@ -1,7 +1,7 @@
 import { ChevronRight, ExternalLink } from 'lucide-react-native';
 import { Children, Fragment, isValidElement, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { radius, useTheme } from '@/lib/theme';
+import { alpha, radius, useTheme } from '@/lib/theme';
 import { Press, T } from '@/ui/core';
 
 /**
@@ -162,6 +162,73 @@ export function Row({
       testID={testID}
     >
       {body}
+    </Press>
+  );
+}
+
+/** A small tag on a row ("Untrusted", "Default"): tinted text, no border. */
+export function Tag({ label, tone = 'muted' }: { label: string; tone?: 'muted' | 'warning' | 'primary' }) {
+  const { c } = useTheme();
+  const color = tone === 'warning' ? c.warning : tone === 'primary' ? c.primary : c.mutedForeground;
+  return (
+    <View
+      style={{
+        paddingHorizontal: 7,
+        paddingVertical: 1.5,
+        borderRadius: radius.full,
+        backgroundColor: alpha(color, 0.14),
+      }}
+    >
+      <T variant="captionMedium" style={{ color, fontSize: 11.5, lineHeight: 16 }} numberOfLines={1}>
+        {label}
+      </T>
+    </View>
+  );
+}
+
+/**
+ * A row for a connection or an account: its mark, its name, a line or two under it (status, address),
+ * small tags, and a chevron. Same rhythm as `Row`, for things that are opened rather than set.
+ */
+export function RichRow({
+  left,
+  title,
+  lines,
+  tags,
+  onPress,
+  accessibilityLabel,
+  testID,
+}: {
+  left: ReactNode;
+  title: string;
+  lines: ReactNode[];
+  tags?: ReactNode[];
+  onPress: () => void;
+  accessibilityLabel: string;
+  testID?: string;
+}) {
+  const { c } = useTheme();
+  const shownTags = (tags ?? []).filter(Boolean);
+  return (
+    <Press
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      scale={0.99}
+      onPress={onPress}
+      testID={testID}
+      style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: PAD, paddingVertical: 12 }}
+    >
+      {left}
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+        <T variant="bodyMedium" numberOfLines={1}>
+          {title}
+        </T>
+        {lines.filter(Boolean)}
+        {shownTags.length > 0 && (
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>{shownTags}</View>
+        )}
+      </View>
+      <ChevronRight size={18} color={c.mutedForeground} />
     </Press>
   );
 }

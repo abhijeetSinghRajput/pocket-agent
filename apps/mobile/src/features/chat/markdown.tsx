@@ -25,7 +25,7 @@ import { tap } from '@/ui/core';
  */
 
 /** Reading size of a reply: a touch larger than UI text, like a chat app's. */
-const BODY: TextStyle = { fontFamily: fonts.regular, fontSize: 15.75, lineHeight: 24 };
+const BODY: TextStyle = { fontFamily: fonts.regular, fontSize: 16.5, lineHeight: 25.5 };
 const GAP = 8;
 
 /** The running text colour (blockquotes read in the muted colour). */
@@ -160,9 +160,9 @@ function Para({ children, style }: { children: ReactNode; style?: TextStyle }) {
 }
 
 const HEADING: Record<number, TextStyle> = {
-  1: { fontFamily: fonts.semibold, fontSize: 18, lineHeight: 25 },
-  2: { fontFamily: fonts.semibold, fontSize: 17, lineHeight: 24 },
-  3: { fontFamily: fonts.semibold, fontSize: 15.75, lineHeight: 24 },
+  1: { fontFamily: fonts.semibold, fontSize: 19, lineHeight: 26.5 },
+  2: { fontFamily: fonts.semibold, fontSize: 18, lineHeight: 25.5 },
+  3: { fontFamily: fonts.semibold, fontSize: 16.5, lineHeight: 25.5 },
 };
 
 function Heading({ depth, children }: { depth: number; children: ReactNode }) {

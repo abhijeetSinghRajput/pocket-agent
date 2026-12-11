@@ -1,11 +1,12 @@
 import type { AttachmentRef } from '@pocket-agent/protocol';
 import { Image } from 'expo-image';
 import { X } from 'lucide-react-native';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { Modal, StyleSheet, useWindowDimensions, View } from 'react-native';
 import {
   GestureDetector,
   GestureHandlerRootView,
+  ScrollView,
   useExclusiveGestures,
   usePanGesture,
   usePinchGesture,
@@ -67,17 +68,16 @@ export function ImageViewer({
   const [originals, setOriginals] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
 
-  const last = files.length - 1;
   const progress = useSharedValue(0);
-  const page = useSharedValue(start);
-  const pager = useSharedValue(-start * width);
   const scale = useSharedValue(1);
   const saved = useSharedValue(1);
   const tx = useSharedValue(0);
   const ty = useSharedValue(0);
   const drag = useSharedValue(0); // pulled down while not zoomed
   const from = useSharedValue({ x: 0, y: 0 });
-  const axis = useSharedValue<0 | 1 | 2>(0); // 0 undecided, 1 sideways, 2 down
+  // Zoomed in: the pages stop swiping, so a drag looks around the picture instead.
+  const [zoomed, setZoomed] = useState(false);
+  const pages = useRef<ComponentRef<typeof ScrollView>>(null);
 
   if (open && !mounted) setMounted(true);
   // Opening at a picture: start there, with the name showing.
@@ -86,20 +86,21 @@ export function ImageViewer({
     setOpenedAt(start);
     setIndex(start);
     setChrome(true);
+    setZoomed(false);
   }
   if (!open && openedAt !== null) setOpenedAt(null);
 
   // …and with nothing zoomed or moved.
   useEffect(() => {
     if (!open) return;
-    page.set(start);
-    pager.set(-start * width);
     scale.set(1);
     saved.set(1);
     tx.set(0);
     ty.set(0);
     drag.set(0);
-  }, [open, start, width, page, pager, scale, saved, tx, ty, drag]);
+    const t = setTimeout(() => pages.current?.scrollTo({ x: start * width, animated: false }), 0);
+    return () => clearTimeout(t);
+  }, [open, start, width, scale, saved, tx, ty, drag]);
 
   useEffect(() => {
     if (!mounted) return;
@@ -138,12 +139,20 @@ export function ImageViewer({
     saved.set(1);
     tx.set(withSpring(0, settleSpring));
     ty.set(withSpring(0, settleSpring));
+    scheduleOnRN(setZoomed, false);
   };
 
   const toggleChrome = () => setChrome((v) => !v);
-  const settle = (to: number) => {
-    setIndex(to);
+  /** The page the swipe settled on (native paging: the system's own swipe between pictures). */
+  const onPage = (x: number) => {
+    const i = Math.max(0, Math.min(files.length - 1, Math.round(x / width)));
+    if (i === index) return;
+    setIndex(i);
     setError(null);
+    scale.set(1);
+    saved.set(1);
+    tx.set(0);
+    ty.set(0);
   };
 
   /** How far a zoomed picture may move before its edge would leave the screen. */
@@ -160,60 +169,45 @@ export function ImageViewer({
     onDeactivate: () => {
       'worklet';
       const s = scale.get();
-      if (s <= 1) resetZoom();
-      else saved.set(s);
+      if (s <= 1.01) resetZoom();
+      else {
+        saved.set(s);
+        scheduleOnRN(setZoomed, true);
+      }
     },
   });
-
-  const pan = usePanGesture({
-    minPointers: 1,
-    maxPointers: 2,
-    activeOffsetX: [-10, 10],
-    activeOffsetY: [-10, 10],
+  // Zoomed: drag to look around, never past the picture's edges.
+  const look = usePanGesture({
+    enabled: zoomed,
     onBegin: () => {
       'worklet';
       from.set({ x: tx.get(), y: ty.get() });
-      axis.set(0);
     },
     onUpdate: (e) => {
       'worklet';
       const s = scale.get();
-      if (s > 1.01) {
-        // Zoomed: look around, never past the picture's edges.
-        const bx = bound(s, width);
-        const by = bound(s, height);
-        tx.set(Math.min(bx, Math.max(-bx, from.get().x + e.translationX)));
-        ty.set(Math.min(by, Math.max(-by, from.get().y + e.translationY)));
-        return;
-      }
-      if (axis.get() === 0) axis.set(Math.abs(e.translationX) > Math.abs(e.translationY) && last > 0 ? 1 : 2);
-      if (axis.get() === 1) {
-        const p = page.get();
-        const edge = (p === 0 && e.translationX > 0) || (p === last && e.translationX < 0);
-        pager.set(-p * width + (edge ? e.translationX * 0.3 : e.translationX));
-      } else {
-        drag.set(e.translationY);
-      }
+      const bx = bound(s, width);
+      const by = bound(s, height);
+      tx.set(Math.min(bx, Math.max(-bx, from.get().x + e.translationX)));
+      ty.set(Math.min(by, Math.max(-by, from.get().y + e.translationY)));
+    },
+  });
+  // Not zoomed: pull the picture down (or up) to close; a sideways move is left to the pages.
+  const dismiss = usePanGesture({
+    enabled: !zoomed,
+    activeOffsetY: [-12, 12],
+    failOffsetX: [-12, 12],
+    onUpdate: (e) => {
+      'worklet';
+      drag.set(e.translationY);
     },
     onDeactivate: (e) => {
       'worklet';
-      if (scale.get() > 1.01) return;
-      if (axis.get() === 1) {
-        const p = page.get();
-        let to = p;
-        if (e.translationX < -width * 0.2 || e.velocityX < -600) to = Math.min(last, p + 1);
-        else if (e.translationX > width * 0.2 || e.velocityX > 600) to = Math.max(0, p - 1);
-        page.set(to);
-        pager.set(withTiming(-to * width, { duration: dur.enter, easing: ease.out }));
-        if (to !== p) scheduleOnRN(settle, to);
-      } else if (Math.abs(e.translationY) > DISMISS_DISTANCE || Math.abs(e.velocityY) > DISMISS_VELOCITY) {
+      if (Math.abs(e.translationY) > DISMISS_DISTANCE || Math.abs(e.velocityY) > DISMISS_VELOCITY)
         scheduleOnRN(onClose);
-      } else {
-        drag.set(withSpring(0, settleSpring));
-      }
+      else drag.set(withSpring(0, settleSpring));
     },
   });
-
   const doubleTap = useTapGesture({
     numberOfTaps: 2,
     onDeactivate: (e) => {
@@ -223,6 +217,7 @@ export function ImageViewer({
       else {
         scale.set(withSpring(DOUBLE_TAP_ZOOM, settleSpring));
         saved.set(DOUBLE_TAP_ZOOM);
+        scheduleOnRN(setZoomed, true);
       }
     },
   });
@@ -232,15 +227,12 @@ export function ImageViewer({
       if (!e.canceled) scheduleOnRN(toggleChrome);
     },
   });
-  const gesture = useExclusiveGestures(
-    useSimultaneousGestures(pinch, pan),
-    useExclusiveGestures(doubleTap, singleTap),
-  );
+  const zoomAndLook = useSimultaneousGestures(pinch, look);
+  const gesture = useExclusiveGestures(zoomAndLook, dismiss, doubleTap, singleTap);
 
   const backdrop = useAnimatedStyle(() => ({
     opacity: progress.get() * interpolate(Math.abs(drag.get()), [0, 400], [1, 0.2], 'clamp'),
   }));
-  const row = useAnimatedStyle(() => ({ transform: [{ translateX: pager.get() }] }));
   const current = useAnimatedStyle(() => ({
     opacity: progress.get(),
     transform: [
@@ -270,32 +262,48 @@ export function ImageViewer({
         <Animated.View
           style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0, 0, 0, 0.95)' }, backdrop]}
         />
-        <GestureDetector gesture={gesture}>
-          <View testID="image-viewer" style={StyleSheet.absoluteFill} collapsable={false}>
-            <Animated.View style={[{ flexDirection: 'row', width: width * files.length, flex: 1 }, row]}>
-              {files.map((f, i) => {
-                const uri = originals[f.id];
-                const picture = (
-                  <Image
-                    source={uri ? original(f.id, uri) : thumb(f.id)}
-                    placeholder={uri ? thumb(f.id) : undefined}
-                    placeholderContentFit="contain"
-                    contentFit="contain"
-                    transition={{ duration: dur.enter, effect: 'cross-dissolve' }}
-                    style={{ width, height }}
-                    accessibilityLabel={f.name}
-                    accessibilityIgnoresInvertColors
-                  />
-                );
-                return (
-                  <View key={f.id} style={{ width, height }}>
-                    {i === index ? <Animated.View style={current}>{picture}</Animated.View> : picture}
-                  </View>
-                );
-              })}
-            </Animated.View>
-          </View>
-        </GestureDetector>
+        <ScrollView
+          ref={pages}
+          testID="image-viewer"
+          horizontal
+          pagingEnabled
+          scrollEnabled={!zoomed}
+          showsHorizontalScrollIndicator={false}
+          contentOffset={{ x: start * width, y: 0 }}
+          scrollEventThrottle={32}
+          onScroll={(e) => onPage(e.nativeEvent.contentOffset.x)}
+          onMomentumScrollEnd={(e) => onPage(e.nativeEvent.contentOffset.x)}
+          style={StyleSheet.absoluteFill}
+        >
+          {files.map((f, i) => {
+            const uri = originals[f.id];
+            const picture = (
+              <Image
+                source={uri ? original(f.id, uri) : thumb(f.id)}
+                placeholder={uri ? thumb(f.id) : undefined}
+                placeholderContentFit="contain"
+                contentFit="contain"
+                transition={{ duration: dur.enter, effect: 'cross-dissolve' }}
+                style={{ width, height }}
+                accessibilityLabel={f.name}
+                accessibilityIgnoresInvertColors
+              />
+            );
+            return (
+              <View key={f.id} style={{ width, height }}>
+                {i === index ? (
+                  <GestureDetector gesture={gesture}>
+                    <Animated.View style={current} collapsable={false}>
+                      {picture}
+                    </Animated.View>
+                  </GestureDetector>
+                ) : (
+                  picture
+                )}
+              </View>
+            );
+          })}
+        </ScrollView>
         {chrome && (
           <Animated.View
             entering={enter.fade}

@@ -10,20 +10,19 @@ import {
 } from '@pocket-agent/core';
 import type { IntegrationMirror } from '@pocket-agent/protocol';
 import { useRouter } from 'expo-router';
-import { ChevronRight, Plus, Star } from 'lucide-react-native';
+import { Plus, Star } from 'lucide-react-native';
 import { useState } from 'react';
-import { RefreshControl, ScrollView, View } from 'react-native';
-import Animated from 'react-native-reanimated';
+import { ActivityIndicator, RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { DefaultSheet } from '@/features/integrations/account-parts';
 import { ConnectorIcon } from '@/features/integrations/connector-icon';
+import { Group, RichRow, Row, Tag } from '@/features/integrations/detail-rows';
 import { changesBlocked } from '@/features/integrations/integrations-list-screen';
-import { Banner, Chip, Command, StatusDot } from '@/features/integrations/parts';
+import { Banner, Command, StatusDot } from '@/features/integrations/parts';
 import { useDevices } from '@/lib/data';
 import { friendly, useIntegrationActions, useIntegrations } from '@/lib/integrations';
-import { enter } from '@/lib/motion';
-import { useTheme } from '@/lib/theme';
-import { Avatar, Button, Card, Press, T, buzz } from '@/ui/core';
+import { alpha, useTheme } from '@/lib/theme';
+import { Avatar, T, buzz } from '@/ui/core';
 import { Notice, Skeleton } from '@/ui/feedback';
 import { NavBar } from '@/ui/screen';
 import { useToast } from '@/ui/toast';
@@ -112,129 +111,115 @@ export function ProviderScreen({ deviceId, provider }: { deviceId: string; provi
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}
       >
         {blocked && <Notice tone="warning">{blocked}</Notice>}
-        {active.length >= 2 && group.writesAsk && (
-          <Notice tone="primary">
-            With more than one account, every action that changes something asks you first, and shows which
-            account it uses.
-          </Notice>
-        )}
-
         {multi && caps.defaultForReading && active.length >= 1 && (
-          <Card style={{ overflow: 'hidden' }}>
-            <Press
-              accessibilityRole="button"
-              accessibilityLabel="Default account for reading"
-              testID="provider-default"
+          <Group>
+            <Row
+              key="default"
+              title="Default for reading"
+              subtitle={defaultAccount ? connectionTitle(defaultAccount) : 'None: agents ask which account'}
+              left={<Star size={18} color={c.mutedForeground} />}
               disabled={!!blocked}
+              testID="provider-default"
               onPress={() => setPickDefault(true)}
-              style={{ padding: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}
-            >
-              <Star size={18} color={c.mutedForeground} />
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <T variant="smallMedium">Default for reading</T>
-                <T variant="small" tone="muted" numberOfLines={1}>
-                  {defaultAccount ? connectionTitle(defaultAccount) : 'None: agents ask which account'}
-                </T>
-              </View>
-              <ChevronRight size={18} color={c.mutedForeground} />
-            </Press>
-          </Card>
+            />
+          </Group>
         )}
 
-        {group.connections.map((i, n) => {
-          const pending = isPendingSetup(i);
-          const status = integrationStatus(i, { pcOnline: data.online });
-          const isDefault = Boolean(i.connectionId) && i.connectionId === group.defaultConnectionId;
-          const account = caps.noun.one === 'account';
-          const email =
-            i.identity?.email ??
-            (i.identity?.kind === 'email' ? i.identity.display : null) ??
-            i.google?.email;
-          const name = i.identity?.name ?? (i.identity?.kind === 'login' ? i.identity.display : null);
-          const title = account
-            ? (name ?? email ?? (pending ? `New ${caps.noun.one}` : connectionTitle(i)))
-            : pending
-              ? (i.identity?.display ?? `New ${caps.noun.one}`)
-              : connectionTitle(i);
-          const label = account && i.label !== title ? i.label : null;
-          const subtitle = pending
-            ? (setupTimeLeft(i) ?? 'Not finished')
-            : [!account && i.label ? i.identity?.display : null, status.label].filter(Boolean).join(' · ');
-          return (
-            <Animated.View key={i.id} entering={enter.rise(n)}>
-              <Card style={{ overflow: 'hidden' }}>
-                <Press
-                  accessibilityRole="button"
-                  accessibilityLabel={[title, email !== title ? email : null, label, subtitle]
-                    .filter(Boolean)
-                    .join(', ')}
-                  testID="connection-row"
-                  scale={0.98}
-                  onPress={() => open(i)}
-                  style={{ padding: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}
-                >
-                  {account ? (
-                    <View style={{ alignSelf: 'flex-start' }}>
-                      <Avatar name={title} url={i.identity?.avatarUrl} />
-                    </View>
-                  ) : (
-                    <ConnectorIcon integration={i} />
-                  )}
-                  <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-                    <T variant="bodyMedium" numberOfLines={1}>
-                      {title}
+        <Group
+          title={caps.noun.one === 'account' ? 'ACCOUNTS' : 'SERVERS'}
+          footer={
+            active.length >= 2 && group.writesAsk
+              ? 'With more than one account, every action that changes something asks you first, and shows which account it uses.'
+              : undefined
+          }
+        >
+          {group.connections.map((i) => {
+            const pending = isPendingSetup(i);
+            const status = integrationStatus(i, { pcOnline: data.online });
+            const isDefault = Boolean(i.connectionId) && i.connectionId === group.defaultConnectionId;
+            const account = caps.noun.one === 'account';
+            const email =
+              i.identity?.email ??
+              (i.identity?.kind === 'email' ? i.identity.display : null) ??
+              i.google?.email;
+            const name = i.identity?.name ?? (i.identity?.kind === 'login' ? i.identity.display : null);
+            const title = account
+              ? (name ?? email ?? (pending ? `New ${caps.noun.one}` : connectionTitle(i)))
+              : pending
+                ? (i.identity?.display ?? `New ${caps.noun.one}`)
+                : connectionTitle(i);
+            const label = account && i.label !== title ? i.label : null;
+            const subtitle = pending
+              ? (setupTimeLeft(i) ?? 'Not finished')
+              : [!account && i.label ? i.identity?.display : null, status.label].filter(Boolean).join(' · ');
+            return (
+              <RichRow
+                key={i.id}
+                testID="connection-row"
+                accessibilityLabel={[title, email !== title ? email : null, label, subtitle]
+                  .filter(Boolean)
+                  .join(', ')}
+                left={account ? <Avatar name={title} url={i.identity?.avatarUrl} /> : <ConnectorIcon integration={i} />}
+                title={title}
+                lines={[
+                  account && email && email !== title ? (
+                    <T key="e" variant="small" tone="muted" numberOfLines={1}>
+                      {email}
                     </T>
-                    {account && email && email !== title && (
-                      <T variant="small" tone="muted" numberOfLines={1}>
-                        {email}
-                      </T>
-                    )}
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      {!pending && <StatusDot tone={status.tone} />}
-                      <T variant="small" tone="muted" numberOfLines={1} style={{ flexShrink: 1 }}>
-                        {subtitle}
-                      </T>
-                    </View>
-                    {(label || pending || isDefault || managedOnPc(i) || i.accountError) && (
-                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 2 }}>
-                        {label && <Chip label={label} />}
-                        {pending && <Chip label="Finish setup" tone="warning" />}
-                        {isDefault && <Chip label="Default for reading" />}
-                        {managedOnPc(i) && <Chip label="Added on the PC" />}
-                        {i.accountError && <Chip label="Sign-in refused" tone="warning" />}
-                      </View>
-                    )}
-                  </View>
-                  <ChevronRight size={18} color={c.mutedForeground} />
-                </Press>
-              </Card>
-            </Animated.View>
-          );
-        })}
-
-        {canAdd &&
-          (multi ? (
-            <Button
-              label={`Add another ${group.name} ${caps.noun.one}`}
-              icon={Plus}
-              variant="outline"
-              size="lg"
-              full
-              loading={busy}
+                  ) : null,
+                  <View key="s" style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    {!pending && <StatusDot tone={status.tone} />}
+                    <T variant="small" tone="muted" numberOfLines={1} style={{ flexShrink: 1 }}>
+                      {subtitle}
+                    </T>
+                  </View>,
+                ]}
+                tags={[
+                  label && <Tag key="l" label={label} />,
+                  pending && <Tag key="p" label="Finish setup" tone="warning" />,
+                  isDefault && <Tag key="d" label="Default for reading" tone="primary" />,
+                  managedOnPc(i) && <Tag key="m" label="Added on the PC" />,
+                  i.accountError && <Tag key="r" label="Sign-in refused" tone="warning" />,
+                ]}
+                onPress={() => open(i)}
+              />
+            );
+          })}
+          {canAdd && multi ? (
+            <Row
+              key="add"
+              title={`Add another ${group.name} ${caps.noun.one}`}
+              left={
+                <View
+                  style={{
+                    width: 40,
+                    height: 40,
+                    borderRadius: 20,
+                    backgroundColor: alpha(c.primary, 0.14),
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  {busy ? <ActivityIndicator size="small" color={c.primary} /> : <Plus size={20} color={c.primary} />}
+                </View>
+              }
               disabled={!!blocked || busy}
               testID="add-another"
               onPress={() => void add()}
             />
-          ) : (
-            <Banner>
-              <View style={{ gap: 8 }}>
-                <T variant="small">
-                  {`To add another ${caps.noun.one}, update Pocket Agent on this PC (3.4.0 or newer):`}
-                </T>
-                <Command>pocket-agent update</Command>
-              </View>
-            </Banner>
-          ))}
+          ) : null}
+        </Group>
+
+        {canAdd && !multi && (
+          <Banner>
+            <View style={{ gap: 8 }}>
+              <T variant="small">
+                {`To add another ${caps.noun.one}, update Pocket Agent on this PC (3.4.0 or newer):`}
+              </T>
+              <Command>pocket-agent update</Command>
+            </View>
+          </Banner>
+        )}
       </ScrollView>
 
       <DefaultSheet

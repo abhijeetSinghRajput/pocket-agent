@@ -36,7 +36,14 @@ export const ChatActivitySummary = ChatHistoryTurn.pick({
   version: true,
   errorPreview: true,
   indicator: true,
-}).extend({ title: z.string(), failed: z.number().int() });
+}).extend({
+  title: z.string(),
+  failed: z.number().int(),
+  /** Links the run's output printed, shown under its folded row. */
+  links: z.array(z.string().max(2048)).max(3).optional(),
+  /** How the run ended in one line ("Published pkg@1.2.0"), shown under its folded row. */
+  result: z.string().max(200).optional(),
+});
 const ChatTimelineEntry = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('message'), id: z.uuid() }),
   z.object({ kind: z.literal('event'), id: z.uuid(), event: AgentEventDto }),

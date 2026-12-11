@@ -85,22 +85,30 @@ function inline(tokens: Token[] | undefined, c: Colors, prefix: string, mark: Ma
           </Text>,
         );
         break;
-      case 'codespan':
+      case 'codespan': {
+        const code = (t as Tokens.Codespan).text;
+        // Claude often writes a link as code (`https://…`): it still opens when tapped.
+        const url = /^https?:\/\/\S+$/.test(code.trim()) ? code.trim() : null;
         out.push(
           <Text
             key={key}
+            {...(url
+              ? { accessibilityRole: 'link' as const, onPress: () => openLink(url), suppressHighlighting: false }
+              : {})}
             style={{
               fontFamily: fonts.mono,
               fontSize: 13.5,
               backgroundColor: c.codeInline,
-              color: c.foreground,
+              color: url ? c.primary : c.foreground,
               borderRadius: 4,
+              ...(url ? { textDecorationLine: 'underline' as const } : {}),
             }}
           >
-            {mark(` ${(t as Tokens.Codespan).text} `, key)}
+            {mark(` ${code} `, key)}
           </Text>,
         );
         break;
+      }
       case 'link': {
         const link = t as Tokens.Link;
         out.push(

@@ -24,18 +24,40 @@ export function separateUncorrelatedToolResult<
     : event;
 }
 
-/** Input is already in canonical event order. Every non-tool event is a boundary. */
-export function splitActivityBlocks<T extends { eventType: string; payload: unknown }>(events: readonly T[]) {
-  const segments: ({ kind: 'event'; event: T } | { kind: 'activity'; events: T[]; open: boolean })[] = [];
+/**
+ * Input is already in canonical event order. An event the conversation shows on its own row ends a
+ * run of tool calls; one it never shows (a status change, token usage, a thinking-time note) does
+ * not, so consecutive calls stay one block. Such an event comes back as a `quiet` segment (it may
+ * still be needed, as a permission's answer is) and only marks the block as no longer open; the
+ * next call opens it again.
+ */
+export function splitActivityBlocks<T extends { eventType: string; payload: unknown }>(
+  events: readonly T[],
+  shown: (event: T) => boolean = () => true,
+) {
+  type Run = { kind: 'activity'; events: T[]; open: boolean };
+  const segments: ({ kind: 'event'; event: T } | { kind: 'quiet'; event: T } | Run)[] = [];
+  let run: Run | undefined;
   for (const event of events) {
-    const previous = segments.at(-1);
     if (isActivityToolEvent(event)) {
-      if (previous?.kind === 'activity') previous.events.push(event);
-      else segments.push({ kind: 'activity', events: [event], open: true });
+      if (run) {
+        run.events.push(event);
+        run.open = true;
+      } else {
+        run = { kind: 'activity', events: [event], open: true };
+        segments.push(run);
+      }
+    } else if (!shown(event)) {
+      if (run) run.open = false;
+      segments.push({ kind: 'quiet', event });
     } else {
-      if (previous?.kind === 'activity') previous.open = false;
+      if (run) run.open = false;
+      run = undefined;
       segments.push({ kind: 'event', event });
     }
   }
   return segments;
 }
+
+/** "Thought for 2s" and "Subagent X started/finished": notes about the work, never a row of their own. */
+export const QUIET_NOTE = /^(Thought for (\d+m )?\d+s|Subagent \S+ (started|finished))$/;

@@ -1,3 +1,7 @@
+/** Links printed by a waiting command (a sign-in, a device code) reach the phone only in a message. */
+export const LINK_TIP =
+  "- When a command prints a link or code they must open to go on (a sign-in, a device code, an approval such as npm's), they can't see it in the terminal: start that command so it doesn't block you (in the background), read its output, and send the link and any code in a chat message right away.";
+
 export const EMAIL_DRAFT_TIP =
   '- When asked to draft an email for review, respond with a standalone fenced email block containing JSON with to (array), optional cc and bcc arrays, subject and body (Markdown). Pocket Agent shows it as a draft with a Send button. Use the existing email tools and approvals when the user explicitly asks you to send.';
 
@@ -15,7 +19,8 @@ export const APP_CONTEXT = `The user is talking to you through Pocket Agent, a p
 - They can attach photos and PDFs to a message; those arrive with it.
 ${EMAIL_DRAFT_TIP}
 - They can't open files on this PC from the phone. When you produce something to look at, say what it is and where you saved it.
-- For a command that takes more than about a minute (a long build or test run, a server, a training run or engine match), run it in the background (run_in_background): the user watches its live output on their phone and can stop it there.`;
+- For a command that takes more than about a minute (a long build or test run, a server, a training run or engine match), run it in the background (run_in_background): the user watches its live output on their phone and can stop it there.
+${LINK_TIP}`;
 
 /**
  * Agents whose commands only report their output at the end (all but Claude Code) are told to run
@@ -45,6 +50,7 @@ The user is talking to you through Pocket Agent, a phone app that controls this 
 - They can attach photos and files to a message; those arrive with it.
 ${EMAIL_DRAFT_TIP}
 - They can't open files on this PC from the phone. When you produce something to look at, say what it is and where you saved it.
+${LINK_TIP}
 ${
   terminalLauncher
     ? '- For long commands, call the Pocket Agent Terminal prepare_launch tool with the exact command and absolute working directory. Then run pocket-agent with exactly the returned argv in your native terminal. The reference carries the approved command and working directory, so do not append a command. The preparation tool does not execute anything. Keep the normal approval flow and never reuse a launch reference.'

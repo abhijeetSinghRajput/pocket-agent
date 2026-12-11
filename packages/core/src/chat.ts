@@ -2,7 +2,8 @@ import type { AgentEventDto, CommandDto } from '@pocket-agent/protocol';
 import { isControl } from './commands.js';
 import { spanText } from './format.js';
 import { AttachmentRefs, WITHDRAWN, type AttachmentRef } from '@pocket-agent/protocol';
-import { splitActivityBlocks } from './activity-blocks.js';
+import { QUIET_NOTE, splitActivityBlocks } from './activity-blocks.js';
+import { outputLinks, outputResult } from './activity-highlights.js';
 import type { ExecutionIndicator } from './execution-activity.js';
 
 type P = Record<string, unknown>;
@@ -213,7 +214,7 @@ export type ChatItem =
   | { kind: 'control'; key: string; at: string; command: CommandDto }
   /** "Thought for 2s": how long Claude thought before its next step (never the thinking itself). */
   | { kind: 'thought'; key: string; at: string; text: string }
-  | { kind: 'notice'; key: string; at: string; text: string; tone: 'muted' | 'danger' }
+  | { kind: 'notice'; key: string; at: string; text: string; tone: 'muted' | 'danger' | 'success' }
   | ExecutionActivity
   /** A turn finished: what it did, at a glance (only for turns that used tools). */
   | {
@@ -244,6 +245,10 @@ export interface ExecutionActivity {
   title: string;
   failed: number;
   errorPreview?: string;
+  /** Links its output printed (sign-ins first), shown under the folded row. */
+  links?: string[];
+  /** How it ended in one line ("Published pkg@1.2.0", "12 passed"), shown under the folded row. */
+  result?: string;
   steps: ExecutionStep[];
   indicator?: ExecutionIndicator;
   detail?: { sessionId: string; turnId: string; version: string; block?: boolean };
@@ -557,6 +562,12 @@ export function buildChat(
           turnTools = [];
         }
         break;
+      case 'agent.worker.updated': {
+        // A background command or agent finished while Claude went on: say so where it happened.
+        const note = workerNotice(p, tools.get(str(p['toolUseId'])));
+        if (note) items.push({ kind: 'notice', key: e.id, at, ...note });
+        break;
+      }
       case 'agent.error':
         items.push({ kind: 'notice', key: e.id, at, text: str(p['message']) || 'Error', tone: 'danger' });
         break;
@@ -659,6 +670,9 @@ export function summarizeActivityBlock(events: AgentEventDto[], open: boolean): 
   ).length;
   const edits = steps.filter((step) => EDIT_TOOLS.has(step.toolName)).length;
   const other = steps.length - reads - commands - edits;
+  const outputs = steps.filter((step) => step.state !== 'running').map((step) => step.output);
+  const links = outputLinks(outputs);
+  const result = outputResult(outputs);
   const title =
     [
       reads ? `Read ${reads} ${reads === 1 ? 'file' : 'files'}` : '',
@@ -680,27 +694,71 @@ export function summarizeActivityBlock(events: AgentEventDto[], open: boolean): 
         : failed.length
           ? 'failed'
           : 'completed',
-    ...(lastFailure
-      ? {
-          errorPreview:
-            lastFailure.output.trim().split(/\r?\n/, 1)[0]?.slice(0, 180) || `${lastFailure.toolName} failed`,
-        }
-      : {}),
+    ...(lastFailure ? { errorPreview: errorLine(lastFailure) } : {}),
+    ...(links.length ? { links } : {}),
+    ...(result ? { result } : {}),
     steps,
   };
 }
 
+/**
+ * The line that says what went wrong. A command's output usually ends with it (the first lines are
+ * its progress), so the last line naming an error wins; else the first line.
+ */
+function errorLine(tool: Extract<ChatItem, { kind: 'tool' }>): string {
+  const lines = tool.output
+    .replace(/<\/?tool_use_error>/g, '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !/^\[stderr\]$/.test(l) && !/^Exit code (-?\d+|\?)$/i.test(l));
+  const named = lines.findLast((l) => /\b(error|failed|failure|denied|not found|cannot|unable|fatal)\b/i.test(l));
+  return (named ?? lines[0] ?? `${tool.toolName} failed`).slice(0, 180);
+}
+
+/** A background task's end as a line in the chat ("Background task failed: pnpm build"). */
+export function workerNotice(
+  p: P,
+  tool: Extract<ChatItem, { kind: 'tool' }> | undefined,
+): { text: string; tone: 'muted' | 'danger' | 'success' } | null {
+  const status = str(p['status']);
+  if (status !== 'done' && status !== 'failed' && status !== 'stopped') return null;
+  const summary = str(p['summary']).trim().replace(/\s+/g, ' ');
+  const what = tool?.target.split(/\r?\n/, 1)[0]?.trim().slice(0, 80) ?? '';
+  const verb = status === 'done' ? 'finished' : status;
+  const text = summary || (what ? `Background task ${verb}: ${what}` : `Background task ${verb}`);
+  return { text: text.slice(0, 240), tone: status === 'failed' ? 'danger' : status === 'done' ? 'success' : 'muted' };
+}
+
+/** A thinking-time or subagent note: part of the work, folded into the run of calls around it. */
+const isQuietRow = (row: ChatItem) =>
+  (row.kind === 'thought' || row.kind === 'notice') && QUIET_NOTE.test(row.text);
+
 function buildBlockChat(events: AgentEventDto[], commands: CommandDto[]): ChatItem[] {
   const sorted = [...events].sort(byEvent);
   const base = new Map(buildChat(sorted).map((row) => [row.key, row]));
-  const rows = splitActivityBlocks(sorted).flatMap((segment) => {
-    if (segment.kind === 'activity')
-      return [summarizeActivityBlock(segment.events, segment.open)] as ChatItem[];
-    const row = base.get(segment.event.id);
-    if (row && row.kind !== 'tool' && row.kind !== 'summary') return [row];
-    if (segment.event.eventType === 'agent.permission.resolved') return buildChat([segment.event]);
-    return [];
-  });
+  // What each non-tool event shows on its own; an event that shows nothing doesn't split a run of calls.
+  const own = new Map<string, ChatItem[]>();
+  const rowsOf = (event: AgentEventDto): ChatItem[] => {
+    let rows = own.get(event.id);
+    if (!rows) {
+      const row = base.get(event.id);
+      rows =
+        row && row.kind !== 'tool' && row.kind !== 'summary' && !isQuietRow(row)
+          ? [row]
+          : event.eventType === 'agent.permission.resolved'
+            ? buildChat([event])
+            : [];
+      own.set(event.id, rows);
+    }
+    return rows;
+  };
+  const rows = splitActivityBlocks(sorted, (event) => rowsOf(event).length > 0).flatMap((segment) =>
+    segment.kind === 'activity'
+      ? ([summarizeActivityBlock(segment.events, segment.open)] as ChatItem[])
+      : segment.kind === 'event'
+        ? rowsOf(segment.event)
+        : [],
+  );
   const users = rows.filter((row): row is Extract<ChatItem, { kind: 'user' }> => row.kind === 'user');
   const extras = reconcileChatCommands(users, commands);
   return extras.length ? [...rows, ...extras].sort(byTime) : rows;

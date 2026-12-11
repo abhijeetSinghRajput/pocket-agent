@@ -306,13 +306,8 @@ describe('flagged projected chat history', () => {
     await replayNextChatProjection(t.ctx, { sessionId: c.id, incremental: true });
     const completed = await ready(c.id);
     const entries = completed.timeline?.filter((entry) => entry.kind !== 'event') ?? [];
-    expect(entries.map((entry) => entry.kind)).toEqual([
-      'message',
-      'activity',
-      'message',
-      'activity',
-      'activity',
-    ]);
+    // The status change between the late result and the next command shows nothing: one block.
+    expect(entries.map((entry) => entry.kind)).toEqual(['message', 'activity', 'message', 'activity']);
     expect(entries[1]?.id).toBe(first?.id);
     const blocks = entries.filter((entry) => entry.kind === 'activity');
     const detail = async (id: string) =>
@@ -326,6 +321,34 @@ describe('flagged projected chat history', () => {
     ]);
     expect((await detail(blocks[1]!.id)).events[0]?.payload['output']).toBe('file result');
     expect((await ready(c.id)).timeline).toEqual(completed.timeline);
+  });
+
+  it('shows a run’s links and result under its row, and a background task ending', async () => {
+    const c = await chat();
+    await c.user('Publish it');
+    await c.send('agent.tool.started', { toolName: 'Bash', toolUseId: 'pub', input: '{"command":"npm publish"}' });
+    await c.send('agent.output', { role: 'system', text: 'Thought for 2s' });
+    await c.send('agent.tool.completed', {
+      toolName: 'Bash',
+      toolUseId: 'pub',
+      input: '{}',
+      output: 'npm notice\n+ @scope/pkg@1.2.3\nhttps://www.npmjs.com/package/@scope/pkg',
+    });
+    await c.send('agent.tool.started', { toolName: 'Bash', toolUseId: 'bg', input: '{"command":"pnpm build"}' });
+    await c.send('agent.tool.completed', { toolName: 'Bash', toolUseId: 'bg', input: '{}', output: '' });
+    await c.reply('Published; the build runs in the background.');
+    await c.send('agent.worker.updated', { toolUseId: 'bg', status: 'failed' });
+    await replayNextChatProjection(t.ctx, { sessionId: c.id });
+    const items = projectedChatItems(c.id, await ready(c.id), []);
+    const runs = items.filter((item) => item.kind === 'activity');
+    // The thinking note between the two commands doesn't split them.
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({
+      title: 'Ran 2 commands',
+      result: 'Published @scope/pkg@1.2.3',
+      links: ['https://www.npmjs.com/package/@scope/pkg'],
+    });
+    expect(items.at(-1)).toMatchObject({ kind: 'notice', tone: 'danger', text: 'Background task failed' });
   });
 
   it('keeps every reply written between commands as its own message while the turn streams live', async () => {
@@ -385,8 +408,8 @@ describe('flagged projected chat history', () => {
       replies[0],
       '[Ran 1 command]',
       replies[1],
-      '[Ran 1 command]',
-      '[Ran 1 command]',
+      // Only a status change came between these two: the chat shows nothing there, so one row.
+      '[Ran 2 commands]',
       replies[2],
       replies[3],
       '[Ran 1 command]',

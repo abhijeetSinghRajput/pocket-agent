@@ -138,13 +138,20 @@ function weeklyTone(percent: number): 'success' | 'warning' | 'danger' {
 }
 
 /**
- * How much of the Claude plan's 7-day limit is used, from the chat's PC (the same numbers as
- * Claude Code's /usage). Nothing when the PC doesn't report it, or for another agent's chat.
+ * How much of the chat's agent's 7-day limit is used, from the chat's PC: the Claude plan's (the
+ * same numbers as Claude Code's /usage) or another agent's weekly window (Codex's). Nothing when
+ * the PC doesn't report one for that agent.
  */
 function WeeklyLimit({ session: s }: { session: AgentSessionDto }) {
   const { c } = useTheme();
-  const weekly = useDevices().state.data?.find((d) => d.id === s.deviceId)?.usage?.weekly;
-  if (s.provider !== 'claude-code' || !weekly) return null;
+  const device = useDevices().state.data?.find((d) => d.id === s.deviceId);
+  const weekly =
+    s.provider === 'claude-code'
+      ? device?.usage?.weekly
+      : device?.agents
+          .find((a) => a.provider === s.provider)
+          ?.usage?.meters.find((m) => m.label === 'Weekly (7 day)');
+  if (!weekly) return null;
   const percent = Math.max(0, Math.round(weekly.percent));
   const tone = weeklyTone(percent);
   const color = tone === 'danger' ? c.destructive : tone === 'warning' ? c.warning : c.success;

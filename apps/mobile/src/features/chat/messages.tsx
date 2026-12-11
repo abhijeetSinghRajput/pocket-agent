@@ -967,9 +967,74 @@ function DaySeparator({ at }: { at: string }) {
 
 // ── Typing indicator ─────────────────────────────────────────────────────────
 
+const VERBS = [
+  'Churning',
+  'Perusing',
+  'Forming',
+  'Herding',
+  'Cooking',
+  'Pondering',
+  'Brewing',
+  'Mulling',
+  'Crafting',
+  'Tinkering',
+  'Percolating',
+  'Conjuring',
+  'Simmering',
+  'Whirring',
+  'Ruminating',
+  'Noodling',
+  'Musing',
+  'Computing',
+  'Spinning',
+  'Wrangling',
+  'Marinating',
+  'Synthesizing',
+];
+
 function elapsed(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
+}
+
+/** One step of typing `to` over `from`: `i` letters are already the new word. */
+export function typeOver(from: string, to: string, i: number): string {
+  // First the new letters replace the old ones from the left…
+  if (i <= to.length) return to.slice(0, i) + from.slice(i);
+  // …then what is left of a longer old word is deleted from the end.
+  return to + from.slice(to.length, Math.max(to.length, from.length - (i - to.length)));
+}
+
+const TYPE_STEP_MS = 55;
+
+const FRAMES = ['·', '✢', '✳', '✶', '✻', '✽'];
+const SPIN = [...FRAMES, ...FRAMES.slice(1, -1).reverse()]; // ping-pong, like a breathing star
+
+/** Claude-style breathing star. Holds still for people who ask for reduced motion. */
+function ClaudeSpinner() {
+  const { c } = useTheme();
+  const reduce = useReducedMotion();
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    if (reduce) return;
+    const id = setInterval(() => setTick((t) => t + 1), 120);
+    return () => clearInterval(id);
+  }, [reduce]);
+  return (
+    <Text
+      aria-hidden
+      style={{
+        width: 18,
+        textAlign: 'center',
+        fontFamily: fonts.mono,
+        fontSize: 16,
+        lineHeight: 20,
+        color: c.primary,
+      }}
+    >
+      {SPIN[tick % SPIN.length]}
+    </Text>
+  );
 }
 
 /** `hex` moved `t` of the way to white. */
@@ -1010,13 +1075,20 @@ function ShimmerLetter({
   );
 }
 
-/** A word with a soft highlight sweeping through it (the web's .shimmer-text). */
-function BlockCursor() {
+/**
+ * A terminal's block cursor: a solid rounded rectangle in the accent. Solid while typing; resting,
+ * it blinks softly (still when motion is reduced).
+ */
+function BlockCursor({ blink }: { blink: boolean }) {
   const { c } = useTheme();
   const reduce = useReducedMotion();
   const on = useSharedValue(1);
   useEffect(() => {
-    if (reduce) return;
+    if (!blink || reduce) {
+      cancelAnimation(on);
+      on.set(1);
+      return;
+    }
     on.set(
       withRepeat(
         withSequence(
@@ -1027,7 +1099,7 @@ function BlockCursor() {
       ),
     );
     return () => cancelAnimation(on);
-  }, [reduce, on]);
+  }, [blink, reduce, on]);
   const style = useAnimatedStyle(() => ({ opacity: on.value }));
   return (
     <Animated.View
@@ -1039,7 +1111,8 @@ function BlockCursor() {
   );
 }
 
-function ShimmerText({ text }: { text: string }) {
+/** Shimmering letters, with the block cursor at `cursor` (a letter index; the end when null). */
+function ShimmerText({ text, cursor }: { text: string; cursor: number | null }) {
   const { c } = useTheme();
   const reduce = useReducedMotion();
   const progress = useSharedValue(0);
@@ -1050,6 +1123,7 @@ function ShimmerText({ text }: { text: string }) {
   }, [reduce, progress]);
   const light = lighten(c.primary, 0.65);
   const letters = [...text];
+  const at = cursor === null ? letters.length : Math.min(cursor, letters.length);
   const letter = (ch: string, i: number) => (
     <ShimmerLetter
       key={i}
@@ -1063,25 +1137,63 @@ function ShimmerText({ text }: { text: string }) {
   );
   return (
     <View aria-hidden style={{ flexDirection: 'row', alignItems: 'center' }}>
-      {letters.map(letter)}
-      <BlockCursor />
+      {letters.slice(0, at).map((ch, i) => letter(ch, i))}
+      <BlockCursor blink={cursor === null} />
+      {letters.slice(at).map((ch, i) => letter(ch, at + i))}
     </View>
   );
 }
 
 export type TypingKind = 'working' | 'starting' | 'sending';
 
+/**
+ * "✻ Churning… (12s)": a breathing star, a verb typed over the last one every few seconds and
+ * shimmering text while the agent works. All the ticking lives here, so the conversation itself
+ * never re-renders for it.
+ */
 export function TypingIndicator({ kind, since }: { kind: TypingKind; since: string | null }) {
   const agent = useContext(AgentName);
+  const reduce = useReducedMotion();
   const [mounted] = useState(() => Date.now());
   const [now, setNow] = useState(mounted);
   const start = Math.min(Date.parse(since ?? '') || mounted, now);
+  // What is on screen: mid-change it is part new word, part old.
+  const [shown, setShown] = useState(() => VERBS[Math.floor(Math.random() * VERBS.length)]!);
+  /** The verb being shown or typed towards. */
+  const current = useRef(shown);
+  /** Where the cursor is while a word is being typed; null when it rests at the end. */
+  const [cursor, setCursor] = useState<number | null>(null);
+
   useEffect(() => {
     const clock = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(clock);
-  }, []);
+    let typing: ReturnType<typeof setInterval> | undefined;
+    // Every few seconds the next verb is typed over the current one, like a typewriter.
+    const words = setInterval(() => {
+      const from = current.current;
+      let to = from;
+      while (to === from) to = VERBS[Math.floor(Math.random() * VERBS.length)]!;
+      current.current = to;
+      if (reduce) return setShown(to);
+      let i = 0;
+      const steps = Math.max(to.length, from.length);
+      clearInterval(typing);
+      typing = setInterval(() => {
+        i += 1;
+        const next = typeOver(from, to, i);
+        setShown(next);
+        // Over the old letters it stands where it types; deleting the rest, at the end.
+        setCursor(i >= steps ? null : i <= to.length ? i : next.length);
+        if (i >= steps) clearInterval(typing);
+      }, TYPE_STEP_MS);
+    }, 3500);
+    return () => {
+      clearInterval(clock);
+      clearInterval(words);
+      clearInterval(typing);
+    };
+  }, [reduce]);
 
-  const word = kind === 'starting' ? 'Starting…' : kind === 'sending' ? 'Sending…' : 'Working…';
+  const word = kind === 'starting' ? 'Starting' : shown;
   return (
     <View
       accessibilityRole="progressbar"
@@ -1089,8 +1201,8 @@ export function TypingIndicator({ kind, since }: { kind: TypingKind; since: stri
       testID="typing-indicator"
       style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4 }}
     >
-      <PixelSpinner phase="thinking" />
-      <ShimmerText text={word} />
+      <ClaudeSpinner />
+      <ShimmerText text={word} cursor={kind === 'starting' ? null : cursor} />
       <T variant="caption" tone="muted" style={{ fontVariant: ['tabular-nums'] }}>
         ({elapsed(now - start)})
       </T>

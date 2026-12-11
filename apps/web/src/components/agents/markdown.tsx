@@ -89,6 +89,16 @@ const components: Components = {
   code: ({ children, className }) =>
     className?.startsWith('language-') ? (
       <code className={className}>{children}</code>
+    ) : /^https?:\/\/\S+$/.test(textOf(children).trim()) ? (
+      // Claude often writes a link as code (`https://…`): it still opens.
+      <a
+        href={textOf(children).trim()}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="rounded bg-foreground/[0.07] px-1 py-0.5 font-mono text-[0.88em] text-primary underline [overflow-wrap:anywhere]"
+      >
+        {children}
+      </a>
     ) : (
       <code className="rounded bg-foreground/[0.07] px-1 py-0.5 font-mono text-[0.88em] [overflow-wrap:anywhere]">
         {children}

@@ -69,3 +69,14 @@ describe('AskUserQuestion summaries', () => {
     });
   });
 });
+
+describe('long command output', () => {
+  it('keeps how it ended, not only how it started', () => {
+    const progress = Array.from({ length: 400 }, (_, i) => `npm notice file ${i}`).join('\n');
+    const out = summarizeToolOutput('Bash', { stdout: `${progress}\n+ @scope/pkg@1.2.3`, stderr: '' });
+    expect(out.length).toBeLessThanOrEqual(4000);
+    expect(out.startsWith('npm notice file 0')).toBe(true);
+    expect(out.endsWith('+ @scope/pkg@1.2.3')).toBe(true);
+    expect(out).toContain('characters cut');
+  });
+});

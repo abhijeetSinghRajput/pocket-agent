@@ -4,6 +4,7 @@ import {
   EDIT_TOOLS,
   executionIndicator,
   parseEmailDraft,
+  QUIET_NOTE,
   separateUncorrelatedToolResult,
   SHELL_TOOLS,
   splitActivityBlocks,
@@ -51,17 +52,60 @@ function canonicalTimeline(
     'agent.tool.failed',
     'agent.error',
   ]);
-  return splitActivityBlocks(ordered).flatMap((segment): Prisma.ChatTimelineEntryCreateManyInput[] => {
-    if (segment.kind === 'event') {
+  // What the chat draws as a row of its own (mirrors buildChat). Anything else must not split a run
+  // of tool calls: a status change between two commands would show them as two "Ran 1 command" rows.
+  let started = false;
+  let ended = false;
+  const asks = new Set<string>();
+  const requests = new Set<string>();
+  const shown = (event: SourceEvent): boolean => {
+    if (messageIds.has(event.id)) return true;
+    const payload = payloadOf(event);
+    const text = str(payload['text']);
+    switch (event.eventType) {
+      case 'agent.session.started': {
+        const show = !started || ended;
+        started = true;
+        ended = false;
+        return show;
+      }
+      case 'agent.session.ended':
+        ended = true;
+        return true;
+      case 'agent.permission.requested': {
+        const request = str(payload['requestId']);
+        // Claude's question shows as the question card (its tool call), never as a permission.
+        if (str(payload['toolName']) === 'AskUserQuestion') {
+          asks.add(request);
+          return false;
+        }
+        requests.add(request);
+        return true;
+      }
+      case 'agent.permission.resolved': {
+        const request = str(payload['requestId']);
+        // A request in the chat already shows its answer (this event still goes to the app for it).
+        return !asks.has(request) && !requests.has(request);
+      }
+      case 'agent.output':
+        return payload['role'] === 'system' && !!text && !QUIET_NOTE.test(text);
+      case 'agent.worker.updated':
+        return ['done', 'failed', 'stopped'].includes(str(payload['status']));
+      default:
+        return visible.has(event.eventType);
+    }
+  };
+  return splitActivityBlocks(ordered, shown).flatMap((segment): Prisma.ChatTimelineEntryCreateManyInput[] => {
+    if (segment.kind === 'quiet') {
+      // Not a row, but a request's answer: the app reads it to show "Allowed" on the request.
       const { id, createdAt, eventType } = segment.event;
-      if (messageIds.has(id)) return [{ id, sessionId, createdAt, kind: 'message' }];
-      const payload = payloadOf(segment.event);
-      if (
-        visible.has(eventType) ||
-        (eventType === 'agent.output' && payload['role'] === 'system' && payload['text'])
-      )
-        return [{ id, sessionId, createdAt, kind: 'event' }];
-      return [];
+      return eventType === 'agent.permission.resolved' && !asks.has(str(payloadOf(segment.event)['requestId']))
+        ? [{ id, sessionId, createdAt, kind: 'event' }]
+        : [];
+    }
+    if (segment.kind === 'event') {
+      const { id, createdAt } = segment.event;
+      return [{ id, sessionId, createdAt, kind: messageIds.has(id) ? 'message' : 'event' }];
     }
     const first = segment.events[0]!;
     const events = segment.events.map((event) =>
@@ -77,7 +121,7 @@ function canonicalTimeline(
       ),
     );
     const activity = summarizeActivityBlock(events, segment.open);
-    const { title, state, failed, errorPreview } = activity;
+    const { title, state, failed, errorPreview, links, result } = activity;
     const indicator = executionIndicator(activity);
     const version = createHash('sha256')
       .update(events.map((event) => `${event.id}:${event.payload['toolUseId'] ?? ''}`).join('\n'))
@@ -95,6 +139,8 @@ function canonicalTimeline(
           failed,
           version,
           ...(errorPreview ? { errorPreview } : {}),
+          ...(links?.length ? { links } : {}),
+          ...(result ? { result } : {}),
           ...(indicator ? { indicator } : {}),
         },
       },

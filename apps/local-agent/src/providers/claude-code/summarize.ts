@@ -150,11 +150,23 @@ export function summarizeToolOutput(toolName: string, raw: unknown): string {
       // A background command: its id lets the PC follow its output (a live shell).
       const task = typeof r['backgroundTaskId'] === 'string' ? r['backgroundTaskId'] : '';
       const bg = /^[\w-]{1,64}$/.test(task) ? `Running in the background (task ${task}).` : '';
-      return truncate([bg, stdout, stderr && `[stderr]\n${stderr}`].filter(Boolean).join('\n'), 4000);
+      return headAndTail([bg, stdout, stderr && `[stderr]\n${stderr}`].filter(Boolean).join('\n'), 4000);
     }
-    if (typeof raw === 'string') return truncate(raw, 4000);
+    if (typeof raw === 'string') return headAndTail(raw, 4000);
   }
   return '';
+}
+
+/**
+ * A long command output, cut in the middle: its first lines say what started, its last ones how it
+ * ended (the test summary, the published version, the link to open), so both reach the phone.
+ */
+export function headAndTail(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const head = Math.floor(max / 4);
+  const marker = `\n… [${text.length - max} characters cut] …\n`;
+  const tail = max - head - marker.length;
+  return text.slice(0, head) + marker + text.slice(text.length - tail);
 }
 
 /** Stable key to match a PermissionRequest (which has no tool_use_id) to its PreToolUse. */

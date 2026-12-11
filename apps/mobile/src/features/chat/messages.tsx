@@ -10,6 +10,7 @@ import {
   activityDetailPath,
   projectedActivitySteps,
   executionToolIndicator,
+  isActionLink,
   isQueued,
   emailDraftParts,
   readAnswer,
@@ -26,6 +27,7 @@ import { ChatActivityDetail, type CommandStatus } from '@pocket-agent/protocol';
 import { useQuery } from '@tanstack/react-query';
 import { apiRequest } from '@/lib/api';
 import * as Clipboard from 'expo-clipboard';
+import * as Linking from 'expo-linking';
 import { LinearGradient } from 'expo-linear-gradient';
 import {
   ArrowDown,
@@ -37,6 +39,7 @@ import {
   CircleCheck,
   Clock,
   Copy as CopyIcon,
+  ExternalLink,
   FileSearch,
   Laptop,
   MessageCircleQuestion,
@@ -938,9 +941,16 @@ function PermissionMessage({ item }: { item: Of<'permission'> }) {
   );
 }
 
-function Pill({ children, tone = 'muted' }: { children: ReactNode; tone?: 'muted' | 'danger' }) {
+function Pill({
+  children,
+  tone = 'muted',
+}: {
+  children: ReactNode;
+  tone?: 'muted' | 'danger' | 'success';
+}) {
   const { c } = useTheme();
   const danger = tone === 'danger';
+  const ink = danger ? c.destructive : tone === 'success' ? c.success : c.mutedForeground;
   return (
     <View style={{ alignItems: 'center' }}>
       <View
@@ -949,10 +959,10 @@ function Pill({ children, tone = 'muted' }: { children: ReactNode; tone?: 'muted
           borderRadius: radius.full,
           paddingHorizontal: 12,
           paddingVertical: 4,
-          backgroundColor: danger ? alpha(c.destructive, 0.1) : c.muted,
+          backgroundColor: tone === 'muted' ? c.muted : alpha(ink, 0.1),
         }}
       >
-        <T variant="caption" center style={{ color: danger ? c.destructive : c.mutedForeground }}>
+        <T variant="caption" center style={{ color: ink }}>
           {children}
         </T>
       </View>
@@ -1271,6 +1281,45 @@ function ActivityTool({ item }: { item: Of<'tool'> }) {
   );
 }
 
+/** A link a command printed: tap opens it, a long press copies it. */
+function LinkChip({ url }: { url: string }) {
+  const { c } = useTheme();
+  const shown = url.replace(/^https?:\/\//, '').replace(/\/$/, '');
+  const action = isActionLink(url);
+  const tint = action ? c.warning : c.primary;
+  return (
+    <Press
+      accessibilityRole="link"
+      accessibilityLabel={`Open ${shown}`}
+      accessibilityHint="Long press to copy"
+      onPress={() => void Linking.openURL(url).catch(() => undefined)}
+      onLongPress={() => void Clipboard.setStringAsync(url).catch(() => undefined)}
+      style={{
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        maxWidth: '100%',
+        borderRadius: radius.full,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: alpha(tint, 0.5),
+        backgroundColor: alpha(tint, 0.1),
+        paddingHorizontal: 10,
+        paddingVertical: 5,
+      }}
+    >
+      <ExternalLink size={13} color={tint} strokeWidth={2.2} />
+      {action && (
+        <T variant="captionMedium" style={{ color: tint }}>
+          Action needed
+        </T>
+      )}
+      <T variant="caption" numberOfLines={1} style={{ color: tint, flexShrink: 1 }}>
+        {shown}
+      </T>
+    </Press>
+  );
+}
+
 function ActivityRow({ item }: { item: Of<'activity'> }) {
   const { c } = useTheme();
   const [open, setOpen] = useState(false);
@@ -1310,9 +1359,20 @@ function ActivityRow({ item }: { item: Of<'activity'> }) {
         <ChevronRight color={c.mutedForeground} size={16} />
       </Press>
       {!!errorPreview && (
-        <T variant="small" tone="danger" numberOfLines={1} style={{ paddingLeft: 15 }}>
+        <T variant="small" tone="danger" numberOfLines={2} style={{ paddingLeft: 15 }}>
           {errorPreview}
         </T>
+      )}
+      {/* What the fold must not hide: how it ended, and the links it printed. */}
+      {(!!item.result || !!item.links?.length) && (
+        <View style={{ paddingLeft: 15, paddingBottom: 4, gap: 6, alignItems: 'flex-start' }}>
+          {!!item.result && (
+            <T variant="small" tone={hasError ? 'muted' : 'success'} numberOfLines={2} selectable>
+              {item.result}
+            </T>
+          )}
+          {item.links?.map((url) => <LinkChip key={url} url={url} />)}
+        </View>
       )}
       <Sheet open={open} onClose={() => setOpen(false)} title={item.title} description={status}>
         <ScrollView
@@ -1591,8 +1651,12 @@ export function ChatMessages({
   const dragging = useRef(false);
   // An animated jump to the bottom is under way: let it glide instead of snapping.
   const gliding = useRef(0);
+  // Just sent: the bottom is where you are, whatever moves under you (see `following` below).
+  const following = useRef(0);
   const pin = useCallback(() => {
-    if (stick.current && !dragging.current && Date.now() > gliding.current && offset.current !== 0)
+    if (dragging.current || offset.current === 0) return;
+    if (Date.now() < following.current) stick.current = true;
+    if (stick.current && Date.now() > gliding.current)
       list.current?.scrollToOffset({ offset: 0, animated: false });
   }, []);
   const onScroll = useCallback(
@@ -1600,7 +1664,11 @@ export function ChatMessages({
       // Inverted: offset 0 is the newest message.
       offset.current = e.nativeEvent.contentOffset.y;
       const near = e.nativeEvent.contentOffset.y < NEAR_BOTTOM;
-      if (dragging.current) stick.current = near;
+      if (dragging.current) {
+        stick.current = near;
+        // Scrolling yourself ends the follow after a send.
+        following.current = 0;
+      }
       else if (stick.current && !near) {
         // Moved by the list, not the user: back to the bottom.
         pin();
@@ -1623,15 +1691,23 @@ export function ChatMessages({
     gliding.current = Date.now() + 600;
     list.current?.scrollToOffset({ offset: 0, animated: true });
   };
-  // Sending brings you to the bottom at once, and again when the message shows up there: rows
-  // arriving mid-scroll keep the visible ones in place, which would stop the first scroll short.
-  const following = useRef(0);
+  // Sending brings you to the bottom at once, and keeps you there while the screen settles: the
+  // keyboard closing, the message, the typing line and the room under the list all arrive within a
+  // second or two, and rows arriving keep the visible ones in place (maintainVisibleContentPosition),
+  // which stopped the first scroll short. A drag of yours ends it.
   useEffect(() => {
     if (!jumpKey) return;
     following.current = Date.now() + 4000;
     stick.current = true;
-    gliding.current = Date.now() + 600;
+    gliding.current = Date.now() + 350;
     list.current?.scrollToOffset({ offset: 0, animated: true });
+    const again = [400, 800, 1300, 2000, 3000].map((ms) =>
+      setTimeout(() => {
+        if (!dragging.current && stick.current && offset.current !== 0)
+          list.current?.scrollToOffset({ offset: 0, animated: ms < 1000 });
+      }, ms),
+    );
+    return () => again.forEach(clearTimeout);
   }, [jumpKey]);
   const newestMessage = items.findLast((item) => item.kind === 'assistant' || item.kind === 'user')?.key;
   useEffect(() => {

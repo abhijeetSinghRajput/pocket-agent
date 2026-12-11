@@ -79,3 +79,85 @@ describe('grouping without server history (compact chat)', () => {
     ]);
   });
 });
+
+describe('runs of tool calls stay one row', () => {
+  const status = (s: string, ms: number) => ev('agent.session.updated', { status: s }, ms);
+  const quiet = (text: string, ms: number) => ev('agent.output', { role: 'system', text }, ms);
+
+  it('is not split by status changes, token usage or thinking-time notes', () => {
+    const events = [
+      user('push it', 0),
+      ...run('a', 10),
+      status('WaitingForPermission', 20),
+      status('Running', 21),
+      ...run('b', 30),
+      quiet('Thought for 3s', 35),
+      ev('agent.turn.usage', { inputTokens: 1, outputTokens: 1 }, 36),
+      ...run('c', 40),
+      quiet('Subagent Explore finished', 45),
+      ...run('d', 50),
+      reply('GitHub blocked the push.', 60),
+    ];
+    expect(shape(buildChat(events, [], { compact: true }))).toEqual([
+      '> push it',
+      '[Ran 4 commands]',
+      'GitHub blocked the push.',
+    ]);
+  });
+
+  it('is still split by what the chat shows: a reply in between', () => {
+    const events = [user('go', 0), ...run('a', 10), reply('Now the tests.', 20), ...run('b', 30)];
+    expect(shape(buildChat(events, [], { compact: true }))).toEqual([
+      '> go',
+      '[Ran 1 command]',
+      'Now the tests.',
+      '[Ran 1 command]',
+    ]);
+  });
+
+  it('keeps links and the result line of a folded run', () => {
+    const out = [
+      'npm notice',
+      'npm notice package: @mrcodium/pocket-agent@3.0.1',
+      'npm notice Publishing to https://registry.npmjs.org/ with tag latest',
+      '+ @mrcodium/pocket-agent@3.0.1',
+      'See https://www.npmjs.com/package/@mrcodium/pocket-agent.',
+      'Approve at https://www.npmjs.com/auth/cli/abc-123',
+    ].join('\n');
+    const events = [
+      user('publish', 0),
+      ev('agent.tool.started', { toolName: 'Bash', toolUseId: 'p', input: '{"command":"npm publish"}' }, 10),
+      ev('agent.tool.completed', { toolName: 'Bash', toolUseId: 'p', input: '{}', output: out }, 20),
+    ];
+    const activity = buildChat(events, [], { compact: true }).find((i) => i.kind === 'activity');
+    expect(activity).toMatchObject({
+      result: 'Published @mrcodium/pocket-agent@3.0.1',
+      links: ['https://www.npmjs.com/auth/cli/abc-123', 'https://www.npmjs.com/package/@mrcodium/pocket-agent'],
+    });
+  });
+
+  it('previews the error line, not the progress above it', () => {
+    const events = [
+      user('build', 0),
+      ev('agent.tool.started', { toolName: 'Bash', toolUseId: 'f', input: '{"command":"pnpm build"}' }, 10),
+      ev('agent.tool.failed', { toolName: 'Bash', toolUseId: 'f', input: '{}', error: 'Building…\nchunk 1\nError: Cannot find module x\nExit code 1' }, 20),
+    ];
+    const activity = buildChat(events, [], { compact: true }).find((i) => i.kind === 'activity');
+    expect(activity).toMatchObject({ state: 'failed', errorPreview: 'Error: Cannot find module x' });
+  });
+
+  it('says when a background task ends', () => {
+    const events = [
+      user('build in background', 0),
+      ...run('bg', 10),
+      reply('Started the build.', 20),
+      ev('agent.worker.updated', { toolUseId: 'bg', status: 'failed' }, 30),
+      ev('agent.worker.updated', { toolUseId: 'x', status: 'done', summary: 'Background command "Run tests" completed (exit code 0)' }, 40),
+    ];
+    const notes = buildChat(events, [], { compact: true }).filter((i) => i.kind === 'notice');
+    expect(notes).toMatchObject([
+      { text: 'Background task failed: ls', tone: 'danger' },
+      { text: 'Background command "Run tests" completed (exit code 0)', tone: 'success' },
+    ]);
+  });
+});

@@ -6,6 +6,7 @@ import {
   emailDraftParts,
   executionIndicator,
   executionStepText,
+  isActionLink,
   permissionMessage,
   projectedActivitySteps,
   tokensText,
@@ -22,6 +23,7 @@ import {
   CircleAlert,
   CircleCheck,
   Clock,
+  ExternalLink,
   Laptop,
   MessageCircleQuestion,
   ShieldAlert,
@@ -410,13 +412,23 @@ function PermissionMessage({ item }: { item: Of<'permission'> }) {
   );
 }
 
-function Pill({ children, tone = 'muted' }: { children: ReactNode; tone?: 'muted' | 'danger' }) {
+function Pill({
+  children,
+  tone = 'muted',
+}: {
+  children: ReactNode;
+  tone?: 'muted' | 'danger' | 'success';
+}) {
   return (
     <li className="flex justify-center">
       <span
         className={cn(
           'max-w-[90%] rounded-full px-3 py-1 text-center text-xs',
-          tone === 'danger' ? 'bg-destructive/10 text-destructive' : 'bg-muted text-muted-foreground',
+          tone === 'danger'
+            ? 'bg-destructive/10 text-destructive'
+            : tone === 'success'
+              ? 'bg-success/10 text-success'
+              : 'bg-muted text-muted-foreground',
         )}
       >
         {children}
@@ -530,6 +542,28 @@ function renderItems(items: ChatItem[], agent: string): ReactNode[] {
   return out;
 }
 
+/** A link a command printed, opened in a new tab. Sign-ins and approvals stand out. */
+function LinkChip({ url }: { url: string }) {
+  const action = isActionLink(url);
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noopener noreferrer"
+      className={cn(
+        'inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs',
+        action
+          ? 'border-warning/50 bg-warning/10 text-warning'
+          : 'border-primary/40 bg-primary/10 text-primary',
+      )}
+    >
+      <ExternalLink className="size-3.5 shrink-0" aria-hidden />
+      {action && <span className="shrink-0 font-medium">Action needed</span>}
+      <span className="truncate">{url.replace(/^https?:\/\//, '').replace(/\/$/, '')}</span>
+    </a>
+  );
+}
+
 function ActivityRow({ item }: { item: Of<'activity'> }) {
   const [open, setOpen] = useState(false);
   const target = item.detail;
@@ -564,7 +598,18 @@ function ActivityRow({ item }: { item: Of<'activity'> }) {
         </span>
         <ChevronRight className="size-4 shrink-0" aria-hidden />
       </button>
-      {item.errorPreview && <p className="truncate pl-4 text-xs text-destructive">{item.errorPreview}</p>}
+      {item.errorPreview && <p className="line-clamp-2 pl-4 text-xs text-destructive">{item.errorPreview}</p>}
+      {/* What the fold must not hide: how it ended, and the links it printed. */}
+      {(item.result || !!item.links?.length) && (
+        <div className="flex flex-col items-start gap-1.5 pb-1 pl-4">
+          {item.result && (
+            <p className={cn('line-clamp-2 text-xs', hasError ? 'text-muted-foreground' : 'text-success')}>
+              {item.result}
+            </p>
+          )}
+          {item.links?.map((url) => <LinkChip key={url} url={url} />)}
+        </div>
+      )}
       <Sheet
         open={open}
         onOpenChange={setOpen}

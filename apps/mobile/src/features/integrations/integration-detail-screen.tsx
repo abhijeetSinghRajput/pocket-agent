@@ -12,17 +12,11 @@ import {
   integrationStatus,
   managedOnPc,
   PENDING_AGENTS,
-  policyChoices,
+  setupExpired,
   timeAgo,
   toggleAgent,
-  toolGroups,
 } from '@pocket-agent/core';
-import type {
-  IntegrationMirror,
-  IntegrationToolMirror,
-  ProviderId,
-  ToolPolicyValue,
-} from '@pocket-agent/protocol';
+import type { IntegrationMirror, ProviderId } from '@pocket-agent/protocol';
 import { useRouter } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import { useEffect, useState } from 'react';
@@ -50,15 +44,13 @@ import {
 } from '@pocket-agent/core';
 import { browserSignIn, type BrowserSignInResult } from '@/lib/oauth-session';
 import { useTheme } from '@/lib/theme';
-import { Button, Divider, T, buzz } from '@/ui/core';
-import { EmptyState, Notice, Skeleton } from '@/ui/feedback';
-import { Segmented, Toggle } from '@/ui/form';
+import { Button, Card, Divider, Press, T, buzz } from '@/ui/core';
+import { Notice, Skeleton } from '@/ui/feedback';
+import { Toggle } from '@/ui/form';
 import { NavBar } from '@/ui/screen';
 import { useToast } from '@/ui/toast';
-import { Wrench } from 'lucide-react-native';
-
-const POLICY_LABEL: Record<ToolPolicyValue, string> = { allow: 'Allow', ask: 'Ask', off: 'Off' };
-const GROUP_TITLE: Record<ToolPolicyValue, string> = { allow: 'ALLOWED', ask: 'ASK FIRST', off: 'OFF' };
+import { ChevronRight } from 'lucide-react-native';
+import { ToolPermissions } from '@/features/integrations/tool-permissions';
 
 /** The secret slots the phone may set: declared ones, or a bearer token for a phone-added remote server. */
 function tokenSlots(i: IntegrationMirror): { name: string; set: boolean }[] {
@@ -78,11 +70,14 @@ export function IntegrationDetailScreen({
   deviceId,
   integrationId,
   connect = false,
+  view = 'tools',
 }: {
   deviceId: string;
   integrationId: string;
   /** Start connecting at once (just added from the catalog). */
   connect?: boolean;
+  /** `tools` (Claude-like: permissions first) or `details` (status, account, sign-out, tokens, agents, remove). */
+  view?: 'tools' | 'details';
 }) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
@@ -140,6 +135,12 @@ export function IntegrationDetailScreen({
   }
 
   const status = integrationStatus(i, { pcOnline: data?.online !== false });
+  const inDetails = view === 'details';
+  // Sign-in or a key is still needed: shown on the main view too, not only under Connector details.
+  const needsAction =
+    i.auth === 'google'
+      ? !i.google?.signedIn || i.status.state === 'needs_auth' || !!i.connection?.failure
+      : status.tone !== 'success';
   const cli = managedOnPc(i);
   // Milestone 7: several accounts per provider (PCs from 3.4.0 report connection ids).
   const multi = data?.multiAccount === true && Boolean(i.connectionId);
@@ -147,7 +148,6 @@ export function IntegrationDetailScreen({
   const siblings = data ? siblingsOf(i, data.integrations) : [];
   const isDefault =
     Boolean(i.connectionId) && data?.providers?.[providerOf(i)]?.defaultConnectionId === i.connectionId;
-  const groups = toolGroups(i.tools);
   const slots = tokenSlots(i);
   const disabled = !!blocked || !!busy;
 
@@ -237,7 +237,7 @@ export function IntegrationDetailScreen({
   return (
     <View style={{ flex: 1, backgroundColor: c.background }}>
       <NavBar
-        title={pending ? `New ${i.name} account` : i.name}
+        title={inDetails ? 'Connector details' : pending ? `New ${i.name} account` : i.name}
         subtitle={device?.name}
         leading={<ConnectorIcon key={i.id} integration={i} size={36} />}
       />
@@ -255,7 +255,7 @@ export function IntegrationDetailScreen({
       >
         {blocked && <Notice tone="warning">{blocked}</Notice>}
 
-        {pending && i.auth !== 'google' && (
+        {!inDetails && pending && i.auth !== 'google' && (
           <SetupCard
             integration={i}
             siblings={siblings}
@@ -272,64 +272,70 @@ export function IntegrationDetailScreen({
           />
         )}
 
-        <Section title="STATUS">
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-            <StatusDot tone={status.tone} size={10} />
-            <T variant="bodyMedium" testID="integration-status">
-              {status.label}
-            </T>
-          </View>
-          {/* An authentication failure is explained by the connection card, never as the server's raw text. */}
-          {status.hint && (!i.connection?.failure || i.auth === 'google') && (
-            <T variant="small" tone={status.tone === 'danger' ? 'danger' : 'muted'} style={{ marginTop: 4 }}>
-              {status.hint}
-            </T>
-          )}
-          {i.url && (
-            <T variant="caption" tone="muted" style={{ marginTop: 6 }} selectable>
-              {i.url}
-            </T>
-          )}
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
-            {i.trust === 'untrusted' && <Chip label="Untrusted" tone="warning" />}
-            {cli && <Chip label="Added on the PC" />}
-            {i.status.protocolVersion && <Chip label={`MCP ${i.status.protocolVersion}`} />}
-          </View>
-          {i.status.checkedAt && (
-            <T variant="caption" tone="muted" style={{ marginTop: 6 }}>
-              Checked {timeAgo(i.status.checkedAt)}
-            </T>
-          )}
-          <View
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              marginTop: 12,
-            }}
-          >
-            <T variant="body">Enabled</T>
-            <Toggle
-              label="Enabled"
-              value={i.enabled}
-              disabled={disabled || pending}
-              testID="integration-enabled"
-              onChange={(on) => void act('enable', () => actions.update(i.id, { enabled: on }))}
+        {inDetails && (
+          <Section title="STATUS">
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+              <StatusDot tone={status.tone} size={10} />
+              <T variant="bodyMedium" testID="integration-status">
+                {status.label}
+              </T>
+            </View>
+            {/* An authentication failure is explained by the connection card, never as the server's raw text. */}
+            {status.hint && (!i.connection?.failure || i.auth === 'google') && (
+              <T
+                variant="small"
+                tone={status.tone === 'danger' ? 'danger' : 'muted'}
+                style={{ marginTop: 4 }}
+              >
+                {status.hint}
+              </T>
+            )}
+            {i.url && (
+              <T variant="caption" tone="muted" style={{ marginTop: 6 }} selectable>
+                {i.url}
+              </T>
+            )}
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+              {i.trust === 'untrusted' && <Chip label="Untrusted" tone="warning" />}
+              {cli && <Chip label="Added on the PC" />}
+              {i.status.protocolVersion && <Chip label={`MCP ${i.status.protocolVersion}`} />}
+            </View>
+            {i.status.checkedAt && (
+              <T variant="caption" tone="muted" style={{ marginTop: 6 }}>
+                Checked {timeAgo(i.status.checkedAt)}
+              </T>
+            )}
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                marginTop: 12,
+              }}
+            >
+              <T variant="body">Enabled</T>
+              <Toggle
+                label="Enabled"
+                value={i.enabled}
+                disabled={disabled || pending}
+                testID="integration-enabled"
+                onChange={(on) => void act('enable', () => actions.update(i.id, { enabled: on }))}
+              />
+            </View>
+            <Button
+              label="Test connection"
+              variant="outline"
+              style={{ marginTop: 12 }}
+              full
+              loading={busy === 'test'}
+              disabled={disabled}
+              testID="integration-test"
+              onPress={() => void act('test', () => actions.test(i.id))}
             />
-          </View>
-          <Button
-            label="Test connection"
-            variant="outline"
-            style={{ marginTop: 12 }}
-            full
-            loading={busy === 'test'}
-            disabled={disabled}
-            testID="integration-test"
-            onPress={() => void act('test', () => actions.test(i.id))}
-          />
-        </Section>
+          </Section>
+        )}
 
-        {multi && !pending && (
+        {inDetails && multi && !pending && (
           <AccountSection
             integration={i}
             isDefault={isDefault}
@@ -342,15 +348,17 @@ export function IntegrationDetailScreen({
           />
         )}
 
-        <ConnectionSetupCard
-          integration={i}
-          agentVersion={device?.agentVersion}
-          busy={busy}
-          disabled={disabled}
-          actions={setupActions}
-        />
+        {(inDetails || needsAction) && (
+          <ConnectionSetupCard
+            integration={i}
+            agentVersion={device?.agentVersion}
+            busy={busy}
+            disabled={disabled}
+            actions={setupActions}
+          />
+        )}
 
-        {i.auth === 'google' && (
+        {i.auth === 'google' && (inDetails || needsAction) && (
           <Section title="GOOGLE ACCOUNT">
             {i.google?.signedIn ? (
               <>
@@ -429,7 +437,7 @@ export function IntegrationDetailScreen({
           </Section>
         )}
 
-        {slots.length > 0 && (
+        {inDetails && slots.length > 0 && (
           <Section title={slots.length === 1 ? 'TOKEN' : 'TOKENS'}>
             {slots.map((s, n) => (
               <View key={s.name}>
@@ -471,82 +479,91 @@ export function IntegrationDetailScreen({
           </Section>
         )}
 
-        <Section title="AGENTS">
-          {ALL_AGENTS.map((agent, n) => {
-            const pending = PENDING_AGENTS.includes(agent);
-            const on = agentEnabled(i.agents, agent);
-            return (
-              <View key={agent}>
-                {n > 0 && <Divider />}
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 }}>
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <T variant="body">{agentProduct(agent)}</T>
-                    {pending && (
-                      <T variant="caption" tone="muted">
-                        Pending verification
-                      </T>
-                    )}
-                  </View>
-                  <Toggle
-                    label={agentProduct(agent)}
-                    value={on && !pending}
-                    disabled={disabled || pending}
-                    testID={`agent-${agent}`}
-                    onChange={(next) => {
-                      if (next && hasSensitiveTools(i)) setConfirmAgent(agent);
-                      else setAgent(agent, next);
-                    }}
-                  />
-                </View>
-              </View>
-            );
-          })}
-        </Section>
-
-        <Section title="TOOLS" right={<T variant="caption" tone="muted">{`${i.tools.length}`}</T>}>
-          {i.tools.length === 0 ? (
-            <EmptyState
-              icon={Wrench}
-              title="No tools listed yet"
-              body="Test the connection to list its tools."
-            />
-          ) : (
-            (['allow', 'ask', 'off'] as const).map((g) =>
-              groups[g].length ? (
-                <View key={g} style={{ marginBottom: 8 }}>
-                  <T variant="overline" tone="muted" style={{ marginTop: 8, marginBottom: 4 }}>
-                    {`${GROUP_TITLE[g]} · ${groups[g].length}`}
-                  </T>
-                  {groups[g].map((t, n) => (
-                    <ToolRow
-                      key={t.name}
-                      tool={t}
-                      first={n === 0}
-                      disabled={disabled}
-                      onChange={(policy) =>
-                        void act(`tool-${t.name}`, () =>
-                          actions.update(i.id, { tools: { [t.name]: policy } }),
-                        )
-                      }
+        {inDetails && (
+          <Section title="AGENTS">
+            {ALL_AGENTS.map((agent, n) => {
+              const pending = PENDING_AGENTS.includes(agent);
+              const on = agentEnabled(i.agents, agent);
+              return (
+                <View key={agent}>
+                  {n > 0 && <Divider />}
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 }}>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <T variant="body">{agentProduct(agent)}</T>
+                      {pending && (
+                        <T variant="caption" tone="muted">
+                          Pending verification
+                        </T>
+                      )}
+                    </View>
+                    <Toggle
+                      label={agentProduct(agent)}
+                      value={on && !pending}
+                      disabled={disabled || pending}
+                      testID={`agent-${agent}`}
+                      onChange={(next) => {
+                        if (next && hasSensitiveTools(i)) setConfirmAgent(agent);
+                        else setAgent(agent, next);
+                      }}
                     />
-                  ))}
+                  </View>
                 </View>
-              ) : null,
-            )
-          )}
-        </Section>
+              );
+            })}
+          </Section>
+        )}
 
-        <Button
-          label={
-            pending ? 'Cancel adding this account' : multi ? 'Remove this account' : 'Remove integration'
-          }
-          variant="destructive"
-          size="lg"
-          full
-          disabled={disabled}
-          testID="integration-remove"
-          onPress={() => setConfirmRemove(i)}
-        />
+        {!inDetails && (
+          <>
+            <Card style={{ overflow: 'hidden' }}>
+              <Press
+                accessibilityRole="button"
+                accessibilityLabel={`Connector details, ${status.label}`}
+                testID="connector-details"
+                scale={0.99}
+                onPress={() =>
+                  router.push({
+                    pathname: '/devices/[id]/integrations/[iid]',
+                    params: { id: deviceId, iid: i.id, view: 'details' },
+                  })
+                }
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }}
+              >
+                <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                  <T variant="body">Connector details</T>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <StatusDot tone={status.tone} />
+                    <T variant="small" tone="muted" numberOfLines={1} style={{ flexShrink: 1 }}>
+                      {[status.label, i.google?.email ?? i.connection?.signIn?.account ?? null]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </T>
+                  </View>
+                </View>
+                <ChevronRight size={18} color={c.mutedForeground} />
+              </Press>
+            </Card>
+            <ToolPermissions
+              integration={i}
+              disabled={disabled}
+              onSet={(tools) => act('tools', () => actions.update(i.id, { tools }))}
+            />
+          </>
+        )}
+
+        {inDetails && (
+          <Button
+            label={
+              pending ? 'Cancel adding this account' : multi ? 'Remove this account' : 'Remove integration'
+            }
+            variant="destructive"
+            size="lg"
+            full
+            disabled={disabled}
+            testID="integration-remove"
+            onPress={() => setConfirmRemove(i)}
+          />
+        )}
       </ScrollView>
 
       <ConfirmSheet
@@ -563,7 +580,13 @@ export function IntegrationDetailScreen({
         destructive
         onConfirm={async (s) => {
           await friendly(() => actions.remove(s.id));
-          router.back();
+          if (!siblings.some((account) => !setupExpired(account))) {
+            router.dismissTo({ pathname: '/devices/[id]/integrations', params: { id: deviceId } });
+            return;
+          }
+          // From Connector details, the connection's tools page underneath is gone too: close both.
+          if (inDetails && router.canDismiss()) router.dismiss(2);
+          else router.back();
         }}
       />
       <ConfirmSheet
@@ -653,58 +676,6 @@ export function IntegrationDetailScreen({
         }}
         onNewCode={() => void act('signin', async () => setDeviceStart(await actions.deviceSignIn(i.id)))}
       />
-    </View>
-  );
-}
-
-function ToolRow({
-  tool,
-  first,
-  disabled,
-  onChange,
-}: {
-  tool: IntegrationToolMirror;
-  first: boolean;
-  disabled: boolean;
-  onChange: (p: ToolPolicyValue) => void;
-}) {
-  const choices = policyChoices(tool);
-  return (
-    <View>
-      {!first && <Divider />}
-      <View style={{ paddingVertical: 10, gap: 8 }} testID="tool-row">
-        <View style={{ gap: 2 }}>
-          <T variant="smallMedium" numberOfLines={1}>
-            {tool.title || tool.name}
-          </T>
-          {tool.title && tool.title !== tool.name && (
-            <T variant="caption" tone="muted" numberOfLines={1}>
-              {tool.name}
-            </T>
-          )}
-          {tool.description && (
-            <T variant="caption" tone="muted" numberOfLines={2}>
-              {tool.description}
-            </T>
-          )}
-          {(tool.changed || tool.sensitive) && (
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
-              {tool.changed && <Chip label="Changed — reset to Ask" tone="warning" />}
-              {tool.sensitive && <Chip label="Always asks you" />}
-            </View>
-          )}
-        </View>
-        <Segmented
-          compact
-          label={`${tool.name} permission`}
-          options={choices.map((p) => ({ value: p, label: POLICY_LABEL[p] }))}
-          value={tool.policy}
-          disabled={disabled}
-          onChange={(p) => {
-            if (p !== tool.policy) onChange(p);
-          }}
-        />
-      </View>
     </View>
   );
 }

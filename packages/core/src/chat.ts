@@ -2,7 +2,7 @@ import type { AgentEventDto, CommandDto } from '@pocket-agent/protocol';
 import { isControl } from './commands.js';
 import { spanText } from './format.js';
 import { AttachmentRefs, WITHDRAWN, type AttachmentRef } from '@pocket-agent/protocol';
-import { bridgeToolOf, QUIET_NOTE, splitActivityBlocks } from './activity-blocks.js';
+import { bridgeToolOf, isPcPermissionRequest, QUIET_NOTE, splitActivityBlocks } from './activity-blocks.js';
 import { outputLinks, outputResult } from './activity-highlights.js';
 import type { ExecutionIndicator } from './execution-activity.js';
 
@@ -255,6 +255,8 @@ export interface ExecutionActivity {
   connectors?: string[];
   steps: ExecutionStep[];
   indicator?: ExecutionIndicator;
+  /** What its latest described step was doing, in the agent's words ("Run the tests"): the row's label. */
+  description?: string;
   detail?: { sessionId: string; turnId: string; version: string; block?: boolean };
   /** Folded from several runs of the same connections (groupConnectorRuns): each run in order. */
   parts?: { notes: Extract<ChatItem, { kind: 'assistant' }>[]; activity: ExecutionActivity }[];
@@ -689,6 +691,11 @@ export function summarizeActivityBlock(events: AgentEventDto[], open: boolean): 
   const last = steps.at(-1);
   const actionLink = last && last.state !== 'running' ? outputLinks([last.output]).action : undefined;
   const result = outputResult(outputs);
+  // The agent's own words for its latest step (Bash's `description`): reads better than "Ran 2 commands".
+  const description = steps
+    .map((step) => firstLine(str(parsedToolInput(step.input)['description'])))
+    .findLast(Boolean)
+    ?.slice(0, 120);
   const title =
     [
       reads ? `Read ${reads} ${reads === 1 ? 'file' : 'files'}` : '',
@@ -715,6 +722,7 @@ export function summarizeActivityBlock(events: AgentEventDto[], open: boolean): 
     ...(actionLink ? { actionLink } : {}),
     ...(result ? { result } : {}),
     ...(connectors.length ? { connectors } : {}),
+    ...(description ? { description } : {}),
     steps,
   };
 }
@@ -778,16 +786,23 @@ function buildBlockChat(events: AgentEventDto[], commands: CommandDto[]): ChatIt
   const base = new Map(buildChat(sorted).map((row) => [row.key, row]));
   // What each non-tool event shows on its own; an event that shows nothing doesn't split a run of calls.
   const own = new Map<string, ChatItem[]>();
+  // Permissions asked and answered on the PC: neither the request nor its answer is a row.
+  const pcRequests = new Set<string>();
   const rowsOf = (event: AgentEventDto): ChatItem[] => {
     let rows = own.get(event.id);
     if (!rows) {
       const row = base.get(event.id);
+      const request = str(event.payload['requestId']);
+      if (isPcPermissionRequest(event)) pcRequests.add(request);
       rows =
-        row && row.kind !== 'tool' && row.kind !== 'summary' && !isQuietRow(row)
-          ? [row]
-          : event.eventType === 'agent.permission.resolved'
-            ? buildChat([event])
-            : [];
+        isPcPermissionRequest(event) ||
+        (event.eventType === 'agent.permission.resolved' && pcRequests.has(request))
+          ? []
+          : row && row.kind !== 'tool' && row.kind !== 'summary' && !isQuietRow(row)
+            ? [row]
+            : event.eventType === 'agent.permission.resolved'
+              ? buildChat([event])
+              : [];
       own.set(event.id, rows);
     }
     return rows;
@@ -994,4 +1009,9 @@ export function chatMatches(items: readonly ChatItem[], query: string): string[]
   const q = query.trim().toLowerCase();
   if (q.length < 2) return [];
   return items.filter((i) => searchableText(i).toLowerCase().includes(q)).map((i) => i.key);
+}
+
+/** The first line of a text, trimmed. */
+function firstLine(text: string): string {
+  return (text.split('\n', 1)[0] ?? '').trim();
 }

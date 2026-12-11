@@ -3,6 +3,7 @@ import {
   cleanPrompt,
   EDIT_TOOLS,
   executionIndicator,
+  isPcPermissionRequest,
   parseEmailDraft,
   QUIET_NOTE,
   separateUncorrelatedToolResult,
@@ -74,8 +75,9 @@ function canonicalTimeline(
         return true;
       case 'agent.permission.requested': {
         const request = str(payload['requestId']);
-        // Claude's question shows as the question card (its tool call), never as a permission.
-        if (str(payload['toolName']) === 'AskUserQuestion') {
+        // Claude's question shows as the question card (its tool call), never as a permission; a
+        // permission asked and answered on the PC is part of the run (no row, nothing to annotate).
+        if (str(payload['toolName']) === 'AskUserQuestion' || isPcPermissionRequest(event)) {
           asks.add(request);
           return false;
         }
@@ -122,7 +124,8 @@ function canonicalTimeline(
       ),
     );
     const activity = summarizeActivityBlock(events, segment.open);
-    const { title, state, failed, errorPreview, links, actionLink, result, connectors } = activity;
+    const { title, state, failed, errorPreview, links, actionLink, result, connectors, description } =
+      activity;
     const indicator = executionIndicator(activity);
     const version = createHash('sha256')
       .update(events.map((event) => `${event.id}:${event.payload['toolUseId'] ?? ''}`).join('\n'))
@@ -144,6 +147,7 @@ function canonicalTimeline(
           ...(actionLink ? { actionLink } : {}),
           ...(result ? { result } : {}),
           ...(connectors ? { connectors } : {}),
+          ...(description ? { description } : {}),
           ...(indicator ? { indicator } : {}),
         },
       },

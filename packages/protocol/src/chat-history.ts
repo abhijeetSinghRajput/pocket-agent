@@ -47,6 +47,8 @@ export const ChatActivitySummary = ChatHistoryTurn.pick({
   result: z.string().max(200).optional(),
   /** Connection handles (`pa_<id>`) whose tools ran in the run: the row shows their icons. */
   connectors: z.array(z.string().max(80)).max(8).optional(),
+  /** The agent's words for its latest step ("Run the tests"), shown instead of "Ran 2 commands". */
+  description: z.string().max(200).optional(),
 });
 const ChatTimelineEntry = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('message'), id: z.uuid() }),

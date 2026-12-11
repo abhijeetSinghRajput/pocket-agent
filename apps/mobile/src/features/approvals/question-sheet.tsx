@@ -4,7 +4,12 @@ import { ChevronLeft, ChevronRight, Send } from 'lucide-react-native';
 import { useEffect, useRef, useState, type ComponentRef, type ReactElement, type ReactNode } from 'react';
 import { ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
-import Animated, { FadeInLeft, FadeInRight, useAnimatedStyle, withTiming } from 'react-native-reanimated';
+import Animated, {
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { dur, ease, enter, exit, layout } from '@/lib/motion';
@@ -305,14 +310,12 @@ export function QuestionSheet({
   const last = questions.length - 1;
   const paged = last > 0;
   const [page, setPage] = useState(0);
-  const [dir, setDir] = useState<1 | -1>(1);
   // A tick queues the next page; it turns a beat later, so the tick is seen first.
   const [queued, setQueued] = useState<number | null>(null);
   useEffect(() => {
     if (queued === null) return;
     const t = setTimeout(() => {
       setQueued(null);
-      setDir(1);
       setPage(queued);
     }, 280);
     return () => clearTimeout(t);
@@ -321,9 +324,21 @@ export function QuestionSheet({
     setQueued(null);
     const next = Math.min(last, Math.max(0, to));
     if (next === page) return;
-    setDir(next > page ? 1 : -1);
     setPage(next);
   };
+  // The pages sit side by side and slide: the row follows the finger while swiping, then settles
+  // on a page (a carousel, not a page swapped in after the gesture).
+  const reduce = useReducedMotion();
+  const [pageW, setPageW] = useState(0);
+  const x = useSharedValue(0);
+  const at = useSharedValue(0);
+  const w = useSharedValue(0);
+  useEffect(() => {
+    at.set(page);
+    w.set(pageW);
+    x.set(withTiming(-page * pageW, { duration: reduce ? 0 : dur.enter, easing: ease.out }));
+  }, [page, pageW, reduce, at, w, x]);
+  const row = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));
   const swipeTo = (to: number) => {
     if (to < 0 || to > last) return;
     tap();
@@ -333,10 +348,22 @@ export function QuestionSheet({
     enabled: paged,
     activeOffsetX: [-20, 20],
     failOffsetY: [-12, 12],
+    onUpdate: (e) => {
+      'worklet';
+      const p = at.value;
+      // Past the first or last page it gives a little, then holds (rubber band).
+      const edge = (p === 0 && e.translationX > 0) || (p === last && e.translationX < 0);
+      x.set(-p * w.value + (edge ? e.translationX * 0.3 : e.translationX));
+    },
     onDeactivate: (e) => {
       'worklet';
-      if (e.translationX < -60 || e.velocityX < -500) scheduleOnRN(swipeTo, page + 1);
-      else if (e.translationX > 60 || e.velocityX > 500) scheduleOnRN(swipeTo, page - 1);
+      const p = at.value;
+      const far = w.value * 0.22;
+      let to = p;
+      if (e.translationX < -far || e.velocityX < -500) to = Math.min(last, p + 1);
+      else if (e.translationX > far || e.velocityX > 500) to = Math.max(0, p - 1);
+      x.set(withTiming(-to * w.value, { duration: dur.enter, easing: ease.out }));
+      if (to !== p) scheduleOnRN(swipeTo, to);
     },
   });
   // Submit with a question still unanswered: that question is shown rather than refused.
@@ -412,19 +439,41 @@ export function QuestionSheet({
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{
-            paddingHorizontal: 16,
+            paddingHorizontal: paged ? 0 : 16,
             paddingTop: paged ? 8 : 16,
             paddingBottom: 8,
             gap: 24,
           }}
         >
           {paged ? (
-            <Animated.View
-              key={page}
-              entering={(dir > 0 ? FadeInRight : FadeInLeft).duration(dur.enter).easing(ease.out)}
+            <View
+              style={{ overflow: 'hidden' }}
+              onLayout={(e) => setPageW(Math.round(e.nativeEvent.layout.width))}
             >
-              {block(questions[page]!, true, autoNext)}
-            </Animated.View>
+              {pageW === 0 ? (
+                // Measuring the width first: the page shows as it will sit.
+                <View style={{ paddingHorizontal: 16 }}>{block(questions[page]!, true, autoNext)}</View>
+              ) : (
+                <Animated.View
+                  style={[
+                    { flexDirection: 'row', alignItems: 'flex-start', width: pageW * questions.length },
+                    row,
+                  ]}
+                >
+                  {questions.map((q, i) => (
+                    <View
+                      key={q.question}
+                      style={{ width: pageW, paddingHorizontal: 16 }}
+                      // Only the page in view is read out and reachable; the others wait to the side.
+                      accessibilityElementsHidden={i !== page}
+                      importantForAccessibility={i === page ? 'auto' : 'no-hide-descendants'}
+                    >
+                      {block(q, true, i === page ? autoNext : undefined)}
+                    </View>
+                  ))}
+                </Animated.View>
+              )}
+            </View>
           ) : (
             questions.map((q, i) => block(q, i === 0))
           )}

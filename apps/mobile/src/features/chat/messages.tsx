@@ -1477,7 +1477,8 @@ function ActivityRow({ item }: { item: Of<'activity'> }) {
         {indicator && <PixelSpinner phase={indicator.phase} size={14} />}
         <ConnectorMarks handles={connectors} size={18} />
         <T variant="small" tone="muted" numberOfLines={1} style={{ flexShrink: 1 }}>
-          {indicator ? indicator.label : title}
+          {/* The agent's words for what it is doing ("Run the tests"); else "Running code…", "Ran 2 commands". */}
+          {item.description ?? (indicator ? indicator.label : title)}
         </T>
         {!indicator && item.failed > 0 && (
           <T variant="small" style={{ color: alpha(c.destructive, 0.85) }}>

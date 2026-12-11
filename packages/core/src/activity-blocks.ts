@@ -60,6 +60,18 @@ export function splitActivityBlocks<T extends { eventType: string; payload: unkn
 }
 
 /**
+ * A permission asked and answered on the PC (Claude Code's own prompt or its auto mode), never waiting
+ * for the phone: nothing to do in the app, so it is part of the run of calls it interrupts, not a row
+ * of its own that splits the run in two. Requests waiting for the phone, and Claude's questions, still
+ * show.
+ */
+export function isPcPermissionRequest(event: { eventType: string; payload: unknown }): boolean {
+  if (event.eventType !== 'agent.permission.requested') return false;
+  const p = (event.payload ?? {}) as { awaitingRemote?: unknown; toolName?: unknown };
+  return p.awaitingRemote !== true && p.toolName !== 'AskUserQuestion';
+}
+
+/**
  * "Thought for 2s", "Subagent X started/finished" and a chat approval's progress ("Gmail · organise:
  * 39 done in this chat (approval ends in 12 min).", also on the strip at the top): notes about the
  * work, never a row of their own. An approval ending still shows.

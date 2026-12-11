@@ -307,3 +307,78 @@ describe('chat approval progress inside a run of tool calls', () => {
     expect(items.filter((i) => i.kind === 'activity')).toHaveLength(2);
   });
 });
+
+describe("a run reads in the agent's words, and the PC's own permission prompts don't split it", () => {
+  const described = (id: string, command: string, description: string, ms: number) => [
+    ev(
+      'agent.tool.started',
+      { toolName: 'Bash', toolUseId: id, input: JSON.stringify({ command, description }) },
+      ms,
+    ),
+    ev('agent.tool.completed', { toolName: 'Bash', toolUseId: id, input: '{}', output: 'ok' }, ms + 1),
+  ];
+
+  it("labels a run with its latest step's description; without one it keeps 'Ran N commands'", () => {
+    const items = buildChat(
+      [
+        ...described('a', 'ls', 'List files', 0),
+        ...described('b', 'npm test', 'Run the tests\nall of them', 10),
+      ],
+      [],
+      { compact: true },
+    );
+    const [first] = items.filter((i) => i.kind === 'activity');
+    expect(first).toMatchObject({ title: 'Ran 2 commands', description: 'Run the tests' });
+    const plain = buildChat([...run('c', 30)], [], { compact: true }).find((i) => i.kind === 'activity');
+    expect(plain).not.toHaveProperty('description');
+  });
+
+  it('a permission asked and answered on the PC is part of the run, with no row of its own', () => {
+    const events = [
+      ...described('a', 'grep x', 'Find x', 0),
+      ev(
+        'agent.tool.started',
+        {
+          toolName: 'Bash',
+          toolUseId: 'b',
+          input: JSON.stringify({ command: 'pocket-agent mcp test fc', description: 'Test the connection' }),
+        },
+        10,
+      ),
+      ev(
+        'agent.permission.requested',
+        {
+          toolName: 'Bash',
+          toolUseId: 'b',
+          requestId: 'b',
+          input: JSON.stringify({ command: 'pocket-agent mcp test fc', description: 'Test the connection' }),
+        },
+        11,
+      ),
+      ev('agent.permission.resolved', { requestId: 'b', outcome: 'local' }, 12),
+      ev('agent.tool.completed', { toolName: 'Bash', toolUseId: 'b', input: '{}', output: 'ok' }, 13),
+      ...described('c', 'ls', 'List', 20),
+    ];
+    const items = buildChat(events, [], { compact: true });
+    expect(items.map((i) => i.kind)).toEqual(['activity']);
+    expect(items[0]).toMatchObject({ title: 'Ran 3 commands' });
+  });
+
+  it('a request waiting for the phone still shows', () => {
+    const events = [
+      ...described('a', 'grep x', 'Find x', 0),
+      ev(
+        'agent.permission.requested',
+        {
+          toolName: 'Bash',
+          toolUseId: 'b',
+          requestId: 'b',
+          awaitingRemote: true,
+          input: '{"command":"rm -rf build"}',
+        },
+        10,
+      ),
+    ];
+    expect(buildChat(events, [], { compact: true }).map((i) => i.kind)).toEqual(['activity', 'permission']);
+  });
+});

@@ -62,6 +62,7 @@ function mergeParts(parts: ActivityPart[]): Activity {
     ...(last.result ? { result: last.result } : {}),
     ...(first.connectors ? { connectors: first.connectors } : {}),
     ...(last.indicator ? { indicator: last.indicator } : {}),
+    ...(last.description ? { description: last.description } : {}),
     steps: [],
     parts,
     ...(notes.length ? { note: notes.at(-1)!.text.trim() } : {}),

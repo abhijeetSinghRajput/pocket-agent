@@ -546,7 +546,7 @@ function Step({
             top: dotTop - 3,
             padding: 3,
             borderRadius: 99,
-            backgroundColor: c.background,
+            backgroundColor: c.chatBackground,
           }}
         >
           <Dot color={dot} size={DOT} pulse={pulse} />

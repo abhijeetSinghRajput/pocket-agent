@@ -7,6 +7,8 @@ import { useThemePreference } from '@/lib/appearance';
  */
 const light = {
   background: '#eff0f3',
+  /** Behind a conversation. */
+  chatBackground: '#eff0f3',
   foreground: '#151619',
   card: '#ffffff',
   popover: '#ffffff',
@@ -45,33 +47,34 @@ const light = {
 };
 
 const dark: typeof light = {
-  // A soft, slightly warm dark (as in the Claude app), not pure black: pure black against white text
-  // was too harsh to read for long. Cards sit a step lighter than the page.
-  background: '#1a1a19',
-  foreground: '#f2f2f1',
-  card: '#262625',
-  popover: '#2c2c2b',
+  // The phone's own dark settings look: pure black, flat #202020 cards, grey secondary text.
+  background: '#000000',
+  // The conversation itself sits on a softer dark: pure black under long text was too harsh.
+  chatBackground: '#1a1a19',
+  foreground: '#f2f2f2',
+  card: '#202020',
+  popover: '#262626',
   primary: '#f67f2f',
   primaryForeground: '#0a0a0a',
-  secondary: '#32322f',
-  secondaryForeground: '#e6e6e4',
-  muted: '#32322f',
-  codeInline: '#33332f',
-  mutedForeground: '#a8a8a4',
+  secondary: '#2e2e2e',
+  secondaryForeground: '#e6e6e6',
+  muted: '#2e2e2e',
+  codeInline: '#2c2c2e',
+  mutedForeground: '#a6a6a6',
   accent: '#573b2e',
   accentForeground: '#f9d6bf',
   destructive: '#ed5350',
-  border: '#383836',
-  input: '#41413e',
+  border: '#333333',
+  input: '#3a3a3a',
   success: '#43c07a',
   warning: '#edb345',
-  bar: '#1f1f1e',
+  bar: '#121212',
   bubbleOut: '#45200f',
   bubbleOutForeground: '#fefbf8',
   bubbleOutLink: '#f6b48c',
   bubbleMeta: '#d3c0b1',
   toolLink: '#68b5f5',
-  code: '#141413',
+  code: '#141414',
   overlay: 'rgba(0, 0, 0, 0.6)',
   hlKeyword: '#ff7b72',
   hlString: '#a5d6ff',

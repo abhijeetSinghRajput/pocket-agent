@@ -472,7 +472,7 @@ export function ChatScreen({ id }: { id: string }) {
 
   if (state.status === 'loading') {
     return (
-      <View style={{ flex: 1, backgroundColor: c.background }} accessibilityState={{ busy: true }}>
+      <View style={{ flex: 1, backgroundColor: c.chatBackground }} accessibilityState={{ busy: true }}>
         <View
           style={{
             paddingTop: insets.top + 4,
@@ -500,7 +500,7 @@ export function ChatScreen({ id }: { id: string }) {
       <View
         style={{
           flex: 1,
-          backgroundColor: c.background,
+          backgroundColor: c.chatBackground,
           alignItems: 'center',
           justifyContent: 'center',
           paddingHorizontal: 24,
@@ -546,7 +546,7 @@ export function ChatScreen({ id }: { id: string }) {
 
   return (
     <View
-      style={{ flex: 1, backgroundColor: c.background }}
+      style={{ flex: 1, backgroundColor: c.chatBackground }}
       accessibilityLabel={`Conversation with ${s.projectName}`}
     >
       {searching ? (
@@ -647,7 +647,7 @@ export function ChatScreen({ id }: { id: string }) {
             {!panel && (
               <LinearGradient
                 pointerEvents="none"
-                colors={[alpha(c.background, 0), alpha(c.background, 0.88), c.background]}
+                colors={[alpha(c.chatBackground, 0), alpha(c.chatBackground, 0.88), c.chatBackground]}
                 locations={[0, 0.4, 1]}
                 style={{ position: 'absolute', left: 0, right: 0, top: -FADE, bottom: 0 }}
               />

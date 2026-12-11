@@ -14,7 +14,7 @@ import { filesNote, type LocalFile } from '../../attachments.js';
 import { truncate, type SessionRegistry } from '../../sessions/registry.js';
 import { summarizeToolInput, summarizeToolOutput } from '../claude-code/summarize.js';
 import type { CommandAck } from '../claude-code/instructions.js';
-import { acpAppContext } from '../claude-code/app-context.js';
+import { ACP_SHELL_REMINDER, acpAppContext } from '../claude-code/app-context.js';
 import { AppServerClient, spawnLines, type Transport } from '../codex/rpc.js';
 import type { ManagedRuntime } from '../types.js';
 import { antigravityCommand } from './detect.js';
@@ -425,6 +425,9 @@ export class AcpSessions implements ManagedRuntime {
         if (!c.toldContext) {
           prompt.push({ type: 'text', text: acpAppContext(this.profile.name, !!c.mcp) });
           c.toldContext = true;
+        } else if (c.mcp) {
+          // A note on the first message is forgotten in a long chat: the shell rule goes with each one.
+          prompt.push({ type: 'text', text: ACP_SHELL_REMINDER });
         }
         const res = await client.request<{ stopReason?: string; usage?: unknown }>(
           'session/prompt',

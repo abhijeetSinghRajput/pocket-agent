@@ -853,6 +853,48 @@ describe('after signing in (found in the live test)', () => {
     await up.close();
   });
 
+  it('a sign-in found after the server was added sends its token (Firecrawl, 2026-12-11)', async () => {
+    const dir = await home();
+    const store = IntegrationStore.inHome(dir);
+    const vault = Vault.inHome(dir, testProtector);
+    const seen: (string | null)[] = [];
+    const net = fakeNet({
+      'https://mcp.example.com/mcp': ({ headers }) => {
+        seen.push(headers.get('authorization'));
+        return headers.get('authorization') === 'Bearer fresh'
+          ? mcpOk()()
+          : new Response('unauthorized', { status: 401 });
+      },
+    });
+    const gateway = new McpGateway({ store, vault, fetch: net.fetch });
+    cleanups.push(() => gateway.close());
+    // Added first (its upstream made with no sign-in), then the probe finds OAuth and the user signs in.
+    await store.add({
+      id: 'fc',
+      name: 'FC',
+      template: 'remote',
+      transport: { type: 'http', url: 'https://mcp.example.com/mcp' },
+      origin: 'phone',
+    });
+    await gateway.reload();
+    await store.update('fc', (c) => {
+      c.oauth = {
+        method: 'code',
+        issuer: 'https://auth.example.com',
+        authorizationEndpoint: 'https://auth.example.com/authorize',
+        tokenEndpoint: 'https://auth.example.com/token',
+        resource: 'https://mcp.example.com/mcp',
+        scopes: [],
+      };
+    });
+    await vault.setOAuthTokens('fc', { clientId: 'c', obtainedAt: 'x', accessToken: 'fresh' } as never);
+    await gateway.reload();
+    await gateway.reconnect('fc');
+    const s = await gateway.test('fc');
+    expect(seen[0]).toBe('Bearer fresh');
+    expect(s.state).not.toBe('needs_auth');
+  });
+
   it('Test connection tries the server now, even while an earlier failure is backing off', async () => {
     const net = counting(503);
     const up = new Upstream(config(), {

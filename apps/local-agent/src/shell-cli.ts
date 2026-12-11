@@ -4,6 +4,7 @@ import type { ShellOwner } from '@pocket-agent/protocol';
 import { callLocalAgent } from './local-client.js';
 import { agentHome } from './paths.js';
 import { shellOwnerClaim } from './shell-owner-env.js';
+import { detectShellKind, parseShellKind, shellLaunch, type ShellKind } from './shell-kind.js';
 import type { ShellInfo } from './shells.js';
 
 /**
@@ -15,6 +16,7 @@ import type { ShellInfo } from './shells.js';
  *   pocket-agent shell --tail <id>            # its latest output and status
  *   pocket-agent shell --stop <id>
  *   pocket-agent shell --list
+ *   pocket-agent shell --shell bash -- <command>  # the shell it is written for (default: this terminal's)
  *
  * Without the agent running it still works: the command just runs here (not shown on the phone).
  */
@@ -44,15 +46,22 @@ function describe(i: ShellInfo): string {
 }
 
 /** Runs the command here, without the agent (it isn't running). */
-function runHere(command: string, detach: boolean): void {
+function runHere(command: string, detach: boolean, kind: ShellKind | undefined): void {
+  const launch = shellLaunch(command, kind, process.platform, process.env);
+  if (launch.note) note(launch.note);
   if (detach) {
-    const child = spawn(command, { shell: true, detached: true, stdio: 'ignore', windowsHide: true });
+    const child = spawn(launch.file, launch.args, {
+      shell: launch.shell,
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    });
     child.unref();
     note(`Pocket Agent isn't running, so this won't show on the phone. Started (PID ${child.pid ?? '?'}).`);
     return;
   }
   note("Pocket Agent isn't running, so this won't show on the phone.");
-  const child = spawn(command, { shell: true, stdio: 'inherit' });
+  const child = spawn(launch.file, launch.args, { shell: launch.shell, stdio: 'inherit' });
   child.on('close', (code) => process.exit(code ?? 1));
 }
 
@@ -90,6 +99,10 @@ export function registerShellCommand(program: Command): void {
     .argument('[command...]', 'the command (after --)')
     .option('--detach', 'start it and return at once (prints its id)')
     .option('--launch-ref <ref>', 'use a launch prepared by this chat’s Pocket Agent terminal tool')
+    .option(
+      '--shell <shell>',
+      'the shell the command is written for: bash, powershell or cmd (default: this terminal’s)',
+    )
     .option('--tail <id>', 'show a shell’s latest output and status')
     .option('--stop <id>', 'stop a running shell')
     .option('--list', 'list the shells')
@@ -103,6 +116,7 @@ export function registerShellCommand(program: Command): void {
           stop?: string;
           list?: boolean;
           launchRef?: string;
+          shell?: string;
         },
       ) => {
         const home = agentHome();
@@ -131,6 +145,12 @@ export function registerShellCommand(program: Command): void {
           return;
         }
         const command = commandFrom(words);
+        // The shell the command is written for: as asked, else the one this was typed in (Git Bash).
+        const kind = parseShellKind(opts.shell) ?? detectShellKind(process.env);
+        if (opts.shell && !parseShellKind(opts.shell)) {
+          note(`Unknown shell "${opts.shell}": use bash, powershell or cmd.`);
+          process.exit(2);
+        }
         if (!command.trim() && !opts.launchRef) {
           note('Give the command after --, e.g. pocket-agent shell --detach -- npm run build');
           process.exit(2);
@@ -138,10 +158,11 @@ export function registerShellCommand(program: Command): void {
         const r = await callLocalAgent(home, 'POST', '/shells', {
           command,
           cwd: process.cwd(),
+          ...(kind ? { shell: kind } : {}),
           ...(opts.launchRef !== undefined ? { launchRef: opts.launchRef } : { owner }),
         }).catch(() => null);
         if (!r || r.status !== 201) {
-          if (command.trim()) return runHere(command, !!opts.detach);
+          if (command.trim()) return runHere(command, !!opts.detach, kind);
           note(
             'Session-aware terminal routing is unavailable for this invocation. The prepared command was not started.',
           );

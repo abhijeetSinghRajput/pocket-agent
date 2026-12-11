@@ -500,9 +500,18 @@ export class AgentService {
       revokeGrants: (id) => this.integrations.grants.revoke(id),
       shells: {
         start: (command, cwd, claim) => {
-          if (command) return this.shells.start(command, cwd, terminals.ownerForLaunch(claim, command, cwd));
+          if (command)
+            return this.shells.start(
+              command,
+              cwd,
+              terminals.ownerForLaunch(claim, command, cwd),
+              claim.shell,
+            );
           const prepared = terminals.preparedLaunch(claim);
-          return prepared ? this.shells.start(prepared.command, prepared.cwd, prepared.owner) : null;
+          // The shell the agent named when preparing it, else the one its terminal turned out to be.
+          return prepared
+            ? this.shells.start(prepared.command, prepared.cwd, prepared.owner, prepared.shell ?? claim.shell)
+            : null;
         },
         resolveOwner: (owner) => terminals.resolve(owner),
         list: (owner) => this.shells.list(owner),

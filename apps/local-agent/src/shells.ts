@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { StringDecoder } from 'node:string_decoder';
 import { sameShellOwner, type ShellOwner } from '@pocket-agent/protocol';
 import { shellOwnerEnv } from './shell-owner-env.js';
+import { shellLaunch, type ShellKind } from './shell-kind.js';
 
 /**
  * Live shells: long-running commands whose output the phone can watch as it is written, and stop.
@@ -143,12 +144,13 @@ export class Shells {
     if (s && (!owner || sameShellOwner(s.info.owner, owner))) s.watchUntil = this.now() + WATCH_MS;
   }
 
-  /** Runs `command` in a shell in `cwd` (the wrapper). */
-  start(command: string, cwd: string, owner: ShellOwner | null = null): ShellInfo {
+  /** Runs `command` in a shell in `cwd` (the wrapper): `kind`'s shell, or the platform's. */
+  start(command: string, cwd: string, owner: ShellOwner | null = null, kind?: ShellKind): ShellInfo {
     const win = this.platform === 'win32';
-    const child = spawn(command, {
+    const launch = shellLaunch(command, kind, this.platform, process.env);
+    const child = spawn(launch.file, launch.args, {
       cwd,
-      shell: true,
+      shell: launch.shell,
       windowsHide: true,
       // Its own process group elsewhere, so Stop ends everything it started.
       detached: !win,
@@ -164,6 +166,12 @@ export class Shells {
     });
     s.child = child;
     if (child.pid) s.pid = child.pid;
+    if (launch.note)
+      this.append(
+        s,
+        `[pocket-agent] ${launch.note}
+`,
+      );
     const out = new StringDecoder('utf8');
     const err = new StringDecoder('utf8');
     child.stdout?.on('data', (b: Buffer) => this.append(s, out.write(b)));

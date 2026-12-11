@@ -4,6 +4,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import path from 'node:path';
 import { ShellOwner } from '@pocket-agent/protocol';
 import type { ShellInfo } from './shells.js';
+import { parseShellKind, type ShellKind } from './shell-kind.js';
 
 const MAX_BODY = 1024 * 1024;
 
@@ -39,7 +40,11 @@ export interface IngestHandlers {
   revokeGrants?(id?: string): number;
   /** Live shells, for `pocket-agent shell` (see shells.ts). */
   shells?: {
-    start(command: string, cwd: string, claim: { owner?: unknown; launchRef?: unknown }): ShellInfo | null;
+    start(
+      command: string,
+      cwd: string,
+      claim: { owner?: unknown; launchRef?: unknown; shell?: ShellKind },
+    ): ShellInfo | null;
     resolveOwner?(owner: ShellOwner): ShellOwner | null;
     list(owner?: ShellOwner): ShellInfo[];
     read(
@@ -232,7 +237,12 @@ export class IngestServer {
             !path.isAbsolute(cwd)
           )
             return send(400, { error: 'command and an absolute cwd are required' });
-          const started = shells.start(command, cwd, { owner: b['owner'], launchRef: b['launchRef'] });
+          const shell = parseShellKind(b['shell']);
+          const started = shells.start(command, cwd, {
+            owner: b['owner'],
+            launchRef: b['launchRef'],
+            ...(shell ? { shell } : {}),
+          });
           return started ? send(201, started) : send(404, { error: 'shell_owner_unavailable' });
         }
       }

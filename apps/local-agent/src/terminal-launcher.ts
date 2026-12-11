@@ -3,6 +3,7 @@ import path from 'node:path';
 import { ShellOwner } from '@pocket-agent/protocol';
 import type { SessionRefs } from './integrations/phone-approver.js';
 import { TERMINAL_PREPARE_TOOL } from './integrations/agent-servers.js';
+import { parseShellKind, SHELL_KINDS, type ShellKind } from './shell-kind.js';
 
 // Native permission prompts can wait up to ten minutes.
 const TTL_MS = 16 * 60_000;
@@ -14,6 +15,8 @@ interface Launch {
   readonly ref: string;
   readonly command: string;
   readonly cwd: string;
+  /** The shell the command is written for, when the agent said. */
+  readonly shell?: ShellKind;
   readonly expiresAt: number;
 }
 
@@ -112,12 +115,18 @@ export class TerminalLauncher {
           {
             name: TERMINAL_PREPARE_TOOL,
             description:
-              'Prepare an owned Pocket Agent shell in this chat. Then run pocket-agent shell with the returned launch reference and the exact command in your native terminal. This tool does not execute anything.',
+              'Use this for any command likely to run longer than about a minute (a build, a test run, a dev server, an install, a training run): the user is on their phone and watches its output live there, and can stop it. Call it with the exact command, then run pocket-agent with the returned argv in your terminal. This tool itself executes nothing.',
             inputSchema: {
               type: 'object',
               properties: {
-                command: { type: 'string' },
+                command: { type: 'string', description: 'The exact command, as you would type it.' },
                 cwd: { type: 'string', description: 'Absolute working directory for the native shell call.' },
+                shell: {
+                  type: 'string',
+                  enum: [...SHELL_KINDS],
+                  description:
+                    'The shell the command is written for (bash for Git Bash, powershell, cmd). Omit to use the shell your terminal runs pocket-agent in.',
+                },
               },
               required: ['command', 'cwd'],
               additionalProperties: false,
@@ -129,9 +138,10 @@ export class TerminalLauncher {
     if (method !== 'tools/call')
       return { jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found' } };
     const params = message['params'] as
-      { name?: unknown; arguments?: { command?: unknown; cwd?: unknown } } | undefined;
+      { name?: unknown; arguments?: { command?: unknown; cwd?: unknown; shell?: unknown } } | undefined;
     const command = typeof params?.arguments?.command === 'string' ? params.arguments.command.trim() : '';
     const cwd = params?.arguments?.cwd;
+    const shell = parseShellKind(params?.arguments?.shell);
     if (
       params?.name !== TERMINAL_PREPARE_TOOL ||
       !command ||
@@ -150,7 +160,14 @@ export class TerminalLauncher {
     if (this.launches.size >= MAX_TICKETS)
       return text('Too many pending terminal launches. Retry shortly.', true);
     const launchRef = randomBytes(24).toString('base64url');
-    this.launches.set(launchRef, { owner, ref, command, cwd, expiresAt: now + TTL_MS });
+    this.launches.set(launchRef, {
+      owner,
+      ref,
+      command,
+      cwd,
+      ...(shell ? { shell } : {}),
+      expiresAt: now + TTL_MS,
+    });
     return text(
       JSON.stringify({
         launchRef,

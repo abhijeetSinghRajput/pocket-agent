@@ -27,7 +27,7 @@ ${LINK_TIP}`;
  * long ones through `pocket-agent shell`, so the user can watch them live (shells.ts).
  */
 export const SHELL_TIP =
-  '- For a command that takes more than about a minute (a long build or test run, a server, a training run or engine match), start it with `pocket-agent shell --detach -- <command>` from the project folder. The user watches its live output on their phone and can stop it there. It prints an id: read the output so far with `pocket-agent shell --tail <id>`, stop it with `pocket-agent shell --stop <id>`.';
+  '- For a command that takes more than about a minute (a long build or test run, a server, a training run or engine match), start it with `pocket-agent shell --detach -- <command>` from the project folder. The user watches its live output on their phone and can stop it there. It prints an id: read the output so far with `pocket-agent shell --tail <id>`, stop it with `pocket-agent shell --stop <id>`. If the command is written for PowerShell or bash rather than cmd, add `--shell powershell` or `--shell bash` before `--`.';
 
 /** The same, for a message that reaches a turn running in the editor (a hook can only add text). */
 export const APP_NOTE =
@@ -35,6 +35,15 @@ export const APP_NOTE =
 
 /** A system prompt that keeps Claude Code's own and adds the app context. */
 export const appSystemPrompt = { type: 'preset', preset: 'claude_code', append: APP_CONTEXT } as const;
+
+/** The rule ACP agents need most, also repeated with every later message (they forget a first-message note). */
+const ACP_SHELL_RULE =
+  'For any command likely to run longer than about a minute (a build, a test run, a dev server, an install, a training run), call the Pocket Agent Terminal prepare_launch tool with the exact command and absolute working directory, so the user watches it live on their phone and can stop it.';
+
+/** A short reminder sent with every message after the first (the full note goes with the first). */
+export const ACP_SHELL_REMINDER = `<pocket-agent-context>
+${ACP_SHELL_RULE}
+</pocket-agent-context>`;
 
 /**
  * The same for agents spoken to over ACP (Antigravity, OpenCode, Copilot, Cursor). ACP has no
@@ -53,7 +62,7 @@ ${EMAIL_DRAFT_TIP}
 ${LINK_TIP}
 ${
   terminalLauncher
-    ? '- For long commands, call the Pocket Agent Terminal prepare_launch tool with the exact command and absolute working directory. Then run pocket-agent with exactly the returned argv in your native terminal. The reference carries the approved command and working directory, so do not append a command. The preparation tool does not execute anything. Keep the normal approval flow and never reuse a launch reference.'
+    ? `- ${ACP_SHELL_RULE} Then run pocket-agent with exactly the returned argv in your native terminal. The reference carries the approved command and working directory, so do not append a command. Name the shell the command is written for (bash, powershell or cmd) when it isn't the one your terminal uses. The preparation tool does not execute anything. Keep the normal approval flow and never reuse a launch reference.`
     : '- Shells launched here can run locally. Session-aware live terminal routing may be unavailable.'
 }
 </pocket-agent-context>`;

@@ -287,8 +287,15 @@ export class McpGateway {
     }
     for (const c of list) {
       const up = this.upstreams.get(c.id);
-      if (up) await up.reconfigure(c);
-      else this.upstreams.set(c.id, this.makeUpstream(c));
+      const before = this.configs.get(c.id);
+      // How it signs in is fixed when the connection is made (its token source): a sign-in found or
+      // changed later (a server added before its probe found OAuth) needs a new connection, or it
+      // keeps sending no token and the server answers 401 after every sign-in (Firecrawl, 2026-12-11).
+      if (up && before && signInShape(before) === signInShape(c)) await up.reconfigure(c);
+      else {
+        if (up) await up.close();
+        this.upstreams.set(c.id, this.makeUpstream(c));
+      }
     }
     this.configs = next;
   }
@@ -1085,4 +1092,9 @@ export function parseAccess(
   const reason =
     typeof args['reason'] === 'string' ? args['reason'].replace(/\s+/g, ' ').trim().slice(0, 200) : '';
   return { groups, reason };
+}
+
+/** What a connection's token source is made from: the sign-in kind and its OAuth server. */
+function signInShape(c: IntegrationConfig): string {
+  return JSON.stringify([c.auth.kind, c.oauth ?? null]);
 }

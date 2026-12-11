@@ -6,7 +6,7 @@ import { View } from 'react-native';
 import { Path, Svg } from 'react-native-svg';
 import { directoryHostIconSource } from '@/lib/connector-directory';
 import { iconSource } from '@/lib/integrations';
-import { radius, useTheme } from '@/lib/theme';
+import { palettes, radius, useTheme } from '@/lib/theme';
 
 /**
  * A connector's icon (docs/mcp-integrations-m6-plan.md §3): the reviewed brand mark for verified
@@ -24,10 +24,10 @@ export function ConnectorIcon({
   const { c, dark } = useTheme();
   const [failed, setFailed] = useState(false);
   const [hostFailed, setHostFailed] = useState(false);
-  const view = connectorIcon(
-    { template: integration.template, url: integration.url, icons: integration.icons ?? [] },
-    dark ? 'dark' : 'light',
-  );
+  const source = { template: integration.template, url: integration.url, icons: integration.icons };
+  // Brand tiles are white in both themes, so their marks always use the light palette.
+  const lightView = connectorIcon(source, 'light');
+  const view = dark && lightView.kind !== 'brand' ? connectorIcon(source, 'dark') : lightView;
   const tile = {
     width: size,
     height: size,
@@ -37,12 +37,13 @@ export function ConnectorIcon({
     justifyContent: 'center' as const,
     overflow: 'hidden' as const,
   };
+  const whiteTile = { ...tile, backgroundColor: palettes.light.card };
   const inner = Math.round(size * 0.56);
 
   if (view.kind === 'brand') {
     return (
       <View
-        style={tile}
+        style={whiteTile}
         accessibilityLabel={`${view.name} icon`}
         testID={`connector-icon-${view.connectorId}`}
       >
@@ -79,7 +80,7 @@ export function ConnectorIcon({
   if (host && !hostFailed) {
     // Publishers draw their marks for light backgrounds: a white tile keeps dark logos visible in dark mode.
     return (
-      <View style={[tile, { backgroundColor: '#ffffff' }]} testID="connector-icon-directory">
+      <View style={whiteTile} testID="connector-icon-directory">
         <Image
           source={directoryHostIconSource(host)}
           style={{ width: Math.round(size * 0.72), height: Math.round(size * 0.72) }}

@@ -1009,36 +1009,6 @@ export function typeOver(from: string, to: string, i: number): string {
 
 const TYPE_STEP_MS = 55;
 
-const FRAMES = ['·', '✢', '✳', '✶', '✻', '✽'];
-const SPIN = [...FRAMES, ...FRAMES.slice(1, -1).reverse()]; // ping-pong, like a breathing star
-
-/** Claude-style breathing star. Holds still for people who ask for reduced motion. */
-function ClaudeSpinner() {
-  const { c } = useTheme();
-  const reduce = useReducedMotion();
-  const [tick, setTick] = useState(0);
-  useEffect(() => {
-    if (reduce) return;
-    const id = setInterval(() => setTick((t) => t + 1), 120);
-    return () => clearInterval(id);
-  }, [reduce]);
-  return (
-    <Text
-      aria-hidden
-      style={{
-        width: 18,
-        textAlign: 'center',
-        fontFamily: fonts.mono,
-        fontSize: 16,
-        lineHeight: 20,
-        color: c.primary,
-      }}
-    >
-      {SPIN[tick % SPIN.length]}
-    </Text>
-  );
-}
-
 /** `hex` moved `t` of the way to white. */
 function lighten(hex: string, t: number): string {
   const n = Number.parseInt(hex.slice(1), 16);
@@ -1149,7 +1119,7 @@ function ShimmerText({ text, cursor }: { text: string; cursor: number | null }) 
 export type TypingKind = 'working' | 'starting' | 'sending';
 
 /**
- * "✻ Churning… (12s)": a breathing star, a verb typed over the last one every few seconds and
+ * "Churning… (12s)": the pixel spinner, a verb typed over the last one every few seconds and
  * shimmering text while the agent works. All the ticking lives here, so the conversation itself
  * never re-renders for it.
  */
@@ -1203,7 +1173,7 @@ export function TypingIndicator({ kind, since }: { kind: TypingKind; since: stri
       testID="typing-indicator"
       style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4 }}
     >
-      <ClaudeSpinner />
+      <PixelSpinner phase="thinking" />
       <ShimmerText text={word} cursor={kind === 'starting' ? null : cursor} />
       <T variant="caption" tone="muted" style={{ fontVariant: ['tabular-nums'] }}>
         ({elapsed(now - start)})

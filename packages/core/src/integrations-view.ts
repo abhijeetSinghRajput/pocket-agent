@@ -254,8 +254,11 @@ export const managedOnPc = (i: Pick<IntegrationMirror, 'origin'>) => i.origin ==
 
 // ---------------------------------------------------------------- agents
 
-/** Agents that can't use integrations yet (owner decision: Codex until its sign-in works). */
-export const PENDING_AGENTS: readonly ProviderId[] = ['codex'];
+/**
+ * Agents that can't use integrations yet. None: Codex was held back until its sign-in worked; its
+ * chats ran bridge tools (GitHub, Calendar) end to end on 2026-12-11.
+ */
+export const PENDING_AGENTS: readonly ProviderId[] = [];
 
 export const ALL_AGENTS: readonly ProviderId[] = ProviderId.options;
 

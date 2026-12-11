@@ -1,4 +1,5 @@
 import {
+  accountErrorText,
   agentEnabled,
   capabilitiesFor,
   googleSignInMode,
@@ -15,15 +16,16 @@ import {
   setupExpired,
   timeAgo,
   toggleAgent,
+  type StatusTone,
 } from '@pocket-agent/core';
 import type { IntegrationMirror, ProviderId } from '@pocket-agent/protocol';
+import type { ReactNode } from 'react';
 import { useRouter } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import { useEffect, useState } from 'react';
 import { RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  AccountSection,
   canBeDefault,
   LabelSheet,
   SetupCard,
@@ -32,7 +34,7 @@ import {
 import { changesBlocked, useSealReadiness } from '@/features/integrations/integrations-list-screen';
 import { ConnectionSetupCard, DeviceSignInSheet } from '@/features/integrations/connection-setup';
 import { ConnectorIcon } from '@/features/integrations/connector-icon';
-import { Chip, Command, ConfirmSheet, Section, StatusDot } from '@/features/integrations/parts';
+import { Chip, ConfirmSheet, Section, StatusDot } from '@/features/integrations/parts';
 import { TokenSheet } from '@/features/integrations/token-sheet';
 import { useDevices } from '@/lib/data';
 import { friendly, useIntegrationActions, useIntegrations, type DeviceStart } from '@/lib/integrations';
@@ -43,8 +45,10 @@ import {
   type CredentialGuide,
 } from '@pocket-agent/core';
 import { browserSignIn, type BrowserSignInResult } from '@/lib/oauth-session';
-import { useTheme } from '@/lib/theme';
-import { Button, Card, Divider, Press, T, buzz } from '@/ui/core';
+import { alpha, radius, useTheme } from '@/lib/theme';
+import { Group, Row } from '@/features/integrations/detail-rows';
+import { AgentLogo, agentBackdrop } from '@/features/sessions/badges';
+import { Button, Card, Press, T, buzz } from '@/ui/core';
 import { Notice, Skeleton } from '@/ui/feedback';
 import { Toggle } from '@/ui/form';
 import { NavBar } from '@/ui/screen';
@@ -66,6 +70,136 @@ function AutoStart({ run }: { run: () => void }) {
   return null;
 }
 
+/** Initials of a person's name ("Abhijeet Singh Rajput" → "AR"). */
+function initials(name: string): string {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  const first = words[0]?.[0] ?? '';
+  const last = words.length > 1 ? (words.at(-1)?.[0] ?? '') : '';
+  return (first + last).toUpperCase();
+}
+
+/**
+ * The top of Connector details: who it is signed in as (the person's initials with the service's
+ * mark, or the mark alone), the account's address, and how the connection is doing.
+ */
+function DetailsHero({
+  integration: i,
+  service,
+  status,
+  reconnect,
+}: {
+  integration: IntegrationMirror;
+  service: string;
+  status: { label: string; tone: StatusTone; hint: string | null };
+  reconnect: ReactNode;
+}) {
+  const { c, dark } = useTheme();
+  const person = i.identity?.name?.trim() || null;
+  const title = i.label ?? person ?? service;
+  const address =
+    i.identity?.email ?? i.google?.email ?? i.identity?.display ?? i.connection?.signIn?.account ?? null;
+  const color =
+    status.tone === 'success'
+      ? c.success
+      : status.tone === 'warning'
+        ? c.warning
+        : status.tone === 'danger'
+          ? c.destructive
+          : c.mutedForeground;
+  // An authentication failure is explained by the connection card, never as the server's raw text.
+  const hint = status.hint && (!i.connection?.failure || i.auth === 'google') ? status.hint : null;
+  return (
+    <View
+      testID="details-hero"
+      style={{
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 14,
+        padding: 16,
+        borderRadius: radius.xl,
+        backgroundColor: c.card,
+        borderWidth: dark ? 0 : 1,
+        borderColor: c.border,
+      }}
+    >
+      {person ? (
+        <View style={{ width: 52, height: 52 }}>
+          <View
+            style={{
+              width: 52,
+              height: 52,
+              borderRadius: 26,
+              backgroundColor: c.accent,
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <T variant="subheading" style={{ color: c.primary }}>
+              {initials(person)}
+            </T>
+          </View>
+          <View
+            style={{
+              position: 'absolute',
+              right: -4,
+              bottom: -4,
+              padding: 2,
+              borderRadius: radius.md,
+              backgroundColor: c.card,
+            }}
+          >
+            <ConnectorIcon integration={i} size={22} />
+          </View>
+        </View>
+      ) : (
+        <ConnectorIcon integration={i} size={52} />
+      )}
+      <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
+        <View style={{ gap: 1 }}>
+          <T variant="subheading" numberOfLines={1}>
+            {title}
+          </T>
+          {address && address !== title && (
+            <T variant="small" tone="muted" numberOfLines={1} testID="google-email">
+              {address}
+            </T>
+          )}
+        </View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+          <View
+            testID="integration-status"
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 6,
+              paddingHorizontal: 9,
+              paddingVertical: 3,
+              borderRadius: radius.full,
+              backgroundColor: alpha(color, 0.14),
+            }}
+          >
+            <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }} />
+            <T variant="captionMedium" style={{ color }}>
+              {status.label}
+            </T>
+          </View>
+          {i.lastOkAt && (
+            <T variant="caption" tone="muted">
+              Worked {timeAgo(i.lastOkAt)}
+            </T>
+          )}
+        </View>
+        {hint && (
+          <T variant="caption" style={{ color: status.tone === 'danger' ? c.destructive : c.mutedForeground }}>
+            {hint}
+          </T>
+        )}
+        {reconnect && <View style={{ alignSelf: 'flex-start' }}>{reconnect}</View>}
+      </View>
+    </View>
+  );
+}
+
 export function IntegrationDetailScreen({
   deviceId,
   integrationId,
@@ -79,7 +213,7 @@ export function IntegrationDetailScreen({
   /** `tools` (Claude-like: permissions first) or `details` (status, account, sign-out, tokens, agents, remove). */
   view?: 'tools' | 'details';
 }) {
-  const { c } = useTheme();
+  const { c, dark } = useTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const toast = useToast();
@@ -149,6 +283,7 @@ export function IntegrationDetailScreen({
   const isDefault =
     Boolean(i.connectionId) && data?.providers?.[providerOf(i)]?.defaultConnectionId === i.connectionId;
   const slots = tokenSlots(i);
+  const accountError = accountErrorText(i.accountError ?? null);
   const disabled = !!blocked || !!busy;
 
   const setAgent = (agent: ProviderId, on: boolean) =>
@@ -234,12 +369,80 @@ export function IntegrationDetailScreen({
             ? startSignIn
             : 'skip';
 
+  const googleSignIn = (
+    <Section title="GOOGLE ACCOUNT">
+      {i.google?.signedIn ? (
+        <>
+          <T variant="bodyMedium" testID="google-email">
+            {i.google.email ?? 'Signed in'}
+          </T>
+          {!i.google.email && (
+            <T variant="small" tone="muted">
+              Sign in again to show which account this is.
+            </T>
+          )}
+          {(i.status.state === 'needs_auth' || i.connection?.failure) && (
+            <Button
+              label="Reconnect with Google"
+              loading={busy === 'google'}
+              disabled={disabled}
+              onPress={signIn}
+              style={{ marginTop: 10 }}
+            />
+          )}
+        </>
+      ) : (
+        <>
+          <T variant="small" tone="muted">
+            {managedOff
+              ? 'Signing in with Google needs a Windows PC with an up-to-date Pocket Agent. Update it on the PC (pocket-agent update), then come back here.'
+              : 'Connect your Google account to this PC. You can add an optional account label afterward.'}
+          </T>
+          <Button
+            label="Connect with Google"
+            style={{ marginTop: 10 }}
+            loading={busy === 'google'}
+            disabled={disabled || (managedOff && ownClient !== true)}
+            testID="google-sign-in"
+            onPress={signIn}
+          />
+          {capabilitiesFor(providerOf(i)).authentication?.modes.includes('custom') && (
+            <>
+              <Button
+                label="Advanced settings"
+                variant="ghost"
+                onPress={() => setAdvancedGoogle(!advancedGoogle)}
+              />
+              {advancedGoogle && (
+                <>
+                  <Toggle
+                    label="Developers: use my own OAuth client"
+                    value={ownClient}
+                    onChange={(value) => setGoogleMode(value ? 'custom' : 'managed')}
+                  />
+                  <T variant="small" tone="muted">
+                    Only for developers who set up their own Google OAuth client on this PC. Leave this off to
+                    sign in with Google through Pocket Agent.
+                  </T>
+                </>
+              )}
+            </>
+          )}
+        </>
+      )}
+    </Section>
+  );
+  const googleSignedIn = i.auth === 'google' && !!i.google?.signedIn;
+  const googleReconnect = googleSignedIn && (i.status.state === 'needs_auth' || !!i.connection?.failure);
+  const agentsOn = ALL_AGENTS.filter((a) => agentEnabled(i.agents, a) && !PENDING_AGENTS.includes(a)).length;
+  const showAccount = (multi && !pending) || googleSignedIn;
+
   return (
     <View style={{ flex: 1, backgroundColor: c.background }}>
       <NavBar
-        title={inDetails ? 'Connector details' : pending ? `New ${i.name} account` : i.name}
+        title={inDetails ? service : pending ? `New ${i.name} account` : i.name}
         subtitle={device?.name}
-        leading={<ConnectorIcon key={i.id} integration={i} size={36} />}
+        leading={inDetails ? undefined : <ConnectorIcon key={i.id} integration={i} size={36} />}
       />
       {autoStart && (
         <AutoStart
@@ -250,7 +453,7 @@ export function IntegrationDetailScreen({
         />
       )}
       <ScrollView
-        contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: insets.bottom + 24 }}
+        contentContainerStyle={{ padding: 16, gap: inDetails ? 20 : 12, paddingBottom: insets.bottom + 24 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}
       >
         {blocked && <Notice tone="warning">{blocked}</Notice>}
@@ -273,77 +476,20 @@ export function IntegrationDetailScreen({
         )}
 
         {inDetails && (
-          <Section title="STATUS">
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-              <StatusDot tone={status.tone} size={10} />
-              <T variant="bodyMedium" testID="integration-status">
-                {status.label}
-              </T>
-            </View>
-            {/* An authentication failure is explained by the connection card, never as the server's raw text. */}
-            {status.hint && (!i.connection?.failure || i.auth === 'google') && (
-              <T
-                variant="small"
-                tone={status.tone === 'danger' ? 'danger' : 'muted'}
-                style={{ marginTop: 4 }}
-              >
-                {status.hint}
-              </T>
-            )}
-            {i.url && (
-              <T variant="caption" tone="muted" style={{ marginTop: 6 }} selectable>
-                {i.url}
-              </T>
-            )}
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
-              {i.trust === 'untrusted' && <Chip label="Untrusted" tone="warning" />}
-              {cli && <Chip label="Added on the PC" />}
-              {i.status.protocolVersion && <Chip label={`MCP ${i.status.protocolVersion}`} />}
-            </View>
-            {i.status.checkedAt && (
-              <T variant="caption" tone="muted" style={{ marginTop: 6 }}>
-                Checked {timeAgo(i.status.checkedAt)}
-              </T>
-            )}
-            <View
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                marginTop: 12,
-              }}
-            >
-              <T variant="body">Enabled</T>
-              <Toggle
-                label="Enabled"
-                value={i.enabled}
-                disabled={disabled || pending}
-                testID="integration-enabled"
-                onChange={(on) => void act('enable', () => actions.update(i.id, { enabled: on }))}
-              />
-            </View>
-            <Button
-              label="Test connection"
-              variant="outline"
-              style={{ marginTop: 12 }}
-              full
-              loading={busy === 'test'}
-              disabled={disabled}
-              testID="integration-test"
-              onPress={() => void act('test', () => actions.test(i.id))}
-            />
-          </Section>
-        )}
-
-        {inDetails && multi && !pending && (
-          <AccountSection
+          <DetailsHero
             integration={i}
-            isDefault={isDefault}
-            canDefault={canBeDefault(i, data?.multiAccount === true)}
-            disabled={disabled}
-            onRename={() => setRename(i)}
-            onDefault={(on) =>
-              void act('default', () => actions.setDefault(providerOf(i), on ? i.connectionId! : null))
+            service={service}
+            status={status}
+            reconnect={
+              googleReconnect ? (
+                <Button
+                  label="Reconnect with Google"
+                  size="sm"
+                  loading={busy === 'google'}
+                  disabled={disabled}
+                  onPress={signIn}
+                />
+              ) : null
             }
           />
         )}
@@ -358,98 +504,119 @@ export function IntegrationDetailScreen({
           />
         )}
 
-        {i.auth === 'google' && (inDetails || needsAction) && (
-          <Section title="GOOGLE ACCOUNT">
-            {i.google?.signedIn ? (
-              <>
-                <T variant="bodyMedium" testID="google-email">
-                  {i.google.email ?? 'Signed in'}
-                </T>
-                {!i.google.email && (
-                  <T variant="small" tone="muted">
-                    Sign in again to show which account this is.
-                  </T>
-                )}
-                {(i.status.state === 'needs_auth' || i.connection?.failure) && (
-                  <Button
-                    label="Reconnect with Google"
-                    loading={busy === 'google'}
-                    disabled={disabled}
-                    onPress={signIn}
-                    style={{ marginTop: 10 }}
-                  />
-                )}
-                <Button
-                  label="Sign out"
-                  variant="outline"
-                  style={{ marginTop: 10 }}
-                  disabled={disabled}
-                  onPress={() => setConfirmSignOut(i)}
+        {i.auth === 'google' && (inDetails ? !i.google?.signedIn : needsAction) && googleSignIn}
+
+        {inDetails && (
+          <Group title="CONNECTION" testID="details-connection">
+            <Row
+              key="enabled"
+              title="Enabled"
+              subtitle={i.enabled ? `Agents on this PC can use ${service}` : `No agent on this PC can use ${service}`}
+              right={
+                <Toggle
+                  label="Enabled"
+                  value={i.enabled}
+                  disabled={disabled || pending}
+                  testID="integration-enabled"
+                  onChange={(on) => void act('enable', () => actions.update(i.id, { enabled: on }))}
                 />
+              }
+            />
+            <Row
+              key="health"
+              title="Health"
+              subtitle={i.status.checkedAt ? `Checked ${timeAgo(i.status.checkedAt)}` : 'Not checked yet'}
+              right={
                 <Button
-                  label="Manage Google access"
-                  variant="ghost"
+                  label="Test"
+                  size="sm"
+                  variant="outline"
+                  loading={busy === 'test'}
+                  disabled={disabled}
+                  testID="integration-test"
+                  onPress={() => void act('test', () => actions.test(i.id))}
+                />
+              }
+            />
+            {i.url ? (
+              <Row
+                key="server"
+                title="Server"
+                subtitle={i.url.replace(/^https?:\/\//, '')}
+                mono
+                right={i.status.protocolVersion ? <Chip label={`MCP ${i.status.protocolVersion}`} /> : null}
+              />
+            ) : null}
+            {i.trust === 'untrusted' ? (
+              <Row
+                key="trust"
+                title="Untrusted server"
+                subtitle="Every tool asks you before it runs"
+                subtitleTone="warning"
+              />
+            ) : null}
+            {cli ? <Row key="cli" title="Added on the PC" subtitle="Its address and tokens are changed there" /> : null}
+          </Group>
+        )}
+
+        {inDetails && showAccount && (
+          <View style={{ gap: 8 }}>
+            {accountError && <Notice tone="warning">{accountError}</Notice>}
+            <Group title="ACCOUNT" testID="details-account">
+              {multi && !pending ? (
+                <Row
+                  key="nickname"
+                  title="Nickname"
+                  subtitle={cli ? `On the PC: pocket-agent mcp label ${i.id} <name>` : (i.label ?? 'Not set')}
+                  mono={cli}
+                  disabled={disabled}
+                  testID="account-rename"
+                  {...(cli ? {} : { onPress: () => setRename(i) })}
+                />
+              ) : null}
+              {multi && !pending && canBeDefault(i, data?.multiAccount === true) ? (
+                <Row
+                  key="default"
+                  title="Default for reading"
+                  subtitle={`Agents read this ${i.auth === 'google' && service === 'Gmail' ? 'inbox' : 'account'} when none is named`}
+                  right={
+                    <Toggle
+                      label="Default for reading"
+                      value={isDefault}
+                      disabled={disabled}
+                      testID="account-default"
+                      onChange={(on) =>
+                        void act('default', () => actions.setDefault(providerOf(i), on ? i.connectionId! : null))
+                      }
+                    />
+                  }
+                />
+              ) : null}
+              {googleSignedIn ? (
+                <Row
+                  key="google-access"
+                  title="Manage Google access"
+                  subtitle="Opens your Google Account"
+                  link
                   onPress={() => void WebBrowser.openBrowserAsync('https://myaccount.google.com/connections')}
                 />
-                <T variant="small" tone="muted">
-                  Revoking Google access can disconnect this account on your other PCs too.
-                </T>
-              </>
-            ) : (
-              <>
-                <T variant="small" tone="muted">
-                  {managedOff
-                    ? 'Signing in with Google needs a Windows PC with an up-to-date Pocket Agent. Update it on the PC (pocket-agent update), then come back here.'
-                    : 'Connect your Google account to this PC. You can add an optional account label afterward.'}
-                </T>
-                <Button
-                  label="Connect with Google"
-                  style={{ marginTop: 10 }}
-                  loading={busy === 'google'}
-                  disabled={disabled || (managedOff && ownClient !== true)}
-                  testID="google-sign-in"
-                  onPress={signIn}
-                />
-                {capabilitiesFor(providerOf(i)).authentication?.modes.includes('custom') && (
-                  <>
-                    <Button
-                      label="Advanced settings"
-                      variant="ghost"
-                      onPress={() => setAdvancedGoogle(!advancedGoogle)}
-                    />
-                    {advancedGoogle && (
-                      <>
-                        <Toggle
-                          label="Developers: use my own OAuth client"
-                          value={ownClient}
-                          onChange={(value) => setGoogleMode(value ? 'custom' : 'managed')}
-                        />
-                        <T variant="small" tone="muted">
-                          Only for developers who set up their own Google OAuth client on this PC. Leave this
-                          off to sign in with Google through Pocket Agent.
-                        </T>
-                      </>
-                    )}
-                  </>
-                )}
-              </>
-            )}
-          </Section>
+              ) : null}
+            </Group>
+          </View>
         )}
 
         {inDetails && slots.length > 0 && (
-          <Section title={slots.length === 1 ? 'TOKEN' : 'TOKENS'}>
-            {slots.map((s, n) => (
-              <View key={s.name}>
-                {n > 0 && <Divider />}
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 }}>
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <T variant="bodyMedium">{s.name}</T>
-                    <T variant="small" tone="muted">
-                      {s.set ? 'Set on the PC' : i.template === 'remote' ? 'Not set (optional)' : 'Not set'}
-                    </T>
-                  </View>
-                  {!cli && (
+          <Group
+            title={slots.length === 1 ? 'TOKEN' : 'TOKENS'}
+            footer={cli && slots[0] ? `Added on the PC: change it there with pocket-agent mcp secret set ${i.id} ${slots[0].name}` : undefined}
+          >
+            {slots.map((s) => (
+              <Row
+                key={s.name}
+                title={s.name}
+                subtitle={s.set ? 'Set on the PC' : i.template === 'remote' ? 'Not set (optional)' : 'Not set'}
+                right={
+                  cli ? null : (
                     <Button
                       label={s.set ? 'Replace' : 'Set'}
                       size="sm"
@@ -464,53 +631,53 @@ export function IntegrationDetailScreen({
                         })
                       }
                     />
-                  )}
-                </View>
-              </View>
+                  )
+                }
+              />
             ))}
-            {cli && slots[0] && (
-              <View style={{ gap: 6, marginTop: 6 }}>
-                <T variant="small" tone="muted">
-                  Added on the PC: change its token there.
-                </T>
-                <Command>{`pocket-agent mcp secret set ${i.id} ${slots[0].name}`}</Command>
-              </View>
-            )}
-          </Section>
+          </Group>
         )}
 
         {inDetails && (
-          <Section title="AGENTS">
-            {ALL_AGENTS.map((agent, n) => {
-              const pending = PENDING_AGENTS.includes(agent);
-              const on = agentEnabled(i.agents, agent);
+          <Group title="AGENTS" right={`${agentsOn} of ${ALL_AGENTS.length} on`} testID="details-agents">
+            {ALL_AGENTS.map((agent) => {
+              const held = PENDING_AGENTS.includes(agent);
               return (
-                <View key={agent}>
-                  {n > 0 && <Divider />}
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 }}>
-                    <View style={{ flex: 1, minWidth: 0 }}>
-                      <T variant="body">{agentProduct(agent)}</T>
-                      {pending && (
-                        <T variant="caption" tone="muted">
-                          Pending verification
-                        </T>
-                      )}
+                <Row
+                  key={agent}
+                  title={agentProduct(agent)}
+                  subtitle={held ? 'Not available yet' : null}
+                  subtitleTone="warning"
+                  left={
+                    <View
+                      style={{
+                        width: 30,
+                        height: 30,
+                        borderRadius: radius.md,
+                        backgroundColor: agentBackdrop(agent, dark),
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      <AgentLogo provider={agent} size={18} />
                     </View>
+                  }
+                  right={
                     <Toggle
                       label={agentProduct(agent)}
-                      value={on && !pending}
-                      disabled={disabled || pending}
+                      value={agentEnabled(i.agents, agent) && !held}
+                      disabled={disabled || held}
                       testID={`agent-${agent}`}
                       onChange={(next) => {
                         if (next && hasSensitiveTools(i)) setConfirmAgent(agent);
                         else setAgent(agent, next);
                       }}
                     />
-                  </View>
-                </View>
+                  }
+                />
               );
             })}
-          </Section>
+          </Group>
         )}
 
         {!inDetails && (
@@ -552,17 +719,34 @@ export function IntegrationDetailScreen({
         )}
 
         {inDetails && (
-          <Button
-            label={
-              pending ? 'Cancel adding this account' : multi ? 'Remove this account' : 'Remove integration'
+          <Group
+            testID="details-danger"
+            footer={
+              pending
+                ? undefined
+                : `Removing disconnects this ${multi ? 'account' : 'connector'} from every agent on ${device?.name ?? 'this PC'}.` +
+                  (i.auth === 'google' ? ' Revoking Google access can also disconnect it on your other PCs.' : '')
             }
-            variant="destructive"
-            size="lg"
-            full
-            disabled={disabled}
-            testID="integration-remove"
-            onPress={() => setConfirmRemove(i)}
-          />
+          >
+            {googleSignedIn ? (
+              <Row
+                key="signout"
+                title="Sign out of Google"
+                plain
+                disabled={disabled}
+                onPress={() => setConfirmSignOut(i)}
+              />
+            ) : null}
+            <Row
+              key="remove"
+              title={pending ? 'Cancel adding this account' : multi ? 'Remove account' : 'Remove connector'}
+              danger
+              plain
+              disabled={disabled}
+              testID="integration-remove"
+              onPress={() => setConfirmRemove(i)}
+            />
+          </Group>
         )}
       </ScrollView>
 

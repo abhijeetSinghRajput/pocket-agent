@@ -1,0 +1,37 @@
+import { ConnectorDirectoryResponse } from '@pocket-agent/protocol';
+import { keepPreviousData, useInfiniteQuery } from '@tanstack/react-query';
+import { API_URL, apiRequest, authHeaders } from '@/lib/api';
+
+/** One page of the connector directory (Milestone 9.3): 30 entries; the first page also has the category groups. */
+const PAGE = 30;
+
+/**
+ * The connector directory for one PC, page by page (infinite scroll): verified connectors first, then the
+ * hand-picked community list. A search or a category starts again from the top.
+ */
+export function useConnectorDirectory(deviceId: string, search: string, category: string | null) {
+  return useInfiniteQuery({
+    queryKey: ['connector-directory', deviceId, search, category ?? ''],
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) => {
+      const params = new URLSearchParams({ deviceId, limit: String(PAGE) });
+      if (search) params.set('search', search);
+      if (category) params.set('category', category);
+      if (pageParam) params.set('cursor', pageParam);
+      return apiRequest(`/connectors?${params}`, ConnectorDirectoryResponse, { signal });
+    },
+    getNextPageParam: (last) => last.nextCursor,
+    staleTime: 60_000,
+    // A new search or category keeps the current list on screen until its first page arrives.
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** A directory entry's icon, from our API (with this session; never from the publisher's site). */
+export function directoryIconSource(icon: string) {
+  return {
+    uri: `${API_URL}/connector-icons/${icon}.png`,
+    headers: authHeaders(),
+    cacheKey: `connector-icon-${icon}`,
+  };
+}

@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import {
   ACTIVE_CONNECTORS,
   catalogEntries,
@@ -14,28 +14,19 @@ import type {
   DirectoryEntry,
 } from '@pocket-agent/protocol';
 import { z } from 'zod';
-import { redisKey } from '../context.js';
 import type { Device } from '../generated/prisma/client.js';
 import { catalogFlags, managedGoogleAvailable } from './service.js';
 import { managedGoogleConfigured } from './google-broker.js';
 import type { NotifyServices } from '../notifications/service.js';
 
 /**
- * The connector directory (Milestone 9.2). Pocket Agent's verified connectors come from its own registry; community
- * servers come from the official MCP Registry, for discovery only. The registry is fetched here, never by the app,
- * one cached page at a time (it lists tens of thousands of servers), and everything it says is treated as untrusted:
- * validated, cleaned, and classified by what Pocket Agent can actually do with it.
+ * The connector directory (Milestones 9.2, 9.3). Pocket Agent's verified connectors come from its own registry; the
+ * community list is hand-picked: popular remote MCP servers (Streamable HTTP, fixed public https address) that
+ * answered a health check, one service each, with categories (assets/connector-directory.json, icons in
+ * assets/connector-icons). It is not reviewed by Pocket Agent, so a server from it is added as untrusted.
  */
 
 type Services = NotifyServices;
-
-export const DEFAULT_MCP_REGISTRY = 'https://registry.modelcontextprotocol.io/v0.1/servers';
-const PAGE_TTL_S = 3600;
-/** After a failed fetch, the registry isn't asked again for a minute (cached pages are still served). */
-const DOWN_TTL_S = 60;
-const MAX_REGISTRY_BYTES = 2_000_000;
-/** Registry pages fetched for one directory page, at most (entries we can't use are skipped, not counted). */
-const MAX_FETCHES = 3;
 
 // ---------------------------------------------------------------- cleaning external text and links
 
@@ -60,245 +51,6 @@ export function cleanHttps(value: unknown): string | undefined {
   } catch {
     return undefined;
   }
-}
-
-// ---------------------------------------------------------------- the registry's format (lenient: unknown fields are ignored)
-
-const Arg = z.object({
-  type: z.string(),
-  name: z.string().optional(),
-  value: z.string().optional(),
-  default: z.string().optional(),
-  isRequired: z.boolean().optional(),
-});
-const EnvVar = z.object({
-  name: z.string(),
-  isRequired: z.boolean().optional(),
-  isSecret: z.boolean().optional(),
-  default: z.string().optional(),
-});
-const RegistryServer = z.object({
-  server: z.object({
-    name: z.string(),
-    title: z.string().optional(),
-    description: z.string().optional(),
-    websiteUrl: z.string().optional(),
-    repository: z.object({ url: z.string().optional() }).optional(),
-    remotes: z
-      .array(
-        z.object({
-          type: z.string(),
-          url: z.string(),
-          headers: z.array(z.object({ name: z.string(), isRequired: z.boolean().optional() })).optional(),
-        }),
-      )
-      .optional(),
-    packages: z
-      .array(
-        z.object({
-          registryType: z.string(),
-          identifier: z.string(),
-          version: z.string().optional(),
-          transport: z.object({ type: z.string() }).optional(),
-          runtimeArguments: z.array(Arg).optional(),
-          packageArguments: z.array(Arg).optional(),
-          environmentVariables: z.array(EnvVar).optional(),
-        }),
-      )
-      .optional(),
-  }),
-  _meta: z.record(z.string(), z.unknown()).optional(),
-});
-type RegistryServer = z.infer<typeof RegistryServer>;
-
-const REGISTRY_NAME = /^[A-Za-z0-9.-]{1,100}\/[A-Za-z0-9._-]{1,100}$/;
-const HEADER = /^[A-Za-z0-9-]{1,64}$/;
-const ENV = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
-/** One argument of a command the owner copies: no spaces, quotes or shell characters. */
-const TOKEN = /^[A-Za-z0-9@._/:=+~^-]{1,200}$/;
-const NPM = /^(@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/;
-const PYPI = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
-const OCI = /^[a-z0-9][a-z0-9._/:@-]{0,199}$/;
-const VERSION = /^[0-9A-Za-z.+-]{1,64}$/;
-
-const slug = (text: string) =>
-  text
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '');
-
-/**
- * A PC id from a registry name: the server's own name, then its publisher, so common names don't collide with a
- * connection already on the PC (`io.github.acme/weather-mcp` → `weather_mcp_acme`, `ai.smithery/notion` →
- * `notion_smithery`). Deterministic, and always what `mcp add` accepts: 2–32 lower-case letters, digits or _,
- * starting with a letter. The publisher (the namespace's last part, up to 12 characters) is left out only when the
- * name already contains it.
- */
-export function cliId(name: string): string {
-  const [namespace = '', server = name] = name.includes('/') ? name.split('/', 2) : ['', name];
-  let base = slug(server);
-  if (!/^[a-z]/.test(base)) base = `mcp_${base}`.replace(/_+$/, '');
-  const publisher = slug(namespace.split('.').pop() ?? '')
-    .slice(0, 12)
-    .replace(/_+$/, '');
-  const named = publisher && !base.split('_').includes(publisher) ? publisher : '';
-  const room = named ? 32 - named.length - 1 : 32;
-  // A name too long to keep whole gets a short hash of the full registry name, so two long names that start alike
-  // (same publisher) still get different ids.
-  const cut = base.length > room;
-  const hash = cut ? `_${createHash('sha256').update(name).digest('hex').slice(0, 4)}` : '';
-  const head = base.slice(0, room - hash.length).replace(/_+$/, '') || 'mcp';
-  const id = named ? `${head}${hash}_${named}` : `${head}${hash}`;
-  return id.length >= 2 ? id : `${id}_mcp`;
-}
-
-type PcSetup = NonNullable<DirectoryEntry['pc']>;
-
-/** Arguments with fixed values become `--arg`; one the owner would have to type (required, no value) rules it out. */
-function fixedArgs(args: z.infer<typeof Arg>[] | undefined): string[] | null {
-  const out: string[] = [];
-  for (const a of args ?? []) {
-    const value = a.value ?? a.default;
-    if (value === undefined) {
-      if (a.isRequired) return null;
-      continue;
-    }
-    if (a.type === 'named') {
-      if (!a.name || !TOKEN.test(a.name)) return null;
-      out.push(a.name);
-    }
-    if (!TOKEN.test(value)) return null;
-    out.push(value);
-  }
-  return out;
-}
-
-/** The exact `pocket-agent mcp add` command for a stdio package (npm, PyPI, Docker); null if it can't be exact. */
-export function packageSetup(
-  id: string,
-  pkg: NonNullable<RegistryServer['server']['packages']>[number],
-): PcSetup | null {
-  if (pkg.transport && pkg.transport.type !== 'stdio') return null;
-  const version = pkg.version && VERSION.test(pkg.version) ? pkg.version : undefined;
-  const runtime = fixedArgs(pkg.runtimeArguments);
-  const after = fixedArgs(pkg.packageArguments);
-  if (!runtime || !after) return null;
-  const env = (pkg.environmentVariables ?? []).filter((e) => e.isRequired);
-  if (env.some((e) => !ENV.test(e.name))) return null;
-  let command: string;
-  let args: string[];
-  if (pkg.registryType === 'npm') {
-    if (!NPM.test(pkg.identifier) || pkg.identifier.length > 214) return null;
-    command = 'npx';
-    // npx needs -y to run without asking; a package that lists it (or --yes) among its own runtime arguments
-    // already has it, and those arguments are kept as they are.
-    const yes = runtime.includes('-y') || runtime.includes('--yes') ? [] : ['-y'];
-    args = [...yes, ...runtime, version ? `${pkg.identifier}@${version}` : pkg.identifier];
-  } else if (pkg.registryType === 'pypi') {
-    if (!PYPI.test(pkg.identifier)) return null;
-    command = 'uvx';
-    args = [...runtime, version ? `${pkg.identifier}==${version}` : pkg.identifier];
-  } else if (pkg.registryType === 'oci') {
-    if (!OCI.test(pkg.identifier)) return null;
-    const tagged = /[:@][^/]*$/.test(pkg.identifier);
-    const image = tagged || !version ? pkg.identifier : `${pkg.identifier}:${version}`;
-    // Docker passes on only the variables it is told about.
-    command = 'docker';
-    args = ['run', '-i', '--rm', ...env.flatMap((e) => ['-e', e.name]), ...runtime, image];
-  } else return null;
-  args.push(...after);
-  if (!args.every((a) => TOKEN.test(a))) return null;
-  const parts = [
-    'pocket-agent',
-    'mcp',
-    'add',
-    id,
-    '--command',
-    command,
-    ...args.flatMap((a) => ['--arg', a]),
-  ];
-  const fillIn: string[] = [];
-  const secrets: string[] = [];
-  for (const e of env) {
-    if (e.isSecret) {
-      parts.push('--secret-env', e.name);
-      secrets.push(e.name);
-    } else if (e.default !== undefined && TOKEN.test(e.default)) {
-      parts.push('--env', `${e.name}=${e.default}`);
-    } else {
-      parts.push('--env', `${e.name}=REPLACE_ME`);
-      fillIn.push(e.name);
-    }
-  }
-  return { command: parts.join(' '), fillIn, secrets };
-}
-
-/**
- * One registry server as a directory entry, or null when Pocket Agent can't offer it honestly: inactive, malformed,
- * a copy of a verified connector's own server (`foldHosts`), or with no address or package it can connect exactly.
- */
-export function communityEntry(raw: unknown, foldHosts: ReadonlySet<string>): DirectoryEntry | null {
-  const parsed = RegistryServer.safeParse(raw);
-  if (!parsed.success) return null;
-  const { server, _meta } = parsed.data;
-  if (!REGISTRY_NAME.test(server.name)) return null;
-  const official = _meta?.['io.modelcontextprotocol.registry/official'] as { status?: unknown } | undefined;
-  if (official?.status !== undefined && official.status !== 'active') return null;
-  const title = cleanText(server.title, 100) || cleanText(server.name.split('/').pop(), 100);
-  if (!title) return null;
-  const base = {
-    id: `mcp:${server.name}`,
-    source: 'community' as const,
-    title,
-    description: cleanText(server.description, 300),
-    ...(cleanHttps(server.websiteUrl) ? { website: cleanHttps(server.websiteUrl)! } : {}),
-    ...(cleanHttps(server.repository?.url) ? { repository: cleanHttps(server.repository?.url)! } : {}),
-  };
-  const id = cliId(server.name);
-
-  // A remote server: the newer transport first. Template addresses ({host}) can't be connected as they are.
-  const remotes = [...(server.remotes ?? [])].sort(
-    (a, b) => Number(b.type === 'streamable-http') - Number(a.type === 'streamable-http'),
-  );
-  for (const r of remotes) {
-    if (r.type !== 'streamable-http' && r.type !== 'sse') continue;
-    if (r.url.includes('{')) continue;
-    const url = cleanHttps(r.url);
-    if (!url) continue;
-    const host = mcpHost(url)!;
-    // A copy of a verified connector's server: the verified entry stands for it (the PC refuses it as custom too).
-    if (foldHosts.has(host)) return null;
-    const keys = (r.headers ?? []).filter((h) => h.isRequired).map((h) => h.name);
-    if (!keys.every((k) => HEADER.test(k))) continue;
-    // The phone can add Streamable HTTP servers and set an Authorization token; anything else is set up on the PC.
-    const phone = r.type === 'streamable-http' && keys.every((k) => k.toLowerCase() === 'authorization');
-    if (phone) {
-      const access: DirectoryAccess = keys.length ? 'needs_key' : 'connect';
-      return {
-        ...base,
-        access,
-        remote: { url, transport: 'streamable-http' },
-        ...(keys.length ? { keys } : {}),
-      };
-    }
-    const parts = ['pocket-agent', 'mcp', 'add', id, '--url', url];
-    if (r.type === 'sse') parts.push('--sse');
-    for (const k of keys) parts.push('--secret-header', k);
-    return {
-      ...base,
-      access: 'pc_only',
-      remote: { url, transport: r.type },
-      ...(keys.length ? { keys } : {}),
-      pc: { command: parts.join(' '), fillIn: [], secrets: keys },
-    };
-  }
-
-  // A package run on the PC: only with an exact command (never installed or run from the phone).
-  for (const pkg of server.packages ?? []) {
-    const pc = packageSetup(id, pkg);
-    if (pc) return { ...base, access: 'pc_only', pc };
-  }
-  return null;
 }
 
 // ---------------------------------------------------------------- verified connectors
@@ -359,127 +111,227 @@ export function verifiedEntries(
     });
 }
 
-// ---------------------------------------------------------------- the registry, one cached page at a time
+// ---------------------------------------------------------------- the hand-picked community list
 
-interface CachedPage {
-  entries: DirectoryEntry[];
-  next: string | null;
+const ASSETS = new URL('../../assets/', import.meta.url);
+
+const CuratedFile = z.object({
+  groups: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      categories: z.array(z.object({ id: z.string(), name: z.string() })),
+    }),
+  ),
+  connectors: z.array(
+    z.object({
+      id: z.string().regex(/^[a-z0-9-]{1,100}$/),
+      title: z.string(),
+      description: z.string(),
+      publisher: z.string(),
+      url: z.string(),
+      signIn: z.enum(['oauth', 'api_key', 'none', 'unknown']),
+      docs: z.string().optional(),
+      categories: z.array(z.string()),
+      interactive: z.boolean(),
+      icon: z.boolean(),
+    }),
+  ),
+});
+
+interface Curated {
+  entry: DirectoryEntry;
+  categories: ReadonlySet<string>;
+  /** Normalised title, and the title, description and publisher together, for search. */
+  name: string;
+  text: string;
+  nameGrams: ReadonlyArray<ReadonlySet<string>>;
+  textGrams: ReadonlyArray<ReadonlySet<string>>;
 }
 
-const CURSOR = /^[A-Za-z0-9._~/@:+-]{1,300}$/;
-const Cursor = z.object({ r: z.string().regex(CURSOR), s: z.string().max(80) });
+/** Lower case, accents removed, anything but letters and digits as single spaces. */
+export function normalize(text: string): string {
+  return text
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
 
-export const encodeCursor = (registryCursor: string, search: string) =>
-  `c1.${Buffer.from(JSON.stringify({ r: registryCursor, s: search })).toString('base64url')}`;
+function trigrams(word: string): Set<string> {
+  const padded = `  ${word} `;
+  const out = new Set<string>();
+  for (let i = 0; i + 3 <= padded.length; i++) out.add(padded.slice(i, i + 3));
+  return out;
+}
 
-/** The registry cursor inside ours, if it is well-formed and belongs to this search; else null. */
-export function decodeCursor(cursor: string, search: string): string | null {
-  if (!cursor.startsWith('c1.')) return null;
+const gramsOf = (text: string) => (text ? text.split(' ').map(trigrams) : []);
+
+/**
+ * How well a query word matches the best word of a text, 0–1: the share of the query word's trigrams found in it
+ * (like pg_trgm's word_similarity). "slakc" → "slack" 0.5, "gogle" → "google" 0.83.
+ */
+export function wordSimilarity(word: string, words: ReadonlyArray<ReadonlySet<string>>): number {
+  const grams = trigrams(word);
+  let best = 0;
+  for (const other of words) {
+    let common = 0;
+    for (const g of grams) if (other.has(g)) common++;
+    best = Math.max(best, common / grams.size);
+  }
+  return best;
+}
+
+/** A query word matches: as a word prefix when shorter than 3 letters, else as part of the text or fuzzily. */
+const FUZZY = 0.45;
+function wordMatches(word: string, c: Curated): boolean {
+  if (word.length < 3) return ` ${c.text}`.includes(` ${word}`);
+  return c.text.includes(word) || wordSimilarity(word, c.textGrams) >= FUZZY;
+}
+
+function score(words: string[], phrase: string, c: Curated): number {
+  let total = phrase === c.name ? 10 : c.name.startsWith(phrase) ? 4 : 0;
+  for (const w of words) total += 2 * wordSimilarity(w, c.nameGrams) + wordSimilarity(w, c.textGrams);
+  return total;
+}
+
+/** A query parameter that looks like a key, token or tracking id (e.g. `?tracker=zpka_…`, `?api_key=…`). */
+export function hasCredentialParam(url: string): boolean {
+  const { searchParams } = new URL(url);
+  for (const [name, value] of searchParams)
+    if (/key|token|secret|tracker|signature|password|auth/i.test(name) || /^(zpka|sk|pk)_/i.test(value))
+      return true;
+  return false;
+}
+
+function loadCurated(): { list: Curated[]; groups: NonNullable<ConnectorDirectoryResponse['groups']> } {
+  const file = CuratedFile.parse(
+    JSON.parse(readFileSync(new URL('connector-directory.json', ASSETS), 'utf8')),
+  );
+  const list: Curated[] = [];
+  for (const c of file.connectors) {
+    const url = cleanHttps(c.url);
+    // An address carrying a key in its query string is someone's credential: never listed.
+    if (!url || hasCredentialParam(url)) continue;
+    // A copy of a verified connector's server: the verified entry stands for it (the PC refuses it as custom too).
+    if (FOLD_HOSTS.has(mcpHost(url)!)) continue;
+    const website = cleanHttps(c.docs);
+    const entry: DirectoryEntry = {
+      id: `mcp:${c.id}`,
+      source: 'community',
+      access: c.signIn === 'api_key' ? 'needs_key' : 'connect',
+      title: cleanText(c.title, 100),
+      description: cleanText(c.description, 300),
+      remote: { url, transport: 'streamable-http' },
+      ...(website ? { website } : {}),
+      publisher: cleanText(c.publisher, 100),
+      ...(c.icon ? { icon: c.id } : {}),
+      categories: c.categories,
+      signIn: c.signIn,
+      interactive: c.interactive,
+    };
+    const name = normalize(c.title);
+    const text = normalize(`${c.title} ${c.description} ${c.publisher}`);
+    list.push({
+      entry,
+      categories: new Set(c.categories),
+      name,
+      text,
+      nameGrams: gramsOf(name),
+      textGrams: gramsOf(text),
+    });
+  }
+  const groups = file.groups
+    .map((g) => ({
+      id: g.id,
+      name: g.name,
+      categories: g.categories
+        .map((cat) => ({ ...cat, count: list.filter((c) => c.categories.has(cat.id)).length }))
+        .filter((cat) => cat.count > 0),
+    }))
+    .filter((g) => g.categories.length > 0);
+  return { list, groups };
+}
+
+let curated: ReturnType<typeof loadCurated> | null = null;
+/** The hand-picked list, read once. */
+export const curatedDirectory = () => (curated ??= loadCurated());
+
+/** A connector icon's file, if the list has one by that name. */
+export function curatedIconPath(id: string): URL | null {
+  if (!/^[a-z0-9-]{1,100}$/.test(id)) return null;
+  return curatedDirectory().list.some((c) => c.entry.icon === id)
+    ? new URL(`connector-icons/${id}.png`, ASSETS)
+    : null;
+}
+
+/** The community entries for a search and category, best match first ("Most used first" without a search). */
+export function curatedEntries(search: string, category?: string): DirectoryEntry[] {
+  const phrase = normalize(search);
+  const words = phrase ? [...new Set(phrase.split(' '))].slice(0, 8) : [];
+  const { list } = curatedDirectory();
+  const found = list.filter(
+    (c) => (!category || c.categories.has(category)) && words.every((w) => wordMatches(w, c)),
+  );
+  if (!words.length) return found.map((c) => c.entry);
+  return found
+    .map((c, rank) => ({ c, rank, score: score(words, phrase, c) }))
+    .sort((a, b) => b.score - a.score || a.rank - b.rank)
+    .map((x) => x.c.entry);
+}
+
+// ---------------------------------------------------------------- cursors
+
+const Cursor = z.object({
+  o: z.number().int().min(1).max(100_000),
+  s: z.string().max(80),
+  c: z.string().max(100),
+});
+
+export const encodeCursor = (offset: number, search: string, category = '') =>
+  `d1.${Buffer.from(JSON.stringify({ o: offset, s: search, c: category })).toString('base64url')}`;
+
+/** The offset inside our cursor, if it is well-formed and belongs to this search and category; else null. */
+export function decodeCursor(cursor: string, search: string, category = ''): number | null {
+  if (!cursor.startsWith('d1.')) return null;
   try {
     const c = Cursor.safeParse(JSON.parse(Buffer.from(cursor.slice(3), 'base64url').toString('utf8')));
-    return c.success && c.data.s === search ? c.data.r : null;
+    return c.success && c.data.s === search && c.data.c === category ? c.data.o : null;
   } catch {
     return null;
   }
 }
 
-export class DirectoryError extends Error {}
-
-async function registryPage(
-  ctx: Pick<Services, 'env' | 'redis'>,
-  base: string,
-  search: string,
-  cursor: string | null,
-  limit: number,
-  fetchFn: typeof fetch,
-): Promise<CachedPage> {
-  const key = redisKey(
-    ctx,
-    'mcp-directory',
-    createHash('sha256')
-      .update(`${search}\n${cursor ?? ''}\n${limit}`)
-      .digest('hex'),
-  );
-  const cached = await ctx.redis.get(key);
-  if (cached) return JSON.parse(cached) as CachedPage;
-  const down = redisKey(ctx, 'mcp-directory', 'down');
-  if (await ctx.redis.get(down)) throw new DirectoryError('registry recently unreachable');
-  const url = new URL(base);
-  url.searchParams.set('limit', String(limit));
-  url.searchParams.set('version', 'latest');
-  if (search) url.searchParams.set('search', search);
-  if (cursor) url.searchParams.set('cursor', cursor);
-  try {
-    const res = await fetchFn(url, {
-      headers: { accept: 'application/json', 'user-agent': 'PocketAgent-Directory/1' },
-      redirect: 'error',
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!res.ok) throw new DirectoryError(`registry answered ${res.status}`);
-    const text = await res.text();
-    if (text.length > MAX_REGISTRY_BYTES) throw new DirectoryError('registry page too large');
-    const body = z
-      .object({
-        servers: z.array(z.unknown()).max(200),
-        metadata: z.object({ nextCursor: z.string().nullish() }).partial().optional(),
-      })
-      .parse(JSON.parse(text));
-    const next = body.metadata?.nextCursor ?? null;
-    const page: CachedPage = {
-      entries: body.servers
-        .map((s) => communityEntry(s, FOLD_HOSTS))
-        .filter((e): e is DirectoryEntry => e !== null),
-      // A cursor we couldn't hand back safely ends the list here.
-      next: next && CURSOR.test(next) ? next : null,
-    };
-    await ctx.redis.set(key, JSON.stringify(page), 'EX', PAGE_TTL_S);
-    return page;
-  } catch (err) {
-    await ctx.redis.set(down, '1', 'EX', DOWN_TTL_S);
-    throw err instanceof DirectoryError ? err : new DirectoryError('registry unreachable or malformed');
-  }
-}
-
 /**
- * One page of the directory. The first page starts with the verified connectors that match; community entries
- * follow, page by page. If the registry can't be reached, verified entries are still listed (`community:
- * 'unavailable'`). An invalid cursor is refused (`null`).
+ * One page of the directory. The first page starts with the verified connectors that match (none in a category:
+ * they have none) and carries the category groups; community entries follow, page by page. An invalid cursor is
+ * refused (`null`).
  */
 export async function connectorDirectory(
-  ctx: Pick<Services, 'env' | 'redis'>,
+  ctx: Pick<Services, 'env'>,
   device: Pick<Device, 'agentVersion' | 'platform'>,
   q: ConnectorDirectoryQuery,
-  fetchFn: typeof fetch = fetch,
 ): Promise<ConnectorDirectoryResponse | null> {
   const search = q.search ?? '';
-  let registryCursor: string | null = null;
+  const category = q.category ?? '';
+  let offset = 0;
   if (q.cursor !== undefined) {
-    registryCursor = decodeCursor(q.cursor, search);
-    if (registryCursor === null) return null;
+    const decoded = decodeCursor(q.cursor, search, category);
+    if (decoded === null) return null;
+    offset = decoded;
   }
-  const items: DirectoryEntry[] = q.cursor === undefined ? verifiedEntries(ctx, device, search) : [];
-  const base = ctx.env.MCP_REGISTRY_URL;
-  if (base === 'off') return { items, nextCursor: null, community: 'off' };
-  let community = 0;
-  let next: string | null = registryCursor;
-  try {
-    for (let i = 0; i < MAX_FETCHES && community < q.limit; i++) {
-      const page = await registryPage(ctx, base, search, next, q.limit, fetchFn);
-      items.push(...page.entries);
-      community += page.entries.length;
-      next = page.next;
-      if (!next) break;
-    }
-  } catch {
-    // Nothing from the registry: verified entries only. Pages already gathered are kept, and the cursor points at
-    // the page that failed, so scrolling on retries it.
-    if (community === 0 && q.cursor === undefined)
-      return { items, nextCursor: null, community: 'unavailable' };
-    return {
-      items,
-      nextCursor: next ? encodeCursor(next, search) : null,
-      community: community ? 'ok' : 'unavailable',
-    };
-  }
-  return { items, nextCursor: next ? encodeCursor(next, search) : null, community: 'ok' };
+  const first = q.cursor === undefined;
+  const items: DirectoryEntry[] = first && !category ? verifiedEntries(ctx, device, search) : [];
+  if (ctx.env.CONNECTOR_DIRECTORY === 'off') return { items, nextCursor: null, community: 'off' };
+  const all = curatedEntries(search, category || undefined);
+  const page = all.slice(offset, offset + q.limit);
+  items.push(...page);
+  const next = offset + page.length;
+  return {
+    items,
+    nextCursor: next < all.length ? encodeCursor(next, search, category) : null,
+    community: 'ok',
+    ...(first ? { groups: curatedDirectory().groups } : {}),
+  };
 }

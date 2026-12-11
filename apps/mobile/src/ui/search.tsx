@@ -10,12 +10,15 @@ export function SearchField({
   label = 'Search',
   placeholder = 'Search',
   testID,
+  outline,
   ...input
 }: Omit<TextInputProps, 'value' | 'onChangeText'> & {
   value: string;
   onChangeText: (next: string) => void;
   /** What the field is for (read by screen readers). */
   label?: string;
+  /** A taller, outlined field (a screen's main search, like Browse connectors) instead of the filled pill. */
+  outline?: boolean;
 }) {
   const { c } = useTheme();
   return (
@@ -23,15 +26,17 @@ export function SearchField({
       style={{
         flexDirection: 'row',
         alignItems: 'center',
-        height: 40,
-        borderRadius: radius.full,
-        backgroundColor: c.muted,
-        paddingLeft: 12,
+        height: outline ? 52 : 40,
+        borderRadius: outline ? radius.lg : radius.full,
+        backgroundColor: outline ? 'transparent' : c.muted,
+        borderWidth: outline ? 1 : 0,
+        borderColor: c.border,
+        paddingLeft: outline ? 16 : 12,
         paddingRight: 4,
         gap: 8,
       }}
     >
-      <Search size={16} color={c.mutedForeground} strokeWidth={2} />
+      <Search size={outline ? 20 : 16} color={c.mutedForeground} strokeWidth={2} />
       <TextInput
         {...input}
         value={value}

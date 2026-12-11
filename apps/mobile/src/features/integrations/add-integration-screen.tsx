@@ -36,17 +36,31 @@ type Step = { kind: 'catalog' } | { kind: 'remote' } | { kind: 'warning'; name: 
  * connected the way its registry entry says (Google, a browser sign-in, a code, a key, or on the PC), and the
  * custom remote server.
  */
-export function AddIntegrationScreen({ deviceId }: { deviceId: string }) {
+export function AddIntegrationScreen({
+  deviceId,
+  remote,
+}: {
+  deviceId: string;
+  /** A community server picked in Browse connectors (9.3): opens on its untrusted-server warning. */
+  remote?: { name: string; url: string };
+}) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { state } = useIntegrations(deviceId);
   const actions = useIntegrationActions(deviceId);
-  const [step, setStep] = useState<Step>({ kind: 'catalog' });
+  // A picked server's address is checked like a typed one; one the app refuses opens the form to show why.
+  const [step, setStep] = useState<Step>(() =>
+    remote
+      ? remoteUrlProblem(remote.url)
+        ? { kind: 'remote' }
+        : { kind: 'warning', ...remote }
+      : { kind: 'catalog' },
+  );
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [name, setName] = useState('');
-  const [url, setUrl] = useState('');
+  const [name, setName] = useState(remote?.name ?? '');
+  const [url, setUrl] = useState(remote?.url ?? '');
   const [pcOnly, setPcOnly] = useState<string | null>(null);
   const data = state.data;
   const blocked = data ? changesBlocked(data) : null;

@@ -39,6 +39,7 @@ import {
   useChatWaiting,
   useHiddenCommands,
 } from '@/features/chat/waiting';
+import { ChatConnectorsProvider } from '@/features/chat/chat-connectors';
 import { AgentName, ChatMessages, EditContext, RetryContext, WaitingReason } from '@/features/chat/messages';
 import { SessionInfo } from '@/features/chat/session-info';
 import { thumbUrl } from '@/features/chat/sent-attachments';
@@ -588,6 +589,7 @@ export function ChatScreen({ id }: { id: string }) {
             </View>
           ) : (
             <AgentName.Provider value={agentName(state.data?.provider)}>
+              <ChatConnectorsProvider deviceId={s.deviceId}>
               <WaitingReason.Provider value={waitingReason}>
                 <RetryContext.Provider value={retry}>
                   <EditContext.Provider value={editWaiting}>
@@ -622,6 +624,7 @@ export function ChatScreen({ id }: { id: string }) {
                   </EditContext.Provider>
                 </RetryContext.Provider>
               </WaitingReason.Provider>
+              </ChatConnectorsProvider>
             </AgentName.Provider>
           )}
 

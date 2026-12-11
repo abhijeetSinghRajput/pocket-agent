@@ -141,7 +141,16 @@ describe('runs of tool calls stay one row', () => {
     const events = [
       user('build', 0),
       ev('agent.tool.started', { toolName: 'Bash', toolUseId: 'f', input: '{"command":"pnpm build"}' }, 10),
-      ev('agent.tool.failed', { toolName: 'Bash', toolUseId: 'f', input: '{}', error: 'Building…\nchunk 1\nError: Cannot find module x\nExit code 1' }, 20),
+      ev(
+        'agent.tool.failed',
+        {
+          toolName: 'Bash',
+          toolUseId: 'f',
+          input: '{}',
+          error: 'Building…\nchunk 1\nError: Cannot find module x\nExit code 1',
+        },
+        20,
+      ),
     ];
     const activity = buildChat(events, [], { compact: true }).find((i) => i.kind === 'activity');
     expect(activity).toMatchObject({ state: 'failed', errorPreview: 'Error: Cannot find module x' });
@@ -153,7 +162,11 @@ describe('runs of tool calls stay one row', () => {
       ...run('bg', 10),
       reply('Started the build.', 20),
       ev('agent.worker.updated', { toolUseId: 'bg', status: 'failed' }, 30),
-      ev('agent.worker.updated', { toolUseId: 'x', status: 'done', summary: 'Background command "Run tests" completed (exit code 0)' }, 40),
+      ev(
+        'agent.worker.updated',
+        { toolUseId: 'x', status: 'done', summary: 'Background command "Run tests" completed (exit code 0)' },
+        40,
+      ),
     ];
     const notes = buildChat(events, [], { compact: true }).filter((i) => i.kind === 'notice');
     expect(notes).toMatchObject([
@@ -174,7 +187,8 @@ describe('error preview of a failed run', () => {
           toolName: 'Bash',
           toolUseId: 'g',
           input: '{}',
-          error: 'Enumerating objects: 5\nremote: - Push cannot contain secrets\nerror: failed to push some refs',
+          error:
+            'Enumerating objects: 5\nremote: - Push cannot contain secrets\nerror: failed to push some refs',
         },
         20,
       ),
@@ -188,14 +202,21 @@ describe('links under a folded run stay quiet', () => {
   const runWith = (output: string) => {
     const events = [
       user('go', 0),
-      ev('agent.tool.started', { toolName: 'Bash', toolUseId: 'x', input: '{"command":"node check.mjs"}' }, 10),
+      ev(
+        'agent.tool.started',
+        { toolName: 'Bash', toolUseId: 'x', input: '{"command":"node check.mjs"}' },
+        10,
+      ),
       ev('agent.tool.completed', { toolName: 'Bash', toolUseId: 'x', input: '{}', output }, 20),
     ];
     return buildChat(events, [], { compact: true }).find((i) => i.kind === 'activity');
   };
 
   it('does not call a list of sign-in pages a sign-in to do', () => {
-    const output = Array.from({ length: 30 }, (_, i) => `ok ${i} https://app${i}.example.com/login?next=/`).join('\n');
+    const output = Array.from(
+      { length: 30 },
+      (_, i) => `ok ${i} https://app${i}.example.com/login?next=/`,
+    ).join('\n');
     const activity = runWith(output);
     expect(activity).not.toHaveProperty('actionLink');
     expect(activity).not.toHaveProperty('links');
@@ -209,12 +230,80 @@ describe('links under a folded run stay quiet', () => {
   it('names a background command by its description, never by a shell line', () => {
     const events = [
       user('go', 0),
-      ev('agent.worker.updated', { toolUseId: 'w', status: 'done', summary: 'Background command "until grep -q x /tmp/a.log; do sleep 3; done" completed (exit code 0)' }, 10),
-      ev('agent.worker.updated', { toolUseId: 'v', status: 'done', summary: 'Background command "Run tests" completed (exit code 0)' }, 20),
+      ev(
+        'agent.worker.updated',
+        {
+          toolUseId: 'w',
+          status: 'done',
+          summary:
+            'Background command "until grep -q x /tmp/a.log; do sleep 3; done" completed (exit code 0)',
+        },
+        10,
+      ),
+      ev(
+        'agent.worker.updated',
+        { toolUseId: 'v', status: 'done', summary: 'Background command "Run tests" completed (exit code 0)' },
+        20,
+      ),
     ];
-    expect(buildChat(events, [], { compact: true }).filter((i) => i.kind === 'notice').map((i) => i.kind === 'notice' && i.text)).toEqual([
+    expect(
+      buildChat(events, [], { compact: true })
+        .filter((i) => i.kind === 'notice')
+        .map((i) => i.kind === 'notice' && i.text),
+    ).toEqual([
       'Background command completed (exit code 0)',
       'Background command "Run tests" completed (exit code 0)',
     ]);
+  });
+});
+describe('chat approval progress inside a run of tool calls', () => {
+  const mcp = (id: string, ms: number) => [
+    ev('agent.tool.started', { toolName: 'mcp__pa_gmail_hm5888xb__label_thread', toolUseId: id }, ms),
+    ev(
+      'agent.tool.completed',
+      { toolName: 'mcp__pa_gmail_hm5888xb__label_thread', toolUseId: id, output: 'ok' },
+      ms + 1,
+    ),
+  ];
+  const progress = (used: number, ms: number) =>
+    ev(
+      'agent.output',
+      { role: 'system', text: `Gmail · organise: ${used} done in this chat (approval ends in 17 min).` },
+      ms,
+    );
+
+  it('keeps one block across progress lines and strip updates, with the connection it used', () => {
+    const events = [
+      user('organise', 0),
+      ...mcp('a', 10),
+      progress(1306, 20),
+      ev('agent.grants.updated', { grants: [] }, 21),
+      ...mcp('b', 30),
+      progress(1311, 40),
+      ...mcp('c', 50),
+      reply('Social: 150. Next.', 60),
+    ];
+    const items = buildChat(events, [], { compact: true });
+    expect(shape(items)).toEqual(['> organise', '[3 tool calls]', 'Social: 150. Next.']);
+    const block = items.find((i) => i.kind === 'activity');
+    expect(block?.kind === 'activity' && block.connectors).toEqual(['gmail_hm5888xb']);
+    expect(items.some((i) => i.kind === 'notice')).toBe(false);
+  });
+
+  it('an approval ending still shows in the chat', () => {
+    const events = [
+      ...mcp('a', 10),
+      ev(
+        'agent.output',
+        {
+          role: 'system',
+          text: 'Gmail · organise: chat approval used up after 5 done. More of these will ask again.',
+        },
+        20,
+      ),
+      ...mcp('b', 30),
+    ];
+    const items = buildChat(events, [], { compact: true });
+    expect(items.filter((i) => i.kind === 'activity')).toHaveLength(2);
   });
 });

@@ -45,6 +45,8 @@ export const ChatActivitySummary = ChatHistoryTurn.pick({
   actionLink: z.string().max(2048).optional(),
   /** How the run ended in one line ("Published pkg@1.2.0"), shown under its folded row. */
   result: z.string().max(200).optional(),
+  /** Connection handles (`pa_<id>`) whose tools ran in the run: the row shows their icons. */
+  connectors: z.array(z.string().max(80)).max(8).optional(),
 });
 const ChatTimelineEntry = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('message'), id: z.uuid() }),

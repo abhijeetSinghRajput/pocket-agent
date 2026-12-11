@@ -59,5 +59,19 @@ export function splitActivityBlocks<T extends { eventType: string; payload: unkn
   return segments;
 }
 
-/** "Thought for 2s" and "Subagent X started/finished": notes about the work, never a row of their own. */
-export const QUIET_NOTE = /^(Thought for (\d+m )?\d+s|Subagent \S+ (started|finished))$/;
+/**
+ * "Thought for 2s", "Subagent X started/finished" and a chat approval's progress ("Gmail · organise:
+ * 39 done in this chat (approval ends in 12 min).", also on the strip at the top): notes about the
+ * work, never a row of their own. An approval ending still shows.
+ */
+export const QUIET_NOTE =
+  /^(Thought for (\d+m )?\d+s|Subagent \S+ (started|finished)|.+ · .+: \d+ done in this chat(, \d+ more allowed)? \(approval ends in \d+ min\)\.)$/;
+
+/**
+ * The connection handle of a Claude bridge tool `mcp__pa_<id>__<tool>` (agent server `pa_<id>`),
+ * and the tool's own name; null for any other tool.
+ */
+export function bridgeToolOf(toolName: string): { connection: string; tool: string } | null {
+  const m = /^mcp__pa_(.+?)__(.+)$/.exec(toolName);
+  return m ? { connection: m[1]!, tool: m[2]! } : null;
+}

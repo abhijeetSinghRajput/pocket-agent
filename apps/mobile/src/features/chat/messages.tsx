@@ -8,6 +8,7 @@ import {
   executionIndicator,
   executionStepText,
   activityDetailPath,
+  bridgeToolOf,
   projectedActivitySteps,
   executionToolIndicator,
   isQueued,
@@ -92,6 +93,7 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ConnectorMarks } from '@/features/chat/chat-connectors';
 import { MatchAnchor, SearchQuery, useMark } from '@/features/chat/search-mark';
 import { Markdown } from '@/features/chat/markdown';
 import { PixelSpinner } from '@/features/chat/pixel-spinner';
@@ -1230,6 +1232,8 @@ function ActivityTool({ item }: { item: Of<'tool'> }) {
           : Wrench;
   const statusColor =
     item.state === 'running' ? c.mutedForeground : item.state === 'done' ? c.success : c.destructive;
+  // A connection's tool: its icon (or name) and the tool's own name, not `mcp__pa_<id>__<tool>`.
+  const bridge = bridgeToolOf(item.toolName);
   return (
     <View style={{ gap: 6 }}>
       <Press
@@ -1239,10 +1243,16 @@ function ActivityTool({ item }: { item: Of<'tool'> }) {
         onPress={() => setExpanded((value) => !value)}
         style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingVertical: 7 }}
       >
-        <ActionIcon color={statusColor} size={18} style={{ marginTop: 2 }} />
+        {bridge ? (
+          <View style={{ marginTop: 1 }}>
+            <ConnectorMarks handles={[bridge.connection]} size={20} />
+          </View>
+        ) : (
+          <ActionIcon color={statusColor} size={18} style={{ marginTop: 2 }} />
+        )}
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
           <T variant="smallMedium" tone={failed ? 'danger' : undefined}>
-            {item.toolName}
+            {bridge ? bridge.tool.replace(/_/g, ' ') : item.toolName}
             {failed ? ' (failed)' : ''}
           </T>
           {!!item.target && (
@@ -1328,6 +1338,9 @@ function ActivityRow({ item }: { item: Of<'activity'> }) {
   const steps = target ? (detail.data ? projectedActivitySteps(detail.data) : []) : item.steps;
   const indicator = item.indicator ?? executionIndicator({ ...item, steps });
   const status = indicator?.label ?? (item.state === 'failed' ? 'Failed' : 'Completed');
+  const connectors = item.connectors ?? [];
+  // With the connections' icons in front, "24 tool calls" reads as "24 calls".
+  const title = connectors.length ? item.title.replace(/ tool call/g, ' call') : item.title;
   // Only a run that ended in failure says why under it; a step that failed and was fixed is history.
   const errorPreview =
     item.state === 'failed' ? item.errorPreview?.replace(/^Exit code (?:-?\d+|\?)$/i, '') : undefined;
@@ -1343,8 +1356,9 @@ function ActivityRow({ item }: { item: Of<'activity'> }) {
       >
         {/* One quiet line, as in ChatGPT or Claude: what it did, and a way in. */}
         {indicator && <PixelSpinner phase={indicator.phase} size={14} />}
+        <ConnectorMarks handles={connectors} size={18} />
         <T variant="small" tone="muted" numberOfLines={1} style={{ flexShrink: 1 }}>
-          {indicator ? indicator.label : item.title}
+          {indicator ? indicator.label : title}
         </T>
         {!indicator && item.failed > 0 && (
           <T variant="small" style={{ color: alpha(c.destructive, 0.85) }}>
@@ -1370,7 +1384,7 @@ function ActivityRow({ item }: { item: Of<'activity'> }) {
           {item.links?.map((url) => <RunLink key={url} url={url} />)}
         </View>
       )}
-      <Sheet open={open} onClose={() => setOpen(false)} title={item.title} description={status}>
+      <Sheet open={open} onClose={() => setOpen(false)} title={title} description={status}>
         <ScrollView
           style={{ maxHeight: 480 }}
           contentContainerStyle={{ gap: 10 }}

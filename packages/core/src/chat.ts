@@ -2,7 +2,7 @@ import type { AgentEventDto, CommandDto } from '@pocket-agent/protocol';
 import { isControl } from './commands.js';
 import { spanText } from './format.js';
 import { AttachmentRefs, WITHDRAWN, type AttachmentRef } from '@pocket-agent/protocol';
-import { QUIET_NOTE, splitActivityBlocks } from './activity-blocks.js';
+import { bridgeToolOf, QUIET_NOTE, splitActivityBlocks } from './activity-blocks.js';
 import { outputLinks, outputResult } from './activity-highlights.js';
 import type { ExecutionIndicator } from './execution-activity.js';
 
@@ -251,6 +251,8 @@ export interface ExecutionActivity {
   actionLink?: string;
   /** How it ended in one line ("Published pkg@1.2.0", "12 passed"), shown under the folded row. */
   result?: string;
+  /** Pocket Agent connections (`pa_<id>` handles) whose tools ran in it, in order of first use. */
+  connectors?: string[];
   steps: ExecutionStep[];
   indicator?: ExecutionIndicator;
   detail?: { sessionId: string; turnId: string; version: string; block?: boolean };
@@ -299,7 +301,8 @@ export function permissionMessage(item: Extract<ChatItem, { kind: 'permission' }
     heading: item.reason || `Allow ${agent} to ${action}?`,
     shell,
     status,
-    hasDisclosure: !!item.target || (item.reason?.length ?? 0) > 120 || (item.reason?.split('\n').length ?? 0) > 3,
+    hasDisclosure:
+      !!item.target || (item.reason?.length ?? 0) > 120 || (item.reason?.split('\n').length ?? 0) > 3,
     openLabel: item.target && shell ? 'View command' : 'View details',
     closeLabel: item.target && shell ? 'Hide command' : 'Hide details',
   };
@@ -672,6 +675,9 @@ export function summarizeActivityBlock(events: AgentEventDto[], open: boolean): 
   ).length;
   const edits = steps.filter((step) => EDIT_TOOLS.has(step.toolName)).length;
   const other = steps.length - reads - commands - edits;
+  const connectors = [
+    ...new Set(steps.flatMap((step) => bridgeToolOf(step.toolName)?.connection ?? [])),
+  ].slice(0, 8);
   const outputs = steps.filter((step) => step.state !== 'running').map((step) => step.output);
   const { links } = outputLinks(outputs);
   // What is still open is decided by the last step: a sign-in it asked for, or the error it ended on.
@@ -704,6 +710,7 @@ export function summarizeActivityBlock(events: AgentEventDto[], open: boolean): 
     ...(links.length ? { links } : {}),
     ...(actionLink ? { actionLink } : {}),
     ...(result ? { result } : {}),
+    ...(connectors.length ? { connectors } : {}),
     steps,
   };
 }
@@ -721,7 +728,9 @@ function errorLine(tool: Extract<ChatItem, { kind: 'tool' }>): string {
   // A cause ("Push cannot contain secrets", "Cannot find module x") beats the generic last word
   // ("error: failed to push some refs"); the first cause is usually the one that started it.
   const cause = lines.find((l) =>
-    /\b(cannot|can't|denied|declined|rejected|violations?|not found|no such|unauthori[sz]ed|forbidden)\b/i.test(l),
+    /\b(cannot|can't|denied|declined|rejected|violations?|not found|no such|unauthori[sz]ed|forbidden)\b/i.test(
+      l,
+    ),
   );
   const named = lines.findLast((l) => /\b(error|failed|failure|fatal|unable)\b/i.test(l));
   return (cause ?? named ?? lines[0] ?? `${tool.toolName} failed`).slice(0, 180);
@@ -750,7 +759,10 @@ export function workerNotice(
   const what = tool?.target.split(/\r?\n/, 1)[0]?.trim().slice(0, 80) ?? '';
   const verb = status === 'done' ? 'finished' : status;
   const text = summary || (what ? `Background task ${verb}: ${what}` : `Background task ${verb}`);
-  return { text: text.slice(0, 240), tone: status === 'failed' ? 'danger' : status === 'done' ? 'success' : 'muted' };
+  return {
+    text: text.slice(0, 240),
+    tone: status === 'failed' ? 'danger' : status === 'done' ? 'success' : 'muted',
+  };
 }
 
 /** A thinking-time or subagent note: part of the work, folded into the run of calls around it. */

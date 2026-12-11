@@ -99,7 +99,8 @@ function canonicalTimeline(
     if (segment.kind === 'quiet') {
       // Not a row, but a request's answer: the app reads it to show "Allowed" on the request.
       const { id, createdAt, eventType } = segment.event;
-      return eventType === 'agent.permission.resolved' && !asks.has(str(payloadOf(segment.event)['requestId']))
+      return eventType === 'agent.permission.resolved' &&
+        !asks.has(str(payloadOf(segment.event)['requestId']))
         ? [{ id, sessionId, createdAt, kind: 'event' }]
         : [];
     }
@@ -121,7 +122,7 @@ function canonicalTimeline(
       ),
     );
     const activity = summarizeActivityBlock(events, segment.open);
-    const { title, state, failed, errorPreview, links, actionLink, result } = activity;
+    const { title, state, failed, errorPreview, links, actionLink, result, connectors } = activity;
     const indicator = executionIndicator(activity);
     const version = createHash('sha256')
       .update(events.map((event) => `${event.id}:${event.payload['toolUseId'] ?? ''}`).join('\n'))
@@ -142,6 +143,7 @@ function canonicalTimeline(
           ...(links?.length ? { links } : {}),
           ...(actionLink ? { actionLink } : {}),
           ...(result ? { result } : {}),
+          ...(connectors ? { connectors } : {}),
           ...(indicator ? { indicator } : {}),
         },
       },

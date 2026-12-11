@@ -711,8 +711,13 @@ function errorLine(tool: Extract<ChatItem, { kind: 'tool' }>): string {
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter((l) => l && !/^\[stderr\]$/.test(l) && !/^Exit code (-?\d+|\?)$/i.test(l));
-  const named = lines.findLast((l) => /\b(error|failed|failure|denied|not found|cannot|unable|fatal)\b/i.test(l));
-  return (named ?? lines[0] ?? `${tool.toolName} failed`).slice(0, 180);
+  // A cause ("Push cannot contain secrets", "Cannot find module x") beats the generic last word
+  // ("error: failed to push some refs"); the first cause is usually the one that started it.
+  const cause = lines.find((l) =>
+    /\b(cannot|can't|denied|declined|rejected|violations?|not found|no such|unauthori[sz]ed|forbidden)\b/i.test(l),
+  );
+  const named = lines.findLast((l) => /\b(error|failed|failure|fatal|unable)\b/i.test(l));
+  return (cause ?? named ?? lines[0] ?? `${tool.toolName} failed`).slice(0, 180);
 }
 
 /** A background task's end as a line in the chat ("Background task failed: pnpm build"). */

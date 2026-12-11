@@ -161,3 +161,24 @@ describe('runs of tool calls stay one row', () => {
     ]);
   });
 });
+
+describe('error preview of a failed run', () => {
+  it('names the cause, not only that it failed', () => {
+    const events = [
+      user('push', 0),
+      ev('agent.tool.started', { toolName: 'Bash', toolUseId: 'g', input: '{"command":"git push"}' }, 10),
+      ev(
+        'agent.tool.failed',
+        {
+          toolName: 'Bash',
+          toolUseId: 'g',
+          input: '{}',
+          error: 'Enumerating objects: 5\nremote: - Push cannot contain secrets\nerror: failed to push some refs',
+        },
+        20,
+      ),
+    ];
+    const activity = buildChat(events, [], { compact: true }).find((i) => i.kind === 'activity');
+    expect(activity).toMatchObject({ errorPreview: 'remote: - Push cannot contain secrets' });
+  });
+});

@@ -20,6 +20,7 @@ import type { ManagedRuntime } from '../types.js';
 import { antigravityCommand } from './detect.js';
 import {
   acpServers,
+  canonicalBridgeTool,
   isTerminalPreparation,
   type AgentIntegrations,
   type ChatServers,
@@ -372,7 +373,11 @@ export class AcpSessions implements ManagedRuntime {
     if (model && model !== c.model) {
       const modelId = this.profile.toAgentModel?.(model, c.models) ?? model;
       await (c.modelOption
-        ? client.request('session/set_config_option', { sessionId: c.id, configId: c.modelOption, value: modelId })
+        ? client.request('session/set_config_option', {
+            sessionId: c.id,
+            configId: c.modelOption,
+            value: modelId,
+          })
         : client.request('session/set_model', { sessionId: c.id, modelId }));
       c.model = model;
       this.registry.setMetadata(c.id, { model });
@@ -537,7 +542,7 @@ export class AcpSessions implements ManagedRuntime {
     if (!shown && status === 'pending' && !hasDetail(call)) return;
     if (!shown) {
       this.flushText(c);
-      shown = describeTool(call);
+      shown = describeChatTool(c, id, call);
       c.tools.set(id, shown);
       this.registry.event(c.id, 'agent.tool.started', { toolUseId: id, ...shown });
     }
@@ -570,7 +575,7 @@ export class AcpSessions implements ManagedRuntime {
     const call = mergeCall(c.calls.get(toolCallId), (params['toolCall'] ?? {}) as Json);
     if (toolCallId) c.calls.set(toolCallId, call);
     noteTitle(c, toolCallId, (params['toolCall'] ?? {}) as Json);
-    let what = c.tools.get(toolCallId) ?? describeTool(call);
+    let what = c.tools.get(toolCallId) ?? describeChatTool(c, toolCallId, call);
     if (what.toolName === 'Bash') {
       const preview = this.terminalPreview?.(this.profile.provider, c.id, requestTarget(describeTool(call)));
       if (preview) what = { ...what, input: summarizeToolInput('Bash', { command: preview }) };
@@ -711,6 +716,18 @@ export function describeTool(u: Json): { toolName: string; input: string } {
 
 /** A tool call's details so far, with what an update adds (empty values never replace known ones). */
 /** Keeps every title a tool call was given. */
+/**
+ * A tool call as `describeTool` shows it, with one of this chat's Pocket Agent connections named
+ * `mcp__pa_<id>__<tool>` whatever form the agent used ("Run mcp_pa_x_tool", "pa_x-tool: tool",
+ * "pa_x_tool"), so the app can show the connection's icon.
+ */
+function describeChatTool(c: Chat, toolCallId: string, call: Json): { toolName: string; input: string } {
+  const what = describeTool(call);
+  if (!c.mcp) return what;
+  const name = canonicalBridgeTool([what.toolName, ...titlesOf(c, toolCallId, call)], c.mcp.servers);
+  return name ? { ...what, toolName: name } : what;
+}
+
 function noteTitle(c: Chat, toolCallId: string, u: Json): void {
   if (!toolCallId) return;
   for (const key of ['title', 'name'] as const) {
@@ -764,7 +781,12 @@ function toolOutput(u: Json): string {
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 
 /** A select config option of an ACP session (ACP's newer way to offer models and modes). */
-type AcpConfigOption = { id?: unknown; category?: unknown; currentValue?: unknown; options?: Array<{ value?: unknown }> };
+type AcpConfigOption = {
+  id?: unknown;
+  category?: unknown;
+  currentValue?: unknown;
+  options?: Array<{ value?: unknown }>;
+};
 
 /** The session's model option, when it offers its models that way (OpenCode). */
 export function modelConfigOption(

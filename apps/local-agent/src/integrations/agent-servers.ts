@@ -155,6 +155,20 @@ export function bridgeToolFromTitle(
   return null;
 }
 
+/**
+ * A bridge tool's name in one form for every agent, Claude's `mcp__pa_<id>__<tool>` (as Codex
+ * reports it too), read from whatever names the agent gave the call; null for any other tool. The
+ * app reads the connection from it (its icon on the chat's tool rows).
+ */
+export function canonicalBridgeTool(names: Iterable<string>, servers: McpServerSpec[]): string | null {
+  const serverNames = servers.map((s) => s.name);
+  for (const name of names) {
+    const hit = bridgeToolFromTitle(name, serverNames);
+    if (hit) return `mcp__${hit.server}__${hit.tool}`;
+  }
+  return null;
+}
+
 /** A Claude tool name `mcp__pa_<id>__<tool>` of one of this chat's bridge servers. */
 export function isClaudeBridgeTool(toolName: string, servers: McpServerSpec[]): boolean {
   return servers.some(

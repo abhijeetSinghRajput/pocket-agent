@@ -11,6 +11,7 @@ import {
   AgentIntegrations,
   bridgeLauncher,
   bridgeToolFromTitle,
+  canonicalBridgeTool,
   claudeServers,
   codexConfig,
   isClaudeBridgeTool,
@@ -694,3 +695,25 @@ describe('end to end on the PC: gateway + phone approvals + a Gmail-like server'
 
 // Keep the scope import used for the Gmail template.
 void GMAIL_SCOPES;
+
+describe('connection tools in one form for every agent (icons in the app)', () => {
+  const servers = ['pa_gmail', 'pa_gmail_hm5888xb', 'pocket_agent_terminal'].map((name) => ({
+    name,
+    integration: name.slice(3),
+    command: 'x',
+    args: [],
+  }));
+  it.each([
+    ['Claude / Codex', 'mcp__pa_gmail_hm5888xb__label_thread'],
+    ['Antigravity', 'Run mcp_pa_gmail_hm5888xb_label_thread'],
+    ['Cursor', 'pa_gmail_hm5888xb-label_thread: label_thread'],
+    ['Copilot', 'pa_gmail_hm5888xb-label_thread'],
+    ['OpenCode', 'pa_gmail_hm5888xb_label_thread'],
+  ])('%s', (_agent, name) => {
+    expect(canonicalBridgeTool([name], servers)).toBe('mcp__pa_gmail_hm5888xb__label_thread');
+  });
+  it('a short handle and other tools', () => {
+    expect(canonicalBridgeTool(['pa_gmail_search_threads'], servers)).toBe('mcp__pa_gmail__search_threads');
+    expect(canonicalBridgeTool(['Bash', 'read_file'], servers)).toBeNull();
+  });
+});

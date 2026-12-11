@@ -1,16 +1,18 @@
-import { connectorIcon, type IconRef } from '@pocket-agent/core';
+import { connectorIcon, mcpHost, type IconRef } from '@pocket-agent/core';
 import { Image } from 'expo-image';
 import { Plug } from 'lucide-react-native';
 import { useState } from 'react';
 import { View } from 'react-native';
 import { Path, Svg } from 'react-native-svg';
+import { directoryHostIconSource } from '@/lib/connector-directory';
 import { iconSource } from '@/lib/integrations';
 import { radius, useTheme } from '@/lib/theme';
 
 /**
  * A connector's icon (docs/mcp-integrations-m6-plan.md §3): the reviewed brand mark for verified
  * hosts/templates, else the server's own icon (validated on the PC, served by our API by hash, with this
- * session), else the generic one. The same rules as the web dashboard (core `connectorIcon`).
+ * session), else the generic one. The same rules as the web dashboard (core `connectorIcon`). In place of the
+ * generic one, a server from Browse connectors shows its Browse icon (9.3; by host, from our API).
  */
 export function ConnectorIcon({
   integration,
@@ -21,6 +23,7 @@ export function ConnectorIcon({
 }) {
   const { c, dark } = useTheme();
   const [failed, setFailed] = useState(false);
+  const [hostFailed, setHostFailed] = useState(false);
   const view = connectorIcon(
     { template: integration.template, url: integration.url, icons: integration.icons ?? [] },
     dark ? 'dark' : 'light',
@@ -67,6 +70,22 @@ export function ConnectorIcon({
           contentFit="contain"
           cachePolicy="disk"
           onError={() => setFailed(true)}
+          accessibilityIgnoresInvertColors
+        />
+      </View>
+    );
+  }
+  const host = mcpHost(integration.url);
+  if (host && !hostFailed) {
+    // Publishers draw their marks for light backgrounds: a white tile keeps dark logos visible in dark mode.
+    return (
+      <View style={[tile, { backgroundColor: '#ffffff' }]} testID="connector-icon-directory">
+        <Image
+          source={directoryHostIconSource(host)}
+          style={{ width: Math.round(size * 0.72), height: Math.round(size * 0.72) }}
+          contentFit="contain"
+          cachePolicy="disk"
+          onError={() => setHostFailed(true)}
           accessibilityIgnoresInvertColors
         />
       </View>

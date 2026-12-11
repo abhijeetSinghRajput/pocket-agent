@@ -7,6 +7,7 @@ import { loadEnv } from '../src/env.js';
 import { sha256 } from '../src/lib/crypto.js';
 import {
   cleanHttps,
+  curatedIconForHost,
   cleanText,
   connectorDirectory,
   curatedDirectory,
@@ -70,7 +71,7 @@ describe('the hand-picked list', () => {
   const { list, groups } = curatedDirectory();
 
   it('every entry is a valid community entry: an untrusted Streamable HTTP remote at a public https address', () => {
-    expect(list.length).toBeGreaterThan(1000);
+    expect(list.length).toBeGreaterThan(500);
     for (const { entry } of list) {
       expect(entry).toMatchObject({ source: 'community', remote: { transport: 'streamable-http' } });
       expect(cleanHttps(entry.remote!.url)).toBe(entry.remote!.url);
@@ -102,16 +103,16 @@ describe('the hand-picked list', () => {
   });
 
   it('without a search: "Most used first", the list’s own order', () => {
-    expect(titles(curatedEntries('').slice(0, 3))).toEqual(['Microsoft 365', 'Canva', 'Atlassian']);
+    expect(titles(curatedEntries('').slice(0, 3))).toEqual(['Atlassian', 'Supabase', 'Granola']);
     // Slack, Notion… are verified connectors: their copies on the list are left out.
     expect(titles(curatedEntries(''))).not.toContain('Slack');
   });
 
   it('search is fuzzy: typos still find the service, best match first', () => {
     expect(titles(curatedEntries('atlasian'))[0]).toBe('Atlassian');
-    expect(titles(curatedEntries('hubspt'))[0]).toBe('HubSpot');
-    expect(titles(curatedEntries('figam'))[0]).toBe('Figma');
-    expect(titles(curatedEntries('Canva'))[0]).toBe('Canva');
+    expect(titles(curatedEntries('strpe'))[0]).toBe('Stripe');
+    expect(titles(curatedEntries('sentyr'))[0]).toBe('Sentry');
+    expect(titles(curatedEntries('Granola'))[0]).toBe('Granola');
     expect(curatedEntries('xyzqwv')).toEqual([]);
   });
 
@@ -125,6 +126,15 @@ describe('the hand-picked list', () => {
     expect(databases.length).toBeGreaterThan(0);
     for (const e of databases) expect(e.categories).toContain('topic/databases');
     expect(titles(curatedEntries('supabse', 'topic/databases'))[0]).toBe('Supabase');
+  });
+
+  it('icons by host: a listed server’s host finds its icon; anything else nothing', () => {
+    const e = list.find((x) => x.entry.icon)!.entry;
+    expect(String(curatedIconForHost(new URL(e.remote!.url).host))).toBe(String(curatedIconPath(e.icon!)));
+    for (const bad of ['unknown.example.com', '../x', '', 'a/b']) expect(curatedIconForHost(bad)).toBeNull();
+    // A server left out of the list (its sign-in is refused) keeps its icon for connections made earlier.
+    expect(list.some((x) => x.entry.id === 'mcp:figma')).toBe(false);
+    expect(String(curatedIconForHost('mcp.figma.com'))).toMatch(/connector-icons\/figma\.png$/);
   });
 
   it('icons: only names on the list, never a path', () => {
@@ -154,8 +164,9 @@ describe('connectorDirectory', () => {
     const r = (await connectorDirectory(ctxWith() as never, PC, q({ limit: 8 })))!;
     expect(ConnectorDirectoryResponse.parse(r)).toBeTruthy();
     const verified = r.items.filter((e) => e.source === 'verified');
-    expect(ids(verified)).toEqual(['pa:gmail', 'pa:github', 'pa:filesystem']);
-    expect(ids(r.items)).not.toContain('pa:google-calendar');
+    // Offered from the phone first, then held back by a switch (set up on the PC).
+    expect(ids(verified).slice(0, 3)).toEqual(['pa:gmail', 'pa:github', 'pa:filesystem']);
+    expect(r.items.find((e) => e.id === 'pa:google-calendar')).toMatchObject({ access: 'pc_only' });
     expect(r.items.findIndex((e) => e.source === 'community')).toBe(verified.length);
     expect(r.items.filter((e) => e.source === 'community')).toHaveLength(8);
     expect(r.groups?.length).toBe(4);
@@ -205,15 +216,23 @@ describe('connectorDirectory', () => {
     expect(r.items.every((e) => e.source === 'verified')).toBe(true);
   });
 
-  it('lists Google Calendar only with both switches on and a 3.6.0+ PC', async () => {
+  it('Google Calendar: added from the phone only with both switches on and a 3.6.0+ PC, else set up on the PC', async () => {
     const on = { OAUTH_BOUND_COMPLETION_REQUIRED: 'true', CATALOG_GOOGLE_CALENDAR: 'true' };
-    const list = async (env: Record<string, string>, agentVersion: string) =>
-      ids((await connectorDirectory(ctxWith(env) as never, { ...PC, agentVersion }, q()))!.items);
-    expect(await list(on, '3.7.0')).toContain('pa:google-calendar');
-    expect(await list(on, '3.5.7')).not.toContain('pa:google-calendar');
-    expect(await list({ ...on, OAUTH_BOUND_COMPLETION_REQUIRED: 'false' }, '3.7.0')).not.toContain(
-      'pa:google-calendar',
-    );
+    const calendar = async (env: Record<string, string>, agentVersion: string) =>
+      (await connectorDirectory(ctxWith(env) as never, { ...PC, agentVersion }, q()))!.items.find(
+        (e) => e.id === 'pa:google-calendar',
+      );
+    expect((await calendar(on, '3.7.0'))?.access).not.toBe('pc_only');
+    for (const held of [
+      await calendar(on, '3.5.7'),
+      await calendar({ ...on, OAUTH_BOUND_COMPLETION_REQUIRED: 'false' }, '3.7.0'),
+    ])
+      expect(held).toMatchObject({
+        source: 'verified',
+        access: 'pc_only',
+        template: 'google_calendar',
+        pc: { command: 'pocket-agent mcp add-template google_calendar' },
+      });
   });
 
   it('refuses a cursor from another search or category (no silent restart)', async () => {
@@ -319,10 +338,16 @@ describe('GET /connector-icons', () => {
     expect(ok.headers['x-content-type-options']).toBe('nosniff');
     expect(ok.rawPayload.subarray(1, 4).toString()).toBe('PNG');
     expect((await get(`/connector-icons/${icon}.png`, false)).statusCode).toBe(401);
+    const host = new URL(curatedDirectory().list.find((c) => c.entry.icon === icon)!.entry.remote!.url).host;
+    const byHost = await get(`/connector-icons/host/${host}.png`);
+    expect(byHost.statusCode).toBe(200);
+    expect(byHost.rawPayload.equals(ok.rawPayload)).toBe(true);
     for (const bad of [
       `/connector-icons/${icon}`,
       '/connector-icons/nope.png',
       '/connector-icons/..%2Fpackage.json',
+      '/connector-icons/host/unknown.example.com.png',
+      '/connector-icons/host/..%2F..%2Fpackage.json.png',
     ])
       expect((await get(bad)).statusCode, bad).toBe(404);
     await r.app.close();

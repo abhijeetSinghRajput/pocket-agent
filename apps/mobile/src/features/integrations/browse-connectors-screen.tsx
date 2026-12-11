@@ -4,7 +4,14 @@ import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { ArrowLeft, BadgeCheck, ChevronRight, ListFilter, Plug, SearchX } from 'lucide-react-native';
 import { useDeferredValue, useMemo, useState } from 'react';
-import { FlatList, ScrollView, View } from 'react-native';
+import { ScrollView, View } from 'react-native';
+import Animated, {
+  Extrapolation,
+  interpolate,
+  useAnimatedScrollHandler,
+  useAnimatedStyle,
+  useSharedValue,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ConnectorIcon } from '@/features/integrations/connector-icon';
 import { changesBlocked } from '@/features/integrations/integrations-list-screen';
@@ -106,31 +113,56 @@ export function BrowseConnectorsScreen({ deviceId }: { deviceId: string }) {
     }
   };
 
+  // The large title folds into the top row as the list scrolls (the iOS large-title pattern); the
+  // search and categories ride up with it and then stay at the top, the list scrolling under them.
+  const y = useSharedValue(0);
+  const onScroll = useAnimatedScrollHandler((e) => {
+    y.set(e.contentOffset.y);
+  });
+  const [headerH, setHeaderH] = useState(0);
+  const rowTop = insets.top + 8;
+  const ROW = 52;
+  const GAP = 8;
+  /** The room the large title takes below the row; folding it away is how far the header moves up. */
+  const FOLD = 52;
+  const headerShift = useAnimatedStyle(() => ({
+    transform: [{ translateY: -interpolate(y.get(), [0, FOLD], [0, FOLD], Extrapolation.CLAMP) }],
+  }));
+  // From its own line (scale 1) to beside the back button, centred on the row (scale 0.6).
+  const titleMorph = useAnimatedStyle(() => {
+    const t = interpolate(y.get(), [0, FOLD], [0, 1], Extrapolation.CLAMP);
+    return {
+      transform: [
+        { translateX: t * (ROW + 12) },
+        // Its centre (half its 36 px line below where it starts) onto the row's centre.
+        { translateY: -t * (ROW / 2 + GAP + 18) },
+        { scale: 1 - 0.42 * t },
+      ],
+    };
+  });
+  const divider = useAnimatedStyle(() => ({
+    opacity: interpolate(y.get(), [FOLD, FOLD + 24], [0, 1], Extrapolation.CLAMP),
+  }));
+
   const header = (
-    <View style={{ gap: 16, paddingBottom: 8 }}>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-        <IconButton
-          icon={ArrowLeft}
-          label="Back"
-          tone="default"
-          filled
-          size={52}
-          onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
-        />
-        <IconButton
-          icon={ListFilter}
-          label={category ? `Categories: ${names.get(category) ?? ''}` : 'Categories'}
-          tone={category ? 'primary' : 'default'}
-          filled
-          size={52}
-          disabled={!groups.length}
-          testID="browse-filter"
-          onPress={() => setFilterOpen(true)}
-        />
-      </View>
-      <T variant="display" accessibilityRole="header">
-        Browse connectors
-      </T>
+    <Animated.View
+      onLayout={(e) => setHeaderH(Math.round(e.nativeEvent.layout.height))}
+      style={[
+        {
+          position: 'absolute',
+          top: 0,
+          left: 0,
+          right: 0,
+          zIndex: 2,
+          paddingTop: rowTop + ROW + GAP + FOLD,
+          paddingHorizontal: 16,
+          paddingBottom: 8,
+          gap: 12,
+          backgroundColor: c.background,
+        },
+        headerShift,
+      ]}
+    >
       <SearchField
         outline
         value={query}
@@ -159,23 +191,31 @@ export function BrowseConnectorsScreen({ deviceId }: { deviceId: string }) {
         </ScrollView>
       )}
       {error && <Notice>{error}</Notice>}
-    </View>
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          { position: 'absolute', left: 0, right: 0, bottom: 0, height: 1, backgroundColor: c.border },
+          divider,
+        ]}
+      />
+    </Animated.View>
   );
 
   return (
     <View style={{ flex: 1, backgroundColor: c.background }}>
-      <FlatList
+      <Animated.FlatList
         data={items}
         keyExtractor={(e) => e.id}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
+        onScroll={onScroll}
+        scrollEventThrottle={16}
         contentContainerStyle={{
-          paddingTop: insets.top + 8,
+          paddingTop: (headerH || rowTop + ROW + GAP + FOLD + 120) + 4,
           paddingHorizontal: 16,
           paddingBottom: insets.bottom + 24,
           gap: 6,
         }}
-        ListHeaderComponent={header}
         renderItem={({ item }) => (
           <EntryCard
             entry={item}
@@ -215,6 +255,60 @@ export function BrowseConnectorsScreen({ deviceId }: { deviceId: string }) {
           directory.isFetchingNextPage ? <Skeleton height={96} round={radius.xl} /> : undefined
         }
       />
+      {header}
+      {/* The top row stays put: back, the folding title, categories. */}
+      <View
+        pointerEvents="box-none"
+        style={{
+          position: 'absolute',
+          top: 0,
+          left: 0,
+          right: 0,
+          zIndex: 3,
+          paddingTop: rowTop,
+          paddingHorizontal: 16,
+          height: rowTop + ROW + GAP,
+          backgroundColor: c.background,
+        }}
+      >
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+          <IconButton
+            icon={ArrowLeft}
+            label="Back"
+            tone="default"
+            filled
+            size={ROW}
+            onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+          />
+          <IconButton
+            icon={ListFilter}
+            label={category ? `Categories: ${names.get(category) ?? ''}` : 'Categories'}
+            tone={category ? 'primary' : 'default'}
+            filled
+            size={ROW}
+            disabled={!groups.length}
+            testID="browse-filter"
+            onPress={() => setFilterOpen(true)}
+          />
+        </View>
+      </View>
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          {
+            position: 'absolute',
+            zIndex: 4,
+            left: 16,
+            top: rowTop + ROW + GAP,
+            transformOrigin: 'left center',
+          },
+          titleMorph,
+        ]}
+      >
+        <T variant="display" accessibilityRole="header" numberOfLines={1}>
+          Browse connectors
+        </T>
+      </Animated.View>
 
       <Sheet open={filterOpen} onClose={() => setFilterOpen(false)} title="Categories">
         <ScrollView style={{ maxHeight: 520 }} contentContainerStyle={{ gap: 16, paddingBottom: 8 }}>

@@ -1,13 +1,16 @@
 import { timeAgo } from '@pocket-agent/core';
-import type { ClaudeUsage } from '@pocket-agent/protocol';
+import type { ProviderId } from '@pocket-agent/protocol';
 import { Image } from 'expo-image';
-import { useEffect, useState } from 'react';
-import { View } from 'react-native';
+import { Monitor } from 'lucide-react-native';
+import { useEffect, useState, type ReactNode } from 'react';
+import { ScrollView, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
 import { useDevices } from '@/lib/data';
 import { ease, enter, exit, layout } from '@/lib/motion';
-import { alpha, useTheme } from '@/lib/theme';
-import { Card, T } from '@/ui/core';
+import { AgentLogo, agentBackdrop } from '@/features/sessions/badges';
+import { alpha, radius, useTheme } from '@/lib/theme';
+import { agentUsages } from '@/widget/data';
+import { Card, Press, T } from '@/ui/core';
 import { Count, Notice, Skeleton } from '@/ui/feedback';
 
 /** "Resets at 1:30 PM" today, "Resets Fri, Nov 27 at 1:30 AM" otherwise. */
@@ -85,28 +88,99 @@ function Meter({ label, percent, resetsAt }: { label: string; percent: number; r
   );
 }
 
-function Meters({ usage }: { usage: ClaudeUsage }) {
+/** A pick in a row of choices (a PC, an agent): its logo and name, the chosen one filled. */
+function Choice({
+  label,
+  selected,
+  onPress,
+  logo,
+  testID,
+}: {
+  label: string;
+  selected: boolean;
+  onPress: () => void;
+  logo?: ReactNode;
+  testID?: string;
+}) {
+  const { c } = useTheme();
   return (
-    <View style={{ gap: 16 }}>
-      {usage.session && <Meter label="Session (5hr)" {...usage.session} />}
-      {usage.weekly && <Meter label="Weekly (7 day)" {...usage.weekly} />}
-      {usage.models.map((m) => (
-        <Meter key={m.name} label={`${m.name} limit`} percent={m.percent} resetsAt={m.resetsAt} />
-      ))}
+    <Press
+      accessibilityRole="button"
+      accessibilityState={{ selected }}
+      accessibilityLabel={label}
+      onPress={onPress}
+      scale={0.96}
+      testID={testID}
+      style={{
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        height: 34,
+        paddingLeft: logo ? 6 : 12,
+        paddingRight: 12,
+        borderRadius: radius.full,
+        backgroundColor: selected ? alpha(c.primary, 0.16) : alpha(c.foreground, 0.06),
+        borderWidth: 1,
+        borderColor: selected ? alpha(c.primary, 0.5) : 'transparent',
+      }}
+    >
+      {logo}
+      <T variant="smallMedium" style={{ color: selected ? c.primary : c.foreground }} numberOfLines={1}>
+        {label}
+      </T>
+    </Press>
+  );
+}
+
+/** Choices in one line that scrolls sideways when they don't fit. */
+function ChoiceRow({ children }: { children: ReactNode }) {
+  return (
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      style={{ flexGrow: 0, marginHorizontal: -16 }}
+      contentContainerStyle={{ gap: 8, paddingHorizontal: 16 }}
+    >
+      {children}
+    </ScrollView>
+  );
+}
+
+function AgentChoiceLogo({ provider }: { provider: ProviderId }) {
+  const { dark } = useTheme();
+  return (
+    <View
+      style={{
+        width: 24,
+        height: 24,
+        borderRadius: 12,
+        backgroundColor: agentBackdrop(provider, dark),
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+    >
+      <AgentLogo provider={provider} size={15} />
     </View>
   );
 }
 
 /**
- * The Claude plan usage of the account signed in on each PC: the same numbers as Claude Code's own
- * /usage. Read by the PC every few minutes; nothing here is estimated.
+ * What each agent on each PC has used, as the agents themselves report it (Claude Code's /usage,
+ * Codex's 5-hour and weekly windows, OpenCode's totals): pick the PC and the agent, with their logos.
+ * Read by the PC every few minutes; nothing here is estimated.
  */
 export function ClaudeUsageCard() {
+  const { c } = useTheme();
   const { state } = useDevices();
   const devices = (state.data ?? []).filter((d) => d.status !== 'Revoked');
-  const reporting = devices.filter(
-    (d) => d.usage && (d.usage.session || d.usage.weekly || d.usage.models.length),
-  );
+  // PCs that report anything, each with the agents that report anything (Claude Code first).
+  const pcs = devices
+    .map((d) => ({ device: d, agents: agentUsages(d).filter((a) => a.meters.length || a.stats.length) }))
+    .filter((p) => p.agents.length);
+  const [pcId, setPcId] = useState<string | null>(null);
+  const [agentId, setAgentId] = useState<ProviderId | null>(null);
+  const pc = pcs.find((p) => p.device.id === pcId) ?? pcs.find((p) => p.device.status === 'Online') ?? pcs[0];
+  const agent = pc?.agents.find((a) => a.provider === agentId) ?? pc?.agents[0];
 
   // Says exactly why there is nothing to show: the words match the status on the Devices tab.
   const empty = !devices.length
@@ -119,7 +193,7 @@ export function ClaudeUsageCard() {
     <View testID="claude-usage">
       <Card style={{ padding: 16 }}>
         <T variant="overline" tone="muted" accessibilityRole="header">
-          CLAUDE USAGE
+          USAGE
         </T>
         <Animated.View layout={layout}>
           {state.status === 'loading' && (
@@ -132,7 +206,7 @@ export function ClaudeUsageCard() {
               <Notice>{state.error}</Notice>
             </Animated.View>
           )}
-          {state.status === 'ready' && reporting.length === 0 && (
+          {state.status === 'ready' && !pc && (
             <Animated.View
               key="empty"
               entering={enter.fade}
@@ -161,27 +235,78 @@ export function ClaudeUsageCard() {
               </T>
             </Animated.View>
           )}
-          {reporting.length > 0 && (
-            <View style={{ marginTop: 12, gap: 24 }}>
-              {reporting.map((d, i) => (
-                <Animated.View key={d.id} entering={enter.rise(i)} exiting={exit.fade} layout={layout}>
-                  {/* The PC's name only matters when there is more than one. */}
-                  {reporting.length > 1 && (
-                    <T variant="smallMedium" style={{ marginBottom: 8 }}>
-                      {d.name}
+          {pc && agent && (
+            <View style={{ marginTop: 12, gap: 14 }}>
+              {pcs.length > 1 && (
+                <ChoiceRow>
+                  {pcs.map((p) => (
+                    <Choice
+                      key={p.device.id}
+                      label={p.device.name}
+                      selected={p.device.id === pc.device.id}
+                      onPress={() => setPcId(p.device.id)}
+                      logo={
+                        <View
+                          style={{ width: 24, height: 24, alignItems: 'center', justifyContent: 'center' }}
+                        >
+                          <Monitor
+                            size={16}
+                            color={p.device.status === 'Online' ? c.success : c.mutedForeground}
+                          />
+                        </View>
+                      }
+                      testID="usage-pc"
+                    />
+                  ))}
+                </ChoiceRow>
+              )}
+              {pc.agents.length > 1 && (
+                <ChoiceRow>
+                  {pc.agents.map((a) => (
+                    <Choice
+                      key={a.provider}
+                      label={a.name}
+                      selected={a.provider === agent.provider}
+                      onPress={() => setAgentId(a.provider)}
+                      logo={<AgentChoiceLogo provider={a.provider} />}
+                      testID={`usage-agent-${a.provider}`}
+                    />
+                  ))}
+                </ChoiceRow>
+              )}
+              <Animated.View
+                key={`${pc.device.id}-${agent.provider}`}
+                entering={enter.fade}
+                style={{ gap: 16 }}
+              >
+                {agent.meters.map((m) => (
+                  <Meter key={m.label} label={m.label} percent={m.percent} resetsAt={m.resetsAt} />
+                ))}
+                {agent.stats.map((s) => (
+                  <View
+                    key={s.label}
+                    style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}
+                  >
+                    <T variant="smallMedium">{s.label}</T>
+                    <T variant="small" tone="muted">
+                      {s.value}
                     </T>
-                  )}
-                  <Meters usage={d.usage!} />
-                  <T variant="caption" tone="muted" style={{ marginTop: 12 }}>
-                    {reporting.length === 1 && `${d.name} · `}Updated {timeAgo(d.usage!.updatedAt)}
+                  </View>
+                ))}
+              </Animated.View>
+              <View style={{ gap: 2 }}>
+                <T variant="caption" tone="muted">
+                  {pc.device.name}
+                  {agent.updatedAt ? ` · Updated ${timeAgo(agent.updatedAt)}` : ''}
+                </T>
+                {(agent.plan || agent.loginExpiresAt) && (
+                  <T variant="caption" tone="muted" testID="usage-plan">
+                    {agent.provider === 'claude-code'
+                      ? planLine(agent.plan, agent.loginExpiresAt ?? null)
+                      : `${agent.plan} plan`}
                   </T>
-                  {(d.usage!.plan || d.usage!.loginExpiresAt) && (
-                    <T variant="caption" tone="muted" style={{ marginTop: 2 }} testID="usage-plan">
-                      {planLine(d.usage!.plan ?? null, d.usage!.loginExpiresAt ?? null)}
-                    </T>
-                  )}
-                </Animated.View>
-              ))}
+                )}
+              </View>
             </View>
           )}
         </Animated.View>

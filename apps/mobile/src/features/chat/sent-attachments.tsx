@@ -8,29 +8,13 @@ import {
 import { fileSize, type ChatItem } from '@pocket-agent/core';
 import { Image } from 'expo-image';
 import * as WebBrowser from 'expo-web-browser';
-import { FileText, ImageOff, X } from 'lucide-react-native';
+import { FileText, ImageOff } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
-import {
-  GestureDetector,
-  GestureHandlerRootView,
-  useExclusiveGestures,
-  usePanGesture,
-  usePinchGesture,
-  useSimultaneousGestures,
-  useTapGesture,
-} from 'react-native-gesture-handler';
-import Animated, {
-  Easing,
-  useAnimatedStyle,
-  useSharedValue,
-  withSpring,
-  withTiming,
-} from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { scheduleOnRN } from 'react-native-worklets';
+import { ActivityIndicator, ScrollView, StyleSheet, View } from 'react-native';
+import { ImageViewer } from '@/features/chat/image-viewer';
+import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { API_URL, apiRequest, authHeaders } from '@/lib/api';
-import { dur, ease, enter, exit, settleSpring } from '@/lib/motion';
+import { dur, ease, enter, exit } from '@/lib/motion';
 import { alpha, fonts, radius, useTheme } from '@/lib/theme';
 import { Press, T, tap } from '@/ui/core';
 
@@ -70,17 +54,30 @@ export async function openAttachment(id: string): Promise<void> {
 }
 
 const WHITE = '#ffffff';
+/** A picture in a message with several: one line that scrolls sideways, each a portrait tile. */
+const STRIP_W = 132;
+const STRIP_H = 176;
 const ON_BUBBLE = 'rgba(0, 0, 0, 0.15)';
 const ON_BUBBLE_DEEP = 'rgba(0, 0, 0, 0.2)';
 
 /** One sent photo or PDF: its preview; tapping opens the original (while it still exists). */
-function SentFile({ file, single, fg }: { file: AttachmentRef; single: boolean; fg: string }) {
+function SentFile({
+  file,
+  single,
+  fg,
+  onView,
+}: {
+  file: AttachmentRef;
+  single: boolean;
+  fg: string;
+  /** Opens the message's pictures at this one. */
+  onView?: () => void;
+}) {
   const [broken, setBroken] = useState(false);
   // A photo shown large swaps its preview for the original once that arrives, so it is sharp;
   // the preview shows meanwhile (and stays if the original is gone).
   const [sharp, setSharp] = useState<string | null>(null);
   const [opening, setOpening] = useState(false);
-  const [viewing, setViewing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const pdf = isPdf(file);
   const image = isPreviewable(file.mime) && !pdf;
@@ -98,9 +95,9 @@ function SentFile({ file, single, fg }: { file: AttachmentRef; single: boolean; 
 
   async function open() {
     tap();
-    if (image && !broken) {
+    if (image && !broken && onView) {
       // A picture opens right here, full screen; the viewer fetches the original behind the preview.
-      setViewing(true);
+      onView();
       return;
     }
     setOpening(true);
@@ -178,7 +175,7 @@ function SentFile({ file, single, fg }: { file: AttachmentRef; single: boolean; 
   }
 
   return (
-    <View style={single ? { width: 224, maxWidth: '100%' } : { width: '48.5%' }}>
+    <View style={single ? { width: 224, maxWidth: '100%' } : { width: STRIP_W }}>
       <Press
         accessibilityRole="imagebutton"
         accessibilityLabel={`Open ${file.name}`}
@@ -190,7 +187,13 @@ function SentFile({ file, single, fg }: { file: AttachmentRef; single: boolean; 
         style={{ borderRadius: radius.lg, overflow: 'hidden', backgroundColor: ON_BUBBLE }}
       >
         {broken ? (
-          <View style={{ aspectRatio: 4 / 3, alignItems: 'center', justifyContent: 'center' }}>
+          <View
+            style={{
+              ...(single ? { aspectRatio: 4 / 3 } : { width: STRIP_W, height: STRIP_H }),
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
             {pdf ? (
               <FileText size={28} color={fg} strokeWidth={1.8} style={{ opacity: 0.8 }} />
             ) : (
@@ -209,7 +212,7 @@ function SentFile({ file, single, fg }: { file: AttachmentRef; single: boolean; 
             style={
               single
                 ? { width: '100%', height: 224, backgroundColor: WHITE }
-                : { aspectRatio: 1, backgroundColor: WHITE }
+                : { width: STRIP_W, height: STRIP_H, backgroundColor: WHITE }
             }
             accessibilityIgnoresInvertColors
           />
@@ -249,7 +252,6 @@ function SentFile({ file, single, fg }: { file: AttachmentRef; single: boolean; 
         )}
       </Press>
       {errorText}
-      {image && <ImageViewer file={file} open={viewing} onClose={() => setViewing(false)} />}
     </View>
   );
 }
@@ -348,7 +350,7 @@ function UploadingTile({ file, single, fg }: { file: UploadingFile; single: bool
       accessibilityLabel={label}
       testID="attachment-uploading"
       style={[
-        single ? { width: 224, maxWidth: '100%' } : { width: '48.5%' },
+        single ? { width: 224, maxWidth: '100%' } : { width: STRIP_W },
         { borderRadius: radius.lg, overflow: 'hidden', backgroundColor: ON_BUBBLE },
       ]}
     >
@@ -356,7 +358,7 @@ function UploadingTile({ file, single, fg }: { file: UploadingFile; single: bool
         source={{ uri: file.uri }}
         recyclingKey={file.key}
         contentFit="cover"
-        style={single ? { width: '100%', height: 224 } : { aspectRatio: 1 }}
+        style={single ? { width: '100%', height: 224 } : { width: STRIP_W, height: STRIP_H }}
         accessibilityIgnoresInvertColors
       />
       <View
@@ -394,229 +396,61 @@ export function SentAttachments({
   color?: string;
 }) {
   const { c } = useTheme();
+  const [viewing, setViewing] = useState<number | null>(null);
   const count = files.length + uploading.length;
   if (!count) return null;
   const fg = color ?? c.bubbleOutForeground;
+  const isPicture = (f: AttachmentRef) => isPreviewable(f.mime) && !isPdf(f);
+  const pictures = files.filter(isPicture);
+  const others = files.filter((f) => !isPicture(f));
+  const single = count === 1;
+  const tiles = [
+    ...pictures.map((f, i) => (
+      <SentFile key={f.id} file={f} single={single} fg={fg} onView={() => setViewing(i)} />
+    )),
+    ...others
+      .filter((f) => isPreviewable(f.mime))
+      .map((f) => <SentFile key={f.id} file={f} single={single} fg={fg} />),
+    ...uploading
+      .filter((u) => isPreviewable(u.mime))
+      .map((u) => <UploadingTile key={u.key} file={u} single={single} fg={fg} />),
+  ];
+  const cards = [
+    ...others
+      .filter((f) => !isPreviewable(f.mime))
+      .map((f) => <SentFile key={f.id} file={f} single={single} fg={fg} />),
+    ...uploading
+      .filter((u) => !isPreviewable(u.mime))
+      .map((u) => <UploadingTile key={u.key} file={u} single={single} fg={fg} />),
+  ];
   return (
-    <View testID="attachments" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 6 }}>
-      {files.map((f) => (
-        <SentFile key={f.id} file={f} single={count === 1} fg={fg} />
-      ))}
-      {uploading.map((u) => (
-        <UploadingTile key={u.key} file={u} single={count === 1} fg={fg} />
-      ))}
-    </View>
-  );
-}
-
-/**
- * A sent picture, full screen on a dark backdrop: it fades and settles in, pinches to zoom and
- * pans while zoomed. A tap, the X or the back button closes it. The original is fetched behind
- * the preview and shown as soon as it arrives.
- */
-function ImageViewer({ file, open, onClose }: { file: AttachmentRef; open: boolean; onClose: () => void }) {
-  const insets = useSafeAreaInsets();
-  const { width, height } = useWindowDimensions();
-  const [mounted, setMounted] = useState(open);
-  const [full, setFull] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const progress = useSharedValue(0);
-  const scale = useSharedValue(1);
-  const saved = useSharedValue(1);
-  const tx = useSharedValue(0);
-  const ty = useSharedValue(0);
-  const start = useSharedValue({ x: 0, y: 0 });
-
-  if (open && !mounted) setMounted(true);
-
-  useEffect(() => {
-    if (!mounted) return;
-    if (open) {
-      progress.set(withTiming(1, { duration: dur.enter, easing: ease.out }));
-    } else {
-      progress.set(
-        withTiming(0, { duration: dur.quick, easing: ease.out }, (done) => {
-          if (done) scheduleOnRN(setMounted, false);
-        }),
-      );
-    }
-  }, [open, mounted, progress]);
-
-  useEffect(() => {
-    if (!open) return;
-    let live = true;
-    attachmentLink(file.id)
-      .then((url) => {
-        if (!live) return;
-        setError(null);
-        setFull(url);
-      })
-      .catch((err: Error) => live && setError(err.message));
-    return () => {
-      live = false;
-    };
-  }, [open, file.id]);
-
-  const close = () => {
-    scale.set(1);
-    saved.set(1);
-    tx.set(0);
-    ty.set(0);
-    onClose();
-  };
-
-  const pinch = usePinchGesture({
-    onUpdate: (e) => {
-      'worklet';
-      scale.set(Math.min(5, Math.max(0.7, saved.get() * e.scale)));
-    },
-    onDeactivate: () => {
-      'worklet';
-      const s = scale.get();
-      if (s < 1) {
-        scale.set(withSpring(1, settleSpring));
-        tx.set(withSpring(0, settleSpring));
-        ty.set(withSpring(0, settleSpring));
-        saved.set(1);
-      } else saved.set(s);
-    },
-  });
-  const pan = usePanGesture({
-    minPointers: 1,
-    maxPointers: 2,
-    activeOffsetX: [-8, 8],
-    activeOffsetY: [-8, 8],
-    onBegin: () => {
-      'worklet';
-      start.set({ x: tx.get(), y: ty.get() });
-    },
-    onUpdate: (e) => {
-      'worklet';
-      if (scale.get() <= 1) return;
-      tx.set(start.get().x + e.translationX);
-      ty.set(start.get().y + e.translationY);
-    },
-    onDeactivate: (e) => {
-      'worklet';
-      // A quick flick on an unzoomed picture dismisses it.
-      if (scale.get() <= 1 && Math.abs(e.velocityY) > 900) scheduleOnRN(close);
-    },
-  });
-  const tapToClose = useTapGesture({
-    onDeactivate: (e) => {
-      'worklet';
-      if (!e.canceled) scheduleOnRN(close);
-    },
-  });
-  const zoom = useSimultaneousGestures(pinch, pan);
-  const gesture = useExclusiveGestures(zoom, tapToClose);
-
-  const backdrop = useAnimatedStyle(() => ({ opacity: progress.get() }));
-  const picture = useAnimatedStyle(() => ({
-    opacity: progress.get(),
-    transform: [
-      { translateX: tx.get() },
-      { translateY: ty.get() },
-      { scale: (0.95 + 0.05 * progress.get()) * scale.get() },
-    ],
-  }));
-
-  if (!mounted) return null;
-  const top = insets.top + 56;
-  const bottom = insets.bottom + 16;
-  const source = full ? originalSource(file.id, full) : thumbSource(file.id);
-  return (
-    <Modal
-      transparent
-      visible
-      statusBarTranslucent
-      navigationBarTranslucent
-      animationType="none"
-      onRequestClose={close}
-    >
-      <GestureHandlerRootView style={{ flex: 1 }}>
-        <Animated.View
-          testID="image-viewer"
-          style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0, 0, 0, 0.92)' }, backdrop]}
+    <View testID="attachments" style={{ gap: 6, marginBottom: 6 }}>
+      {single || tiles.length < 2 ? (
+        tiles
+      ) : (
+        // Several pictures: one line that scrolls sideways (they keep their shape, none is cut to a square).
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ gap: 6 }}
+          style={{ flexGrow: 0 }}
+          testID="attachment-strip"
         >
-          <Pressable style={StyleSheet.absoluteFill} accessibilityLabel="Close" onPress={close} />
-          <GestureDetector gesture={gesture}>
-            <Animated.View
-              style={[
-                {
-                  position: 'absolute',
-                  left: 16,
-                  right: 16,
-                  top,
-                  bottom,
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                },
-                picture,
-              ]}
-            >
-              <Image
-                source={source}
-                placeholder={full ? thumbSource(file.id) : undefined}
-                placeholderContentFit="contain"
-                contentFit="contain"
-                transition={{ duration: dur.enter, effect: 'cross-dissolve' }}
-                style={{ width: width - 32, height: height - top - bottom, borderRadius: radius.md }}
-                accessibilityLabel={file.name}
-                accessibilityIgnoresInvertColors
-              />
-            </Animated.View>
-          </GestureDetector>
-          <View
-            pointerEvents="box-none"
-            style={{
-              position: 'absolute',
-              top: insets.top + 8,
-              left: 16,
-              right: 8,
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: 8,
-            }}
-          >
-            <T variant="smallMedium" style={{ color: WHITE, flex: 1 }} numberOfLines={1}>
-              {file.name}
-            </T>
-            <Press
-              accessibilityRole="button"
-              accessibilityLabel="Close"
-              onPress={close}
-              scale={0.9}
-              hitSlop={6}
-              style={{
-                width: 44,
-                height: 44,
-                borderRadius: 22,
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <X size={22} color={WHITE} strokeWidth={2} />
-            </Press>
-          </View>
-          {error && (
-            <Animated.View
-              entering={enter.rise()}
-              style={{
-                position: 'absolute',
-                left: 24,
-                right: 24,
-                bottom: insets.bottom + 24,
-                alignItems: 'center',
-              }}
-            >
-              <T variant="small" center style={{ color: WHITE, opacity: 0.85 }} accessibilityRole="alert">
-                {error}
-              </T>
-            </Animated.View>
-          )}
-        </Animated.View>
-      </GestureHandlerRootView>
-    </Modal>
+          {tiles}
+        </ScrollView>
+      )}
+      {cards}
+      {pictures.length > 0 && (
+        <ImageViewer
+          files={pictures}
+          start={viewing ?? 0}
+          open={viewing !== null}
+          onClose={() => setViewing(null)}
+          thumb={thumbSource}
+          original={originalSource}
+          link={attachmentLink}
+        />
+      )}
+    </View>
   );
 }

@@ -1,0 +1,366 @@
+import type { AttachmentRef } from '@pocket-agent/protocol';
+import { Image } from 'expo-image';
+import { X } from 'lucide-react-native';
+import { useEffect, useState } from 'react';
+import { Modal, StyleSheet, useWindowDimensions, View } from 'react-native';
+import {
+  GestureDetector,
+  GestureHandlerRootView,
+  useExclusiveGestures,
+  usePanGesture,
+  usePinchGesture,
+  useSimultaneousGestures,
+  useTapGesture,
+} from 'react-native-gesture-handler';
+import Animated, {
+  interpolate,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { scheduleOnRN } from 'react-native-worklets';
+import { dur, ease, enter, settleSpring } from '@/lib/motion';
+import { Press, T } from '@/ui/core';
+
+const WHITE = '#ffffff';
+const MAX_ZOOM = 5;
+const DOUBLE_TAP_ZOOM = 2.5;
+/** How far a picture is pulled down (or flicked) before letting go closes the viewer. */
+const DISMISS_DISTANCE = 120;
+const DISMISS_VELOCITY = 900;
+
+/**
+ * The pictures of a message, full screen on a dark backdrop. Swipe sideways between them; pinch or
+ * double-tap to zoom and drag to look around while zoomed; pull a picture down to close (it follows
+ * the finger and the backdrop fades with it). A tap shows or hides the name and the close button; it
+ * never closes the viewer by accident. The X and the back button close it too.
+ */
+export function ImageViewer({
+  files,
+  start,
+  open,
+  onClose,
+  thumb,
+  original,
+  link,
+}: {
+  files: AttachmentRef[];
+  start: number;
+  open: boolean;
+  onClose: () => void;
+  /** The small preview of a file (always there). */
+  thumb: (id: string) => { uri: string; headers?: Record<string, string> };
+  /** The original from its signed link. */
+  original: (id: string, uri: string) => { uri: string; cacheKey?: string };
+  /** A signed link to the original. */
+  link: (id: string) => Promise<string>;
+}) {
+  const insets = useSafeAreaInsets();
+  const { width, height } = useWindowDimensions();
+  const reduce = useReducedMotion();
+  const [mounted, setMounted] = useState(open);
+  const [index, setIndex] = useState(start);
+  const [chrome, setChrome] = useState(true);
+  const [originals, setOriginals] = useState<Record<string, string>>({});
+  const [error, setError] = useState<string | null>(null);
+
+  const last = files.length - 1;
+  const progress = useSharedValue(0);
+  const page = useSharedValue(start);
+  const pager = useSharedValue(-start * width);
+  const scale = useSharedValue(1);
+  const saved = useSharedValue(1);
+  const tx = useSharedValue(0);
+  const ty = useSharedValue(0);
+  const drag = useSharedValue(0); // pulled down while not zoomed
+  const from = useSharedValue({ x: 0, y: 0 });
+  const axis = useSharedValue<0 | 1 | 2>(0); // 0 undecided, 1 sideways, 2 down
+
+  if (open && !mounted) setMounted(true);
+  // Opening at a picture: start there, with the name showing.
+  const [openedAt, setOpenedAt] = useState<number | null>(null);
+  if (open && openedAt !== start) {
+    setOpenedAt(start);
+    setIndex(start);
+    setChrome(true);
+  }
+  if (!open && openedAt !== null) setOpenedAt(null);
+
+  // …and with nothing zoomed or moved.
+  useEffect(() => {
+    if (!open) return;
+    page.set(start);
+    pager.set(-start * width);
+    scale.set(1);
+    saved.set(1);
+    tx.set(0);
+    ty.set(0);
+    drag.set(0);
+  }, [open, start, width, page, pager, scale, saved, tx, ty, drag]);
+
+  useEffect(() => {
+    if (!mounted) return;
+    if (open) progress.set(withTiming(1, { duration: reduce ? 0 : dur.enter, easing: ease.out }));
+    else
+      progress.set(
+        withTiming(0, { duration: reduce ? 0 : dur.quick, easing: ease.out }, (done) => {
+          if (done) scheduleOnRN(setMounted, false);
+        }),
+      );
+  }, [open, mounted, progress, reduce]);
+
+  // The original of the picture in view and its neighbours, fetched behind their previews.
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    for (const i of [index, index - 1, index + 1]) {
+      const f = files[i];
+      if (!f || originals[f.id]) continue;
+      link(f.id)
+        .then((url) => {
+          if (!live) return;
+          setOriginals((o) => ({ ...o, [f.id]: url }));
+          if (i === index) setError(null);
+        })
+        .catch((err: Error) => live && i === index && setError(err.message));
+    }
+    return () => {
+      live = false;
+    };
+  }, [open, index, files, originals, link]);
+
+  const resetZoom = () => {
+    'worklet';
+    scale.set(withSpring(1, settleSpring));
+    saved.set(1);
+    tx.set(withSpring(0, settleSpring));
+    ty.set(withSpring(0, settleSpring));
+  };
+
+  const toggleChrome = () => setChrome((v) => !v);
+  const settle = (to: number) => {
+    setIndex(to);
+    setError(null);
+  };
+
+  /** How far a zoomed picture may move before its edge would leave the screen. */
+  const bound = (s: number, size: number) => {
+    'worklet';
+    return Math.max(0, (size * s - size) / 2);
+  };
+
+  const pinch = usePinchGesture({
+    onUpdate: (e) => {
+      'worklet';
+      scale.set(Math.min(MAX_ZOOM, Math.max(0.8, saved.get() * e.scale)));
+    },
+    onDeactivate: () => {
+      'worklet';
+      const s = scale.get();
+      if (s <= 1) resetZoom();
+      else saved.set(s);
+    },
+  });
+
+  const pan = usePanGesture({
+    minPointers: 1,
+    maxPointers: 2,
+    activeOffsetX: [-10, 10],
+    activeOffsetY: [-10, 10],
+    onBegin: () => {
+      'worklet';
+      from.set({ x: tx.get(), y: ty.get() });
+      axis.set(0);
+    },
+    onUpdate: (e) => {
+      'worklet';
+      const s = scale.get();
+      if (s > 1.01) {
+        // Zoomed: look around, never past the picture's edges.
+        const bx = bound(s, width);
+        const by = bound(s, height);
+        tx.set(Math.min(bx, Math.max(-bx, from.get().x + e.translationX)));
+        ty.set(Math.min(by, Math.max(-by, from.get().y + e.translationY)));
+        return;
+      }
+      if (axis.get() === 0) axis.set(Math.abs(e.translationX) > Math.abs(e.translationY) && last > 0 ? 1 : 2);
+      if (axis.get() === 1) {
+        const p = page.get();
+        const edge = (p === 0 && e.translationX > 0) || (p === last && e.translationX < 0);
+        pager.set(-p * width + (edge ? e.translationX * 0.3 : e.translationX));
+      } else {
+        drag.set(e.translationY);
+      }
+    },
+    onDeactivate: (e) => {
+      'worklet';
+      if (scale.get() > 1.01) return;
+      if (axis.get() === 1) {
+        const p = page.get();
+        let to = p;
+        if (e.translationX < -width * 0.2 || e.velocityX < -600) to = Math.min(last, p + 1);
+        else if (e.translationX > width * 0.2 || e.velocityX > 600) to = Math.max(0, p - 1);
+        page.set(to);
+        pager.set(withTiming(-to * width, { duration: dur.enter, easing: ease.out }));
+        if (to !== p) scheduleOnRN(settle, to);
+      } else if (Math.abs(e.translationY) > DISMISS_DISTANCE || Math.abs(e.velocityY) > DISMISS_VELOCITY) {
+        scheduleOnRN(onClose);
+      } else {
+        drag.set(withSpring(0, settleSpring));
+      }
+    },
+  });
+
+  const doubleTap = useTapGesture({
+    numberOfTaps: 2,
+    onDeactivate: (e) => {
+      'worklet';
+      if (e.canceled) return;
+      if (scale.get() > 1.01) resetZoom();
+      else {
+        scale.set(withSpring(DOUBLE_TAP_ZOOM, settleSpring));
+        saved.set(DOUBLE_TAP_ZOOM);
+      }
+    },
+  });
+  const singleTap = useTapGesture({
+    onDeactivate: (e) => {
+      'worklet';
+      if (!e.canceled) scheduleOnRN(toggleChrome);
+    },
+  });
+  const gesture = useExclusiveGestures(
+    useSimultaneousGestures(pinch, pan),
+    useExclusiveGestures(doubleTap, singleTap),
+  );
+
+  const backdrop = useAnimatedStyle(() => ({
+    opacity: progress.get() * interpolate(Math.abs(drag.get()), [0, 400], [1, 0.2], 'clamp'),
+  }));
+  const row = useAnimatedStyle(() => ({ transform: [{ translateX: pager.get() }] }));
+  const current = useAnimatedStyle(() => ({
+    opacity: progress.get(),
+    transform: [
+      { translateX: tx.get() },
+      { translateY: ty.get() + drag.get() },
+      {
+        scale:
+          (0.95 + 0.05 * progress.get()) *
+          scale.get() *
+          interpolate(Math.abs(drag.get()), [0, 400], [1, 0.85], 'clamp'),
+      },
+    ],
+  }));
+
+  if (!mounted) return null;
+  const file = files[index] ?? files[0]!;
+  return (
+    <Modal
+      transparent
+      visible
+      statusBarTranslucent
+      navigationBarTranslucent
+      animationType="none"
+      onRequestClose={onClose}
+    >
+      <GestureHandlerRootView style={{ flex: 1 }}>
+        <Animated.View
+          style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0, 0, 0, 0.95)' }, backdrop]}
+        />
+        <GestureDetector gesture={gesture}>
+          <View testID="image-viewer" style={StyleSheet.absoluteFill} collapsable={false}>
+            <Animated.View style={[{ flexDirection: 'row', width: width * files.length, flex: 1 }, row]}>
+              {files.map((f, i) => {
+                const uri = originals[f.id];
+                const picture = (
+                  <Image
+                    source={uri ? original(f.id, uri) : thumb(f.id)}
+                    placeholder={uri ? thumb(f.id) : undefined}
+                    placeholderContentFit="contain"
+                    contentFit="contain"
+                    transition={{ duration: dur.enter, effect: 'cross-dissolve' }}
+                    style={{ width, height }}
+                    accessibilityLabel={f.name}
+                    accessibilityIgnoresInvertColors
+                  />
+                );
+                return (
+                  <View key={f.id} style={{ width, height }}>
+                    {i === index ? <Animated.View style={current}>{picture}</Animated.View> : picture}
+                  </View>
+                );
+              })}
+            </Animated.View>
+          </View>
+        </GestureDetector>
+        {chrome && (
+          <Animated.View
+            entering={enter.fade}
+            pointerEvents="box-none"
+            style={{
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              right: 0,
+              paddingTop: insets.top + 8,
+              paddingBottom: 12,
+              paddingLeft: 16,
+              paddingRight: 8,
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 8,
+              backgroundColor: 'rgba(0, 0, 0, 0.35)',
+            }}
+          >
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <T variant="smallMedium" style={{ color: WHITE }} numberOfLines={1}>
+                {file.name}
+              </T>
+              {files.length > 1 && (
+                <T variant="caption" style={{ color: WHITE, opacity: 0.7 }}>
+                  {index + 1} of {files.length}
+                </T>
+              )}
+            </View>
+            <Press
+              accessibilityRole="button"
+              accessibilityLabel="Close"
+              onPress={onClose}
+              scale={0.9}
+              hitSlop={6}
+              style={{
+                width: 44,
+                height: 44,
+                borderRadius: 22,
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <X size={22} color={WHITE} strokeWidth={2} />
+            </Press>
+          </Animated.View>
+        )}
+        {error && (
+          <Animated.View
+            entering={enter.rise()}
+            pointerEvents="none"
+            style={{
+              position: 'absolute',
+              left: 24,
+              right: 24,
+              bottom: insets.bottom + 24,
+              alignItems: 'center',
+            }}
+          >
+            <T variant="small" center style={{ color: WHITE, opacity: 0.85 }} accessibilityRole="alert">
+              {error}
+            </T>
+          </Animated.View>
+        )}
+      </GestureHandlerRootView>
+    </Modal>
+  );
+}

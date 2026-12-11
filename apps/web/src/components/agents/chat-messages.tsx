@@ -44,7 +44,7 @@ import { EmailCard } from '@/components/agents/email-card';
 import { Sheet } from '@/components/ui/sheet';
 import { CopyButton } from '@/components/ui/copy-button';
 import {
-  isQueued,
+  waitingMessages,
   readAnswer,
   SHELL_TOOLS,
   summaryParts,
@@ -672,8 +672,9 @@ export function ChatMessages({
   onOlder?: () => void;
 }) {
   const agent = useContext(AgentName);
-  const queued = items.filter((i): i is Of<'user'> => isQueued(i));
-  const said = queued.length ? items.filter((i) => !isQueued(i)) : items;
+  const waiting = waitingMessages(items);
+  const queued = items.filter((i): i is Of<'user'> => waiting.has(i.key));
+  const said = queued.length ? items.filter((i) => !waiting.has(i.key)) : items;
   const starting = typing === 'starting' && queued.length > 0;
   // Only messages that arrive after the first render animate in; the history is just there.
   const [settled, setSettled] = useState(false);

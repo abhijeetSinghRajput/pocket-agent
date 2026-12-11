@@ -1,6 +1,6 @@
 import type { AgentEventDto } from '@pocket-agent/protocol';
 import { describe, expect, it } from 'vitest';
-import { buildChat, type ChatItem } from '../src/chat.js';
+import { buildChat, waitingMessages, type ChatItem } from '../src/chat.js';
 import { parseEmailDraft } from '../src/email.js';
 
 const sid = '00000000-0000-4000-8000-000000000000';
@@ -401,5 +401,56 @@ describe("a run reads in the agent's words, and the PC's own permission prompts 
       ),
     ];
     expect(buildChat(events, [], { compact: true }).map((i) => i.kind)).toEqual(['question']);
+  });
+});
+
+describe('messages waiting for Claude', () => {
+  const cmd = (id: string, status: string, createdAt: string) =>
+    ({ id, status, createdAt, commandType: 'instruction' }) as never;
+  const msg = (key: string, at: string, extra: Record<string, unknown>): ChatItem =>
+    ({ kind: 'user', key, at, text: key, ...extra }) as ChatItem;
+
+  it('a message whose status was left behind is not stuck once a later one was taken', () => {
+    const items = [
+      msg('cmd-a', '2026-12-12T01:06:00Z', { command: cmd('a', 'Accepted', '2026-12-12T01:06:00Z') }),
+      msg('cmd-b', '2026-12-12T01:20:00Z', { command: cmd('b', 'Completed', '2026-12-12T01:20:00Z') }),
+      msg('cmd-c', '2026-12-12T01:30:00Z', { command: cmd('c', 'Accepted', '2026-12-12T01:30:00Z') }),
+    ];
+    expect([...waitingMessages(items)]).toEqual(['cmd-c']);
+  });
+
+  it('one sent while an earlier one waits still waits, even when the earlier one is taken later', () => {
+    const items = [
+      msg('cmd-a', '2026-12-12T01:10:00Z', { command: cmd('a', 'Executing', '2026-12-12T01:00:00Z') }),
+      msg('cmd-b', '2026-12-12T01:05:00Z', { command: cmd('b', 'Accepted', '2026-12-12T01:05:00Z') }),
+    ];
+    expect([...waitingMessages(items)]).toEqual(['cmd-b']);
+  });
+
+  it('a message not confirmed by the server yet always waits', () => {
+    const items = [
+      msg('out-x', '2026-12-12T01:00:00Z', { local: 'sending' }),
+      msg('cmd-b', '2026-12-12T01:20:00Z', { command: cmd('b', 'Completed', '2026-12-12T01:20:00Z') }),
+    ];
+    expect([...waitingMessages(items)]).toEqual(['out-x']);
+  });
+});
+
+describe("Claude's question card", () => {
+  it('carries its tool call id (the phone answers it by that id)', () => {
+    const input = JSON.stringify({
+      questions: [
+        {
+          question: 'Ship it?',
+          header: 'Ship',
+          multiSelect: false,
+          options: [{ label: 'Yes', description: '' }],
+        },
+      ],
+    });
+    const [q] = buildChat([
+      ev('agent.tool.started', { toolName: 'AskUserQuestion', toolUseId: 'toolu_1', input }, 0),
+    ]);
+    expect(q).toMatchObject({ kind: 'question', toolUseId: 'toolu_1', answers: {} });
   });
 });

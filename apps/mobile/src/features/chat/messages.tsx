@@ -13,6 +13,7 @@ import {
   executionToolIndicator,
   groupConnectorRuns,
   isQueued,
+  waitingMessages,
   emailDraftParts,
   readAnswer,
   permissionMessage,
@@ -99,6 +100,7 @@ import { ConnectorMarks } from '@/features/chat/chat-connectors';
 import { MatchAnchor, SearchQuery, useMark } from '@/features/chat/search-mark';
 import { Markdown } from '@/features/chat/markdown';
 import { PixelSpinner } from '@/features/chat/pixel-spinner';
+import { useSentAnswers } from '@/features/approvals/answered';
 import { EmailCard } from '@/features/chat/email-card';
 import { SelectTextSheet } from '@/features/chat/select-text-sheet';
 import { SentAttachments } from '@/features/chat/sent-attachments';
@@ -753,7 +755,11 @@ const QUESTION_STATE = {
 /** Claude asking the user something (AskUserQuestion), shown like the question card in VS Code. */
 function QuestionCard({ item }: { item: Of<'question'> }) {
   const { c } = useTheme();
-  const st = QUESTION_STATE[item.state];
+  // Answered from this phone: shown at once, until the PC reports the answers itself.
+  const mine = useSentAnswers(item.toolUseId);
+  const reported = Object.keys(item.answers).length > 0;
+  const answers = reported ? item.answers : (mine ?? item.answers);
+  const st = QUESTION_STATE[!reported && mine && item.state === 'running' ? 'done' : item.state];
   return (
     <View
       testID="question-card"
@@ -782,7 +788,7 @@ function QuestionCard({ item }: { item: Of<'question'> }) {
           Claude asked you a question. Update Pocket Agent on the PC to see it here.
         </T>
       )}
-      <AskedQuestions questions={item.questions} answers={item.answers} />
+      <AskedQuestions questions={item.questions} answers={answers} />
     </View>
   );
 }
@@ -1206,8 +1212,9 @@ const isStep = (i: ChatItem) => i.kind === 'tool' || i.kind === 'thought';
  * comes first, with the indicator under it, timed from it.
  */
 function buildRows(items: ChatItem[], typing: TypingKind | null): Row[] {
-  const queued = items.filter((i): i is Of<'user'> => isQueued(i));
-  const said = queued.length ? items.filter((i) => !isQueued(i)) : items;
+  const notTaken = waitingMessages(items);
+  const queued = items.filter((i): i is Of<'user'> => notTaken.has(i.key));
+  const said = queued.length ? items.filter((i) => !notTaken.has(i.key)) : items;
   const rows: Row[] = [];
   let lastDay: number | null = null;
   for (let i = 0; i < said.length; i++) {

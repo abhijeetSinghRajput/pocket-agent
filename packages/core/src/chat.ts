@@ -197,6 +197,8 @@ export type ChatItem =
       /** Question text -> the answer given on the PC. */
       answers: Record<string, string>;
       state: ToolState;
+      /** The tool call's id: the phone's approval for this question has it as its request id. */
+      toolUseId?: string;
     }
   | {
       kind: 'permission';
@@ -337,6 +339,25 @@ export function isQueued(item: ChatItem): boolean {
   );
 }
 
+/**
+ * The messages still waiting for Claude (drawn under everything), by key: those `isQueued` says
+ * are waiting, unless a message sent AFTER them has already been taken. Messages reach Claude in
+ * the order they were sent, so such a one can't still be waiting: its status was left behind (the
+ * PC restarted while it was queued, or its update was lost), and it belongs in the conversation at
+ * its own time, not stuck at the bottom. Compared by when the server made each command, never by
+ * when the PC reported it. Messages not confirmed by the server yet always wait.
+ */
+export function waitingMessages(items: readonly ChatItem[]): Set<string> {
+  const created = (i: Extract<ChatItem, { kind: 'user' }>) => Date.parse(i.command?.createdAt ?? i.at);
+  let taken = -Infinity;
+  for (const i of items)
+    if (i.kind === 'user' && i.command && !isQueued(i)) taken = Math.max(taken, created(i));
+  const out = new Set<string>();
+  for (const i of items)
+    if (i.kind === 'user' && isQueued(i) && (i.local || !(created(i) < taken))) out.add(i.key);
+  return out;
+}
+
 const byTime = (a: { at: string }, b: { at: string }) => Date.parse(a.at) - Date.parse(b.at);
 
 /** The PC truncates long texts ("…" at the end); a command matches its echo either way. */
@@ -366,6 +387,7 @@ export function buildChat(
   const sorted = [...events].sort(byEvent);
   const items: ChatItem[] = [];
   const tools = new Map<string, Extract<ChatItem, { kind: 'tool' }>>();
+  const toolIds = new Map<Extract<ChatItem, { kind: 'tool' }>, string>();
   const permissions = new Map<string, Extract<ChatItem, { kind: 'permission' }>>();
   const userItems: Extract<ChatItem, { kind: 'user' }>[] = [];
   let started = false;
@@ -460,6 +482,7 @@ export function buildChat(
             ...(state !== 'running' ? { endedAt: at } : {}),
           };
           tools.set(id, item);
+          toolIds.set(item, id);
           items.push(item);
           turnStart ??= at;
           turnTools.push(item);
@@ -616,6 +639,7 @@ export function buildChat(
           questions: parseQuestions(i.input),
           answers: i.state === 'done' ? parseAnswers(i.output) : {},
           state: i.state,
+          ...(toolIds.get(i) ? { toolUseId: toolIds.get(i)! } : {}),
         }
       : i,
   );

@@ -17,6 +17,7 @@ import { alpha, fonts, radius, useTheme } from '@/lib/theme';
 import { buzz, Divider, Press, T, tap } from '@/ui/core';
 import { Notice } from '@/ui/feedback';
 import { Linked } from '@/ui/linked-text';
+import { rememberAnswers } from './answered';
 import { AnswerButtons, BigButton, CountdownInline, OptionMark, SentNote, SheetFrame } from './parts';
 import {
   answerText,
@@ -296,6 +297,8 @@ export function QuestionSheet({
         decision === 'allow' ? { decision, answers } : { decision, message: SKIP_MESSAGE },
       );
       buzz(true);
+      // The chat's question card shows these at once (the PC reports them a few seconds later).
+      if (decision === 'allow') rememberAnswers(approval.requestId, answers);
       setSent(decision);
       onDone();
     } catch (err) {

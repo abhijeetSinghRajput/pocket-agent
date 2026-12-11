@@ -159,7 +159,12 @@ describe('runs of tool calls stay one row', () => {
   it('says when a background task ends', () => {
     const events = [
       user('build in background', 0),
-      ...run('bg', 10),
+      ev('agent.tool.started', { toolName: 'Bash', toolUseId: 'bg', input: '{"command":"ls"}' }, 10),
+      ev(
+        'agent.tool.completed',
+        { toolName: 'Bash', toolUseId: 'bg', input: '{}', output: 'Command running in background with ID: bg' },
+        11,
+      ),
       reply('Started the build.', 20),
       ev('agent.worker.updated', { toolUseId: 'bg', status: 'failed' }, 30),
       ev(
@@ -452,5 +457,44 @@ describe("Claude's question card", () => {
       ev('agent.tool.started', { toolName: 'AskUserQuestion', toolUseId: 'toolu_1', input }, 0),
     ]);
     expect(q).toMatchObject({ kind: 'question', toolUseId: 'toolu_1', answers: {} });
+  });
+});
+
+describe("Claude Code's task notifications", () => {
+  const input = JSON.stringify({ command: 'git push', description: 'Commit and push both chat fixes' });
+  it('a foreground command: no line repeating its description, one run', () => {
+    const events = [
+      ev('agent.tool.started', { toolName: 'Bash', toolUseId: 'b', input }, 0),
+      ev(
+        'agent.worker.updated',
+        { toolUseId: 'b', status: 'running', summary: 'Commit and push both chat fixes' },
+        1,
+      ),
+      ev(
+        'agent.worker.updated',
+        { toolUseId: 'b', status: 'done', summary: 'Commit and push both chat fixes' },
+        2,
+      ),
+      ev('agent.tool.completed', { toolName: 'Bash', toolUseId: 'b', input: '{}', output: 'pushed' }, 3),
+    ];
+    const items = buildChat(events, [], { compact: true });
+    expect(items.map((i) => i.kind)).toEqual(['activity']);
+  });
+
+  it('a background command still says when it ended', () => {
+    const events = [
+      ev('agent.tool.started', { toolName: 'Bash', toolUseId: 'g', input }, 0),
+      ev(
+        'agent.tool.completed',
+        { toolName: 'Bash', toolUseId: 'g', input: '{}', output: 'Command running in background with ID: x' },
+        1,
+      ),
+      ev(
+        'agent.worker.updated',
+        { toolUseId: 'g', status: 'done', summary: 'Background command "build" completed' },
+        2,
+      ),
+    ];
+    expect(buildChat(events, [], { compact: true }).map((i) => i.kind)).toEqual(['activity', 'notice']);
   });
 });

@@ -60,6 +60,20 @@ export function splitActivityBlocks<T extends { eventType: string; payload: unkn
 }
 
 /**
+ * A shell command that ran in the foreground, not sent to the background: Claude Code's SDK still
+ * reports a task notification for it (its summary is the command's description), which is no news:
+ * shown, it repeated the description under the run and split it in two. A background command says
+ * so in its result ("Command running in background with ID: …"); its end is still shown.
+ */
+export function ranInForeground(tool: { toolName: string; output?: string } | undefined): boolean {
+  return (
+    !!tool &&
+    (tool.toolName === 'Bash' || tool.toolName === 'PowerShell') &&
+    !/running in (the )?background/i.test(tool.output ?? '')
+  );
+}
+
+/**
  * A tool's permission request (and its answer) is part of the run of calls it belongs to, not a row of
  * its own: as a row it split one command into two runs and repeated the command's description between
  * them. It is answered where it is asked (the phone's approval sheet, or the PC); a refusal shows as

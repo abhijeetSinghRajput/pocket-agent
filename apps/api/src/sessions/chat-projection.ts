@@ -4,6 +4,7 @@ import {
   EDIT_TOOLS,
   executionIndicator,
   isToolPermissionRequest,
+  ranInForeground,
   parseEmailDraft,
   QUIET_NOTE,
   separateUncorrelatedToolResult,
@@ -59,6 +60,19 @@ function canonicalTimeline(
   let ended = false;
   const asks = new Set<string>();
   const requests = new Set<string>();
+  // Each tool call's name and result, for its task notification (a foreground command's is no news).
+  const toolsById = new Map<string, { toolName: string; output?: string }>();
+  for (const event of ordered) {
+    if (!event.eventType.startsWith('agent.tool.')) continue;
+    const p = payloadOf(event);
+    const id = str(p['toolUseId']);
+    if (!id) continue;
+    const known = toolsById.get(id);
+    toolsById.set(id, {
+      toolName: str(p['toolName']) || known?.toolName || '',
+      output: str(p['output']) || known?.output || '',
+    });
+  }
   const shown = (event: SourceEvent): boolean => {
     if (messageIds.has(event.id)) return true;
     const payload = payloadOf(event);
@@ -92,7 +106,10 @@ function canonicalTimeline(
       case 'agent.output':
         return payload['role'] === 'system' && !!text && !QUIET_NOTE.test(text);
       case 'agent.worker.updated':
-        return ['done', 'failed', 'stopped'].includes(str(payload['status']));
+        return (
+          ['done', 'failed', 'stopped'].includes(str(payload['status'])) &&
+          !ranInForeground(toolsById.get(str(payload['toolUseId'])))
+        );
       default:
         return visible.has(event.eventType);
     }

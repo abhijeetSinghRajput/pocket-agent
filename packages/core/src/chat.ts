@@ -2,7 +2,13 @@ import type { AgentEventDto, CommandDto } from '@pocket-agent/protocol';
 import { isControl } from './commands.js';
 import { spanText } from './format.js';
 import { AttachmentRefs, WITHDRAWN, type AttachmentRef } from '@pocket-agent/protocol';
-import { bridgeToolOf, isToolPermissionRequest, QUIET_NOTE, splitActivityBlocks } from './activity-blocks.js';
+import {
+  bridgeToolOf,
+  isToolPermissionRequest,
+  QUIET_NOTE,
+  ranInForeground,
+  splitActivityBlocks,
+} from './activity-blocks.js';
 import { outputLinks, outputResult } from './activity-highlights.js';
 import type { ExecutionIndicator } from './execution-activity.js';
 
@@ -598,6 +604,8 @@ export function buildChat(
         break;
       case 'agent.worker.updated': {
         // A background command or agent finished while Claude went on: say so where it happened.
+        // (A command that ran in the foreground is no news: its run already shows it.)
+        if (ranInForeground(tools.get(str(p['toolUseId'])))) break;
         const note = workerNotice(p, tools.get(str(p['toolUseId'])));
         if (note) items.push({ kind: 'notice', key: e.id, at, ...note });
         break;

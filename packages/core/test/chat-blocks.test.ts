@@ -364,21 +364,42 @@ describe("a run reads in the agent's words, and the PC's own permission prompts 
     expect(items[0]).toMatchObject({ title: 'Ran 3 commands' });
   });
 
-  it('a request waiting for the phone still shows', () => {
+  it('a permission answered on the phone (managed chats) is part of its command: one row, no repeat', () => {
+    const input = JSON.stringify({ command: 'git grep x', description: 'Read client source selection' });
     const events = [
-      ...described('a', 'grep x', 'Find x', 0),
+      ev('agent.tool.started', { toolName: 'Bash', toolUseId: 'b', input }, 0),
       ev(
         'agent.permission.requested',
+        { toolName: 'Bash', toolUseId: 'b', requestId: 'b', awaitingRemote: true, input },
+        1,
+      ),
+      ev('agent.permission.resolved', { requestId: 'b', outcome: 'remote', decision: 'allow' }, 2),
+      ev('agent.tool.completed', { toolName: 'Bash', toolUseId: 'b', input: '{}', output: 'ok' }, 3),
+    ];
+    const items = buildChat(events, [], { compact: true });
+    expect(items.map((i) => i.kind)).toEqual(['activity']);
+    expect(items[0]).toMatchObject({ title: 'Ran 1 command', description: 'Read client source selection' });
+  });
+
+  it("Claude's question still shows as its card, with its permission folded away", () => {
+    const input = JSON.stringify({
+      questions: [
         {
-          toolName: 'Bash',
-          toolUseId: 'b',
-          requestId: 'b',
-          awaitingRemote: true,
-          input: '{"command":"rm -rf build"}',
+          question: 'Ship it?',
+          header: 'Ship',
+          multiSelect: false,
+          options: [{ label: 'Yes', description: '' }],
         },
-        10,
+      ],
+    });
+    const events = [
+      ev('agent.tool.started', { toolName: 'AskUserQuestion', toolUseId: 'q', input }, 0),
+      ev(
+        'agent.permission.requested',
+        { toolName: 'AskUserQuestion', toolUseId: 'q', requestId: 'q', awaitingRemote: true, input },
+        1,
       ),
     ];
-    expect(buildChat(events, [], { compact: true }).map((i) => i.kind)).toEqual(['activity', 'permission']);
+    expect(buildChat(events, [], { compact: true }).map((i) => i.kind)).toEqual(['question']);
   });
 });

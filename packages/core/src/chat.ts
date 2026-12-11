@@ -2,7 +2,7 @@ import type { AgentEventDto, CommandDto } from '@pocket-agent/protocol';
 import { isControl } from './commands.js';
 import { spanText } from './format.js';
 import { AttachmentRefs, WITHDRAWN, type AttachmentRef } from '@pocket-agent/protocol';
-import { bridgeToolOf, isPcPermissionRequest, QUIET_NOTE, splitActivityBlocks } from './activity-blocks.js';
+import { bridgeToolOf, isToolPermissionRequest, QUIET_NOTE, splitActivityBlocks } from './activity-blocks.js';
 import { outputLinks, outputResult } from './activity-highlights.js';
 import type { ExecutionIndicator } from './execution-activity.js';
 
@@ -786,17 +786,17 @@ function buildBlockChat(events: AgentEventDto[], commands: CommandDto[]): ChatIt
   const base = new Map(buildChat(sorted).map((row) => [row.key, row]));
   // What each non-tool event shows on its own; an event that shows nothing doesn't split a run of calls.
   const own = new Map<string, ChatItem[]>();
-  // Permissions asked and answered on the PC: neither the request nor its answer is a row.
-  const pcRequests = new Set<string>();
+  // A tool's permission request is part of its run: neither the request nor its answer is a row.
+  const foldedRequests = new Set<string>();
   const rowsOf = (event: AgentEventDto): ChatItem[] => {
     let rows = own.get(event.id);
     if (!rows) {
       const row = base.get(event.id);
       const request = str(event.payload['requestId']);
-      if (isPcPermissionRequest(event)) pcRequests.add(request);
+      if (isToolPermissionRequest(event)) foldedRequests.add(request);
       rows =
-        isPcPermissionRequest(event) ||
-        (event.eventType === 'agent.permission.resolved' && pcRequests.has(request))
+        isToolPermissionRequest(event) ||
+        (event.eventType === 'agent.permission.resolved' && foldedRequests.has(request))
           ? []
           : row && row.kind !== 'tool' && row.kind !== 'summary' && !isQuietRow(row)
             ? [row]

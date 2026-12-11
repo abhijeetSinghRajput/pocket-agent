@@ -60,15 +60,15 @@ export function splitActivityBlocks<T extends { eventType: string; payload: unkn
 }
 
 /**
- * A permission asked and answered on the PC (Claude Code's own prompt or its auto mode), never waiting
- * for the phone: nothing to do in the app, so it is part of the run of calls it interrupts, not a row
- * of its own that splits the run in two. Requests waiting for the phone, and Claude's questions, still
- * show.
+ * A tool's permission request (and its answer) is part of the run of calls it belongs to, not a row of
+ * its own: as a row it split one command into two runs and repeated the command's description between
+ * them. It is answered where it is asked (the phone's approval sheet, or the PC); a refusal shows as
+ * the call failing. Claude's questions still show as question cards.
  */
-export function isPcPermissionRequest(event: { eventType: string; payload: unknown }): boolean {
+export function isToolPermissionRequest(event: { eventType: string; payload: unknown }): boolean {
   if (event.eventType !== 'agent.permission.requested') return false;
-  const p = (event.payload ?? {}) as { awaitingRemote?: unknown; toolName?: unknown };
-  return p.awaitingRemote !== true && p.toolName !== 'AskUserQuestion';
+  const p = (event.payload ?? {}) as { toolName?: unknown };
+  return p.toolName !== 'AskUserQuestion';
 }
 
 /**

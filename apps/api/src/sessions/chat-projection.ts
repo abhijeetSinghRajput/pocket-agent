@@ -3,7 +3,7 @@ import {
   cleanPrompt,
   EDIT_TOOLS,
   executionIndicator,
-  isPcPermissionRequest,
+  isToolPermissionRequest,
   parseEmailDraft,
   QUIET_NOTE,
   separateUncorrelatedToolResult,
@@ -76,8 +76,8 @@ function canonicalTimeline(
       case 'agent.permission.requested': {
         const request = str(payload['requestId']);
         // Claude's question shows as the question card (its tool call), never as a permission; a
-        // permission asked and answered on the PC is part of the run (no row, nothing to annotate).
-        if (str(payload['toolName']) === 'AskUserQuestion' || isPcPermissionRequest(event)) {
+        // tool's permission is part of its run (no row, nothing to annotate).
+        if (str(payload['toolName']) === 'AskUserQuestion' || isToolPermissionRequest(event)) {
           asks.add(request);
           return false;
         }

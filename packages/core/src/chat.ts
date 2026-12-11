@@ -245,8 +245,10 @@ export interface ExecutionActivity {
   title: string;
   failed: number;
   errorPreview?: string;
-  /** Links its output printed (sign-ins first), shown under the folded row. */
+  /** Result links its output printed (package, pull request, deploy), shown under the folded row. */
   links?: string[];
+  /** The one link its output asked the person to open ("Login at: …"). */
+  actionLink?: string;
   /** How it ended in one line ("Published pkg@1.2.0", "12 passed"), shown under the folded row. */
   result?: string;
   steps: ExecutionStep[];
@@ -671,7 +673,11 @@ export function summarizeActivityBlock(events: AgentEventDto[], open: boolean): 
   const edits = steps.filter((step) => EDIT_TOOLS.has(step.toolName)).length;
   const other = steps.length - reads - commands - edits;
   const outputs = steps.filter((step) => step.state !== 'running').map((step) => step.output);
-  const links = outputLinks(outputs);
+  const { links } = outputLinks(outputs);
+  // What is still open is decided by the last step: a sign-in it asked for, or the error it ended on.
+  // A link answered or an error fixed by a later step is history (it stays in the steps).
+  const last = steps.at(-1);
+  const actionLink = last && last.state !== 'running' ? outputLinks([last.output]).action : undefined;
   const result = outputResult(outputs);
   const title =
     [
@@ -694,8 +700,9 @@ export function summarizeActivityBlock(events: AgentEventDto[], open: boolean): 
         : failed.length
           ? 'failed'
           : 'completed',
-    ...(lastFailure ? { errorPreview: errorLine(lastFailure) } : {}),
+    ...(lastFailure && last?.state === 'failed' ? { errorPreview: errorLine(lastFailure) } : {}),
     ...(links.length ? { links } : {}),
+    ...(actionLink ? { actionLink } : {}),
     ...(result ? { result } : {}),
     steps,
   };
@@ -720,6 +727,18 @@ function errorLine(tool: Extract<ChatItem, { kind: 'tool' }>): string {
   return (cause ?? named ?? lines[0] ?? `${tool.toolName} failed`).slice(0, 180);
 }
 
+/**
+ * Claude Code names a background command by its description, or by the command itself when it has
+ * none: a shell line ("until grep -qE … do sleep 3; done") is no name to read in a chat.
+ */
+function quietSummary(summary: string): string {
+  const m = /^(Background command) "(.*)" (.+)$/.exec(summary);
+  if (!m) return summary;
+  const name = m[2]!;
+  const looksLikeShell = name.length > 60 || /[|;&$<>`\\]|\/\S|\s-{1,2}\w/.test(name);
+  return looksLikeShell ? `${m[1]} ${m[3]}` : summary;
+}
+
 /** A background task's end as a line in the chat ("Background task failed: pnpm build"). */
 export function workerNotice(
   p: P,
@@ -727,7 +746,7 @@ export function workerNotice(
 ): { text: string; tone: 'muted' | 'danger' | 'success' } | null {
   const status = str(p['status']);
   if (status !== 'done' && status !== 'failed' && status !== 'stopped') return null;
-  const summary = str(p['summary']).trim().replace(/\s+/g, ' ');
+  const summary = quietSummary(str(p['summary']).trim().replace(/\s+/g, ' '));
   const what = tool?.target.split(/\r?\n/, 1)[0]?.trim().slice(0, 80) ?? '';
   const verb = status === 'done' ? 'finished' : status;
   const text = summary || (what ? `Background task ${verb}: ${what}` : `Background task ${verb}`);

@@ -5,32 +5,50 @@
  */
 
 const URL = /\bhttps?:\/\/[^\s<>"'`()[\]{}]+/g;
-/** Addresses that mean nothing on the phone: the PC itself, registries' APIs, schema ids. */
-const NOISE =
-  /^https?:\/\/(localhost|127\.|0\.0\.0\.0|\[::1\]|registry\.npmjs\.org|registry\.yarnpkg\.com|json-schema\.org|www\.w3\.org|schemas\.)/i;
-/** Links that ask the person to do something now: they go first. */
-const ACTION = /\/(auth|login|device|activate|verify|oauth|authorize|approve|sso)\b|[?&](code|user_code)=/i;
+/**
+ * A line that asks the reader to open what follows ("Login at:", "Open this URL to authenticate",
+ * "Visit … and enter the code"). Only such a link is something to act on now; a URL merely
+ * containing /login (a list of sign-in pages a script checked) is not.
+ */
+const ASKS =
+  /\b(open|visit|go to|navigate to|authenticat\w*|log ?in at|sign ?in at|login at|approve|authori[sz]e|verify|enter the code|press enter)\b/i;
+/** What a person looks for after a run: the package, the pull request, the release, the deploy. */
+const RESULT =
+  /^https?:\/\/(www\.)?(npmjs\.com\/package\/|github\.com\/[^/\s]+\/[^/\s]+\/(pull|issues|releases)\/|[^/\s]+\.(vercel\.app|netlify\.app|web\.app|firebaseapp\.com|onrender\.com|pages\.dev|fly\.dev|railway\.app)\b)/i;
 
-/** A link that asks the person to do something now (sign in, approve a device). */
-export const isActionLink = (url: string): boolean => ACTION.test(url);
-
-const MAX_LINKS = 3;
+/** More distinct links than this in a run: it printed a list, and no single one stands out. */
+const LISTING = 4;
+const MAX_LINKS = 2;
 const MAX_RESULT = 140;
 
-/** Links printed in tool output, sign-ins first, at most three, without duplicates. */
-export function outputLinks(outputs: readonly string[]): string[] {
-  const seen = new Set<string>();
-  const found: string[] = [];
+const clean = (url: string) => url.replace(/[.,;:!?…*]+$/, '');
+
+/**
+ * The links a folded run must not hide: at most one it asks the person to open (a sign-in, a
+ * device code), and up to two results (package page, pull request, deploy). Quiet otherwise.
+ */
+export function outputLinks(outputs: readonly string[]): { action?: string; links: string[] } {
+  const actions = new Set<string>();
+  const results = new Set<string>();
+  const all = new Set<string>();
   for (const output of outputs) {
-    for (const match of output.matchAll(URL)) {
-      const url = match[0].replace(/[.,;:!?…*]+$/, '');
-      if (NOISE.test(url) || seen.has(url)) continue;
-      seen.add(url);
-      found.push(url);
-    }
+    const lines = output.split(/\r?\n/);
+    lines.forEach((line, i) => {
+      const urls = [...line.matchAll(URL)].map((m) => clean(m[0]));
+      for (const url of urls) all.add(url);
+      if (!urls.length) return;
+      const asked = urls.length === 1 && line.length < 300 && (ASKS.test(line) || ASKS.test(lines[i - 1] ?? ''));
+      for (const url of urls) {
+        if (asked) actions.add(url);
+        else if (RESULT.test(url)) results.add(url);
+      }
+    });
   }
-  const action = found.filter((u) => ACTION.test(u));
-  return [...action, ...found.filter((u) => !ACTION.test(u))].slice(0, MAX_LINKS);
+  if (all.size > LISTING && actions.size + results.size > MAX_LINKS) return { links: [] };
+  return {
+    ...(actions.size === 1 ? { action: [...actions][0]! } : {}),
+    links: [...results].filter((u) => !actions.has(u)).slice(0, MAX_LINKS),
+  };
 }
 
 /** Result lines worth a glance, most telling first. */

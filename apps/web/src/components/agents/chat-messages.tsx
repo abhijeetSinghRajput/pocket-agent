@@ -6,7 +6,6 @@ import {
   emailDraftParts,
   executionIndicator,
   executionStepText,
-  isActionLink,
   permissionMessage,
   projectedActivitySteps,
   tokensText,
@@ -419,16 +418,13 @@ function Pill({
   children: ReactNode;
   tone?: 'muted' | 'danger' | 'success';
 }) {
+  // A quiet line, like a messenger's system note: only a failure takes a colour.
   return (
-    <li className="flex justify-center">
+    <li className="flex justify-center py-0.5">
       <span
         className={cn(
-          'max-w-[90%] rounded-full px-3 py-1 text-center text-xs',
-          tone === 'danger'
-            ? 'bg-destructive/10 text-destructive'
-            : tone === 'success'
-              ? 'bg-success/10 text-success'
-              : 'bg-muted text-muted-foreground',
+          'line-clamp-2 max-w-[88%] text-center text-xs',
+          tone === 'danger' ? 'text-destructive/85' : 'text-muted-foreground/85',
         )}
       >
         {children}
@@ -542,24 +538,24 @@ function renderItems(items: ChatItem[], agent: string): ReactNode[] {
   return out;
 }
 
-/** A link a command printed, opened in a new tab. Sign-ins and approvals stand out. */
-function LinkChip({ url }: { url: string }) {
-  const action = isActionLink(url);
+/** A link a command printed, opened in a new tab. Quiet unless the command asked you to open it. */
+function RunLink({ url, action }: { url: string; action?: boolean }) {
+  const shown = url.replace(/^https?:\/\//, '').replace(/\/$/, '');
   return (
     <a
       href={url}
       target="_blank"
       rel="noopener noreferrer"
       className={cn(
-        'inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs',
+        'inline-flex max-w-full items-center',
         action
-          ? 'border-warning/50 bg-warning/10 text-warning'
-          : 'border-primary/40 bg-primary/10 text-primary',
+          ? 'gap-2 rounded-md bg-muted px-2.5 py-1.5 text-sm hover:bg-muted/80'
+          : 'gap-1.5 text-xs text-primary hover:underline',
       )}
     >
-      <ExternalLink className="size-3.5 shrink-0" aria-hidden />
-      {action && <span className="shrink-0 font-medium">Action needed</span>}
-      <span className="truncate">{url.replace(/^https?:\/\//, '').replace(/\/$/, '')}</span>
+      <ExternalLink className={cn('shrink-0', action ? 'size-3.5' : 'size-3')} aria-hidden />
+      {action && <span className="shrink-0 font-medium">Open link</span>}
+      <span className={cn('truncate', action && 'text-xs text-muted-foreground')}>{shown}</span>
     </a>
   );
 }
@@ -576,38 +572,32 @@ function ActivityRow({ item }: { item: Of<'activity'> }) {
   const steps = target ? (detail.data ? projectedActivitySteps(detail.data) : []) : item.steps;
   const indicator = item.indicator ?? executionIndicator({ ...item, steps });
   const status = indicator?.label ?? (item.state === 'failed' ? 'Failed' : 'Completed');
-  const hasError = item.failed > 0 || item.state === 'failed';
+  // Only a run that ended in failure says why under it; a step that failed and was fixed is history.
+  const errorPreview = item.state === 'failed' ? item.errorPreview : undefined;
   return (
     <li>
+      {/* One quiet line, as in ChatGPT or Claude: what it did, and a way in. */}
       <button
         type="button"
         data-testid="execution-activity"
         aria-expanded={open}
         onClick={() => setOpen(true)}
-        className="flex max-w-full items-center gap-2 rounded-md py-1.5 text-left text-sm text-muted-foreground hover:text-foreground"
+        className="flex max-w-full items-center gap-1.5 rounded-md py-1 text-left text-sm text-muted-foreground hover:text-foreground"
       >
-        {indicator ? (
-          <PixelSpinner phase={indicator.phase} size={15} />
-        ) : (
-          <span className={cn('size-2 shrink-0 rounded-full', hasError ? 'bg-destructive' : 'bg-success')} />
+        {indicator && <PixelSpinner phase={indicator.phase} size={14} />}
+        <span className="truncate">{indicator ? indicator.label : item.title}</span>
+        {!indicator && item.failed > 0 && (
+          <span className="shrink-0 text-destructive/85">· {item.failed} failed</span>
         )}
-        <span className="truncate">{item.title}</span>
-        <span className={cn('shrink-0 text-xs', hasError && 'text-destructive')}>
-          {status}
-          {item.failed ? ` · ${item.failed} failed` : ''}
-        </span>
-        <ChevronRight className="size-4 shrink-0" aria-hidden />
+        <ChevronRight className="size-3.5 shrink-0 opacity-70" aria-hidden />
       </button>
-      {item.errorPreview && <p className="line-clamp-2 pl-4 text-xs text-destructive">{item.errorPreview}</p>}
-      {/* What the fold must not hide: how it ended, and the links it printed. */}
-      {(item.result || !!item.links?.length) && (
-        <div className="flex flex-col items-start gap-1.5 pb-1 pl-4">
-          {item.result && (
-            <p className={cn('line-clamp-2 text-xs', hasError ? 'text-muted-foreground' : 'text-success')}>
-              {item.result}
-            </p>
-          )}
-          {item.links?.map((url) => <LinkChip key={url} url={url} />)}
+      {/* What the fold must not hide: why it failed, how it ended, a link to open. */}
+      {(errorPreview || item.result || item.actionLink || !!item.links?.length) && (
+        <div className="flex w-full min-w-0 flex-col items-start gap-1.5 pb-1">
+          {errorPreview && <p className="max-w-full truncate text-xs text-destructive/85">{errorPreview}</p>}
+          {item.result && <p className="max-w-full truncate text-xs text-muted-foreground">{item.result}</p>}
+          {item.actionLink && <RunLink url={item.actionLink} action />}
+          {item.links?.map((url) => <RunLink key={url} url={url} />)}
         </div>
       )}
       <Sheet

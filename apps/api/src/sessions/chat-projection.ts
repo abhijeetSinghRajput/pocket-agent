@@ -121,7 +121,7 @@ function canonicalTimeline(
       ),
     );
     const activity = summarizeActivityBlock(events, segment.open);
-    const { title, state, failed, errorPreview, links, result } = activity;
+    const { title, state, failed, errorPreview, links, actionLink, result } = activity;
     const indicator = executionIndicator(activity);
     const version = createHash('sha256')
       .update(events.map((event) => `${event.id}:${event.payload['toolUseId'] ?? ''}`).join('\n'))
@@ -140,6 +140,7 @@ function canonicalTimeline(
           version,
           ...(errorPreview ? { errorPreview } : {}),
           ...(links?.length ? { links } : {}),
+          ...(actionLink ? { actionLink } : {}),
           ...(result ? { result } : {}),
           ...(indicator ? { indicator } : {}),
         },

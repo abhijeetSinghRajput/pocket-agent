@@ -41,6 +41,8 @@ export const ChatActivitySummary = ChatHistoryTurn.pick({
   failed: z.number().int(),
   /** Links the run's output printed, shown under its folded row. */
   links: z.array(z.string().max(2048)).max(3).optional(),
+  /** The one link the run's output asked the person to open ("Login at: …"). */
+  actionLink: z.string().max(2048).optional(),
   /** How the run ended in one line ("Published pkg@1.2.0"), shown under its folded row. */
   result: z.string().max(200).optional(),
 });

@@ -10,7 +10,6 @@ import {
   activityDetailPath,
   projectedActivitySteps,
   executionToolIndicator,
-  isActionLink,
   isQueued,
   emailDraftParts,
   readAnswer,
@@ -949,23 +948,13 @@ function Pill({
   tone?: 'muted' | 'danger' | 'success';
 }) {
   const { c } = useTheme();
-  const danger = tone === 'danger';
-  const ink = danger ? c.destructive : tone === 'success' ? c.success : c.mutedForeground;
+  // A quiet line, like a messenger's system note: only a failure takes a colour.
+  const ink = tone === 'danger' ? alpha(c.destructive, 0.85) : alpha(c.mutedForeground, 0.85);
   return (
-    <View style={{ alignItems: 'center' }}>
-      <View
-        style={{
-          maxWidth: '90%',
-          borderRadius: radius.full,
-          paddingHorizontal: 12,
-          paddingVertical: 4,
-          backgroundColor: tone === 'muted' ? c.muted : alpha(ink, 0.1),
-        }}
-      >
-        <T variant="caption" center style={{ color: ink }}>
-          {children}
-        </T>
-      </View>
+    <View style={{ alignItems: 'center', paddingVertical: 2 }}>
+      <T variant="caption" center numberOfLines={2} style={{ maxWidth: '88%', color: ink }}>
+        {children}
+      </T>
     </View>
   );
 }
@@ -1281,39 +1270,45 @@ function ActivityTool({ item }: { item: Of<'tool'> }) {
   );
 }
 
-/** A link a command printed: tap opens it, a long press copies it. */
-function LinkChip({ url }: { url: string }) {
+/** A link a command printed: tap opens it, a long press copies it. Quiet unless it asks for you. */
+function RunLink({ url, action }: { url: string; action?: boolean }) {
   const { c } = useTheme();
   const shown = url.replace(/^https?:\/\//, '').replace(/\/$/, '');
-  const action = isActionLink(url);
-  const tint = action ? c.warning : c.primary;
+  const press = {
+    accessibilityRole: 'link' as const,
+    accessibilityLabel: `Open ${shown}`,
+    accessibilityHint: 'Long press to copy',
+    onPress: () => void Linking.openURL(url).catch(() => undefined),
+    onLongPress: () => void Clipboard.setStringAsync(url).catch(() => undefined),
+  };
+  if (!action)
+    return (
+      <Press {...press} hitSlop={6} style={{ flexDirection: 'row', alignItems: 'center', gap: 5, maxWidth: '100%' }}>
+        <ExternalLink size={12} color={c.primary} strokeWidth={2.2} />
+        <T variant="caption" numberOfLines={1} style={{ color: c.primary, flexShrink: 1 }}>
+          {shown}
+        </T>
+      </Press>
+    );
   return (
     <Press
-      accessibilityRole="link"
-      accessibilityLabel={`Open ${shown}`}
-      accessibilityHint="Long press to copy"
-      onPress={() => void Linking.openURL(url).catch(() => undefined)}
-      onLongPress={() => void Clipboard.setStringAsync(url).catch(() => undefined)}
+      {...press}
       style={{
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 6,
+        gap: 8,
         maxWidth: '100%',
-        borderRadius: radius.full,
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: alpha(tint, 0.5),
-        backgroundColor: alpha(tint, 0.1),
+        borderRadius: radius.md,
+        backgroundColor: c.muted,
         paddingHorizontal: 10,
-        paddingVertical: 5,
+        paddingVertical: 7,
       }}
     >
-      <ExternalLink size={13} color={tint} strokeWidth={2.2} />
-      {action && (
-        <T variant="captionMedium" style={{ color: tint }}>
-          Action needed
-        </T>
-      )}
-      <T variant="caption" numberOfLines={1} style={{ color: tint, flexShrink: 1 }}>
+      <ExternalLink size={14} color={c.foreground} strokeWidth={2.2} />
+      <T variant="smallMedium" style={{ flexShrink: 0 }}>
+        Open link
+      </T>
+      <T variant="caption" tone="muted" numberOfLines={1} style={{ flexShrink: 1 }}>
         {shown}
       </T>
     </Press>
@@ -1333,8 +1328,9 @@ function ActivityRow({ item }: { item: Of<'activity'> }) {
   const steps = target ? (detail.data ? projectedActivitySteps(detail.data) : []) : item.steps;
   const indicator = item.indicator ?? executionIndicator({ ...item, steps });
   const status = indicator?.label ?? (item.state === 'failed' ? 'Failed' : 'Completed');
-  const hasError = item.failed > 0 || item.state === 'failed';
-  const errorPreview = item.errorPreview?.replace(/^Exit code (?:-?\d+|\?)$/i, '');
+  // Only a run that ended in failure says why under it; a step that failed and was fixed is history.
+  const errorPreview =
+    item.state === 'failed' ? item.errorPreview?.replace(/^Exit code (?:-?\d+|\?)$/i, '') : undefined;
   return (
     <>
       <Press
@@ -1342,36 +1338,36 @@ function ActivityRow({ item }: { item: Of<'activity'> }) {
         accessibilityRole="button"
         accessibilityState={{ expanded: open }}
         onPress={() => setOpen(true)}
-        style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 7, gap: 8 }}
+        hitSlop={4}
+        style={{ flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', paddingVertical: 6, gap: 6 }}
       >
-        {indicator ? (
-          <PixelSpinner phase={indicator.phase} size={15} />
-        ) : (
-          <Dot color={hasError ? c.destructive : c.success} />
-        )}
+        {/* One quiet line, as in ChatGPT or Claude: what it did, and a way in. */}
+        {indicator && <PixelSpinner phase={indicator.phase} size={14} />}
         <T variant="small" tone="muted" numberOfLines={1} style={{ flexShrink: 1 }}>
-          {item.title}
+          {indicator ? indicator.label : item.title}
         </T>
-        <T variant="small" tone={hasError ? 'danger' : 'muted'}>
-          {status}
-          {item.failed ? ` · ${item.failed} failed` : ''}
-        </T>
-        <ChevronRight color={c.mutedForeground} size={16} />
+        {!indicator && item.failed > 0 && (
+          <T variant="small" style={{ color: alpha(c.destructive, 0.85) }}>
+            · {item.failed} failed
+          </T>
+        )}
+        <ChevronRight color={alpha(c.mutedForeground, 0.7)} size={14} />
       </Press>
-      {!!errorPreview && (
-        <T variant="small" tone="danger" numberOfLines={2} style={{ paddingLeft: 15 }}>
-          {errorPreview}
-        </T>
-      )}
-      {/* What the fold must not hide: how it ended, and the links it printed. */}
-      {(!!item.result || !!item.links?.length) && (
-        <View style={{ paddingLeft: 15, paddingBottom: 4, gap: 6, alignItems: 'flex-start' }}>
+      {/* What the fold must not hide: why it failed, how it ended, a link to open. */}
+      {(!!errorPreview || !!item.result || !!item.actionLink || !!item.links?.length) && (
+        <View style={{ gap: 6, paddingBottom: 4, alignItems: 'flex-start' }}>
+          {!!errorPreview && (
+            <T variant="caption" numberOfLines={1} style={{ maxWidth: '100%', color: alpha(c.destructive, 0.85) }}>
+              {errorPreview}
+            </T>
+          )}
           {!!item.result && (
-            <T variant="small" tone={hasError ? 'muted' : 'success'} numberOfLines={2} selectable>
+            <T variant="caption" tone="muted" numberOfLines={1} selectable style={{ maxWidth: '100%' }}>
               {item.result}
             </T>
           )}
-          {item.links?.map((url) => <LinkChip key={url} url={url} />)}
+          {!!item.actionLink && <RunLink url={item.actionLink} action />}
+          {item.links?.map((url) => <RunLink key={url} url={url} />)}
         </View>
       )}
       <Sheet open={open} onClose={() => setOpen(false)} title={item.title} description={status}>

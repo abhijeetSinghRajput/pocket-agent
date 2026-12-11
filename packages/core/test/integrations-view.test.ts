@@ -249,3 +249,22 @@ describe('revisions', () => {
     expect(newestRevision()).toBe(0);
   });
 });
+
+describe('custom server address while typing (live crash, 2026-12-11)', () => {
+  it('every partial address gives a message or passes, never throws', () => {
+    const text = 'https://mcp.example.com:443/mcp?x=1';
+    for (let n = 0; n <= text.length; n++) expect(() => remoteUrlProblem(text.slice(0, n))).not.toThrow();
+    for (const t of [
+      'https://',
+      'https:///',
+      'https://:',
+      'https://@',
+      'https://[',
+      'https://user:pw@',
+      'https://%',
+    ])
+      expect(remoteUrlProblem(t), t).toEqual(expect.any(String));
+    expect(remoteUrlProblem('https://mcp.example.com/mcp')).toBeNull();
+    expect(remoteUrlProblem('https://user:pw@mcp.example.com/mcp')).toEqual(expect.any(String));
+  });
+});

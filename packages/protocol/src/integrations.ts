@@ -265,7 +265,14 @@ export const RemoteServerUrl = z
   .max(300)
   .url()
   .refine((u) => {
-    const url = new URL(u);
+    // zod runs this even when `.url()` already failed: a half-typed address ("https://") must be a validation
+    // error, never an exception (it crashed the app's custom-server form while typing).
+    let url: URL;
+    try {
+      url = new URL(u);
+    } catch {
+      return false;
+    }
     return (
       url.protocol === 'https:' && !url.username && !url.password && (url.port === '' || url.port === '443')
     );

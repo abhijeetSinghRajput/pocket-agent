@@ -103,7 +103,7 @@ describe('the hand-picked list', () => {
   });
 
   it('without a search: "Most used first", the list’s own order', () => {
-    expect(titles(curatedEntries('').slice(0, 3))).toEqual(['Atlassian', 'Supabase', 'Granola']);
+    expect(titles(curatedEntries('').slice(0, 3))).toEqual(['Atlassian', 'Supabase', 'Vercel']);
     // Slack, Notion… are verified connectors: their copies on the list are left out.
     expect(titles(curatedEntries(''))).not.toContain('Slack');
   });

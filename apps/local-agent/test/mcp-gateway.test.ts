@@ -14,6 +14,7 @@ import { IntegrationStore } from '../src/integrations/store.js';
 import { Vault } from '../src/integrations/vault.js';
 import { testProtector } from './fixtures/test-protector.js';
 import { httpFixture } from './fixtures/mcp-http-server.js';
+import { asAddedBefore37 } from './fixtures/pre-37-defaults.js';
 
 const STDIO_SERVER = path.join(import.meta.dirname, 'fixtures', 'mcp-stdio-server.mjs');
 
@@ -42,6 +43,7 @@ async function setup(
   const store = IntegrationStore.inHome(home);
   const vault = Vault.inHome(home, testProtector);
   for (const i of integrations) await store.add(i);
+  await asAddedBefore37(store);
   const logs: string[] = [];
   const gateway = new McpGateway({
     store,

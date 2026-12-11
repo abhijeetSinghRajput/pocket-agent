@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { asksByDefault } from './policy.js';
 import type { Tool } from '@modelcontextprotocol/client';
 import type { IntegrationConfig } from './config.js';
 
@@ -67,6 +68,15 @@ export function reconcileTools(config: IntegrationConfig, tools: Tool[]): Reconc
     if (!config.changedTools.includes(tool.name)) config.changedTools.push(tool.name);
     changed.push(tool.name);
     dirty = true;
+  }
+  // Ask by default (connections from 3.7.0 on): every tool without a setting gets an explicit Ask, so the choice
+  // survives a downgrade (an older agent respects explicit settings, not the marker).
+  if (asksByDefault(config)) {
+    for (const name of seen) {
+      if (config.tools[name] !== undefined) continue;
+      config.tools[name] = 'ask';
+      dirty = true;
+    }
   }
   for (const name of Object.keys(config.fingerprints)) {
     if (seen.has(name)) continue;

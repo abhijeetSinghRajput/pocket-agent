@@ -10,6 +10,7 @@ import { ALLOW_ONCE, McpGateway } from '../src/integrations/gateway.js';
 import { IntegrationStore } from '../src/integrations/store.js';
 import { Vault } from '../src/integrations/vault.js';
 import { testProtector } from './fixtures/test-protector.js';
+import { asAddedBefore37 } from './fixtures/pre-37-defaults.js';
 
 const BRIDGE = path.join(import.meta.dirname, '..', 'src', 'mcp-bridge.ts');
 const TSX = path.join(import.meta.dirname, '..', 'node_modules', 'tsx', 'dist', 'cli.mjs');
@@ -96,6 +97,7 @@ async function gatewayWith(
   const home = await mkdtemp(path.join(os.tmpdir(), 'pa-bridge-'));
   const store = IntegrationStore.inHome(home);
   for (const i of integrations) await store.add(i);
+  await asAddedBefore37(store);
   const gateway = new McpGateway({
     store,
     vault: Vault.inHome(home, testProtector),

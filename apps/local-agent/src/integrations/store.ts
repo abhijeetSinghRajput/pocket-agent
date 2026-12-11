@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { IntegrationConfig, IntegrationsFile, type IntegrationInput, type ToolPolicy } from './config.js';
 import { newConnectionId, providerFor } from './accounts.js';
-import { assertPolicyAllowed, type ToolInfo } from './policy.js';
+import { assertPolicyAllowed, NEW_TOOLS_ASK, type ToolInfo } from './policy.js';
 import { renameRetrying } from './atomic-rename.js';
 
 /**
@@ -73,6 +73,8 @@ export class IntegrationStore {
       config.connectionId ??= newConnectionId(file);
       config.provider ??= providerFor(config);
       config.connectionRevision ??= 0;
+      // Milestone 9.1: a new connection's tools start at Ask (existing ones never get this; see NEW_TOOLS_ASK).
+      config.tools[NEW_TOOLS_ASK] ??= 'ask';
       file.integrations.push(config);
       return config;
     });

@@ -248,6 +248,7 @@ describe('changes: policies, agents, on/off', () => {
   it('never Allow on a sensitive tool; nothing changes when refused', async () => {
     const p = await withGmail();
     const before = await p.store.revision();
+    const toolsBefore = (await p.store.get('gmail'))!.tools;
     const a = await p.ask({
       action: 'update',
       integrationId: 'gmail',
@@ -255,7 +256,7 @@ describe('changes: policies, agents, on/off', () => {
     });
     expect(err(a)).toBe('policy_refused');
     expect(await p.store.revision()).toBe(before);
-    expect((await p.store.get('gmail'))!.tools).toEqual({});
+    expect((await p.store.get('gmail'))!.tools).toEqual(toolsBefore);
   });
 
   it('sets policies, agents and on/off; unknown tools are refused', async () => {

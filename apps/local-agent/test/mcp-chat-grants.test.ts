@@ -29,6 +29,7 @@ import { IntegrationStore } from '../src/integrations/store.js';
 import { Vault } from '../src/integrations/vault.js';
 import { httpFixture } from './fixtures/mcp-http-server.js';
 import { testProtector } from './fixtures/test-protector.js';
+import { asAddedBefore37 } from './fixtures/pre-37-defaults.js';
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -69,6 +70,7 @@ async function setup(approver: Approver, reports: string[] = []) {
     transport: { type: 'http', url: 'https://mail.example.test/mcp', headers: {} },
   };
   await store.add(gmail);
+  await asAddedBefore37(store);
   const logs: string[] = [];
   const gateway = new McpGateway({
     store,

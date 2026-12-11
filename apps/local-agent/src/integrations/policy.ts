@@ -89,7 +89,22 @@ export function isSensitive(config: Pick<IntegrationConfig, 'sensitive'>, tool: 
   return w.some((x) => SENSITIVE_WORDS.includes(x));
 }
 
-/** The policy a tool runs under. Unknown tools: read-only ones are allowed, everything else asks. */
+/**
+ * Connections added from 3.7.0 on (Milestone 9.1): every tool starts at Ask, read-only ones included. Kept as an
+ * entry of `tools` rather than a new field so that an older agent (3.6.1) keeps it when it rewrites the file (it
+ * drops unknown fields, but keeps every `tools` entry). It is never a real tool: MCP tool names can't contain ':'.
+ * Older agents ignore it; they still respect the explicit Ask that `reconcileTools` writes for each tool it sees.
+ */
+export const NEW_TOOLS_ASK = 'pocket-agent:new-tools';
+
+/** Whether this connection's tools start at Ask (added from 3.7.0 on). Older connections keep their behaviour. */
+export const asksByDefault = (config: Pick<IntegrationConfig, 'tools'>): boolean =>
+  config.tools[NEW_TOOLS_ASK] === 'ask';
+
+/**
+ * The policy a tool runs under. Unknown tools: on connections added from 3.7.0 on, Ask; on older ones, read-only
+ * tools are allowed and everything else asks (unchanged).
+ */
 export function effectivePolicy(
   config: Pick<IntegrationConfig, 'sensitive' | 'tools'> & { trust?: IntegrationConfig['trust'] },
   tool: ToolInfo,
@@ -102,6 +117,7 @@ export function effectivePolicy(
   if (sensitive) return 'ask';
   // An untrusted server's own hints are not believed: every tool asks until the owner allows it.
   if (config.trust === 'untrusted') return 'ask';
+  if (asksByDefault(config)) return 'ask';
   return tool.annotations?.readOnlyHint === true ? 'allow' : 'ask';
 }
 

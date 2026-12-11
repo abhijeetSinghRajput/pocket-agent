@@ -17,7 +17,7 @@ import { ALLOW_ONCE, McpGateway, type ApprovalRequest } from '../src/integration
 import { PhoneSignIns } from '../src/integrations/google-oauth.js';
 import { MetaBackup } from '../src/integrations/meta-backup.js';
 import { openIntegrations, type OpenedIntegrations } from '../src/integrations/open.js';
-import { onceChoice } from '../src/integrations/policy.js';
+import { NEW_TOOLS_ASK, onceChoice } from '../src/integrations/policy.js';
 import { IntegrationRemote } from '../src/integrations/remote.js';
 import { buildSnapshot, validMirrors } from '../src/integrations/snapshot.js';
 import * as Released from './fixtures/released-3.3.1/config.js';
@@ -643,7 +643,8 @@ describe('copy once, defaults, revisions, removal', () => {
     };
     expect(code(await p.ask(copy))).toBe('ok');
     const copied = await p.o.store.require(b.id);
-    expect(copied.tools).toEqual({ create_draft: 'allow', send_message: 'ask' });
+    // A new account (3.7.0+) keeps its Ask-by-default marker; the copied settings are explicit.
+    expect(copied.tools).toEqual({ [NEW_TOOLS_ASK]: 'ask', create_draft: 'allow', send_message: 'ask' });
     expect(copied.copiedFrom?.connectionId).toBe(a.connectionId);
     expect(code(await p.ask(copy))).toBe('invalid'); // only once
     await p.o.store.update('gmail', (c) => {

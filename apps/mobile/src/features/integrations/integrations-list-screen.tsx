@@ -1,7 +1,7 @@
 import { groupConnections, integrationErrorMessage, isPendingSetup, timeAgo } from '@pocket-agent/core';
 import type { SealReadiness } from '@pocket-agent/core/seal-guard';
 import { useRouter } from 'expo-router';
-import { ChevronRight, Plug, Plus } from 'lucide-react-native';
+import { ChevronRight, LayoutGrid, Plug, Plus } from 'lucide-react-native';
 import { useEffect, useState, type ReactNode } from 'react';
 import { RefreshControl, ScrollView, View } from 'react-native';
 import Animated from 'react-native-reanimated';
@@ -210,6 +210,18 @@ export function IntegrationsList({
                 </Animated.View>
               );
             })
+          )}
+          {data.supported && (
+            <Button
+              label="Browse connectors"
+              icon={LayoutGrid}
+              size="lg"
+              full
+              testID="browse-connectors"
+              onPress={() =>
+                router.push({ pathname: '/devices/[id]/integrations/browse', params: { id: deviceId } })
+              }
+            />
           )}
           {data.supported && (
             <Button

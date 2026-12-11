@@ -34,6 +34,7 @@ import {
   SendEmail,
 } from '@pocket-agent/protocol';
 import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import type { Device } from '../generated/prisma/client.js';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
@@ -71,7 +72,7 @@ import {
 import type { NotifyServices } from '../notifications/service.js';
 import { authenticateDevice } from '../auth/device-auth.js';
 import { GoogleBrokerError, googleBroker, managedGoogleConfigured } from '../integrations/google-broker.js';
-import { connectorDirectory } from '../integrations/mcp-directory.js';
+import { connectorDirectory, curatedIconPath } from '../integrations/mcp-directory.js';
 
 /**
  * MCP integrations of one PC (docs/mcp-integrations-ui-plan.md §4). Reads come from the server's
@@ -159,8 +160,8 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
   const trusted = requireTrustedOrigin(ctx);
   const change = { preHandler: [trusted, user], config: limit(ctx, 30) };
 
-  // Milestone 9.2: the connector directory. Verified connectors this PC can add first, then community servers from
-  // the MCP Registry (fetched and cleaned here; the app never contacts the registry).
+  // Milestones 9.2, 9.3: the connector directory. Verified connectors this PC can add first, then the hand-picked
+  // community list (served from this server's assets; the app never contacts the servers' sites for it).
   app.get('/connectors', { preHandler: user, config: limit(ctx, 60) }, async (req, reply) => {
     const q = ConnectorDirectoryQuery.safeParse(req.query);
     if (!q.success) return invalid(reply);
@@ -717,6 +718,20 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
     } catch (err) {
       return sendError(reply, err);
     }
+  });
+
+  // A directory entry's icon (9.3): a 64 px PNG rendered from the publisher's icon when the list was made.
+  app.get('/connector-icons/:file', { preHandler: user, config: limit(ctx, 600) }, async (req, reply) => {
+    const file = (req.params as { file?: string }).file ?? '';
+    const path = file.endsWith('.png') ? curatedIconPath(file.slice(0, -4)) : null;
+    if (!path) return reply.code(404).send({ error: 'not_found' });
+    return reply
+      .header('cache-control', 'private, max-age=604800')
+      .header('x-content-type-options', 'nosniff')
+      .header('content-security-policy', "default-src 'none'")
+      .header('content-disposition', 'inline')
+      .type('image/png')
+      .send(await readFile(path));
   });
 
   // A validated server icon, for the owner of a PC that uploaded it (fixed image headers, no sniffing).

@@ -256,6 +256,10 @@ export interface ExecutionActivity {
   steps: ExecutionStep[];
   indicator?: ExecutionIndicator;
   detail?: { sessionId: string; turnId: string; version: string; block?: boolean };
+  /** Folded from several runs of the same connections (groupConnectorRuns): each run in order. */
+  parts?: { notes: Extract<ChatItem, { kind: 'assistant' }>[]; activity: ExecutionActivity }[];
+  /** The latest short note written between those runs, shown under the folded row. */
+  note?: string;
 }
 
 export function executionStepText(step: Exclude<ExecutionStep, { kind: 'tool' }>): string {

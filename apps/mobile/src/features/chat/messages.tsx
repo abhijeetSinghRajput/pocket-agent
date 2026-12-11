@@ -11,6 +11,7 @@ import {
   bridgeToolOf,
   projectedActivitySteps,
   executionToolIndicator,
+  groupConnectorRuns,
   isQueued,
   emailDraftParts,
   readAnswer,
@@ -53,6 +54,7 @@ import {
 } from 'lucide-react-native';
 import {
   createContext,
+  Fragment,
   memo,
   useCallback,
   useContext,
@@ -1219,7 +1221,11 @@ type Row =
 
 /** Part of the agent's turn (a reply, or a step of its work). */
 const inTurn = (i: ChatItem) =>
-  i.kind === 'assistant' || i.kind === 'permission' || i.kind === 'question' || isStep(i);
+  i.kind === 'assistant' ||
+  i.kind === 'permission' ||
+  i.kind === 'question' ||
+  i.kind === 'activity' ||
+  isStep(i);
 /** Drawn as a step, with a dot on the line joining it to its neighbours. */
 const isStep = (i: ChatItem) => i.kind === 'tool' || i.kind === 'thought';
 
@@ -1437,9 +1443,8 @@ function RunLink({ url, action }: { url: string; action?: boolean }) {
   );
 }
 
-function ActivityRow({ item }: { item: Of<'activity'> }) {
-  const { c } = useTheme();
-  const [open, setOpen] = useState(false);
+/** One run's steps in the activity sheet: from the run itself, or fetched once the sheet opens. */
+function ActivitySteps({ item, open }: { item: Of<'activity'>; open: boolean }) {
   const target = item.detail;
   const detail = useQuery({
     queryKey: ['chat-activity', target?.sessionId, target?.turnId, target?.version],
@@ -1448,7 +1453,39 @@ function ActivityRow({ item }: { item: Of<'activity'> }) {
     queryFn: ({ signal }) => apiRequest(activityDetailPath(target!), ChatActivityDetail, { signal }),
   });
   const steps = target ? (detail.data ? projectedActivitySteps(detail.data) : []) : item.steps;
-  const indicator = item.indicator ?? executionIndicator({ ...item, steps });
+  return (
+    <>
+      {target && detail.isPending && (
+        <T variant="small" tone="muted">
+          Loading activity…
+        </T>
+      )}
+      {target && detail.isError && <Button label="Retry activity" onPress={() => void detail.refetch()} />}
+      {steps.map((step) =>
+        step.kind === 'tool' ? (
+          <ActivityTool key={step.key} item={step} />
+        ) : step.kind === 'permission' ? (
+          <PermissionMessage key={step.key} item={step} />
+        ) : (
+          <T
+            key={step.key}
+            variant="small"
+            tone={step.kind === 'notice' && step.tone === 'danger' ? 'danger' : 'muted'}
+          >
+            {executionStepText(step)}
+          </T>
+        ),
+      )}
+    </>
+  );
+}
+
+function ActivityRow({ item }: { item: Of<'activity'> }) {
+  const { c } = useTheme();
+  const [open, setOpen] = useState(false);
+  // Folded runs (groupConnectorRuns): the row says how the last one is doing.
+  const last = item.parts?.at(-1)?.activity ?? item;
+  const indicator = item.indicator ?? executionIndicator(last);
   const status = indicator?.label ?? (item.state === 'failed' ? 'Failed' : 'Completed');
   const connectors = item.connectors ?? [];
   // With the connections' icons in front, "24 tool calls" reads as "24 calls".
@@ -1479,9 +1516,14 @@ function ActivityRow({ item }: { item: Of<'activity'> }) {
         )}
         <ChevronRight color={alpha(c.mutedForeground, 0.7)} size={14} />
       </Press>
-      {/* What the fold must not hide: why it failed, how it ended, a link to open. */}
-      {(!!errorPreview || !!item.result || !!item.actionLink || !!item.links?.length) && (
+      {/* What the fold must not hide: the latest note, why it failed, how it ended, a link to open. */}
+      {(!!item.note || !!errorPreview || !!item.result || !!item.actionLink || !!item.links?.length) && (
         <View style={{ gap: 6, paddingBottom: 4, alignItems: 'flex-start' }}>
+          {!!item.note && (
+            <T variant="caption" tone="muted" numberOfLines={2} testID="activity-note" style={{ maxWidth: '100%' }}>
+              {item.note}
+            </T>
+          )}
           {!!errorPreview && (
             <T variant="caption" numberOfLines={1} style={{ maxWidth: '100%', color: alpha(c.destructive, 0.85) }}>
               {errorPreview}
@@ -1502,28 +1544,20 @@ function ActivityRow({ item }: { item: Of<'activity'> }) {
           contentContainerStyle={{ gap: 10 }}
           keyboardShouldPersistTaps="handled"
         >
-          {target && detail.isPending && (
-            <T variant="small" tone="muted">
-              Loading activity…
-            </T>
-          )}
-          {target && detail.isError && (
-            <Button label="Retry activity" onPress={() => void detail.refetch()} />
-          )}
-          {steps.map((step) =>
-            step.kind === 'tool' ? (
-              <ActivityTool key={step.key} item={step} />
-            ) : step.kind === 'permission' ? (
-              <PermissionMessage key={step.key} item={step} />
-            ) : (
-              <T
-                key={step.key}
-                variant="small"
-                tone={step.kind === 'notice' && step.tone === 'danger' ? 'danger' : 'muted'}
-              >
-                {executionStepText(step)}
-              </T>
-            ),
+          {item.parts ? (
+            // Every run in order, with the notes written before it as the agent wrote them.
+            item.parts.map((part) => (
+              <Fragment key={part.activity.key}>
+                {part.notes.map((note) => (
+                  <T key={note.key} variant="small" testID="activity-part-note">
+                    {note.text}
+                  </T>
+                ))}
+                <ActivitySteps item={part.activity} open={open} />
+              </Fragment>
+            ))
+          ) : (
+            <ActivitySteps item={item} open={open} />
           )}
         </ScrollView>
       </Sheet>
@@ -1733,7 +1767,7 @@ export function ChatMessages({
 }) {
   const { c, dark } = useTheme();
   // Newest first: the inverted list draws index 0 at the bottom.
-  const rows = useMemo(() => buildRows(items, typing).reverse(), [items, typing]);
+  const rows = useMemo(() => buildRows(groupConnectorRuns(items), typing).reverse(), [items, typing]);
   const list = useRef<FlatList<Row>>(null);
   const atBottom = useRef(true);
   const scrolled = useRef(false);

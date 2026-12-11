@@ -14,6 +14,7 @@ import {
 } from '@pocket-agent/core';
 import {
   AddIntegrationRequest,
+  ConnectorDirectoryQuery,
   ConvertRequest,
   CompleteSetupRequest,
   ConnectionId,
@@ -70,6 +71,7 @@ import {
 import type { NotifyServices } from '../notifications/service.js';
 import { authenticateDevice } from '../auth/device-auth.js';
 import { GoogleBrokerError, googleBroker, managedGoogleConfigured } from '../integrations/google-broker.js';
+import { connectorDirectory } from '../integrations/mcp-directory.js';
 
 /**
  * MCP integrations of one PC (docs/mcp-integrations-ui-plan.md §4). Reads come from the server's
@@ -156,6 +158,22 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
   const user = requireUser(ctx);
   const trusted = requireTrustedOrigin(ctx);
   const change = { preHandler: [trusted, user], config: limit(ctx, 30) };
+
+  // Milestone 9.2: the connector directory. Verified connectors this PC can add first, then community servers from
+  // the MCP Registry (fetched and cleaned here; the app never contacts the registry).
+  app.get('/connectors', { preHandler: user, config: limit(ctx, 60) }, async (req, reply) => {
+    const q = ConnectorDirectoryQuery.safeParse(req.query);
+    if (!q.success) return invalid(reply);
+    try {
+      const device = await ownedDevice(ctx, req.user!.id, q.data.deviceId);
+      const page = await connectorDirectory(ctx, device, q.data);
+      if (!page) return invalid(reply, 'This list position is no longer valid. Start again from the top.');
+      reply.header('cache-control', 'private, max-age=60');
+      return page;
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
 
   app.get('/integrations/gmail/senders', { preHandler: user, config: limit(ctx, 30) }, async (req) => {
     const devices = await ctx.prisma.device.findMany({ where: { userId: req.user!.id, revokedAt: null } });

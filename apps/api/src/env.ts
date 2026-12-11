@@ -84,6 +84,13 @@ export const EnvSchema = z.object({
     .enum(['true', 'false'])
     .default('false')
     .transform((v) => v === 'true'),
+  /**
+   * Where the connector directory finds community servers (Milestone 9.2): the official MCP Registry's server list.
+   * `off`: verified connectors only.
+   */
+  MCP_REGISTRY_URL: z
+    .union([z.literal('off'), z.url({ protocol: /^https$/ })])
+    .default('https://registry.modelcontextprotocol.io/v0.1/servers'),
   /** Lists Google Calendar in catalog v2 (only together with OAUTH_BOUND_COMPLETION_REQUIRED). */
   CATALOG_GOOGLE_CALENDAR: z
     .enum(['true', 'false'])

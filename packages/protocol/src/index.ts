@@ -17,3 +17,4 @@ export * from './shells.js';
 export * from './email.js';
 export * from './integrations.js';
 export * from './managed-oauth.js';
+export * from './connector-directory.js';

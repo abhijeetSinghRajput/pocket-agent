@@ -55,9 +55,9 @@ export function useDraftFiles(
     };
   }, [keepUploaded]);
 
-  function add(files: PickedFile[]) {
+  function add(files: PickedFile[], freed = 0) {
     onError(null);
-    const room = maxFiles - drafts.length;
+    const room = maxFiles - drafts.length + freed;
     if (files.length > room) onError(`At most ${maxFiles} files per message.`);
     for (const file of files.slice(0, Math.max(0, room))) {
       const key = newId();
@@ -92,6 +92,12 @@ export function useDraftFiles(
     }
   }
 
+  /** A picture drawn on: the new one takes the old one's place (the old upload is dropped). */
+  function replace(key: string, file: PickedFile) {
+    remove(key);
+    add([file], 1);
+  }
+
   /** Removed before sending: stop the upload, and delete what was already stored. */
   function remove(key: string) {
     uploads.current.get(key)?.abort.abort();
@@ -111,6 +117,7 @@ export function useDraftFiles(
     room: maxFiles - drafts.length,
     add,
     remove,
+    replace,
     /** Sent: the box is empty again (the files now belong to the message). */
     clear: () => setDrafts([]),
     /**

@@ -531,7 +531,7 @@ export function Composer({
           disabled={!!locked}
           style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
         />
-        <DraftFiles drafts={drafts} onRemove={files.remove} />
+        <DraftFiles drafts={drafts} onRemove={files.remove} onReplace={files.replace} />
         <TextInput
           ref={box}
           value={text}

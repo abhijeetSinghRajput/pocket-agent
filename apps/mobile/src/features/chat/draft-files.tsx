@@ -1,10 +1,11 @@
 import { Image } from 'expo-image';
-import { FileText, X } from 'lucide-react-native';
+import { FileText, Pencil, X } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, View } from 'react-native';
+import { ImageViewer as SharedViewer } from '@/features/chat/image-viewer';
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { fileSize, isImage, type DraftFile } from '@/features/chat/upload';
+import { fileSize, isImage, type DraftFile, type PickedFile } from '@/features/chat/upload';
+import { canMarkUp, PhotoMarkup } from '@/features/chat/photo-markup';
 import { API_URL, authHeaders } from '@/lib/api';
 import { dur, ease, enter, exit, layout } from '@/lib/motion';
 import { alpha, radius, useTheme } from '@/lib/theme';
@@ -18,7 +19,6 @@ const imageSource = (uri: string) => (uri.startsWith(API_URL) ? { uri, headers: 
 /** A picked file as a chip: its preview, name and what is happening to it; the X takes it out. */
 function DraftChip({ draft, onRemove }: { draft: DraftFile; onRemove: () => void }) {
   const { c } = useTheme();
-  const [viewing, setViewing] = useState(false);
   const picture = isImage(draft.file);
   const failed = draft.status === 'error';
   const uploading = draft.status === 'uploading';
@@ -64,7 +64,7 @@ function DraftChip({ draft, onRemove }: { draft: DraftFile; onRemove: () => void
         dim={false}
         haptic={false}
         scale={0.98}
-        onPress={() => setViewing(true)}
+        onPress={() => undefined}
         accessibilityRole={picture ? 'imagebutton' : undefined}
         accessibilityLabel={picture ? `View ${name}` : undefined}
         testID="draft-file-open"
@@ -148,106 +148,226 @@ function DraftChip({ draft, onRemove }: { draft: DraftFile; onRemove: () => void
           ]}
         />
       )}
-      {picture && (
-        <ImageViewer uri={draft.file.uri} name={name} open={viewing} onClose={() => setViewing(false)} />
-      )}
     </Animated.View>
   );
 }
 
-/** A picked image, full screen. Tap anywhere, the X or the back button closes it. */
-function ImageViewer({
-  uri,
-  name,
-  open,
-  onClose,
+/** A picked picture as a small square: the picture alone (no name or size), its X, its upload. */
+function DraftThumb({
+  draft,
+  onRemove,
+  onView,
+  onDraw,
 }: {
-  uri: string;
-  name: string;
-  open: boolean;
-  onClose: () => void;
+  draft: DraftFile;
+  onRemove: () => void;
+  onView: () => void;
+  /** Draw on it (only where the app can save drawings). */
+  onDraw?: () => void;
 }) {
-  const insets = useSafeAreaInsets();
-  if (!open) return null;
+  const { c } = useTheme();
+  const failed = draft.status === 'error';
+  const uploading = draft.status === 'uploading';
+  const name = draft.file.name || 'Pasted image';
+  const sent = useSharedValue(0);
+  const creep = useSharedValue(0);
+  useEffect(() => {
+    sent.set(withTiming(draft.progress ?? 0, { duration: dur.quick, easing: ease.move }));
+  }, [draft.progress, sent]);
+  useEffect(() => {
+    if (uploading) creep.set(withTiming(0.9, { duration: 6000, easing: Easing.out(Easing.cubic) }));
+    else creep.set(withTiming(1, { duration: dur.quick, easing: ease.out }));
+  }, [uploading, creep]);
+  const bar = useAnimatedStyle(() => ({
+    transform: [{ scaleX: Math.max(creep.value, 0.08 + 0.8 * sent.value) }],
+  }));
   return (
-    <Modal
-      transparent
-      visible
-      statusBarTranslucent
-      navigationBarTranslucent
-      animationType="fade"
-      onRequestClose={onClose}
+    <Animated.View
+      entering={enter.pop}
+      exiting={exit.fade}
+      layout={layout}
+      testID="draft-file"
+      accessibilityLabel={`${name}, ${failed ? (draft.error ?? 'Could not upload') : uploading ? 'uploading' : 'attached'}`}
+      style={{ width: THUMB, height: THUMB }}
     >
-      <Pressable
-        testID="image-viewer"
-        accessibilityLabel="Close"
-        onPress={onClose}
+      <Press
+        dim={false}
+        haptic={false}
+        scale={0.96}
+        onPress={onView}
+        accessibilityRole="imagebutton"
+        accessibilityLabel={`View ${name}`}
+        testID="draft-file-open"
         style={{
-          flex: 1,
-          backgroundColor: 'rgba(0,0,0,0.92)',
-          paddingTop: insets.top + 56,
-          paddingBottom: insets.bottom + 16,
-          paddingHorizontal: 16,
+          width: THUMB,
+          height: THUMB,
+          borderRadius: radius.md,
+          overflow: 'hidden',
+          backgroundColor: c.muted,
+          borderWidth: failed ? 2 : 0,
+          borderColor: c.destructive,
         }}
       >
-        <Animated.View entering={enter.pop} style={{ flex: 1 }}>
-          <Image
-            source={imageSource(uri)}
-            style={{ flex: 1, borderRadius: radius.md }}
-            contentFit="contain"
-            accessibilityLabel={name}
-            accessibilityIgnoresInvertColors
-          />
-        </Animated.View>
-        <View
-          style={{
-            position: 'absolute',
-            top: insets.top + 8,
-            left: 16,
-            right: 64,
-            height: 44,
-            justifyContent: 'center',
-          }}
-        >
-          <T variant="smallMedium" numberOfLines={1} style={{ color: '#ffffff' }}>
-            {name}
-          </T>
-        </View>
+        <Image
+          source={imageSource(draft.file.uri)}
+          style={{ width: THUMB, height: THUMB }}
+          contentFit="cover"
+          transition={dur.quick}
+          accessibilityIgnoresInvertColors
+        />
+        {uploading && (
+          <View
+            pointerEvents="none"
+            style={[
+              StyleSheet.absoluteFill,
+              { backgroundColor: 'rgba(0,0,0,0.35)', alignItems: 'center', justifyContent: 'center' },
+            ]}
+          >
+            <ActivityIndicator size="small" color="#ffffff" />
+            <Animated.View
+              style={[
+                {
+                  position: 'absolute',
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  height: 3,
+                  backgroundColor: c.primary,
+                  transformOrigin: 'left',
+                },
+                bar,
+              ]}
+            />
+          </View>
+        )}
+      </Press>
+      {onDraw && !uploading && (
         <Press
           accessibilityRole="button"
-          accessibilityLabel="Close"
-          onPress={onClose}
+          accessibilityLabel={`Draw on ${name}`}
+          onPress={onDraw}
           hitSlop={6}
           scale={0.9}
+          testID="draft-draw"
           style={{
             position: 'absolute',
-            top: insets.top + 8,
-            right: 8,
-            width: 44,
-            height: 44,
-            borderRadius: 22,
+            left: 4,
+            bottom: 4,
+            width: 22,
+            height: 22,
+            borderRadius: 11,
+            backgroundColor: 'rgba(0,0,0,0.6)',
             alignItems: 'center',
             justifyContent: 'center',
           }}
         >
-          <X size={22} color="#ffffff" strokeWidth={2} />
+          <Pencil size={12} color="#ffffff" strokeWidth={2.4} />
         </Press>
-      </Pressable>
-    </Modal>
+      )}
+      <Press
+        accessibilityRole="button"
+        accessibilityLabel={`Remove ${name}`}
+        onPress={onRemove}
+        hitSlop={8}
+        scale={0.9}
+        style={{
+          position: 'absolute',
+          top: -6,
+          right: -6,
+          width: 22,
+          height: 22,
+          borderRadius: 11,
+          backgroundColor: c.foreground,
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <X size={13} color={c.background} strokeWidth={2.6} />
+      </Press>
+    </Animated.View>
   );
 }
 
-export function DraftFiles({ drafts, onRemove }: { drafts: DraftFile[]; onRemove: (key: string) => void }) {
+const THUMB = 64;
+
+/**
+ * What is attached to the message being written: pictures as small squares in one line that scrolls
+ * (tap one to see them all full screen and swipe between them), other files as chips after them.
+ */
+export function DraftFiles({
+  drafts,
+  onRemove,
+  onReplace,
+}: {
+  drafts: DraftFile[];
+  onRemove: (key: string) => void;
+  /** A picture drawn on takes the old one's place. */
+  onReplace?: (key: string, file: PickedFile) => void;
+}) {
+  const [viewing, setViewing] = useState<number | null>(null);
+  const [drawing, setDrawing] = useState<DraftFile | null>(null);
+  const draw = canMarkUp && onReplace ? (d: DraftFile) => setDrawing(d) : undefined;
   if (!drafts.length) return null;
+  const pictures = drafts.filter((d) => isImage(d.file));
+  const others = drafts.filter((d) => !isImage(d.file));
+  const byKey = new Map(pictures.map((d) => [d.key, d.file.uri]));
   return (
-    <Animated.View
-      layout={layout}
-      accessibilityLabel="Attached files"
-      style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: 12, paddingTop: 12 }}
-    >
-      {drafts.map((d) => (
-        <DraftChip key={d.key} draft={d} onRemove={() => onRemove(d.key)} />
-      ))}
+    <Animated.View layout={layout} accessibilityLabel="Attached files">
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ gap: 10, paddingHorizontal: 12, paddingTop: 14, paddingRight: 18, alignItems: 'center' }}
+      >
+        {pictures.map((d, i) => (
+          <DraftThumb
+            key={d.key}
+            draft={d}
+            onRemove={() => onRemove(d.key)}
+            onView={() => setViewing(i)}
+            {...(draw ? { onDraw: () => draw(d) } : {})}
+          />
+        ))}
+        {others.map((d) => (
+          <DraftChip key={d.key} draft={d} onRemove={() => onRemove(d.key)} />
+        ))}
+      </ScrollView>
+      {pictures.length > 0 && (
+        <SharedViewer
+          files={pictures.map((d) => ({ id: d.key, name: d.file.name || 'Pasted image' })) as never}
+          start={viewing ?? 0}
+          open={viewing !== null}
+          onClose={() => setViewing(null)}
+          thumb={(id: string) => imageSource(byKey.get(id) ?? '')}
+          original={(id: string) => imageSource(byKey.get(id) ?? '')}
+          link={() => new Promise<string>(() => undefined)}
+          {...(draw
+            ? {
+                action: {
+                  label: 'Draw on this photo',
+                  icon: Pencil,
+                  onPress: (i: number) => {
+                    setViewing(null);
+                    const d = pictures[i];
+                    if (d) draw(d);
+                  },
+                },
+              }
+            : {})}
+        />
+      )}
+      {drawing && onReplace && (
+        <PhotoMarkup
+          uri={drawing.file.uri}
+          name={drawing.file.name || 'photo'}
+          open
+          onClose={() => setDrawing(null)}
+          onDone={(file) => {
+            onReplace(drawing.key, file);
+            setDrawing(null);
+          }}
+        />
+      )}
     </Animated.View>
   );
 }

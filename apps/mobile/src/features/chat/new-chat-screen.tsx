@@ -369,7 +369,7 @@ export function NewChatScreen({ deviceId, path, name }: { deviceId: string; path
                 disabled={!!locked || starting}
                 style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
               />
-              <DraftFiles drafts={files.drafts} onRemove={files.remove} />
+              <DraftFiles drafts={files.drafts} onRemove={files.remove} onReplace={files.replace} />
               <TextInput
                 ref={box}
                 value={text}

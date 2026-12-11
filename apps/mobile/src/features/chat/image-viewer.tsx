@@ -1,6 +1,6 @@
 import type { AttachmentRef } from '@pocket-agent/protocol';
 import { Image } from 'expo-image';
-import { X } from 'lucide-react-native';
+import { X, type LucideIcon } from 'lucide-react-native';
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { Modal, StyleSheet, useWindowDimensions, View } from 'react-native';
 import {
@@ -47,6 +47,7 @@ export function ImageViewer({
   thumb,
   original,
   link,
+  action,
 }: {
   files: AttachmentRef[];
   start: number;
@@ -58,6 +59,8 @@ export function ImageViewer({
   original: (id: string, uri: string) => { uri: string; cacheKey?: string };
   /** A signed link to the original. */
   link: (id: string) => Promise<string>;
+  /** An extra button in the top bar for the picture in view (e.g. Draw). */
+  action?: { label: string; icon: LucideIcon; onPress: (index: number) => void };
 }) {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
@@ -333,6 +336,19 @@ export function ImageViewer({
                 </T>
               )}
             </View>
+            {action && (
+              <Press
+                accessibilityRole="button"
+                accessibilityLabel={action.label}
+                onPress={() => action.onPress(index)}
+                scale={0.9}
+                hitSlop={6}
+                testID="viewer-action"
+                style={{ width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' }}
+              >
+                <action.icon size={21} color={WHITE} strokeWidth={2} />
+              </Press>
+            )}
             <Press
               accessibilityRole="button"
               accessibilityLabel="Close"

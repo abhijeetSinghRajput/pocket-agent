@@ -132,7 +132,8 @@ describe('runs of tool calls stay one row', () => {
     const activity = buildChat(events, [], { compact: true }).find((i) => i.kind === 'activity');
     expect(activity).toMatchObject({
       result: 'Published @mrcodium/pocket-agent@3.0.1',
-      links: ['https://www.npmjs.com/auth/cli/abc-123', 'https://www.npmjs.com/package/@mrcodium/pocket-agent'],
+      actionLink: 'https://www.npmjs.com/auth/cli/abc-123',
+      links: ['https://www.npmjs.com/package/@mrcodium/pocket-agent'],
     });
   });
 
@@ -180,5 +181,40 @@ describe('error preview of a failed run', () => {
     ];
     const activity = buildChat(events, [], { compact: true }).find((i) => i.kind === 'activity');
     expect(activity).toMatchObject({ errorPreview: 'remote: - Push cannot contain secrets' });
+  });
+});
+
+describe('links under a folded run stay quiet', () => {
+  const runWith = (output: string) => {
+    const events = [
+      user('go', 0),
+      ev('agent.tool.started', { toolName: 'Bash', toolUseId: 'x', input: '{"command":"node check.mjs"}' }, 10),
+      ev('agent.tool.completed', { toolName: 'Bash', toolUseId: 'x', input: '{}', output }, 20),
+    ];
+    return buildChat(events, [], { compact: true }).find((i) => i.kind === 'activity');
+  };
+
+  it('does not call a list of sign-in pages a sign-in to do', () => {
+    const output = Array.from({ length: 30 }, (_, i) => `ok ${i} https://app${i}.example.com/login?next=/`).join('\n');
+    const activity = runWith(output);
+    expect(activity).not.toHaveProperty('actionLink');
+    expect(activity).not.toHaveProperty('links');
+  });
+
+  it('offers the link a command asked to open', () => {
+    const activity = runWith('Login at:\nhttps://www.npmjs.com/login?next=/login/cli/abc\nWaiting…');
+    expect(activity).toMatchObject({ actionLink: 'https://www.npmjs.com/login?next=/login/cli/abc' });
+  });
+
+  it('names a background command by its description, never by a shell line', () => {
+    const events = [
+      user('go', 0),
+      ev('agent.worker.updated', { toolUseId: 'w', status: 'done', summary: 'Background command "until grep -q x /tmp/a.log; do sleep 3; done" completed (exit code 0)' }, 10),
+      ev('agent.worker.updated', { toolUseId: 'v', status: 'done', summary: 'Background command "Run tests" completed (exit code 0)' }, 20),
+    ];
+    expect(buildChat(events, [], { compact: true }).filter((i) => i.kind === 'notice').map((i) => i.kind === 'notice' && i.text)).toEqual([
+      'Background command completed (exit code 0)',
+      'Background command "Run tests" completed (exit code 0)',
+    ]);
   });
 });

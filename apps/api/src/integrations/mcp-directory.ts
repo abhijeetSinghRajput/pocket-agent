@@ -121,15 +121,31 @@ const PYPI = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const OCI = /^[a-z0-9][a-z0-9._/:@-]{0,199}$/;
 const VERSION = /^[0-9A-Za-z.+-]{1,64}$/;
 
-/** A PC id from a registry name (`io.github.acme/weather-mcp` → `weather_mcp`): what `mcp add` accepts. */
-export function cliId(name: string): string {
-  const last = name.split('/').pop() ?? name;
-  let id = last
+const slug = (text: string) =>
+  text
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '');
-  if (!/^[a-z]/.test(id)) id = `mcp_${id}`;
-  return id.slice(0, 32).replace(/_+$/, '') || 'mcp_server';
+
+/**
+ * A PC id from a registry name: the server's own name, then its publisher, so common names don't collide with a
+ * connection already on the PC (`io.github.acme/weather-mcp` → `weather_mcp_acme`, `ai.smithery/notion` →
+ * `notion_smithery`). Deterministic, and always what `mcp add` accepts: 2–32 lower-case letters, digits or _,
+ * starting with a letter. The publisher (the namespace's last part, up to 12 characters) is left out only when the
+ * name already contains it.
+ */
+export function cliId(name: string): string {
+  const [namespace = '', server = name] = name.includes('/') ? name.split('/', 2) : ['', name];
+  let base = slug(server);
+  if (!/^[a-z]/.test(base)) base = `mcp_${base}`.replace(/_+$/, '');
+  const publisher = slug(namespace.split('.').pop() ?? '')
+    .slice(0, 12)
+    .replace(/_+$/, '');
+  const named = publisher && !base.split('_').includes(publisher) ? publisher : '';
+  const room = named ? 32 - named.length - 1 : 32;
+  const head = base.slice(0, room).replace(/_+$/, '') || 'mcp';
+  const id = named ? `${head}_${named}` : head;
+  return id.length >= 2 ? id : `${id}_mcp`;
 }
 
 type PcSetup = NonNullable<DirectoryEntry['pc']>;
@@ -170,7 +186,10 @@ export function packageSetup(
   if (pkg.registryType === 'npm') {
     if (!NPM.test(pkg.identifier) || pkg.identifier.length > 214) return null;
     command = 'npx';
-    args = ['-y', ...runtime, version ? `${pkg.identifier}@${version}` : pkg.identifier];
+    // npx needs -y to run without asking; a package that lists it (or --yes) among its own runtime arguments
+    // already has it, and those arguments are kept as they are.
+    const yes = runtime.includes('-y') || runtime.includes('--yes') ? [] : ['-y'];
+    args = [...yes, ...runtime, version ? `${pkg.identifier}@${version}` : pkg.identifier];
   } else if (pkg.registryType === 'pypi') {
     if (!PYPI.test(pkg.identifier)) return null;
     command = 'uvx';

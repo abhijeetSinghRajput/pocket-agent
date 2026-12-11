@@ -63,33 +63,35 @@ describe('classification of real registry entries', () => {
       access: 'pc_only',
       keys: ['X-API-Key'],
       pc: {
-        command: 'pocket-agent mcp add tts --url https://easyvoice.ae/api/mcp --secret-header X-API-Key',
+        command:
+          'pocket-agent mcp add tts_easyvoice --url https://easyvoice.ae/api/mcp --secret-header X-API-Key',
       },
     });
     expect(entry('ai.agentrapay/agentra')).toMatchObject({
       access: 'pc_only',
       remote: { transport: 'sse' },
-      pc: { command: 'pocket-agent mcp add agentra --url https://api.agentrapay.ai/mcp --sse' },
+      pc: { command: 'pocket-agent mcp add agentra_agentrapay --url https://api.agentrapay.ai/mcp --sse' },
     });
   });
 
   it('packages are PC only with an exact command (npm, PyPI, Docker); a required secret is named, never valued', () => {
     expect(entry('agency.extremely/agency')!.pc).toEqual({
-      command: 'pocket-agent mcp add agency --command npx --arg -y --arg @extremely-agency/mcp@0.1.1',
+      command:
+        'pocket-agent mcp add agency_extremely --command npx --arg -y --arg @extremely-agency/mcp@0.1.1',
       fillIn: [],
       secrets: [],
     });
     expect(entry('ai.2kw/mcp-server')!.pc).toEqual({
       command:
-        'pocket-agent mcp add mcp_server --command npx --arg -y --arg @2kw/ai-mcp-server@8.5.3 --secret-env AI_2KW_API_KEY',
+        'pocket-agent mcp add mcp_server_2kw --command npx --arg -y --arg @2kw/ai-mcp-server@8.5.3 --secret-env AI_2KW_API_KEY',
       fillIn: [],
       secrets: ['AI_2KW_API_KEY'],
     });
     expect(entry('agency.shipmate/shipready-mcp')!.pc!.command).toBe(
-      'pocket-agent mcp add shipready_mcp --command uvx --arg shipready-mcp==0.1.0',
+      'pocket-agent mcp add shipready_mcp_shipmate --command uvx --arg shipready-mcp==0.1.0',
     );
     expect(entry('ai.aliengiraffe/spotdb')!.pc!.command).toBe(
-      'pocket-agent mcp add spotdb --command docker --arg run --arg -i --arg --rm --arg docker.io/aliengiraffe/spotdb:0.1.0',
+      'pocket-agent mcp add spotdb_aliengiraffe --command docker --arg run --arg -i --arg --rm --arg docker.io/aliengiraffe/spotdb:0.1.0',
     );
   });
 
@@ -167,8 +169,60 @@ describe('external metadata is cleaned and validated', () => {
     });
     expect(pkg({ environmentVariables: [{ name: 'BAD-NAME', isRequired: true }] })).toBeNull();
     expect(pkg({ transport: { type: 'streamable-http' } })).toBeNull();
-    expect(cliId('io.github.Acme/Weather-MCP')).toBe('weather_mcp');
-    expect(cliId('x.y/42')).toBe('mcp_42');
+  });
+});
+
+describe('M9.2 patch: suggested PC ids and npx -y', () => {
+  const VALID = /^[a-z][a-z0-9_]{1,31}$/;
+
+  it('ids carry the publisher, so common names stay distinct (and never reuse a retired google_calendar)', () => {
+    expect(cliId('io.github.Acme/Weather-MCP')).toBe('weather_mcp_acme');
+    expect(cliId('ai.smithery/notion')).toBe('notion_smithery');
+    expect(cliId('com.foreverworks/notion')).toBe('notion_foreverworks');
+    expect(cliId('io.github.someone/google-calendar')).toBe('google_calendar_someone');
+    expect(cliId('io.github.someone/google-calendar')).not.toBe(cliId('io.github.other/google-calendar'));
+  });
+
+  it('ids are deterministic and always valid for mcp add: digits, long names, repeated publisher', () => {
+    expect(cliId('x.y/42')).toBe('mcp_42_y');
+    expect(cliId('com.notion/notion')).toBe('notion');
+    expect(cliId('ai.smithery/smithery-notion')).toBe('smithery_notion');
+    const long = cliId(`io.github.averyveryverylongpublisher/${'server-'.repeat(10)}`);
+    // The publisher keeps up to 12 characters; the name gets what's left of 32.
+    expect(long).toBe('server_server_serve_averyveryver');
+    expect(long.length).toBeLessThanOrEqual(32);
+    for (const name of [
+      'a.b/c',
+      'x.y/42',
+      'io.x/---',
+      'ai.2kw/mcp-server',
+      'ac.compare/air-conditioners',
+      'z.9/9',
+    ])
+      expect(cliId(name), name).toMatch(VALID);
+    expect(cliId('ai.smithery/notion')).toBe(cliId('ai.smithery/notion'));
+  });
+
+  it('npx gets -y once: not added again when the package lists -y or --yes itself; its own arguments are kept', () => {
+    const npm = (runtimeArguments?: unknown[]) =>
+      packageSetup('x', {
+        registryType: 'npm',
+        identifier: 'ok-pkg',
+        version: '1.0.0',
+        ...(runtimeArguments ? { runtimeArguments } : {}),
+      } as never)!.command;
+    expect(npm()).toBe('pocket-agent mcp add x --command npx --arg -y --arg ok-pkg@1.0.0');
+    expect(npm([{ type: 'positional', value: '-y' }])).toBe(
+      'pocket-agent mcp add x --command npx --arg -y --arg ok-pkg@1.0.0',
+    );
+    expect(npm([{ type: 'positional', value: '--yes' }])).toBe(
+      'pocket-agent mcp add x --command npx --arg --yes --arg ok-pkg@1.0.0',
+    );
+    expect(npm([{ type: 'named', name: '--registry', value: 'https://registry.example.org' }])).toBe(
+      'pocket-agent mcp add x --command npx --arg -y --arg --registry --arg https://registry.example.org --arg ok-pkg@1.0.0',
+    );
+    for (const c of [npm(), npm([{ type: 'positional', value: '-y' }])])
+      expect(c.split(' --arg -y ').length - 1).toBe(1);
   });
 });
 

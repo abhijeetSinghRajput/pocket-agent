@@ -64,8 +64,42 @@ function matches(search: string, ...fields: Array<string | undefined>): boolean 
   return fields.some((f) => f?.toLowerCase().includes(s));
 }
 
-/** The verified connectors this PC can add (catalog v2 rules: switches, bound completion, agent version). */
+/**
+ * The verified connectors: the ones this PC can add from the phone (catalog v2 rules: switches, bound completion,
+ * agent version), then any other listed connector the server holds back, as set up on the PC (Browse, 9.3: so it
+ * is still found, and shows as connected when the PC has it).
+ */
 export function verifiedEntries(
+  ctx: Pick<Services, 'env'>,
+  device: Pick<Device, 'agentVersion' | 'platform'>,
+  search: string,
+): DirectoryEntry[] {
+  const offered = offeredEntries(ctx, device, search);
+  const listed = new Set(offered.map((e) => e.template));
+  const heldBack: DirectoryEntry[] = ACTIVE_CONNECTORS.filter(
+    (d) =>
+      d.kind === 'service' &&
+      d.catalog &&
+      !listed.has(d.catalog.template) &&
+      matches(search, d.name, d.catalog.description, d.id),
+  ).map((d) => {
+    const website = cleanHttps(d.website);
+    return {
+      id: `pa:${d.id}`,
+      source: 'verified' as const,
+      access: 'pc_only' as const,
+      title: d.catalog!.title,
+      description: d.catalog!.description,
+      connector: d.id,
+      template: d.catalog!.template,
+      ...(website ? { website } : {}),
+      pc: { command: `pocket-agent mcp add-template ${d.catalog!.template}`, fillIn: [], secrets: [] },
+    };
+  });
+  return [...offered, ...heldBack];
+}
+
+function offeredEntries(
   ctx: Pick<Services, 'env'>,
   device: Pick<Device, 'agentVersion' | 'platform'>,
   search: string,
@@ -137,6 +171,11 @@ const CuratedFile = z.object({
       icon: z.boolean(),
     }),
   ),
+  /**
+   * Server host → icon, for every icon there is, also of servers left out of the list (sign-in refused): a
+   * connection added earlier keeps its icon in the integrations list.
+   */
+  iconHosts: z.record(z.string().regex(/^[a-z0-9.-]{1,253}$/), z.string().regex(/^[a-z0-9-]{1,100}$/)),
 });
 
 interface Curated {
@@ -205,7 +244,11 @@ export function hasCredentialParam(url: string): boolean {
   return false;
 }
 
-function loadCurated(): { list: Curated[]; groups: NonNullable<ConnectorDirectoryResponse['groups']> } {
+function loadCurated(): {
+  list: Curated[];
+  groups: NonNullable<ConnectorDirectoryResponse['groups']>;
+  iconHosts: ReadonlyMap<string, string>;
+} {
   const file = CuratedFile.parse(
     JSON.parse(readFileSync(new URL('connector-directory.json', ASSETS), 'utf8')),
   );
@@ -251,7 +294,7 @@ function loadCurated(): { list: Curated[]; groups: NonNullable<ConnectorDirector
         .filter((cat) => cat.count > 0),
     }))
     .filter((g) => g.categories.length > 0);
-  return { list, groups };
+  return { list, groups, iconHosts: new Map(Object.entries(file.iconHosts)) };
 }
 
 let curated: ReturnType<typeof loadCurated> | null = null;
@@ -261,9 +304,20 @@ export const curatedDirectory = () => (curated ??= loadCurated());
 /** A connector icon's file, if the list has one by that name. */
 export function curatedIconPath(id: string): URL | null {
   if (!/^[a-z0-9-]{1,100}$/.test(id)) return null;
-  return curatedDirectory().list.some((c) => c.entry.icon === id)
-    ? new URL(`connector-icons/${id}.png`, ASSETS)
-    : null;
+  const { list, iconHosts } = curatedDirectory();
+  const known = list.some((c) => c.entry.icon === id) || [...iconHosts.values()].includes(id);
+  return known ? new URL(`connector-icons/${id}.png`, ASSETS) : null;
+}
+
+/**
+ * The icon of a server at this host (9.3: a server added from Browse keeps its icon in the integrations list, also
+ * after it left the list), or null.
+ */
+export function curatedIconForHost(host: string): URL | null {
+  const h = host.toLowerCase();
+  if (!/^[a-z0-9.-]{1,253}$/.test(h)) return null;
+  const icon = curatedDirectory().iconHosts.get(h);
+  return icon ? new URL(`connector-icons/${icon}.png`, ASSETS) : null;
 }
 
 /** The community entries for a search and category, best match first ("Most used first" without a search). */

@@ -72,7 +72,7 @@ import {
 import type { NotifyServices } from '../notifications/service.js';
 import { authenticateDevice } from '../auth/device-auth.js';
 import { GoogleBrokerError, googleBroker, managedGoogleConfigured } from '../integrations/google-broker.js';
-import { connectorDirectory, curatedIconPath } from '../integrations/mcp-directory.js';
+import { connectorDirectory, curatedIconForHost, curatedIconPath } from '../integrations/mcp-directory.js';
 
 /**
  * MCP integrations of one PC (docs/mcp-integrations-ui-plan.md §4). Reads come from the server's
@@ -721,9 +721,7 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
   });
 
   // A directory entry's icon (9.3): a 64 px PNG rendered from the publisher's icon when the list was made.
-  app.get('/connector-icons/:file', { preHandler: user, config: limit(ctx, 600) }, async (req, reply) => {
-    const file = (req.params as { file?: string }).file ?? '';
-    const path = file.endsWith('.png') ? curatedIconPath(file.slice(0, -4)) : null;
+  const sendIcon = async (reply: FastifyReply, path: URL | null) => {
     if (!path) return reply.code(404).send({ error: 'not_found' });
     return reply
       .header('cache-control', 'private, max-age=604800')
@@ -732,7 +730,20 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
       .header('content-disposition', 'inline')
       .type('image/png')
       .send(await readFile(path));
+  };
+  app.get('/connector-icons/:file', { preHandler: user, config: limit(ctx, 600) }, async (req, reply) => {
+    const file = (req.params as { file?: string }).file ?? '';
+    return sendIcon(reply, file.endsWith('.png') ? curatedIconPath(file.slice(0, -4)) : null);
   });
+  // The same icons by server host, for connections added from Browse (the integrations list knows only the URL).
+  app.get(
+    '/connector-icons/host/:file',
+    { preHandler: user, config: limit(ctx, 600) },
+    async (req, reply) => {
+      const file = (req.params as { file?: string }).file ?? '';
+      return sendIcon(reply, file.endsWith('.png') ? curatedIconForHost(file.slice(0, -4)) : null);
+    },
+  );
 
   // A validated server icon, for the owner of a PC that uploaded it (fixed image headers, no sniffing).
   app.get('/integration-icons/:sha256', { preHandler: user, config: limit(ctx, 300) }, async (req, reply) => {

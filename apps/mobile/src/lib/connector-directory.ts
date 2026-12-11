@@ -35,3 +35,12 @@ export function directoryIconSource(icon: string) {
     cacheKey: `connector-icon-${icon}`,
   };
 }
+
+/** The Browse icon of a server at this host (a connection added from Browse); 404 when the list has none. */
+export function directoryHostIconSource(host: string) {
+  return {
+    uri: `${API_URL}/connector-icons/host/${encodeURIComponent(host)}.png`,
+    headers: authHeaders(),
+    cacheKey: `connector-host-icon-${host}`,
+  };
+}

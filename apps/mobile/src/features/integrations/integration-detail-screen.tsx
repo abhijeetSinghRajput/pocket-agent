@@ -12,19 +12,16 @@ import {
   integrationStatus,
   managedOnPc,
   PENDING_AGENTS,
-  policyChoices,
   timeAgo,
   toggleAgent,
-  toolGroups,
 } from '@pocket-agent/core';
 import type {
   IntegrationMirror,
-  IntegrationToolMirror,
   ProviderId,
-  ToolPolicyValue,
 } from '@pocket-agent/protocol';
 import { useRouter } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
+import { ArrowLeft, ChevronDown, ChevronRight, RefreshCw } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -37,8 +34,8 @@ import {
 } from '@/features/integrations/account-parts';
 import { changesBlocked, useSealReadiness } from '@/features/integrations/integrations-list-screen';
 import { ConnectionSetupCard, DeviceSignInSheet } from '@/features/integrations/connection-setup';
-import { ConnectorIcon } from '@/features/integrations/connector-icon';
 import { Chip, Command, ConfirmSheet, Section, StatusDot } from '@/features/integrations/parts';
+import { ToolPermissions } from '@/features/integrations/tool-permissions';
 import { TokenSheet } from '@/features/integrations/token-sheet';
 import { useDevices } from '@/lib/data';
 import { friendly, useIntegrationActions, useIntegrations, type DeviceStart } from '@/lib/integrations';
@@ -50,15 +47,11 @@ import {
 } from '@pocket-agent/core';
 import { browserSignIn, type BrowserSignInResult } from '@/lib/oauth-session';
 import { useTheme } from '@/lib/theme';
-import { Button, Divider, T, buzz } from '@/ui/core';
-import { EmptyState, Notice, Skeleton } from '@/ui/feedback';
-import { Segmented, Toggle } from '@/ui/form';
+import { Button, Card, Divider, IconButton, Press, T, buzz } from '@/ui/core';
+import { Notice, Skeleton } from '@/ui/feedback';
+import { Toggle } from '@/ui/form';
 import { NavBar } from '@/ui/screen';
 import { useToast } from '@/ui/toast';
-import { Wrench } from 'lucide-react-native';
-
-const POLICY_LABEL: Record<ToolPolicyValue, string> = { allow: 'Allow', ask: 'Ask', off: 'Off' };
-const GROUP_TITLE: Record<ToolPolicyValue, string> = { allow: 'ALLOWED', ask: 'ASK FIRST', off: 'OFF' };
 
 /** The secret slots the phone may set: declared ones, or a bearer token for a phone-added remote server. */
 function tokenSlots(i: IntegrationMirror): { name: string; set: boolean }[] {
@@ -107,6 +100,7 @@ export function IntegrationDetailScreen({
   const [copiedFrom, setCopiedFrom] = useState<string | null>(null);
   const [googleMode, setGoogleMode] = useState<'managed' | 'custom' | null>(null);
   const [advancedGoogle, setAdvancedGoogle] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(connect);
 
   const blocked = data ? changesBlocked(data) : null;
   // `connect`: opened right after adding from the catalog; its connection starts once (see AutoStart below).
@@ -147,7 +141,6 @@ export function IntegrationDetailScreen({
   const siblings = data ? siblingsOf(i, data.integrations) : [];
   const isDefault =
     Boolean(i.connectionId) && data?.providers?.[providerOf(i)]?.defaultConnectionId === i.connectionId;
-  const groups = toolGroups(i.tools);
   const slots = tokenSlots(i);
   const disabled = !!blocked || !!busy;
 
@@ -236,11 +229,28 @@ export function IntegrationDetailScreen({
 
   return (
     <View style={{ flex: 1, backgroundColor: c.background }}>
-      <NavBar
-        title={pending ? `New ${i.name} account` : i.name}
-        subtitle={device?.name}
-        leading={<ConnectorIcon key={i.id} integration={i} size={36} />}
-      />
+      <View
+        style={{
+          flexDirection: 'row',
+          justifyContent: 'space-between',
+          paddingTop: insets.top + 8,
+          paddingHorizontal: 16,
+        }}
+      >
+        <IconButton
+          icon={ArrowLeft}
+          label="Back"
+          filled
+          onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+        />
+        <IconButton
+          icon={RefreshCw}
+          label="Refresh connector"
+          filled
+          disabled={refreshing}
+          onPress={() => void refresh()}
+        />
+      </View>
       {autoStart && (
         <AutoStart
           run={() => {
@@ -253,299 +263,307 @@ export function IntegrationDetailScreen({
         contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: insets.bottom + 24 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}
       >
+        <T variant="display" accessibilityRole="header">
+          {pending ? `New ${i.name} account` : i.name}
+        </T>
         {blocked && <Notice tone="warning">{blocked}</Notice>}
 
-        {pending && i.auth !== 'google' && (
-          <SetupCard
-            integration={i}
-            siblings={siblings}
-            disabled={disabled}
-            busy={busy}
-            copied={copiedFrom}
-            onCopy={(from) =>
-              void act(`copy-${from.id}`, async () => {
-                await actions.copyPolicies(i.id, from.connectionId!);
-                setCopiedFrom(connectionTitle(from));
-              })
-            }
-            onFinish={(label) => void act('finish', () => actions.completeSetup(i.id, label))}
-          />
-        )}
-
-        <Section title="STATUS">
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-            <StatusDot tone={status.tone} size={10} />
-            <T variant="bodyMedium" testID="integration-status">
-              {status.label}
-            </T>
-          </View>
-          {/* An authentication failure is explained by the connection card, never as the server's raw text. */}
-          {status.hint && (!i.connection?.failure || i.auth === 'google') && (
-            <T variant="small" tone={status.tone === 'danger' ? 'danger' : 'muted'} style={{ marginTop: 4 }}>
-              {status.hint}
-            </T>
-          )}
-          {i.url && (
-            <T variant="caption" tone="muted" style={{ marginTop: 6 }} selectable>
-              {i.url}
-            </T>
-          )}
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
-            {i.trust === 'untrusted' && <Chip label="Untrusted" tone="warning" />}
-            {cli && <Chip label="Added on the PC" />}
-            {i.status.protocolVersion && <Chip label={`MCP ${i.status.protocolVersion}`} />}
-          </View>
-          {i.status.checkedAt && (
-            <T variant="caption" tone="muted" style={{ marginTop: 6 }}>
-              Checked {timeAgo(i.status.checkedAt)}
-            </T>
-          )}
-          <View
+        <Card>
+          <Press
+            accessibilityRole="button"
+            accessibilityState={{ expanded: detailsOpen }}
+            onPress={() => setDetailsOpen(!detailsOpen)}
             style={{
+              minHeight: 56,
               flexDirection: 'row',
               alignItems: 'center',
               justifyContent: 'space-between',
-              marginTop: 12,
+              paddingHorizontal: 16,
+              gap: 12,
             }}
           >
-            <T variant="body">Enabled</T>
-            <Toggle
-              label="Enabled"
-              value={i.enabled}
-              disabled={disabled || pending}
-              testID="integration-enabled"
-              onChange={(on) => void act('enable', () => actions.update(i.id, { enabled: on }))}
-            />
-          </View>
-          <Button
-            label="Test connection"
-            variant="outline"
-            style={{ marginTop: 12 }}
-            full
-            loading={busy === 'test'}
-            disabled={disabled}
-            testID="integration-test"
-            onPress={() => void act('test', () => actions.test(i.id))}
-          />
-        </Section>
-
-        {multi && !pending && (
-          <AccountSection
-            integration={i}
-            isDefault={isDefault}
-            canDefault={canBeDefault(i, data?.multiAccount === true)}
-            disabled={disabled}
-            onRename={() => setRename(i)}
-            onDefault={(on) =>
-              void act('default', () => actions.setDefault(providerOf(i), on ? i.connectionId! : null))
-            }
-          />
-        )}
-
-        <ConnectionSetupCard
-          integration={i}
-          agentVersion={device?.agentVersion}
-          busy={busy}
-          disabled={disabled}
-          actions={setupActions}
-        />
-
-        {i.auth === 'google' && (
-          <Section title="GOOGLE ACCOUNT">
-            {i.google?.signedIn ? (
-              <>
-                <T variant="bodyMedium" testID="google-email">
-                  {i.google.email ?? 'Signed in'}
-                </T>
-                {!i.google.email && (
-                  <T variant="small" tone="muted">
-                    Sign in again to show which account this is.
-                  </T>
-                )}
-                {(i.status.state === 'needs_auth' || i.connection?.failure) && (
-                  <Button
-                    label="Reconnect with Google"
-                    loading={busy === 'google'}
-                    disabled={disabled}
-                    onPress={signIn}
-                    style={{ marginTop: 10 }}
-                  />
-                )}
-                <Button
-                  label="Sign out"
-                  variant="outline"
-                  style={{ marginTop: 10 }}
-                  disabled={disabled}
-                  onPress={() => setConfirmSignOut(i)}
-                />
-                <Button
-                  label="Manage Google access"
-                  variant="ghost"
-                  onPress={() => void WebBrowser.openBrowserAsync('https://myaccount.google.com/connections')}
-                />
-                <T variant="small" tone="muted">
-                  Revoking Google access can disconnect this account on your other PCs too.
-                </T>
-              </>
+            <T variant="bodyMedium" style={{ flex: 1 }}>
+              Connector details
+            </T>
+            {detailsOpen ? (
+              <ChevronDown size={18} color={c.mutedForeground} />
             ) : (
-              <>
-                <T variant="small" tone="muted">
-                  {managedOff
-                    ? 'Signing in with Google needs a Windows PC with an up-to-date Pocket Agent. Update it on the PC (pocket-agent update), then come back here.'
-                    : 'Connect your Google account to this PC. You can add an optional account label afterward.'}
+              <ChevronRight size={18} color={c.mutedForeground} />
+            )}
+          </Press>
+        </Card>
+
+        {detailsOpen && (
+          <View style={{ gap: 12 }}>
+            {device?.name && (
+              <T variant="small" tone="muted">{device.name}</T>
+            )}
+            {pending && i.auth !== 'google' && (
+              <SetupCard
+                integration={i}
+                siblings={siblings}
+                disabled={disabled}
+                busy={busy}
+                copied={copiedFrom}
+                onCopy={(from) =>
+                  void act(`copy-${from.id}`, async () => {
+                    await actions.copyPolicies(i.id, from.connectionId!);
+                    setCopiedFrom(connectionTitle(from));
+                  })
+                }
+                onFinish={(label) => void act('finish', () => actions.completeSetup(i.id, label))}
+              />
+            )}
+
+            <Section title="STATUS">
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+                <StatusDot tone={status.tone} size={10} />
+                <T variant="bodyMedium" testID="integration-status">
+                  {status.label}
                 </T>
-                <Button
-                  label="Connect with Google"
-                  style={{ marginTop: 10 }}
-                  loading={busy === 'google'}
-                  disabled={disabled || (managedOff && ownClient !== true)}
-                  testID="google-sign-in"
-                  onPress={signIn}
+              </View>
+              {/* An authentication failure is explained by the connection card, never as the server's raw text. */}
+              {status.hint && (!i.connection?.failure || i.auth === 'google') && (
+                <T variant="small" tone={status.tone === 'danger' ? 'danger' : 'muted'} style={{ marginTop: 4 }}>
+                  {status.hint}
+                </T>
+              )}
+              {i.url && (
+                <T variant="caption" tone="muted" style={{ marginTop: 6 }} selectable>
+                  {i.url}
+                </T>
+              )}
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+                {i.trust === 'untrusted' && <Chip label="Untrusted" tone="warning" />}
+                {cli && <Chip label="Added on the PC" />}
+                {i.status.protocolVersion && <Chip label={`MCP ${i.status.protocolVersion}`} />}
+              </View>
+              {i.status.checkedAt && (
+                <T variant="caption" tone="muted" style={{ marginTop: 6 }}>
+                  Checked {timeAgo(i.status.checkedAt)}
+                </T>
+              )}
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  marginTop: 12,
+                }}
+              >
+                <T variant="body">Enabled</T>
+                <Toggle
+                  label="Enabled"
+                  value={i.enabled}
+                  disabled={disabled || pending}
+                  testID="integration-enabled"
+                  onChange={(on) => void act('enable', () => actions.update(i.id, { enabled: on }))}
                 />
-                {capabilitiesFor(providerOf(i)).authentication?.modes.includes('custom') && (
+              </View>
+              <Button
+                label="Test connection"
+                variant="outline"
+                style={{ marginTop: 12 }}
+                full
+                loading={busy === 'test'}
+                disabled={disabled}
+                testID="integration-test"
+                onPress={() => void act('test', () => actions.test(i.id))}
+              />
+            </Section>
+
+            {multi && !pending && (
+              <AccountSection
+                integration={i}
+                isDefault={isDefault}
+                canDefault={canBeDefault(i, data?.multiAccount === true)}
+                disabled={disabled}
+                onRename={() => setRename(i)}
+                onDefault={(on) =>
+                  void act('default', () => actions.setDefault(providerOf(i), on ? i.connectionId! : null))
+                }
+              />
+            )}
+
+            <ConnectionSetupCard
+              integration={i}
+              agentVersion={device?.agentVersion}
+              busy={busy}
+              disabled={disabled}
+              actions={setupActions}
+            />
+
+            {i.auth === 'google' && (
+              <Section title="GOOGLE ACCOUNT">
+                {i.google?.signedIn ? (
                   <>
+                    <T variant="bodyMedium" testID="google-email">
+                      {i.google.email ?? 'Signed in'}
+                    </T>
+                    {!i.google.email && (
+                      <T variant="small" tone="muted">
+                        Sign in again to show which account this is.
+                      </T>
+                    )}
+                    {(i.status.state === 'needs_auth' || i.connection?.failure) && (
+                      <Button
+                        label="Reconnect with Google"
+                        loading={busy === 'google'}
+                        disabled={disabled}
+                        onPress={signIn}
+                        style={{ marginTop: 10 }}
+                      />
+                    )}
                     <Button
-                      label="Advanced settings"
-                      variant="ghost"
-                      onPress={() => setAdvancedGoogle(!advancedGoogle)}
+                      label="Sign out"
+                      variant="outline"
+                      style={{ marginTop: 10 }}
+                      disabled={disabled}
+                      onPress={() => setConfirmSignOut(i)}
                     />
-                    {advancedGoogle && (
+                    <Button
+                      label="Manage Google access"
+                      variant="ghost"
+                      onPress={() => void WebBrowser.openBrowserAsync('https://myaccount.google.com/connections')}
+                    />
+                    <T variant="small" tone="muted">
+                      Revoking Google access can disconnect this account on your other PCs too.
+                    </T>
+                  </>
+                ) : (
+                  <>
+                    <T variant="small" tone="muted">
+                      {managedOff
+                        ? 'Signing in with Google needs a Windows PC with an up-to-date Pocket Agent. Update it on the PC (pocket-agent update), then come back here.'
+                        : 'Connect your Google account to this PC. You can add an optional account label afterward.'}
+                    </T>
+                    <Button
+                      label="Connect with Google"
+                      style={{ marginTop: 10 }}
+                      loading={busy === 'google'}
+                      disabled={disabled || (managedOff && ownClient !== true)}
+                      testID="google-sign-in"
+                      onPress={signIn}
+                    />
+                    {capabilitiesFor(providerOf(i)).authentication?.modes.includes('custom') && (
                       <>
-                        <Toggle
-                          label="Developers: use my own OAuth client"
-                          value={ownClient}
-                          onChange={(value) => setGoogleMode(value ? 'custom' : 'managed')}
+                        <Button
+                          label="Advanced settings"
+                          variant="ghost"
+                          onPress={() => setAdvancedGoogle(!advancedGoogle)}
                         />
-                        <T variant="small" tone="muted">
-                          Only for developers who set up their own Google OAuth client on this PC. Leave this
-                          off to sign in with Google through Pocket Agent.
-                        </T>
+                        {advancedGoogle && (
+                          <>
+                            <Toggle
+                              label="Developers: use my own OAuth client"
+                              value={ownClient}
+                              onChange={(value) => setGoogleMode(value ? 'custom' : 'managed')}
+                            />
+                            <T variant="small" tone="muted">
+                              Only for developers who set up their own Google OAuth client on this PC. Leave this
+                              off to sign in with Google through Pocket Agent.
+                            </T>
+                          </>
+                        )}
                       </>
                     )}
                   </>
                 )}
-              </>
+              </Section>
             )}
-          </Section>
-        )}
 
-        {slots.length > 0 && (
-          <Section title={slots.length === 1 ? 'TOKEN' : 'TOKENS'}>
-            {slots.map((s, n) => (
-              <View key={s.name}>
-                {n > 0 && <Divider />}
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 }}>
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <T variant="bodyMedium">{s.name}</T>
+            {slots.length > 0 && (
+              <Section title={slots.length === 1 ? 'TOKEN' : 'TOKENS'}>
+                {slots.map((s, n) => (
+                  <View key={s.name}>
+                    {n > 0 && <Divider />}
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 }}>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <T variant="bodyMedium">{s.name}</T>
+                        <T variant="small" tone="muted">
+                          {s.set ? 'Set on the PC' : i.template === 'remote' ? 'Not set (optional)' : 'Not set'}
+                        </T>
+                      </View>
+                      {!cli && (
+                        <Button
+                          label={s.set ? 'Replace' : 'Set'}
+                          size="sm"
+                          variant="outline"
+                          disabled={disabled}
+                          testID={`token-${s.name}`}
+                          onPress={() =>
+                            setToken({
+                              name: s.name,
+                              replace: s.set,
+                              ...(s.name === 'Authorization' ? { guide: credentialGuide } : {}),
+                            })
+                          }
+                        />
+                      )}
+                    </View>
+                  </View>
+                ))}
+                {cli && slots[0] && (
+                  <View style={{ gap: 6, marginTop: 6 }}>
                     <T variant="small" tone="muted">
-                      {s.set ? 'Set on the PC' : i.template === 'remote' ? 'Not set (optional)' : 'Not set'}
+                      Added on the PC: change its token there.
                     </T>
+                    <Command>{`pocket-agent mcp secret set ${i.id} ${slots[0].name}`}</Command>
                   </View>
-                  {!cli && (
-                    <Button
-                      label={s.set ? 'Replace' : 'Set'}
-                      size="sm"
-                      variant="outline"
-                      disabled={disabled}
-                      testID={`token-${s.name}`}
-                      onPress={() =>
-                        setToken({
-                          name: s.name,
-                          replace: s.set,
-                          ...(s.name === 'Authorization' ? { guide: credentialGuide } : {}),
-                        })
-                      }
-                    />
-                  )}
-                </View>
-              </View>
-            ))}
-            {cli && slots[0] && (
-              <View style={{ gap: 6, marginTop: 6 }}>
-                <T variant="small" tone="muted">
-                  Added on the PC: change its token there.
-                </T>
-                <Command>{`pocket-agent mcp secret set ${i.id} ${slots[0].name}`}</Command>
-              </View>
+                )}
+              </Section>
             )}
-          </Section>
+
+            <Section title="AGENTS">
+              {ALL_AGENTS.map((agent, n) => {
+                const pending = PENDING_AGENTS.includes(agent);
+                const on = agentEnabled(i.agents, agent);
+                return (
+                  <View key={agent}>
+                    {n > 0 && <Divider />}
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 }}>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <T variant="body">{agentProduct(agent)}</T>
+                        {pending && (
+                          <T variant="caption" tone="muted">
+                            Pending verification
+                          </T>
+                        )}
+                      </View>
+                      <Toggle
+                        label={agentProduct(agent)}
+                        value={on && !pending}
+                        disabled={disabled || pending}
+                        testID={`agent-${agent}`}
+                        onChange={(next) => {
+                          if (next && hasSensitiveTools(i)) setConfirmAgent(agent);
+                          else setAgent(agent, next);
+                        }}
+                      />
+                    </View>
+                  </View>
+                );
+              })}
+            </Section>
+
+            <Button
+              label={
+                pending ? 'Cancel adding this account' : multi ? 'Remove this account' : 'Remove integration'
+              }
+              variant="destructive"
+              size="lg"
+              full
+              disabled={disabled}
+              testID="integration-remove"
+              onPress={() => setConfirmRemove(i)}
+            />
+          </View>
         )}
 
-        <Section title="AGENTS">
-          {ALL_AGENTS.map((agent, n) => {
-            const pending = PENDING_AGENTS.includes(agent);
-            const on = agentEnabled(i.agents, agent);
-            return (
-              <View key={agent}>
-                {n > 0 && <Divider />}
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 }}>
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <T variant="body">{agentProduct(agent)}</T>
-                    {pending && (
-                      <T variant="caption" tone="muted">
-                        Pending verification
-                      </T>
-                    )}
-                  </View>
-                  <Toggle
-                    label={agentProduct(agent)}
-                    value={on && !pending}
-                    disabled={disabled || pending}
-                    testID={`agent-${agent}`}
-                    onChange={(next) => {
-                      if (next && hasSensitiveTools(i)) setConfirmAgent(agent);
-                      else setAgent(agent, next);
-                    }}
-                  />
-                </View>
-              </View>
-            );
-          })}
-        </Section>
-
-        <Section title="TOOLS" right={<T variant="caption" tone="muted">{`${i.tools.length}`}</T>}>
-          {i.tools.length === 0 ? (
-            <EmptyState
-              icon={Wrench}
-              title="No tools listed yet"
-              body="Test the connection to list its tools."
-            />
-          ) : (
-            (['allow', 'ask', 'off'] as const).map((g) =>
-              groups[g].length ? (
-                <View key={g} style={{ marginBottom: 8 }}>
-                  <T variant="overline" tone="muted" style={{ marginTop: 8, marginBottom: 4 }}>
-                    {`${GROUP_TITLE[g]} · ${groups[g].length}`}
-                  </T>
-                  {groups[g].map((t, n) => (
-                    <ToolRow
-                      key={t.name}
-                      tool={t}
-                      first={n === 0}
-                      disabled={disabled}
-                      onChange={(policy) =>
-                        void act(`tool-${t.name}`, () =>
-                          actions.update(i.id, { tools: { [t.name]: policy } }),
-                        )
-                      }
-                    />
-                  ))}
-                </View>
-              ) : null,
-            )
-          )}
-        </Section>
-
-        <Button
-          label={
-            pending ? 'Cancel adding this account' : multi ? 'Remove this account' : 'Remove integration'
-          }
-          variant="destructive"
-          size="lg"
-          full
+        <ToolPermissions
+          integration={i}
           disabled={disabled}
-          testID="integration-remove"
-          onPress={() => setConfirmRemove(i)}
+          onChange={(tools) => void act('tools', () => actions.update(i.id, { tools }))}
         />
       </ScrollView>
 
@@ -653,58 +671,6 @@ export function IntegrationDetailScreen({
         }}
         onNewCode={() => void act('signin', async () => setDeviceStart(await actions.deviceSignIn(i.id)))}
       />
-    </View>
-  );
-}
-
-function ToolRow({
-  tool,
-  first,
-  disabled,
-  onChange,
-}: {
-  tool: IntegrationToolMirror;
-  first: boolean;
-  disabled: boolean;
-  onChange: (p: ToolPolicyValue) => void;
-}) {
-  const choices = policyChoices(tool);
-  return (
-    <View>
-      {!first && <Divider />}
-      <View style={{ paddingVertical: 10, gap: 8 }} testID="tool-row">
-        <View style={{ gap: 2 }}>
-          <T variant="smallMedium" numberOfLines={1}>
-            {tool.title || tool.name}
-          </T>
-          {tool.title && tool.title !== tool.name && (
-            <T variant="caption" tone="muted" numberOfLines={1}>
-              {tool.name}
-            </T>
-          )}
-          {tool.description && (
-            <T variant="caption" tone="muted" numberOfLines={2}>
-              {tool.description}
-            </T>
-          )}
-          {(tool.changed || tool.sensitive) && (
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
-              {tool.changed && <Chip label="Changed — reset to Ask" tone="warning" />}
-              {tool.sensitive && <Chip label="Always asks you" />}
-            </View>
-          )}
-        </View>
-        <Segmented
-          compact
-          label={`${tool.name} permission`}
-          options={choices.map((p) => ({ value: p, label: POLICY_LABEL[p] }))}
-          value={tool.policy}
-          disabled={disabled}
-          onChange={(p) => {
-            if (p !== tool.policy) onChange(p);
-          }}
-        />
-      </View>
     </View>
   );
 }

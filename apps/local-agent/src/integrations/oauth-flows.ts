@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { deviceVerificationAllowed, sharedSignInFor } from '@pocket-agent/core';
+import { clientMetadataUrl, deviceVerificationAllowed, sharedSignInFor } from '@pocket-agent/core';
+import { discoverAuthorizationServer } from './auth-probe.js';
 import type { OAuthSettings } from './config.js';
 import { NeedsAuthError } from './google-oauth.js';
 import type { OAuthTokens, Vault } from './vault.js';
@@ -293,14 +294,43 @@ export class CodeSignIns {
     this.pending.delete(integrationId);
   }
 
-  /** A client for this authorization server: one registered earlier by this PC, or a new registration. */
+  /**
+   * A client for this authorization server: one registered earlier by this PC, a new registration, or, when the
+   * server refuses to register Pocket Agent's callback (Vercel allowlists DCR redirects) or has no registration,
+   * Pocket Agent's Client ID Metadata Document if the server takes those (no review; each user still approves).
+   */
   async clientFor(settings: OAuthSettings, redirectUri: string): Promise<string> {
     const known = await this.vault.getRegistration(settings.issuer);
     if (known && known.redirectUri === redirectUri) return known.clientId;
     if (!settings.registrationEndpoint) {
+      const cimd = await this.cimdClient(settings, redirectUri);
+      if (cimd) return cimd;
       throw new OAuthFlowError('not_supported', "Pocket Agent can't register with this service yet");
     }
-    const res = await this.fetchFn(settings.registrationEndpoint, {
+    const registered = await this.register(settings, redirectUri);
+    if (registered) return registered;
+    const cimd = await this.cimdClient(settings, redirectUri);
+    if (cimd) return cimd;
+    throw new OAuthFlowError('oauth_failed', 'The service refused to register Pocket Agent');
+  }
+
+  /** Pocket Agent's CIMD `client_id` (on the API that owns the callback), when the server takes CIMD clients. */
+  private async cimdClient(settings: OAuthSettings, redirectUri: string): Promise<string | null> {
+    const clientId = clientMetadataUrl(redirectUri);
+    if (!clientId) return null;
+    const meta = await discoverAuthorizationServer(this.fetchFn, settings.issuer).catch(() => null);
+    if (meta?.['client_id_metadata_document_supported'] !== true) return null;
+    await this.vault.setRegistration(settings.issuer, {
+      clientId,
+      redirectUri,
+      registeredAt: new Date(this.now()).toISOString(),
+    });
+    return clientId;
+  }
+
+  /** Dynamic Client Registration; null when the server refuses it. */
+  private async register(settings: OAuthSettings, redirectUri: string): Promise<string | null> {
+    const res = await this.fetchFn(settings.registrationEndpoint!, {
       method: 'POST',
       headers: { 'content-type': 'application/json', accept: 'application/json' },
       body: JSON.stringify({
@@ -313,9 +343,7 @@ export class CodeSignIns {
       redirect: 'manual',
     });
     const j = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-    if (!res.ok || typeof j['client_id'] !== 'string' || !j['client_id']) {
-      throw new OAuthFlowError('oauth_failed', 'The service refused to register Pocket Agent');
-    }
+    if (!res.ok || typeof j['client_id'] !== 'string' || !j['client_id']) return null;
     await this.vault.setRegistration(settings.issuer, {
       clientId: j['client_id'],
       redirectUri,

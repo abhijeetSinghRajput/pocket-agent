@@ -541,6 +541,55 @@ describe('code flow with dynamic registration (plan §2.3)', () => {
   });
 });
 
+describe('Client ID Metadata Document when registration is refused (Vercel, 2026-12-12)', () => {
+  const METADATA = 'https://pocket-agent-api.onrender.com/oauth/client-metadata.json';
+  const net = (cimd: boolean) =>
+    fakeNet({
+      'https://auth.example.com/register': () =>
+        Response.json({ error: 'invalid_redirect_uri' }, { status: 400 }),
+      'https://auth.example.com/.well-known/oauth-authorization-server': () =>
+        Response.json({
+          issuer: 'https://auth.example.com',
+          authorization_endpoint: 'https://auth.example.com/authorize',
+          token_endpoint: 'https://auth.example.com/token',
+          code_challenge_methods_supported: ['S256'],
+          ...(cimd ? { client_id_metadata_document_supported: true } : {}),
+        }),
+    });
+
+  it("signs in as Pocket Agent's metadata document, kept for the next sign-in", async () => {
+    const vault = Vault.inHome(await home(), testProtector);
+    const n = net(true);
+    const codes = new CodeSignIns(vault, n.fetch);
+    const url = new URL(
+      await codes.start('vercel', CODE, { state, pendingRequestId: randomUUID(), redirectUri: CB }),
+    );
+    expect(url.searchParams.get('client_id')).toBe(METADATA);
+    expect(url.searchParams.get('redirect_uri')).toBe(CB);
+    expect((await vault.getRegistration('https://auth.example.com'))?.clientId).toBe(METADATA);
+    const before = n.calls.length;
+    await codes.start('vercel', CODE, { state, pendingRequestId: randomUUID(), redirectUri: CB });
+    expect(n.calls.length).toBe(before);
+  });
+
+  it('a server without CIMD still says it refused, and nothing is stored', async () => {
+    const vault = Vault.inHome(await home(), testProtector);
+    const codes = new CodeSignIns(vault, net(false).fetch);
+    await expect(
+      codes.start('x', CODE, { state, pendingRequestId: randomUUID(), redirectUri: CB }),
+    ).rejects.toMatchObject({ code: 'oauth_failed' });
+    expect(await vault.getRegistration('https://auth.example.com')).toBeUndefined();
+  });
+
+  it('never as a metadata document on an address that is not https', async () => {
+    const vault = Vault.inHome(await home(), testProtector);
+    const codes = new CodeSignIns(vault, net(true).fetch);
+    await expect(
+      codes.start('x', CODE, { state, pendingRequestId: randomUUID(), redirectUri: 'http://127.0.0.1:5/cb' }),
+    ).rejects.toMatchObject({ code: 'oauth_failed' });
+  });
+});
+
 // ---------------------------------------------------------------- refresh, revocation, storage
 
 describe('tokens: refresh and revocation (plan §7)', () => {

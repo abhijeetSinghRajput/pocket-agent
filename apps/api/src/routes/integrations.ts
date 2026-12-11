@@ -2,6 +2,8 @@ import {
   OAUTH_BINDING_COOKIE,
   OAUTH_BINDING_COOKIE_ATTRIBUTES,
   capabilitiesFor,
+  CLIENT_LOGO_PATH,
+  CLIENT_METADATA_PATH,
   connectorById,
   connectorFor,
   gmailSender,
@@ -73,6 +75,7 @@ import type { NotifyServices } from '../notifications/service.js';
 import { authenticateDevice } from '../auth/device-auth.js';
 import { GoogleBrokerError, googleBroker, managedGoogleConfigured } from '../integrations/google-broker.js';
 import { connectorDirectory, curatedIconForHost, curatedIconPath } from '../integrations/mcp-directory.js';
+import { clientMetadata } from '../integrations/client-metadata.js';
 
 /**
  * MCP integrations of one PC (docs/mcp-integrations-ui-plan.md §4). Reads come from the server's
@@ -731,6 +734,24 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
       .type('image/png')
       .send(await readFile(path));
   };
+  // Pocket Agent's Client ID Metadata Document and its logo: public (authorization servers fetch them).
+  app.get(CLIENT_METADATA_PATH, { config: limit(ctx, 300) }, async (_req, reply) => {
+    if (!ctx.env.PUBLIC_API_URL) return reply.code(404).send({ error: 'not_found' });
+    return reply
+      .header('cache-control', 'public, max-age=3600')
+      .header('x-content-type-options', 'nosniff')
+      .type('application/json')
+      .send(clientMetadata(ctx.env.PUBLIC_API_URL));
+  });
+  app.get(CLIENT_LOGO_PATH, { config: limit(ctx, 300) }, async (_req, reply) =>
+    reply
+      .header('cache-control', 'public, max-age=86400')
+      .header('x-content-type-options', 'nosniff')
+      .header('content-security-policy', "default-src 'none'")
+      .type('image/png')
+      .send(await readFile(new URL('../../assets/pocket-agent-logo.png', import.meta.url))),
+  );
+
   app.get('/connector-icons/:file', { preHandler: user, config: limit(ctx, 600) }, async (req, reply) => {
     const file = (req.params as { file?: string }).file ?? '';
     return sendIcon(reply, file.endsWith('.png') ? curatedIconPath(file.slice(0, -4)) : null);

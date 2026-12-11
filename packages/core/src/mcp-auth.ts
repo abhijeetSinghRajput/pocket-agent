@@ -306,3 +306,23 @@ export function stickyProbeKind(
 ): DiscoveredAuth['kind'] {
   return probed === 'none' && authRequiredSeenAt ? 'manual' : probed;
 }
+
+// ---------------------------------------------------------------- Client ID Metadata Document
+
+/**
+ * Where Pocket Agent's Client ID Metadata Document is served on its API (the document's URL is its
+ * `client_id`). Authorization servers that refuse to register Pocket Agent's hosted callback (Vercel only
+ * allowlists DCR redirects) accept a CIMD client without a review; each user still approves it.
+ */
+export const CLIENT_METADATA_PATH = '/oauth/client-metadata.json';
+export const CLIENT_LOGO_PATH = '/oauth/pocket-agent-logo.png';
+
+/** The CIMD `client_id` for the API that owns `callbackUrl` (same origin), or null if it isn't https. */
+export function clientMetadataUrl(callbackUrl: string): string | null {
+  try {
+    const u = new URL(CLIENT_METADATA_PATH, callbackUrl);
+    return u.protocol === 'https:' ? u.toString() : null;
+  } catch {
+    return null;
+  }
+}

@@ -9,7 +9,7 @@ import { fileSize, type ChatItem } from '@pocket-agent/core';
 import { Image } from 'expo-image';
 import * as WebBrowser from 'expo-web-browser';
 import { FileText, ImageOff } from 'lucide-react-native';
-import { useEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, View } from 'react-native';
 import { ImageViewer } from '@/features/chat/image-viewer';
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
@@ -60,6 +60,9 @@ const STRIP_H = 176;
 const ON_BUBBLE = 'rgba(0, 0, 0, 0.15)';
 const ON_BUBBLE_DEEP = 'rgba(0, 0, 0, 0.2)';
 
+/** What file cards are drawn on: the bubble's tint inside it; outside it, the chat's lighter card. */
+const Surface = createContext({ card: ON_BUBBLE, deep: ON_BUBBLE_DEEP });
+
 /** One sent photo or PDF: its preview; tapping opens the original (while it still exists). */
 function SentFile({
   file,
@@ -73,6 +76,7 @@ function SentFile({
   /** Opens the message's pictures at this one. */
   onView?: () => void;
 }) {
+  const surface = useContext(Surface);
   const [broken, setBroken] = useState(false);
   // A photo shown large swaps its preview for the original once that arrives, so it is sharp;
   // the preview shows meanwhile (and stays if the original is gone).
@@ -139,7 +143,7 @@ function SentFile({
             padding: 8,
             paddingRight: 12,
             borderRadius: radius.lg,
-            backgroundColor: ON_BUBBLE,
+            backgroundColor: surface.card,
           }}
         >
           <View
@@ -147,7 +151,7 @@ function SentFile({
               width: 40,
               height: 40,
               borderRadius: radius.md,
-              backgroundColor: ON_BUBBLE_DEEP,
+              backgroundColor: surface.deep,
               alignItems: 'center',
               justifyContent: 'center',
             }}
@@ -184,7 +188,7 @@ function SentFile({
         onPress={() => void open()}
         haptic={false}
         scale={0.98}
-        style={{ borderRadius: radius.lg, overflow: 'hidden', backgroundColor: ON_BUBBLE }}
+        style={{ borderRadius: radius.lg, overflow: 'hidden', backgroundColor: surface.card }}
       >
         {broken ? (
           <View
@@ -263,6 +267,7 @@ type UploadingFile = NonNullable<Extract<ChatItem, { kind: 'user' }>['uploading'
  * dimmed, with its progress; a PDF or other file as a card. It turns into the sent file when stored.
  */
 function UploadingTile({ file, single, fg }: { file: UploadingFile; single: boolean; fg: string }) {
+  const surface = useContext(Surface);
   const failed = file.progress < 0;
   // Only the bytes' part of an upload reports progress (the server also signs and checks it), so
   // the bar creeps on by itself too, slowing as it goes, and never stalls.
@@ -311,7 +316,7 @@ function UploadingTile({ file, single, fg }: { file: UploadingFile; single: bool
           padding: 8,
           paddingRight: 12,
           borderRadius: radius.lg,
-          backgroundColor: ON_BUBBLE,
+          backgroundColor: surface.card,
           overflow: 'hidden',
         }}
       >
@@ -320,7 +325,7 @@ function UploadingTile({ file, single, fg }: { file: UploadingFile; single: bool
             width: 40,
             height: 40,
             borderRadius: radius.md,
-            backgroundColor: ON_BUBBLE_DEEP,
+            backgroundColor: surface.deep,
             alignItems: 'center',
             justifyContent: 'center',
           }}
@@ -351,7 +356,7 @@ function UploadingTile({ file, single, fg }: { file: UploadingFile; single: bool
       testID="attachment-uploading"
       style={[
         single ? { width: 224, maxWidth: '100%' } : { width: STRIP_W },
-        { borderRadius: radius.lg, overflow: 'hidden', backgroundColor: ON_BUBBLE },
+        { borderRadius: radius.lg, overflow: 'hidden', backgroundColor: surface.card },
       ]}
     >
       <Image
@@ -401,8 +406,15 @@ export function SentAttachments({
   const { c } = useTheme();
   const [viewing, setViewing] = useState<number | null>(null);
   const count = files.length + uploading.length;
-  if (!count) return null;
   const fg = color ?? c.bubbleOutForeground;
+  const surface = useMemo(
+    () =>
+      outside
+        ? { card: c.chatCard, deep: alpha(c.foreground, 0.1) }
+        : { card: ON_BUBBLE, deep: ON_BUBBLE_DEEP },
+    [outside, c],
+  );
+  if (!count) return null;
   const isPicture = (f: AttachmentRef) => isPreviewable(f.mime) && !isPdf(f);
   const pictures = files.filter(isPicture);
   const others = files.filter((f) => !isPicture(f));
@@ -427,40 +439,44 @@ export function SentAttachments({
       .map((u) => <UploadingTile key={u.key} file={u} single={single} fg={fg} />),
   ];
   return (
-    <View
-      testID="attachments"
-      style={outside ? { gap: 6, alignSelf: 'stretch', alignItems: 'flex-end' } : { gap: 6, marginBottom: 6 }}
-    >
-      {single || tiles.length < 2 ? (
-        tiles
-      ) : (
-        // Several pictures: one line that scrolls sideways (they keep their shape, none is cut to a square).
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={
-            outside
-              ? { gap: 6, flexGrow: 1, justifyContent: 'flex-end', paddingHorizontal: 16 }
-              : { gap: 6 }
-          }
-          style={outside ? { flexGrow: 0, alignSelf: 'stretch', marginHorizontal: -16 } : { flexGrow: 0 }}
-          testID="attachment-strip"
-        >
-          {tiles}
-        </ScrollView>
-      )}
-      {cards}
-      {pictures.length > 0 && (
-        <ImageViewer
-          files={pictures}
-          start={viewing ?? 0}
-          open={viewing !== null}
-          onClose={() => setViewing(null)}
-          thumb={thumbSource}
-          original={originalSource}
-          link={attachmentLink}
-        />
-      )}
-    </View>
+    <Surface.Provider value={surface}>
+      <View
+        testID="attachments"
+        style={
+          outside ? { gap: 6, alignSelf: 'stretch', alignItems: 'flex-end' } : { gap: 6, marginBottom: 6 }
+        }
+      >
+        {single || tiles.length < 2 ? (
+          tiles
+        ) : (
+          // Several pictures: one line that scrolls sideways (they keep their shape, none is cut to a square).
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={
+              outside
+                ? { gap: 6, flexGrow: 1, justifyContent: 'flex-end', paddingHorizontal: 16 }
+                : { gap: 6 }
+            }
+            style={outside ? { flexGrow: 0, alignSelf: 'stretch', marginHorizontal: -16 } : { flexGrow: 0 }}
+            testID="attachment-strip"
+          >
+            {tiles}
+          </ScrollView>
+        )}
+        {cards}
+        {pictures.length > 0 && (
+          <ImageViewer
+            files={pictures}
+            start={viewing ?? 0}
+            open={viewing !== null}
+            onClose={() => setViewing(null)}
+            thumb={thumbSource}
+            original={originalSource}
+            link={attachmentLink}
+          />
+        )}
+      </View>
+    </Surface.Provider>
   );
 }

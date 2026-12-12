@@ -210,6 +210,10 @@ export function BrowseConnectorsScreen({ deviceId }: { deviceId: string }) {
         keyboardDismissMode="on-drag"
         onScroll={onScroll}
         scrollEventThrottle={16}
+        // The title never rests half folded: a scroll that stops inside the fold settles open or folded.
+        // Past the fold the list scrolls freely (snapToEnd off).
+        snapToOffsets={[0, FOLD]}
+        snapToEnd={false}
         contentContainerStyle={{
           paddingTop: (headerH || rowTop + ROW + GAP + FOLD + 120) + 4,
           paddingHorizontal: 16,

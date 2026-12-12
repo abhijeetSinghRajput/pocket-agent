@@ -1,7 +1,7 @@
 import type { AttachmentRef } from '@pocket-agent/protocol';
 import { Image } from 'expo-image';
 import { X, type LucideIcon } from 'lucide-react-native';
-import { useEffect, useRef, useState, type ComponentRef } from 'react';
+import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { Modal, StyleSheet, useWindowDimensions, View } from 'react-native';
 import {
   GestureDetector,
@@ -32,6 +32,41 @@ const DOUBLE_TAP_ZOOM = 2.5;
 /** How far a picture is pulled down (or flicked) before letting go closes the viewer. */
 const DISMISS_DISTANCE = 120;
 const DISMISS_VELOCITY = 900;
+
+type ViewerGesture = ReturnType<typeof useExclusiveGestures>;
+
+/**
+ * One picture's page. Every page keeps the same views whether or not it is the one in view (only the
+ * gesture and the moving style switch over), so the picture never remounts mid-swipe: a remount made
+ * it load again and fade back in, a flicker on every swipe.
+ */
+function Page({
+  active,
+  gesture,
+  style,
+  width,
+  height,
+  children,
+}: {
+  active: boolean;
+  gesture: ViewerGesture;
+  style: ReturnType<typeof useAnimatedStyle>;
+  width: number;
+  height: number;
+  children: ReactNode;
+}) {
+  // A page out of view takes no touches (its sideways swipes are the pages').
+  const idle = useExclusiveGestures(useTapGesture({ enabled: false }));
+  return (
+    <View style={{ width, height }}>
+      <GestureDetector gesture={active ? gesture : idle}>
+        <Animated.View style={active ? style : null} collapsable={false}>
+          {children}
+        </Animated.View>
+      </GestureDetector>
+    </View>
+  );
+}
 
 /**
  * The pictures of a message, full screen on a dark backdrop. Swipe sideways between them; pinch or
@@ -293,17 +328,16 @@ export function ImageViewer({
               />
             );
             return (
-              <View key={f.id} style={{ width, height }}>
-                {i === index ? (
-                  <GestureDetector gesture={gesture}>
-                    <Animated.View style={current} collapsable={false}>
-                      {picture}
-                    </Animated.View>
-                  </GestureDetector>
-                ) : (
-                  picture
-                )}
-              </View>
+              <Page
+                key={f.id}
+                active={i === index}
+                gesture={gesture}
+                style={current}
+                width={width}
+                height={height}
+              >
+                {picture}
+              </Page>
             );
           })}
         </ScrollView>
@@ -344,7 +378,13 @@ export function ImageViewer({
                 scale={0.9}
                 hitSlop={6}
                 testID="viewer-action"
-                style={{ width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' }}
+                style={{
+                  width: 44,
+                  height: 44,
+                  borderRadius: 22,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
               >
                 <action.icon size={21} color={WHITE} strokeWidth={2} />
               </Press>

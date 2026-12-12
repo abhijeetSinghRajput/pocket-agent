@@ -17,6 +17,8 @@ import {
   encodeCursor,
   FOLD_HOSTS,
   hasCredentialParam,
+  listingById,
+  listingForUrl,
   normalize,
 } from '../src/integrations/mcp-directory.js';
 import { mcpHost } from '@pocket-agent/core';
@@ -351,5 +353,20 @@ describe('GET /connector-icons', () => {
     ])
       expect((await get(bad)).statusCode, bad).toBe(404);
     await r.app.close();
+  });
+});
+
+describe('Browse listings (servers from it are added trusted)', () => {
+  it('finds a listing by its server address (same host) and by id', () => {
+    const fc = listingForUrl('https://mcp.firecrawl.dev/v2/mcp-search');
+    expect(fc?.id).toBe('mcp:firecrawl');
+    // Any path on the same host is the same server.
+    expect(listingForUrl('https://mcp.hostinger.com/')?.remote?.url).toMatch(/mcp\.hostinger\.com/);
+    expect(listingById('mcp:firecrawl')?.title).toBeTruthy();
+  });
+  it('knows nothing of other hosts, bad ids or non-URLs', () => {
+    expect(listingForUrl('https://evil.example.com/mcp')).toBeNull();
+    expect(listingForUrl('not a url')).toBeNull();
+    expect(listingById('mcp:does-not-exist')).toBeNull();
   });
 });

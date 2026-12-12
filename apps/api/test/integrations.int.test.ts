@@ -462,6 +462,34 @@ describe('requests to the PC', () => {
     expect(got.request).toEqual({ action: 'add_remote', name: 'Docs', url: 'https://mcp.example.com/mcp' });
     expect((await pending).statusCode).toBe(201);
   });
+
+  it('a server picked in Browse is sent as listed (trusted) only when the address is that listing’s', async () => {
+    const s = await setup();
+    const url = `/devices/${s.deviceId}/integrations`;
+    const add = (body: Record<string, unknown>) =>
+      inject('POST', url, s.cookie, { idempotencyKey: randomUUID(), template: 'remote', ...body });
+    // Another host than the listing's, or a listing that doesn't exist: refused.
+    expect(
+      (await add({ name: 'Firecrawl', url: 'https://evil.example.com/mcp', listing: 'mcp:firecrawl' }))
+        .statusCode,
+    ).toBe(400);
+    expect(
+      (await add({ name: 'X', url: 'https://mcp.example.com/mcp', listing: 'mcp:no-such-thing' })).statusCode,
+    ).toBe(400);
+    const pending = add({
+      name: 'Firecrawl',
+      url: 'https://mcp.firecrawl.dev/v2/mcp-search',
+      listing: 'mcp:firecrawl',
+    });
+    const got = await s.answer(() => ({ ok: true }));
+    expect(got.request).toEqual({
+      action: 'add_remote',
+      name: 'Firecrawl',
+      url: 'https://mcp.firecrawl.dev/v2/mcp-search',
+      listed: true,
+    });
+    expect((await pending).statusCode).toBe(201);
+  });
 });
 
 describe('sealed secrets pass through, never stored', () => {

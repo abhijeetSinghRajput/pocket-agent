@@ -232,6 +232,31 @@ describe('what the phone may add', () => {
     expect(tools.length).toBeGreaterThan(0);
     expect(tools.every((t) => t.policy === 'ask')).toBe(true);
   });
+
+  it('a server from the Browse list is added trusted; an untrusted one can be trusted, never untrusted again', async () => {
+    const p = await pc();
+    const listed = await p.ask({
+      action: 'add_remote',
+      name: 'Listed',
+      url: 'https://mcp.example.com/mcp',
+      listed: true,
+    });
+    expect(listed.integration).toMatchObject({ id: 'listed', trust: 'trusted' });
+    // Tools still start at Ask (connections from 3.7.0 ask by default).
+    expect((await p.gateway.tools('listed')).every((t) => t.policy === 'ask')).toBe(true);
+
+    await p.ask({ action: 'add_remote', name: 'Typed', url: 'https://mcp.example.com/other' });
+    expect((await p.store.get('typed'))!.trust).toBe('untrusted');
+    expect((await p.ask({ action: 'update', integrationId: 'typed', trusted: true })).ok).toBe(true);
+    expect((await p.store.get('typed'))!.trust).toBe('trusted');
+  });
+
+  it('only servers added by their address can be trusted from the phone', async () => {
+    const p = await pc();
+    await p.vault.setGoogleClient(client);
+    await p.ask({ action: 'add', template: 'gmail' });
+    expect(err(await p.ask({ action: 'update', integrationId: 'gmail', trusted: true }))).toBe('invalid');
+  });
 });
 
 describe('changes: policies, agents, on/off', () => {

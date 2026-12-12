@@ -417,7 +417,8 @@ export class IntegrationRemote {
           template: 'remote',
           transport: { type: 'http', url: url.toString(), headers: {} },
           origin: 'phone',
-          trust: 'untrusted',
+          // From the Browse list (the server checked the address is the listing's): trusted; typed by hand: not.
+          trust: r.listed ? 'trusted' : 'untrusted',
           allowPrivateNetwork: false,
           agents: r.agents ?? 'all',
           ...(ids
@@ -452,6 +453,9 @@ export class IntegrationRemote {
           }
           return { name, policy, fp: toolFingerprint(tool!) };
         });
+        // Only a server added by its address (the server checked it is in the Browse list); never back to untrusted.
+        if (r.trusted && config.template !== 'remote')
+          refuse('invalid', 'Only servers added by their address can be trusted this way');
         // An unfinished setup stays off until it is finished.
         if (r.enabled === true && isPending(config))
           refuse('setup_incomplete', 'Finish setting this account up first');
@@ -459,6 +463,7 @@ export class IntegrationRemote {
           if (r.enabled !== undefined) c.enabled = r.enabled;
           if (r.agents !== undefined) c.agents = r.agents;
           if (r.label !== undefined) c.label = r.label;
+          if (r.trusted) c.trust = 'trusted';
           for (const t of checked) {
             c.tools[t.name] = t.policy;
             c.fingerprints[t.name] = t.fp;

@@ -551,8 +551,25 @@ export function IntegrationDetailScreen({
               <Row
                 key="trust"
                 title="Untrusted server"
-                subtitle="Every tool asks you before it runs"
+                subtitle={
+                  data?.trustable?.includes(i.id)
+                    ? 'It is in the verified Browse list: trust it'
+                    : 'Every tool asks you before it runs'
+                }
                 subtitleTone="warning"
+                right={
+                  data?.trustable?.includes(i.id) ? (
+                    <Button
+                      label="Trust"
+                      size="sm"
+                      variant="outline"
+                      loading={busy === 'trust'}
+                      disabled={disabled}
+                      testID="integration-trust"
+                      onPress={() => void act('trust', () => actions.update(i.id, { trusted: true }))}
+                    />
+                  ) : null
+                }
               />
             ) : null}
             {cli ? <Row key="cli" title="Added on the PC" subtitle="Its address and tokens are changed there" /> : null}

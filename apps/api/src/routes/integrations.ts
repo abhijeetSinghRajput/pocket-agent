@@ -10,6 +10,7 @@ import {
   isPendingSetup,
   labelProblem,
   providerOf,
+  mcpHost,
   REMOTE_PROVIDER,
   type ManagedStrategy,
   setupExpired,
@@ -34,6 +35,8 @@ import {
   EmailReceipt,
   GmailSenders,
   SendEmail,
+  TRUST_AGENT_VERSION,
+  versionBelow,
 } from '@pocket-agent/protocol';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -74,7 +77,13 @@ import {
 import type { NotifyServices } from '../notifications/service.js';
 import { authenticateDevice } from '../auth/device-auth.js';
 import { GoogleBrokerError, googleBroker, managedGoogleConfigured } from '../integrations/google-broker.js';
-import { connectorDirectory, curatedIconForHost, curatedIconPath } from '../integrations/mcp-directory.js';
+import {
+  connectorDirectory,
+  curatedIconForHost,
+  curatedIconPath,
+  listingById,
+  listingForUrl,
+} from '../integrations/mcp-directory.js';
 import { clientMetadata } from '../integrations/client-metadata.js';
 
 /**
@@ -261,7 +270,7 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
     const includePending = query?.include === 'pending';
     try {
       const device = await ownedDevice(ctx, req.user!.id, p.data.id);
-      return integrationsView(device, await pcOnline(ctx, device), {
+      const view = integrationsView(device, await pcOnline(ctx, device), {
         includePending,
         managedGoogleConfigured: managedGoogleConfigured(ctx),
         ...(query?.catalog === '2'
@@ -274,6 +283,13 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
             }
           : {}),
       });
+      // Untrusted servers from the Browse list: one tap trusts them (PCs from 3.11.0).
+      const trustable = versionBelow(device.agentVersion, TRUST_AGENT_VERSION)
+        ? []
+        : view.integrations
+            .filter((i) => i.trust === 'untrusted' && i.url && listingForUrl(i.url))
+            .map((i) => i.id);
+      return trustable.length ? { ...view, trustable } : view;
     } catch (err) {
       return sendError(reply, err);
     }
@@ -304,6 +320,18 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
           throw new IntegrationError(409, 'not_supported', 'This integration has one connection per PC.');
       }
       const connection = b.data.connection ? { connection: b.data.connection } : {};
+      // Picked in Browse: only trusted when the address really is that listing's server (same host).
+      let listed = false;
+      if (b.data.template === 'remote') {
+        if (b.data.listing) {
+          const entry = listingById(b.data.listing);
+          if (!entry?.remote || !b.data.url || mcpHost(entry.remote.url) !== mcpHost(b.data.url))
+            return invalid(reply, 'This address is not the listed server');
+          listed = true;
+        } else if (!b.data.acknowledgedUntrusted) {
+          return invalid(reply, 'Confirm the untrusted-server warning first');
+        }
+      }
       const request =
         b.data.template === 'remote'
           ? {
@@ -313,6 +341,7 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
               ...(b.data.integrationId ? { integrationId: b.data.integrationId } : {}),
               ...(b.data.agents ? { agents: b.data.agents } : {}),
               ...connection,
+              ...(listed ? { listed: true as const } : {}),
             }
           : {
               action: 'add' as const,
@@ -344,6 +373,20 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
         if (t.mirror?.origin === 'cli')
           throw new IntegrationError(403, 'cli_only', 'This name can only be changed on the PC.');
       }
+      if (b.data.trusted) {
+        if (versionBelow(device.agentVersion, TRUST_AGENT_VERSION))
+          throw new IntegrationError(
+            409,
+            'agent_outdated',
+            `Trusting a server needs Pocket Agent ${TRUST_AGENT_VERSION} or newer on the PC. Run \`pocket-agent update\` there.`,
+          );
+        if (!t.mirror?.url || !listingForUrl(t.mirror.url))
+          throw new IntegrationError(
+            403,
+            'not_listed',
+            'Only servers from the Browse list can be trusted here.',
+          );
+      }
       const a = await runIntegrationRequest(
         ctx,
         req.user!,
@@ -356,6 +399,7 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
           ...(b.data.agents !== undefined ? { agents: b.data.agents } : {}),
           ...(b.data.tools !== undefined ? { tools: b.data.tools } : {}),
           ...(b.data.label !== undefined ? { label: b.data.label } : {}),
+          ...(b.data.trusted ? { trusted: true as const } : {}),
         },
         { ifConnectionRevision: b.data.ifConnectionRevision },
       );

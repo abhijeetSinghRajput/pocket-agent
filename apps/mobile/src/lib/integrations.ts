@@ -87,10 +87,16 @@ export function useIntegrations(deviceId: string) {
 /** A connection as it will be after `change` (enabled, agents, tool policies), for an immediate screen. */
 function withChange(
   i: IntegrationMirror,
-  change: { enabled?: boolean; agents?: 'all' | ProviderId[]; tools?: Record<string, ToolPolicyValue> },
+  change: {
+    enabled?: boolean;
+    agents?: 'all' | ProviderId[];
+    tools?: Record<string, ToolPolicyValue>;
+    trusted?: true;
+  },
 ): IntegrationMirror {
   return {
     ...i,
+    ...(change.trusted ? { trust: 'trusted' as const } : {}),
     ...(change.enabled !== undefined ? { enabled: change.enabled } : {}),
     ...(change.agents !== undefined ? { agents: change.agents } : {}),
     ...(change.tools
@@ -186,7 +192,8 @@ export function useIntegrationActions(deviceId: string) {
     },
 
     /** Only from the untrusted-server warning's confirm button. */
-    async addRemote(input: { name: string; url: string; agents?: 'all' | ProviderId[] }) {
+    /** `listing`: picked in Browse (`mcp:<id>`), added trusted once the server checked the address. */
+    async addRemote(input: { name: string; url: string; agents?: 'all' | ProviderId[]; listing?: string }) {
       const r = await apiRequest(base(deviceId), ChangeResponse, {
         method: 'POST',
         body: {
@@ -195,7 +202,9 @@ export function useIntegrationActions(deviceId: string) {
           name: input.name.trim(),
           url: input.url.trim(),
           ...(input.agents ? { agents: input.agents } : {}),
+          // Still acknowledged: a server not yet updated ignores `listing` and adds it untrusted, as before.
           acknowledgedUntrusted: true,
+          ...(input.listing ? { listing: input.listing } : {}),
         },
       });
       applyChange(client, deviceId, r);
@@ -204,7 +213,12 @@ export function useIntegrationActions(deviceId: string) {
 
     async update(
       integrationId: string,
-      change: { enabled?: boolean; agents?: 'all' | ProviderId[]; tools?: Record<string, ToolPolicyValue> },
+      change: {
+        enabled?: boolean;
+        agents?: 'all' | ProviderId[];
+        tools?: Record<string, ToolPolicyValue>;
+        trusted?: true;
+      },
     ) {
       // Shown at once (a switch stays where the finger left it); put back if the PC refuses.
       const before = client.getQueryData<IntegrationsView>(key(deviceId));

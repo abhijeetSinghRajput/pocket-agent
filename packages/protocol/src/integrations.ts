@@ -29,6 +29,8 @@ export const INTEGRATIONS_V3_FEATURE = 'integrations.v3';
  */
 export const INTEGRATIONS_V4_AGENT_VERSION = '3.6.0';
 export const INTEGRATIONS_V4_FEATURE = 'integrations.v4';
+/** Servers from the Browse list are added trusted, and untrusted ones from it can be trusted (PC 3.11.0+). */
+export const TRUST_AGENT_VERSION = '3.11.0';
 
 export const IntegrationKeyId = z.string().regex(/^[0-9a-f]{32}$/);
 const Id = z.string().regex(/^[a-z][a-z0-9_]{1,31}$/);
@@ -323,6 +325,8 @@ export const IntegrationAction = z.discriminatedUnion('action', [
     integrationId: Id.optional(),
     agents: z.union([z.literal('all'), z.array(ProviderId).max(16)]).optional(),
     connection: NewConnection.optional(),
+    /** The server checked it is in the Browse list (same host): the PC adds it trusted (3.11.0+). */
+    listed: z.literal(true).optional(),
   }),
   z.object({
     action: z.literal('update'),
@@ -332,6 +336,8 @@ export const IntegrationAction = z.discriminatedUnion('action', [
     tools: z.record(ToolName, ToolPolicyValue).optional(),
     /** 3.4.0+; refused (`cli_only`) for connections added on the PC. */
     label: ConnectionLabel.optional(),
+    /** 3.11.0+: trust a server the server found in the Browse list (only ever from untrusted to trusted). */
+    trusted: z.literal(true).optional(),
   }),
   z.object({ action: z.literal('remove'), ...target }),
   z.object({ action: z.literal('test'), ...target }),
@@ -550,6 +556,8 @@ export const IntegrationsResponse = z.object({
   managedGoogle: z.boolean().optional(),
   providers: ProviderSettingsMap.optional(),
   defaultsRevision: z.number().int().nonnegative().optional(),
+  /** Untrusted connections whose server is in the Browse list: they can be trusted with one tap. */
+  trustable: z.array(Id).max(50).optional(),
 });
 export type IntegrationsResponse = z.infer<typeof IntegrationsResponse>;
 
@@ -576,8 +584,13 @@ export const AddIntegrationRequest = z.discriminatedUnion('template', [
     url: RemoteServerUrl,
     integrationId: Id.optional(),
     agents: z.union([z.literal('all'), z.array(ProviderId).max(16)]).optional(),
-    /** The user saw the untrusted-server warning (plan §13). */
-    acknowledgedUntrusted: z.literal(true),
+    /** The user saw the untrusted-server warning (plan §13); not needed for a server from the Browse list. */
+    acknowledgedUntrusted: z.literal(true).optional(),
+    /** Picked in Browse (`mcp:<id>`): the server checks the address is that listing's and adds it trusted. */
+    listing: z
+      .string()
+      .regex(/^mcp:[a-z0-9-]{1,100}$/)
+      .optional(),
     connection: NewConnection.optional(),
   }),
 ]);
@@ -589,11 +602,17 @@ export const UpdateIntegrationRequest = z
     tools: z.record(ToolName, ToolPolicyValue).optional(),
     /** Milestone 7 (PCs from 3.4.0). */
     label: ConnectionLabel.optional(),
+    /** Trust a server from the Browse list (see `trustable`). */
+    trusted: z.literal(true).optional(),
     ifConnectionRevision: z.number().int().nonnegative().optional(),
   })
   .refine(
     (r) =>
-      r.enabled !== undefined || r.agents !== undefined || r.tools !== undefined || r.label !== undefined,
+      r.enabled !== undefined ||
+      r.agents !== undefined ||
+      r.tools !== undefined ||
+      r.label !== undefined ||
+      r.trusted !== undefined,
     'Nothing to change',
   );
 export const IntegrationActionRequest = z.object({

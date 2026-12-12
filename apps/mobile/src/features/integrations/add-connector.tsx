@@ -55,12 +55,12 @@ export function useAddTemplate(deviceId: string) {
   const actions = useIntegrationActions(deviceId);
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const add = async (key: string, template: AddTemplate) => {
+  const run = async (key: string, fn: () => Promise<{ id: string } | null | undefined>) => {
     if (pending) return;
     setError(null);
     setPending(key);
     try {
-      const added = await friendly(() => actions.add(template));
+      const added = await friendly(fn);
       buzz(true);
       if (added)
         router.push({
@@ -74,7 +74,11 @@ export function useAddTemplate(deviceId: string) {
       setPending(null);
     }
   };
-  return { add, pending, error, setError };
+  const add = (key: string, template: AddTemplate) => run(key, () => actions.add(template));
+  /** A server from the Browse list: added trusted (the server checks the address), then its sign-in. */
+  const addListed = (entry: { id: string; title: string; remote: { url: string } }) =>
+    run(entry.id, () => actions.addRemote({ name: entry.title, url: entry.remote.url, listing: entry.id }));
+  return { add, addListed, pending, error, setError };
 }
 
 /**

@@ -23,7 +23,8 @@ import type { NotifyServices } from '../notifications/service.js';
  * The connector directory (Milestones 9.2, 9.3). Pocket Agent's verified connectors come from its own registry; the
  * community list is hand-picked: popular remote MCP servers (Streamable HTTP, fixed public https address) that
  * answered a health check, one service each, with categories (assets/connector-directory.json, icons in
- * assets/connector-icons). It is not reviewed by Pocket Agent, so a server from it is added as untrusted.
+ * assets/connector-icons). The list comes from Claude's verified connectors, so a server picked from it is added
+ * trusted (the server checks the address is the listing's); an address typed by hand stays untrusted.
  */
 
 type Services = NotifyServices;
@@ -318,6 +319,23 @@ export function curatedIconForHost(host: string): URL | null {
   if (!/^[a-z0-9.-]{1,253}$/.test(h)) return null;
   const icon = curatedDirectory().iconHosts.get(h);
   return icon ? new URL(`connector-icons/${icon}.png`, ASSETS) : null;
+}
+
+/**
+ * The Browse listing a server address belongs to (the same host), or null. The list is taken from Claude's verified
+ * connectors (owner, 2026-12-12), so a server from it is added trusted.
+ */
+export function listingForUrl(url: string): DirectoryEntry | null {
+  const host = mcpHost(url);
+  if (!host) return null;
+  return (
+    curatedDirectory().list.find((c) => c.entry.remote && mcpHost(c.entry.remote.url) === host)?.entry ?? null
+  );
+}
+
+/** A Browse listing by its id (`mcp:<id>`), or null. */
+export function listingById(id: string): DirectoryEntry | null {
+  return curatedDirectory().list.find((c) => c.entry.id === id)?.entry ?? null;
 }
 
 /** The community entries for a search and category, best match first ("Most used first" without a search). */

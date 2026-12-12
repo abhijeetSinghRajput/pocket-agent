@@ -34,8 +34,8 @@ const CHIP_GROUP = 'topic';
 /**
  * Browse connectors (Milestone 9.3): Pocket Agent's verified connectors, then a hand-picked list of popular remote
  * MCP servers, with search (typos allowed), category chips and a filter sheet. A connector this PC already has
- * says "Connected" and opens it; a verified one is added the way its registry entry says; a community server goes
- * through the untrusted-server warning of Add integration.
+ * says "Connected" and opens it; a verified one is added the way its registry entry says; a listed server is added
+ * trusted (taken from Claude's verified connectors) and opens on its sign-in.
  */
 export function BrowseConnectorsScreen({ deviceId }: { deviceId: string }) {
   const { c } = useTheme();
@@ -46,7 +46,7 @@ export function BrowseConnectorsScreen({ deviceId }: { deviceId: string }) {
   const [category, setCategory] = useState<string | null>(null);
   const [filterOpen, setFilterOpen] = useState(false);
   const [pcOnly, setPcOnly] = useState<DirectoryEntry | null>(null);
-  const { add, pending, error, setError } = useAddTemplate(deviceId);
+  const { add, addListed, pending, error, setError } = useAddTemplate(deviceId);
 
   const directory = useConnectorDirectory(deviceId, search, category);
   const integrations = useIntegrations(deviceId);
@@ -80,11 +80,8 @@ export function BrowseConnectorsScreen({ deviceId }: { deviceId: string }) {
     if (existing) return open(existing);
     if (entry.access === 'pc_only') return setPcOnly(entry);
     if (blocked) return setError(blocked);
-    if (entry.source === 'community' && entry.remote)
-      return router.push({
-        pathname: '/devices/[id]/integrations/add',
-        params: { id: deviceId, name: entry.title, url: entry.remote.url },
-      });
+    // From Claude's verified connector list: added trusted straight away (no untrusted-server warning).
+    if (entry.source === 'community' && entry.remote) return addListed({ ...entry, remote: entry.remote });
     if (!entry.template || !ADD_TEMPLATES.includes(entry.template))
       return setError('Update the Pocket Agent app to add this connector.');
     await add(entry.id, entry.template as AddTemplate);

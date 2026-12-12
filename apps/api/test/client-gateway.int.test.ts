@@ -93,6 +93,33 @@ describe('/ws/client', () => {
     tab.ws.close();
   });
 
+  it('relays a reply draft to the owner as the chat’s, and stores nothing (M10)', async () => {
+    const u = await newUser();
+    const tab = wsClient(clientUrl, browser(u.cookie));
+    await tab.opened;
+    const d = await pairDevice(t, u.cookie);
+    const agent = await connectAgent(t, d);
+    const ext = `sess-${randomUUID()}`;
+    await agent.send(sessionStarted(ext));
+    const status = await tab.next((m) => m['eventType'] === 'agent.status.changed');
+    const before = await t.ctx.prisma.agentEvent.count({ where: { sessionId: String(status['sessionId']) } });
+
+    agent.ws.send(JSON.stringify(createEvent('agent.output.draft', { text: 'Working on' }, { sessionId: ext })));
+    const draft = await tab.next((m) => m['eventType'] === 'agent.output.draft');
+    expect(draft).toMatchObject({ sessionId: status['sessionId'], payload: { text: 'Working on' } });
+    // A clear always goes through, even right after an update.
+    agent.ws.send(JSON.stringify(createEvent('agent.output.draft', { text: '' }, { sessionId: ext })));
+    expect(await tab.next((m) => m['eventType'] === 'agent.output.draft')).toMatchObject({ payload: { text: '' } });
+    // A chat this PC doesn't have: dropped.
+    agent.ws.send(JSON.stringify(createEvent('agent.output.draft', { text: 'x' }, { sessionId: 'nope' })));
+
+    await new Promise((r) => setTimeout(r, 200));
+    expect(await t.ctx.prisma.agentEvent.count({ where: { sessionId: String(status['sessionId']) } })).toBe(before);
+    expect(tab.inbox.filter((m) => m['eventType'] === 'agent.output.draft')).toEqual([]);
+    agent.ws.close();
+    tab.ws.close();
+  });
+
   it('closes the live socket when that login session signs out', async () => {
     const u = await newUser();
     const tab = wsClient(clientUrl, browser(u.cookie));

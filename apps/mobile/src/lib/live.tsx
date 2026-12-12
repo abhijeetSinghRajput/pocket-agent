@@ -173,6 +173,8 @@ export function useLiveRefresh(
       cb.current();
     };
     const unsubscribe = subscribe((e) => {
+      // A reply draft changes nothing stored: nothing to fetch again for it.
+      if (e?.eventType === 'agent.output.draft') return;
       if (e && !match.current(e)) return;
       if (timer) return; // a refresh is already due and will see this event too
       // Events often come in twos (status + event): a short wait catches the pair in one fetch.

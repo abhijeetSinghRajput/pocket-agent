@@ -130,6 +130,8 @@ export function useLiveRefresh(onChange: () => void, filter: (e: BackendToWeb) =
     if (!subscribe) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const unsubscribe = subscribe((e) => {
+      // A reply draft changes nothing stored: nothing to fetch again for it.
+      if (e?.eventType === 'agent.output.draft') return;
       if (e && !match.current(e)) return;
       clearTimeout(timer);
       timer = setTimeout(() => cb.current(), 250);

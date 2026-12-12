@@ -118,6 +118,19 @@ export const AgentOutput = defineEvent(
   }),
 );
 export const AgentError = defineEvent('agent.error', z.object({ message: text }));
+
+/** Longest reply text a draft carries (a longer reply stops updating there until it is final). */
+export const DRAFT_TEXT_MAX = 24_000;
+/**
+ * The reply the agent is writing right now, as all its text so far (so a lost update costs
+ * nothing): relayed to the user's apps as it comes, never stored. The final `agent.output`
+ * replaces it; empty text means the reply was dropped (the turn ended without one).
+ * The envelope carries sessionId = externalSessionId.
+ */
+export const AgentOutputDraft = defineEvent(
+  'agent.output.draft',
+  z.object({ text: z.string().max(DRAFT_TEXT_MAX) }),
+);
 /** Most tokens one turn can report (a sanity bound, far above any real turn). */
 export const TURN_TOKENS_MAX = 1_000_000_000;
 const tokens = z.number().int().nonnegative().max(TURN_TOKENS_MAX);
@@ -407,6 +420,7 @@ export const AgentToBackend = z.discriminatedUnion('eventType', [
   AgentPermissionRequested,
   AgentPermissionResolved,
   AgentOutput,
+  AgentOutputDraft,
   AgentError,
   AgentTurnUsage,
   AgentWorkerUpdated,
@@ -636,6 +650,14 @@ export const NotificationCreated = defineEvent(
 export const ShellChanged = defineEvent('shell.updated', ShellInfo.extend({ deviceId: z.uuid() }));
 /** New output of a watched shell (relayed, not stored). */
 export const ShellOutputLive = defineEvent('shell.output', ShellChunk.extend({ deviceId: z.uuid() }));
+/**
+ * The reply being written in a chat (envelope sessionId = the chat's id), relayed, not stored.
+ * Screens never re-fetch for it: it changes nothing stored.
+ */
+export const AgentDraftLive = defineEvent(
+  'agent.output.draft',
+  z.object({ text: z.string().max(DRAFT_TEXT_MAX) }),
+);
 
 export const BackendToWeb = z.discriminatedUnion('eventType', [
   DeviceStatusChanged,
@@ -649,5 +671,6 @@ export const BackendToWeb = z.discriminatedUnion('eventType', [
   IntegrationsChanged,
   ShellChanged,
   ShellOutputLive,
+  AgentDraftLive,
 ]);
 export type BackendToWeb = z.infer<typeof BackendToWeb>;

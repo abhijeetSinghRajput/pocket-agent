@@ -48,6 +48,7 @@ import { markRead, useApprovals, useCommands, useDevices, useEventFeed, useSessi
 import { useProjectedHistory } from '@/lib/projected-history';
 import { chatLink } from '@/lib/links';
 import { foreground, useLiveConnection, useLiveEvents, useLiveRefresh } from '@/lib/live';
+import { useReplyDraft } from '@/features/chat/reply-draft';
 import { ease, enter } from '@/lib/motion';
 import { dismissChatNotifications } from '@/lib/push';
 import { alpha, radius, useTheme } from '@/lib/theme';
@@ -461,9 +462,12 @@ export function ChatScreen({ id }: { id: string }) {
 
   // The question being asked is shown below, not also in the conversation.
   const asking = !!question;
+  // The reply being written (M10): the last row until its final form arrives (never stored).
+  const working = !!state.data && typingKind(state.data) !== null;
+  const { drafting, visible } = useReplyDraft(id, items, working);
   const shown = useMemo(
-    () => (asking ? items.filter((i) => !(i.kind === 'question' && i.state === 'running')) : items),
-    [items, asking],
+    () => (asking ? visible.filter((i) => !(i.kind === 'question' && i.state === 'running')) : visible),
+    [visible, asking],
   );
   // Search in the chat (the messages loaded so far): matches oldest first, the newest shown first.
   const matches = useMemo(() => (searching ? chatMatches(shown, query) : []), [searching, shown, query]);
@@ -701,6 +705,7 @@ export function ChatScreen({ id }: { id: string }) {
                 onSent={changed}
                 onInfo={() => setInfoOpen(true)}
                 replies={replies}
+                drafting={drafting}
               />
             </Animated.View>
           </View>

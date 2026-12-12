@@ -4,6 +4,7 @@ import {
   INTEGRATIONS_FEATURE,
   INTEGRATIONS_V2_FEATURE,
   CHAT_GRANTS_FEATURE,
+  REPLY_DRAFTS_FEATURE,
   managedGoogleSupported,
   type Platform,
 } from '@pocket-agent/protocol';
@@ -147,6 +148,8 @@ export class AgentService {
   private integrationsV2 = false;
   /** The server stores a chat's chat approvals (agent.grants.updated). */
   private chatGrantsOnServer = false;
+  /** The server relays reply drafts (an older one would reject them as unknown frames). */
+  private draftsOnServer = false;
   /** Chats' bridge references (their chat approvals are keyed by them). */
   private chatRefs: SessionRefs | null = null;
   private readonly deviceSignIns: DeviceSignIns;
@@ -200,7 +203,13 @@ export class AgentService {
 
   constructor(private readonly opts: ServiceOptions) {
     this.handover = new Handover(path.join(opts.home, 'managed-chats.json'));
-    this.registry = new SessionRegistry((e) => this.enqueue(e));
+    this.registry = new SessionRegistry(
+      (e) => this.enqueue(e),
+      // Reply drafts: sent now or never (not queued), and only to a server that relays them.
+      (e) => {
+        if (this.draftsOnServer) this.link.send(e);
+      },
+    );
     // Command status reports travel through the same reliable outbox as session events.
     const ack: FullAck = (commandId, status, extra = {}) =>
       this.enqueue(createEvent('command.ack', { commandId, status, ...extra }));
@@ -529,6 +538,7 @@ export class AgentService {
       this.integrationsOnServer = false;
       this.integrationsV2 = false;
       this.chatGrantsOnServer = false;
+      this.draftsOnServer = false;
       this.lastSnapshot = '';
     });
     this.link.on('message', (msg) => {
@@ -536,6 +546,7 @@ export class AgentService {
         this.integrationsOnServer = msg.payload.features.includes(INTEGRATIONS_FEATURE);
         this.integrationsV2 = msg.payload.features.includes(INTEGRATIONS_V2_FEATURE);
         this.chatGrantsOnServer = msg.payload.features.includes(CHAT_GRANTS_FEATURE);
+        this.draftsOnServer = msg.payload.features.includes(REPLY_DRAFTS_FEATURE);
         this.iconTracker.resetUploads();
         if (this.integrationsOnServer) {
           void ensurePcKey(this.integrationSnapshot.vault)

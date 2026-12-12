@@ -264,6 +264,8 @@ export class IdleWake {
           ...(servers.length ? { mcpServers: claudeServers(servers) } : {}),
           permissionMode: first?.permissionMode ?? 'default',
           abortController: w.abort,
+          // Claude's words as they are written, shown in the app as a draft of the reply.
+          includePartialMessages: true,
           ...(first?.model ? { model: first.model } : {}),
           ...(w.effort ? { effort: w.effort } : {}),
           // Files sent from the app are saved under one folder: readable for every turn.

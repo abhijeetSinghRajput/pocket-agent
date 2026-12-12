@@ -142,6 +142,16 @@ export function reportSdkMessage(
   toolNames: Map<string, string>,
   msg: SDKMessage,
 ): void {
+  // Claude's words as they are written (includePartialMessages): the reply's draft for the app.
+  // A sub-agent's are left out: its work shows in its own view.
+  if (msg.type === 'stream_event') {
+    if (msg.parent_tool_use_id) return;
+    const e = msg.event;
+    if (e.type === 'message_start' || (e.type === 'content_block_start' && e.content_block.type === 'text'))
+      registry.resetDraft(id);
+    else if (e.type === 'content_block_delta' && e.delta.type === 'text_delta') registry.appendDraft(id, e.delta.text);
+    return;
+  }
   if (msg.type === 'assistant') {
     for (const block of msg.message.content) {
       if (block.type === 'text' && block.text.trim()) {
@@ -296,6 +306,8 @@ export class ManagedSessions {
         canUseTool,
         permissionMode: input.permissionMode ?? 'default',
         abortController: m.abort,
+        // Claude's words as they are written, shown in the app as a draft of the reply.
+        includePartialMessages: true,
         ...(input.model ? { model: input.model } : {}),
         ...(input.effort ? { effort: input.effort } : {}),
         ...(this.filesRoot ? { additionalDirectories: [this.filesRoot] } : {}),
@@ -485,6 +497,7 @@ export class ManagedSessions {
       }
       case 'assistant':
       case 'user':
+      case 'stream_event':
         reportSdkMessage(this.registry, id, m.toolNames, msg);
         return;
       case 'result':

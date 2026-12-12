@@ -98,6 +98,8 @@ interface Thread {
   current: Instruction | null;
   /** The running turn (null: idle). */
   turnId: string | null;
+  /** The agent message item whose words are being streamed as the reply's draft. */
+  draftItem?: string;
   /** A turn was asked for and hasn't started yet. */
   starting: boolean;
   interrupted: boolean;
@@ -443,6 +445,17 @@ export class CodexSessions implements ManagedRuntime {
           t.files.set(String(item['id'] ?? ''), paths);
         }
         return reportItem(this.registry, t.id, item, 'started');
+      }
+      case 'item/agentMessage/delta': {
+        // Codex's words as they are written: the reply's draft for the app (its item/completed
+        // makes it final). A new message item starts a new draft.
+        const itemId = String(params['itemId'] ?? '');
+        if (itemId !== t.draftItem) {
+          t.draftItem = itemId;
+          this.registry.resetDraft(t.id);
+        }
+        if (typeof params['delta'] === 'string') this.registry.appendDraft(t.id, params['delta']);
+        return;
       }
       case 'item/completed':
         return reportItem(this.registry, t.id, params['item'] as Json, 'completed');

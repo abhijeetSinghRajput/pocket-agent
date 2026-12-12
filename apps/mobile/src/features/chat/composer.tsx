@@ -252,10 +252,13 @@ export function Composer({
   onSent,
   onInfo,
   replies,
+  drafting = false,
 }: {
   session: AgentSessionDto;
   /** One-tap replies that fit the conversation (the usual ones when not given). */
   replies?: QuickReply[];
+  /** A reply is still being written (M10): its one-tap replies wait for its final form. */
+  drafting?: boolean;
   /** A message is on its way: the chat goes to its newest message, where it will show up. */
   onSending?: () => void;
   /** Sends a message through the chat's outbox (shown at once, kept to retry if it fails). */
@@ -407,6 +410,7 @@ export function Composer({
     session.status === 'WaitingForInput' &&
     !hasContent &&
     !dictation.listening &&
+    !drafting &&
     quietAt !== session.lastActivityAt;
 
   /** Hands the message to the chat's outbox: it shows at once, and the box is empty again. */

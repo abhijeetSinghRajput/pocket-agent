@@ -1,5 +1,6 @@
 import {
   createEvent,
+  DRAFT_TEXT_MAX,
   MAX_TEXT_FIELD,
   type AgentStatus,
   type ProviderId,
@@ -35,6 +36,19 @@ export function truncate(text: string, max = MAX_TEXT_FIELD): string {
   return text.slice(0, max - marker.length) + marker;
 }
 
+/** A reply being written: its text so far, what the app was last sent, and when. */
+interface Draft {
+  text: string;
+  sent: string;
+  at: number;
+  timer?: ReturnType<typeof setTimeout>;
+}
+
+/** How often a reply's draft is sent: a few times a second, less often once it is long. */
+export function draftGap(length: number): number {
+  return length > 16_000 ? 1000 : length > 4000 ? 400 : 150;
+}
+
 /**
  * The PC's view of live sessions. Every change becomes a protocol event for the outbox.
  * Guarantees the API hears `agent.session.started` before any other event of a session.
@@ -44,7 +58,16 @@ export class SessionRegistry {
   /** Chat persistence still requires raw IDs to be unique on a device. Fail closed on collisions. */
   private readonly ambiguousShellSessions = new Set<string>();
 
-  constructor(private readonly emit: (event: SessionEventOut) => void) {}
+  private readonly drafts = new Map<string, Draft>();
+
+  /**
+   * `emit` goes through the reliable outbox; `sendLive` (optional) sends straight away or not at all,
+   * for reply drafts, which are only worth anything while they are new.
+   */
+  constructor(
+    private readonly emit: (event: SessionEventOut) => void,
+    private readonly sendLive?: (event: SessionEventOut) => void,
+  ) {}
 
   has(id: string): boolean {
     return this.sessions.has(id);
@@ -108,6 +131,8 @@ export class SessionRegistry {
   setStatus(id: string, status: AgentStatus, currentTask?: string): void {
     const s = this.sessions.get(id);
     if (!s) return;
+    // The turn stopped (or waits) with a reply never finished: the app drops what it showed of it.
+    if (status !== 'Running' && status !== 'Starting') this.dropDraft(id);
     if (s.status === status && currentTask === undefined) return;
     s.status = status;
     this.emit(
@@ -135,10 +160,65 @@ export class SessionRegistry {
   /** Emits a session-scoped event (tool, permission, output, error). */
   event(id: string, eventType: string, payload: Record<string, unknown>): void {
     if (!this.sessions.has(id)) return;
+    // The reply is final: it takes the draft's place in the app (no clear, so nothing blinks).
+    if (eventType === 'agent.output' && payload['role'] === 'assistant') this.settleDraft(id);
     this.emit(createEvent(eventType, payload, { sessionId: id }));
   }
 
+  /** The reply being written, as all its text so far: sent to the app a few times a second. */
+  draft(id: string, text: string): void {
+    if (!this.sendLive || !this.sessions.has(id)) return;
+    let d = this.drafts.get(id);
+    if (!d) this.drafts.set(id, (d = { text: '', sent: '', at: 0 }));
+    d.text = text;
+    if (d.timer) return; // already due: it sends the newest text
+    const wait = Math.max(0, d.at + draftGap(text.length) - Date.now());
+    d.timer = setTimeout(() => this.sendDraft(id), wait);
+    d.timer.unref?.();
+  }
+
+  /** More words of the reply being written. */
+  appendDraft(id: string, chunk: string): void {
+    this.draft(id, (this.drafts.get(id)?.text ?? '') + chunk);
+  }
+
+  /** A new reply starts (the last one became final, or never had words). */
+  resetDraft(id: string): void {
+    const d = this.drafts.get(id);
+    if (!d) return;
+    clearTimeout(d.timer);
+    d.timer = undefined;
+    d.text = '';
+  }
+
+  private sendDraft(id: string): void {
+    const d = this.drafts.get(id);
+    if (!d) return;
+    d.timer = undefined;
+    const text = d.text.slice(0, DRAFT_TEXT_MAX);
+    if (!text.trim() || text === d.sent) return;
+    d.sent = text;
+    d.at = Date.now();
+    this.sendLive?.(createEvent('agent.output.draft', { text }, { sessionId: id }));
+  }
+
+  private settleDraft(id: string): void {
+    const d = this.drafts.get(id);
+    if (!d) return;
+    clearTimeout(d.timer);
+    this.drafts.delete(id);
+  }
+
+  /** Forgets the draft; if the app was shown some of it, tells it to drop that. */
+  private dropDraft(id: string): void {
+    const d = this.drafts.get(id);
+    if (!d) return;
+    this.settleDraft(id);
+    if (d.sent) this.sendLive?.(createEvent('agent.output.draft', { text: '' }, { sessionId: id }));
+  }
+
   end(id: string, reason: string): void {
+    this.dropDraft(id);
     if (!this.sessions.delete(id)) return;
     this.emit(
       createEvent(

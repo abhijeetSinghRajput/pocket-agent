@@ -516,6 +516,8 @@ export class AcpSessions implements ManagedRuntime {
         const content = (u['content'] ?? {}) as Json;
         if (content['type'] === 'text' && typeof content['text'] === 'string') {
           c.text += content['text'];
+          // The reply so far, as a draft for the app (made final by flushText).
+          if (c.busy) this.registry.draft(c.id, c.text);
         }
         return;
       }

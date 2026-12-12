@@ -185,6 +185,10 @@ export const SessionControlRequest = z.object({ idempotencyKey });
 export const GRANTS_AGENT_VERSION = '3.4.0';
 /** Servers that store `agent.grants.updated` announce this (`server.features`) to 3.4.0+ PCs. */
 export const CHAT_GRANTS_FEATURE = 'chat-grants';
+/** First Local Agent version that streams replies as they are written (`agent.output.draft`). */
+export const DRAFTS_AGENT_VERSION = '3.9.0';
+/** Servers that relay `agent.output.draft` announce this (`server.features`) to 3.9.0+ PCs. */
+export const REPLY_DRAFTS_FEATURE = 'reply-drafts';
 /** End one chat approval (`grantId`) or all of this chat's. */
 export const RevokeGrantsRequest = z.object({ idempotencyKey, grantId: z.uuid().optional() });
 

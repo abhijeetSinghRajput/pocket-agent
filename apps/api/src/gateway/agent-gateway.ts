@@ -8,6 +8,8 @@ import {
   INTEGRATIONS_V4_AGENT_VERSION,
   INTEGRATIONS_V4_FEATURE,
   CHAT_GRANTS_FEATURE,
+  DRAFTS_AGENT_VERSION,
+  REPLY_DRAFTS_FEATURE,
   GRANTS_AGENT_VERSION,
   versionBelow,
   AgentToBackend,
@@ -44,6 +46,8 @@ const PING_INTERVAL_MS = 15_000;
 const SWEEP_INTERVAL_MS = 15_000;
 /** On shutdown, how long a PC gets to answer the close frame before its socket is cut. */
 const CLOSE_WAIT_MS = 2_000;
+/** Reply drafts closer together than this (per chat) are dropped; the PC sends a few a second. */
+const DRAFT_MIN_GAP_MS = 100;
 
 /** Tells every API instance to drop the device's live connection. */
 export async function publishRevocation(ctx: AppContext, deviceId: string): Promise<void> {
@@ -209,6 +213,9 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
         if (invalid > MAX_INVALID_FRAMES) socket.close(WS_CLOSE.POLICY_VIOLATION, 'too many invalid frames');
       };
       const ack = (eventId: string) => send(socket, createEvent('ack', { ackEventId: eventId }));
+      // Reply drafts: each chat's id here (external → ours) and when its last draft went out.
+      const draftSessions = new Map<string, string>();
+      const draftSent = new Map<string, number>();
 
       const handle = async (raw: Buffer, isBinary: boolean) => {
         if (isBinary) return reject('binary frame');
@@ -251,6 +258,10 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
                     // 3.4.0+ report a chat's MCP chat approvals (agent.grants.updated).
                     ...(!versionBelow(msg.payload.agentVersion, GRANTS_AGENT_VERSION)
                       ? [CHAT_GRANTS_FEATURE]
+                      : []),
+                    // 3.9.0+ stream replies as they are written (agent.output.draft, relayed only).
+                    ...(!versionBelow(msg.payload.agentVersion, DRAFTS_AGENT_VERSION)
+                      ? [REPLY_DRAFTS_FEATURE]
                       : []),
                   ],
                 }),
@@ -342,6 +353,35 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
         if (msg.eventType === 'integration.result') {
           // Namespaced by this device: no other PC can answer a request sent to this one.
           await pcAnswered(ctx, integrationAnswerId(device.id, msg.payload.requestId), msg.payload);
+          return;
+        }
+
+        if (msg.eventType === 'agent.output.draft') {
+          // The reply being written: relayed to the user's apps as it comes, never stored. The
+          // final agent.output (stored, through the session path above) replaces it.
+          const external = msg.sessionId;
+          if (!external) return reject('agent.output.draft requires sessionId');
+          const now = Date.now();
+          // The PC sends a few a second; anything faster is dropped (a clear always goes through).
+          if (msg.payload.text && now - (draftSent.get(external) ?? 0) < DRAFT_MIN_GAP_MS) return;
+          let sessionId = draftSessions.get(external);
+          if (!sessionId) {
+            const row = await ctx.prisma.agentSession.findUnique({
+              where: { deviceId_externalSessionId: { deviceId: device.id, externalSessionId: external } },
+              select: { id: true },
+            });
+            if (!row) return; // its start hasn't arrived yet: the next draft will do
+            sessionId = row.id;
+            if (draftSessions.size > 500) draftSessions.clear();
+            draftSessions.set(external, sessionId);
+          }
+          if (draftSent.size > 500) draftSent.clear();
+          draftSent.set(external, now);
+          await notifyUser(
+            ctx.bus,
+            device.userId,
+            createEvent('agent.output.draft', { text: msg.payload.text }, { sessionId, deviceId: device.id }),
+          );
           return;
         }
 

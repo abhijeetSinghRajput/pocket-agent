@@ -31,7 +31,8 @@ type SessionEvent = Exclude<
       | 'shell.updated'
       | 'shell.output'
       | 'shell.read.result'
-      | 'shell.stopped';
+      | 'shell.stopped'
+      | 'agent.output.draft';
   }
 >;
 

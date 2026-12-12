@@ -1,4 +1,3 @@
-import { connectorFor, mcpHost } from '@pocket-agent/core';
 import type { ConnectorDirectoryResponse, DirectoryEntry } from '@pocket-agent/protocol';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
@@ -13,20 +12,14 @@ import Animated, {
   useSharedValue,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { connectedTo, useAddTemplate } from '@/features/integrations/add-connector';
 import { ConnectorIcon } from '@/features/integrations/connector-icon';
 import { changesBlocked } from '@/features/integrations/integrations-list-screen';
 import { Command } from '@/features/integrations/parts';
 import { directoryIconSource, useConnectorDirectory } from '@/lib/connector-directory';
-import {
-  ADD_TEMPLATES,
-  friendly,
-  useIntegrationActions,
-  useIntegrations,
-  type AddTemplate,
-  type IntegrationsView,
-} from '@/lib/integrations';
+import { ADD_TEMPLATES, useIntegrations, type AddTemplate } from '@/lib/integrations';
 import { radius, useTheme } from '@/lib/theme';
-import { Badge, Card, IconButton, Press, T, buzz } from '@/ui/core';
+import { Badge, Card, IconButton, Press, T } from '@/ui/core';
 import { EmptyState, Notice, Skeleton } from '@/ui/feedback';
 import { SearchField } from '@/ui/search';
 import { Sheet } from '@/ui/sheet';
@@ -53,12 +46,10 @@ export function BrowseConnectorsScreen({ deviceId }: { deviceId: string }) {
   const [category, setCategory] = useState<string | null>(null);
   const [filterOpen, setFilterOpen] = useState(false);
   const [pcOnly, setPcOnly] = useState<DirectoryEntry | null>(null);
-  const [pending, setPending] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { add, pending, error, setError } = useAddTemplate(deviceId);
 
   const directory = useConnectorDirectory(deviceId, search, category);
   const integrations = useIntegrations(deviceId);
-  const actions = useIntegrationActions(deviceId);
   const view = integrations.state.data;
   const blocked = view ? changesBlocked(view) : null;
 
@@ -80,11 +71,8 @@ export function BrowseConnectorsScreen({ deviceId }: { deviceId: string }) {
     return [...picked, ...topic.map(({ id, name }) => ({ id, name }))];
   }, [groups, category, names]);
 
-  const open = (iid: string, connect = false) =>
-    router.push({
-      pathname: '/devices/[id]/integrations/[iid]',
-      params: { id: deviceId, iid, ...(connect ? { connect: '1' } : {}) },
-    });
+  const open = (iid: string) =>
+    router.push({ pathname: '/devices/[id]/integrations/[iid]', params: { id: deviceId, iid } });
 
   const onPress = async (entry: DirectoryEntry) => {
     setError(null);
@@ -99,18 +87,7 @@ export function BrowseConnectorsScreen({ deviceId }: { deviceId: string }) {
       });
     if (!entry.template || !ADD_TEMPLATES.includes(entry.template))
       return setError('Update the Pocket Agent app to add this connector.');
-    const template = entry.template as AddTemplate;
-    setPending(entry.id);
-    try {
-      const added = await friendly(() => actions.add(template));
-      buzz(true);
-      if (added) open(added.id, true);
-    } catch (err) {
-      setError((err as Error).message);
-      buzz(false);
-    } finally {
-      setPending(null);
-    }
+    await add(entry.id, entry.template as AddTemplate);
   };
 
   // The large title folds into the top row as the list scrolls (the iOS large-title pattern); the
@@ -353,17 +330,6 @@ export function BrowseConnectorsScreen({ deviceId }: { deviceId: string }) {
 }
 
 /** The connection on this PC an entry stands for: a verified connector's template, or a server at the same host. */
-function connectedTo(entry: DirectoryEntry, view: IntegrationsView | null | undefined): string | null {
-  if (!view) return null;
-  const host = entry.remote ? mcpHost(entry.remote.url) : null;
-  const found = view.integrations.find((i) =>
-    entry.source === 'verified'
-      ? i.template === entry.template || (!!entry.connector && connectorFor(i)?.id === entry.connector)
-      : !!host && !!i.url && mcpHost(i.url) === host,
-  );
-  return found?.id ?? null;
-}
-
 function Chip({
   label,
   selected,

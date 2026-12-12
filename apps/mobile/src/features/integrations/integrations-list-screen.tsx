@@ -1,11 +1,16 @@
 import { groupConnections, integrationErrorMessage, isPendingSetup, timeAgo } from '@pocket-agent/core';
 import type { SealReadiness } from '@pocket-agent/core/seal-guard';
 import { useRouter } from 'expo-router';
-import { LayoutGrid, Plug, Plus } from 'lucide-react-native';
+import { Plug, Plus } from 'lucide-react-native';
 import { useEffect, useState, type ReactNode } from 'react';
 import { RefreshControl, ScrollView, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  AddConnectorMenu,
+  recommendedConnectors,
+  useAddTemplate,
+} from '@/features/integrations/add-connector';
 import { ConnectorIcon } from '@/features/integrations/connector-icon';
 import { Group, RichRow, Tag } from '@/features/integrations/detail-rows';
 import { Banner, Command, StatusDot } from '@/features/integrations/parts';
@@ -105,6 +110,10 @@ export function IntegrationsList({
   const data = state.data;
   const readiness = useSealReadiness(deviceId, data);
   const blocked = data ? changesBlocked(data) : null;
+  const [menu, setMenu] = useState(false);
+  const adding = useAddTemplate(deviceId);
+  // Verified connectors not on this PC yet, one tap to add (hidden while changes can't reach the PC).
+  const recommended = data && data.supported && !blocked ? recommendedConnectors(data) : [];
 
   return (
     <ScrollView
@@ -152,13 +161,13 @@ export function IntegrationsList({
             </Banner>
           ) : null}
           {data.supported && <KeyBanner deviceId={deviceId} readiness={readiness} />}
-          {data.integrations.length === 0 && data.supported ? (
+          {data.integrations.length === 0 && data.supported && recommended.length === 0 ? (
             <EmptyState
               icon={Plug}
               title="No integrations on this PC"
               body="Connect Gmail, GitHub or another MCP server once, and every coding agent on this PC can use it."
             />
-          ) : (
+          ) : data.integrations.length === 0 ? null : (
             // One row per service (Milestone 7): its accounts are inside, on the provider screen.
             (() => {
               const groups = groupConnections(data.integrations, {
@@ -213,35 +222,43 @@ export function IntegrationsList({
               );
             })()
           )}
-          {data.supported && (
-            <Button
-              label="Browse connectors"
-              icon={LayoutGrid}
-              size="lg"
-              full
-              testID="browse-connectors"
-              onPress={() =>
-                router.push({ pathname: '/devices/[id]/integrations/browse', params: { id: deviceId } })
-              }
-            />
+          {recommended.length > 0 && (
+            <Animated.View entering={enter.rise(1)}>
+              <Group title="RECOMMENDED" testID="recommended-connectors">
+                {recommended.map((r) => (
+                  <RichRow
+                    key={r.connector}
+                    testID={`recommended-${r.connector}`}
+                    accessibilityLabel={`${r.title}, verified, connect`}
+                    left={<ConnectorIcon integration={{ template: r.template, url: null }} size={40} />}
+                    title={r.title}
+                    lines={[
+                      <T key="s" variant="small" tone="muted" numberOfLines={1}>
+                        {adding.pending === r.connector ? 'Adding…' : 'Verified · tap to connect'}
+                      </T>,
+                    ]}
+                    onPress={() => void adding.add(r.connector, r.template)}
+                  />
+                ))}
+              </Group>
+            </Animated.View>
           )}
+          {!!adding.error && recommended.length > 0 && <Notice>{adding.error}</Notice>}
           {data.supported && (
             <Button
-              label="Add integration"
+              label="Add a connector"
               icon={Plus}
               variant="outline"
               size="lg"
               full
-              disabled={!!blocked}
               testID="add-integration"
-              onPress={() =>
-                router.push({ pathname: '/devices/[id]/integrations/add', params: { id: deviceId } })
-              }
+              onPress={() => setMenu(true)}
             />
           )}
         </>
       )}
       {footer}
+      <AddConnectorMenu deviceId={deviceId} open={menu} blocked={blocked} onClose={() => setMenu(false)} />
     </ScrollView>
   );
 }

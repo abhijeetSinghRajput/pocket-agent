@@ -39,10 +39,13 @@ type Step = { kind: 'catalog' } | { kind: 'remote' } | { kind: 'warning'; name: 
 export function AddIntegrationScreen({
   deviceId,
   remote,
+  custom,
 }: {
   deviceId: string;
   /** A community server picked in Browse connectors (9.3): opens on its untrusted-server warning. */
   remote?: { name: string; url: string };
+  /** "Custom connector" from the Add a connector menu: opens on the server address form. */
+  custom?: boolean;
 }) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
@@ -55,7 +58,9 @@ export function AddIntegrationScreen({
       ? remoteUrlProblem(remote.url)
         ? { kind: 'remote' }
         : { kind: 'warning', ...remote }
-      : { kind: 'catalog' },
+      : custom
+        ? { kind: 'remote' }
+        : { kind: 'catalog' },
   );
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -181,7 +186,7 @@ export function AddIntegrationScreen({
     const ready = name.trim().length > 0 && url.trim().length > 0 && !remoteUrlProblem(url);
     return (
       <View style={{ flex: 1, backgroundColor: c.background }}>
-        <NavBar title="Custom MCP server" onBack={() => setStep({ kind: 'catalog' })} />
+        <NavBar title="Custom MCP server" onBack={custom ? undefined : () => setStep({ kind: 'catalog' })} />
         <ScrollView
           contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: insets.bottom + 24 }}
           keyboardShouldPersistTaps="handled"

@@ -374,7 +374,7 @@ function Table({ table }: { table: Tokens.Table }) {
           overScrollMode="never"
           showsHorizontalScrollIndicator={false}
           style={[
-            { backgroundColor: c.background },
+            { backgroundColor: c.chatBackground },
             bleed && gutter ? { marginLeft: -gutter.left, marginRight: -gutter.right } : null,
           ]}
           contentContainerStyle={

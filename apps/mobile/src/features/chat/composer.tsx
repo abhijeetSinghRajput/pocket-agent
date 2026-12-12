@@ -499,7 +499,7 @@ export function Composer({
                   borderRadius: radius.full,
                   borderWidth: 1,
                   borderColor: alpha(c.primary, 0.35),
-                  backgroundColor: tint(c.primary, 0.1, c.background),
+                  backgroundColor: tint(c.primary, 0.1, c.chatBackground),
                   paddingHorizontal: 14,
                   paddingVertical: 7,
                 }}

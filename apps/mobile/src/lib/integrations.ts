@@ -7,6 +7,7 @@ import {
   IntegrationsResponseV2,
   SignInStartResponse,
   AddIntegrationRequest,
+  type AccountTemplate,
   type ProviderId,
   type ToolPolicyValue,
 } from '@pocket-agent/protocol';
@@ -367,7 +368,7 @@ export function useIntegrationActions(deviceId: string) {
     // ------------------------------------------------ Milestone 7 (PCs from 3.4.0): several accounts
 
     /** "Add another account": a new, unfinished connection (never usable by agents until finished). */
-    async addAccount(template: 'gmail' | 'github', label?: string) {
+    async addAccount(template: AccountTemplate, label?: string) {
       const r = await apiRequest(base(deviceId), ChangeResponse, {
         method: 'POST',
         body: { idempotencyKey: newKey(), template, connection: label ? { label } : {} },

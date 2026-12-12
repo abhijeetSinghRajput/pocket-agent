@@ -262,7 +262,7 @@ export function registerMcpCommands(program: Command): void {
 
   mcp
     .command('add-template')
-    .description('Add a ready-made integration (gmail, google_calendar, github, filesystem)')
+    .description('Add a ready-made integration (gmail, google_calendar, google_search_console, github, filesystem)')
     .argument('<template>')
     .option('--id <id>', 'integration id (default: the template name, or a new one for another account)')
     .option('--label <label>', 'a name for this account, e.g. Work (several accounts of one service)')

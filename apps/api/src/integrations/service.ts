@@ -239,6 +239,7 @@ export function integrationsView(
 /** The server switches of catalog connectors (Milestone 8), by switch name. */
 export const catalogFlags = (env: Services['env']): Readonly<Record<string, boolean>> => ({
   CATALOG_GOOGLE_CALENDAR: env.CATALOG_GOOGLE_CALENDAR,
+  CATALOG_GOOGLE_SEARCH_CONSOLE: env.CATALOG_GOOGLE_SEARCH_CONSOLE,
 });
 
 /**
@@ -256,11 +257,15 @@ export function connectorGate(
   if (!def || !on || !ctx.env.OAUTH_BOUND_COMPLETION_REQUIRED) {
     throw new IntegrationError(409, 'not_available', 'This isn’t available yet.');
   }
-  if (versionBelow(device.agentVersion, INTEGRATIONS_V4_AGENT_VERSION)) {
+  // The connector's own minimum (a built-in server needs the PC version that has it), never below v4's.
+  const own = def.catalog?.agentVersion;
+  const needs =
+    own && !versionBelow(own, INTEGRATIONS_V4_AGENT_VERSION) ? own : INTEGRATIONS_V4_AGENT_VERSION;
+  if (versionBelow(device.agentVersion, needs)) {
     throw new IntegrationError(
       409,
       'agent_outdated',
-      `${def.name} needs Pocket Agent ${INTEGRATIONS_V4_AGENT_VERSION} or newer on the PC. Run pocket-agent update there.`,
+      `${def.name} needs Pocket Agent ${needs} or newer on the PC. Run pocket-agent update there.`,
     );
   }
   return def;

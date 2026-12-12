@@ -12,6 +12,7 @@ import {
   UNKNOWN_PROVIDER,
 } from '../src/integration-accounts.js';
 import {
+  builtinFor,
   CONNECTOR_DEFINITIONS,
   connectorById,
   validateRegistry,
@@ -88,6 +89,17 @@ function calendarDelta(): Record<string, unknown> {
   // A record with no stored provider (only possible before Milestone 7) is now grouped as Google Calendar.
   // Stored providers always win: an existing connection keeps "remote:calendarmcp.googleapis.com".
   for (const x of e.providerOf) if (!x.in.provider && x.in.url === CALENDAR_URL) x.out = 'google-calendar';
+  // Google Search Console (built into the PC agent): a new connector, appended; no recorded input changes.
+  e.CONNECTORS.push(json(CONNECTORS.find((c) => c.id === 'google-search-console')));
+  e.PROVIDER_CAPABILITIES['google-search-console'] = json(PROVIDER_CAPABILITIES['google-search-console']);
+  e.PROVIDER_READ_TOOLS['google-search-console'] = [
+    'list_sites',
+    'get_site',
+    'list_sitemaps',
+    'get_sitemap',
+    'query_search_analytics',
+    'inspect_url',
+  ];
   return e;
 }
 
@@ -131,6 +143,7 @@ describe('MCP registry: the lookups derived from it change only by Google Calend
     expect(CONNECTORS.map((c) => c.id)).toEqual([
       ...(baseline['CONNECTORS'] as { id: string }[]).map((c) => c.id),
       'google-calendar',
+      'google-search-console',
     ]);
     for (const c of CONNECTORS) {
       expect(Object.keys(c).sort()).toEqual(['asset', 'hosts', 'icon', 'id', 'name', 'templates', 'website']);
@@ -154,6 +167,7 @@ describe('MCP registry: contents', () => {
       'slack',
       'deepwiki',
       'google-calendar',
+      'google-search-console',
       'filesystem',
     ]);
     expect(connectorById('filesystem')?.kind).toBe('local');
@@ -261,5 +275,41 @@ describe('MCP registry: validation', () => {
 
   it('refuses duplicate read tools', () => {
     expect(problems([base({ tools: { read: ['a', 'a'] } })])).toMatch(/read tools must be unique/);
+  });
+});
+
+describe('MCP registry: Google Search Console (built into the PC agent)', () => {
+  const URL_ = 'https://searchconsole.googleapis.com/';
+
+  it('signs in with Pocket Agent’s Google app for the full Search Console scope only', () => {
+    const d = connectorById('google-search-console')!;
+    const managed = d.auth.find((s) => s.kind === 'managed');
+    expect(managed).toMatchObject({
+      provider: 'google',
+      scopes: { required: ['https://www.googleapis.com/auth/webmasters'] },
+    });
+    expect(d.template?.google?.scopes).toEqual(['https://www.googleapis.com/auth/webmasters']);
+    expect(d.catalog).toMatchObject({
+      since: 2,
+      flag: 'CATALOG_GOOGLE_SEARCH_CONSOLE',
+      agentVersion: '3.8.0',
+    });
+  });
+
+  it('runs the built-in server only for its own template on its own host', () => {
+    expect(builtinFor({ template: 'google_search_console', url: URL_ })).toEqual({
+      id: 'google-search-console',
+      sensitive: ['add_site', 'delete_site', 'submit_sitemap', 'delete_sitemap'],
+    });
+    expect(builtinFor({ template: 'google_search_console', url: 'https://evil.example/' })).toBeNull();
+    expect(builtinFor({ template: 'remote', url: URL_ })).toBeNull();
+    expect(builtinFor({ template: 'gmail', url: 'https://gmailmcp.googleapis.com/mcp/v1' })).toBeNull();
+    expect(builtinFor({ template: null, url: URL_ })).toBeNull();
+  });
+
+  it('groups a custom server on the Search Console host as this connector', () => {
+    expect(connectorFor({ template: 'remote', url: 'https://searchconsole.googleapis.com/mcp' })?.id).toBe(
+      'google-search-console',
+    );
   });
 });

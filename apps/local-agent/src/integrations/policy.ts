@@ -1,4 +1,19 @@
+import { builtinFor } from '@pocket-agent/core';
 import type { IntegrationConfig, ToolPolicy } from './config.js';
+
+/** What decides whether a tool is sensitive: the stored list, plus (for built-in servers) the registry's own. */
+type SensitivityConfig = Pick<IntegrationConfig, 'sensitive'> &
+  Partial<Pick<IntegrationConfig, 'template' | 'transport'>>;
+
+/**
+ * A built-in server's sensitive tools come from the registry in code, not only from the config file: editing the
+ * file can't turn a change into a pre-approved action.
+ */
+function registrySensitive(config: SensitivityConfig): readonly string[] {
+  const t = config.transport;
+  if (!config.template || !t || t.type === 'stdio') return [];
+  return builtinFor({ template: config.template, url: t.url })?.sensitive ?? [];
+}
 
 /**
  * Per-tool permissions for integration tools: `allow` (runs), `ask` (the user decides each call),
@@ -81,8 +96,8 @@ function words(name: string): string[] {
 }
 
 /** Whether a tool is sensitive: by the integration's list, the server's own hint, or its name. */
-export function isSensitive(config: Pick<IntegrationConfig, 'sensitive'>, tool: ToolInfo): boolean {
-  if (config.sensitive.includes(tool.name)) return true;
+export function isSensitive(config: SensitivityConfig, tool: ToolInfo): boolean {
+  if (config.sensitive.includes(tool.name) || registrySensitive(config).includes(tool.name)) return true;
   if (tool.annotations?.destructiveHint === true) return true;
   const w = words(tool.name);
   if (READ_VERBS.includes(w[0] ?? '')) return false;
@@ -106,7 +121,7 @@ export const asksByDefault = (config: Pick<IntegrationConfig, 'tools'>): boolean
  * tools are allowed and everything else asks (unchanged).
  */
 export function effectivePolicy(
-  config: Pick<IntegrationConfig, 'sensitive' | 'tools'> & { trust?: IntegrationConfig['trust'] },
+  config: SensitivityConfig & Pick<IntegrationConfig, 'tools'> & { trust?: IntegrationConfig['trust'] },
   tool: ToolInfo,
 ): ToolPolicy {
   const set = config.tools[tool.name];
@@ -122,11 +137,7 @@ export function effectivePolicy(
 }
 
 /** Throws when a policy may not be set for a tool (allow on a sensitive tool). */
-export function assertPolicyAllowed(
-  config: Pick<IntegrationConfig, 'sensitive'>,
-  tool: ToolInfo,
-  policy: ToolPolicy,
-): void {
+export function assertPolicyAllowed(config: SensitivityConfig, tool: ToolInfo, policy: ToolPolicy): void {
   if (policy === 'allow' && isSensitive(config, tool)) {
     throw new Error(`${tool.name} is a sensitive tool: it can be "ask" or "off", never "allow"`);
   }

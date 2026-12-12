@@ -94,6 +94,11 @@ export const EnvSchema = z.object({
     .enum(['true', 'false'])
     .default('false')
     .transform((v) => v === 'true'),
+  /** Lists Google Search Console in catalog v2 (only together with OAUTH_BOUND_COMPLETION_REQUIRED). */
+  CATALOG_GOOGLE_SEARCH_CONSOLE: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
   /** Managed Google MCP credentials. Never sent to clients (only the public client ID is shared). */
   GOOGLE_MCP_CLIENT_ID: z.string().min(1).optional(),
   GOOGLE_MCP_CLIENT_SECRET: z.string().min(1).optional(),

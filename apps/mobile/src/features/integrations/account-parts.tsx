@@ -146,7 +146,7 @@ export function SetupCard({
   const error = accountErrorText(i.accountError ?? null);
   const left = setupTimeLeft(i);
   const hint =
-    provider === 'gmail'
+    i.auth === 'google'
       ? 'Sign in below: Google lets you choose the account.'
       : provider === 'github'
         ? 'Sign in below. GitHub uses the account your browser is signed in to: switch there first if needed.'

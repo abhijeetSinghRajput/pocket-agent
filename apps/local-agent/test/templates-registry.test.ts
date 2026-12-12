@@ -53,11 +53,18 @@ function withCalendar(): Record<string, unknown> {
     ids: string[];
     meta: { id: string; title: string; description: string; needs: string }[];
   };
-  e.ids = ['gmail', 'google_calendar', 'github', 'filesystem'];
+  e.ids = ['gmail', 'google_calendar', 'google_search_console', 'github', 'filesystem'];
   e.meta.splice(1, 0, {
     id: 'google_calendar',
     title: 'Google Calendar',
     description: "Google's official Calendar MCP server. Connect with your Google account.",
+    needs: 'google-sign-in',
+  });
+  // Google Search Console (built into the PC agent, 3.8.0): after Calendar.
+  e.meta.splice(2, 0, {
+    id: 'google_search_console',
+    title: 'Google Search Console',
+    description: 'Google Search Console, built into Pocket Agent. Connect with your Google account.',
     needs: 'google-sign-in',
   });
   return e;

@@ -1,4 +1,4 @@
-_Effective December 8, 2026_
+_Effective December 12, 2026_
 
 Pocket Agent is operated by Abhijeet Singh Rajput. This policy applies to the Pocket Agent website, mobile app, hosted service and PC agent. Contact [Pocket Agent support](mailto:abhijeet62008@gmail.com) for privacy questions or requests.
 
@@ -17,9 +17,17 @@ When you use Gmail through a connected coding agent, the PC agent calls Google's
 - **`gmail.modify`** reads and searches email, works with drafts, sends email when you approve the action, and updates mailbox state such as labels, read status, archiving and trash where supported.
 - Custom OAuth connections may additionally request `gmail.readonly` and `gmail.compose` for reading and draft/send functionality.
 
-The paired Windows PC stores Gmail access and refresh tokens in its local credential vault, protected with Windows DPAPI for the signed-in Windows user. For managed OAuth, Pocket Agent keeps its Google application secret on the backend. The PC sends authorization-code exchange and refresh requests over authenticated HTTPS to the backend, which temporarily processes tokens to communicate with Google and returns them to that PC. The backend does not persist these tokens or send them to the mobile app. Custom OAuth connections exchange and refresh tokens directly from the PC using the configured custom client. The hosted service stores connection display details, settings and status for the app.
+The paired Windows PC stores the access and refresh tokens of each connected Google account (Gmail, Google Search Console and other Google connections) in its local credential vault, protected with Windows DPAPI for the signed-in Windows user. For managed OAuth, Pocket Agent keeps its Google application secret on the backend. The PC sends authorization-code exchange and refresh requests over authenticated HTTPS to the backend, which temporarily processes tokens to communicate with Google and returns them to that PC. The backend does not persist these tokens or send them to the mobile app. Custom OAuth connections exchange and refresh tokens directly from the PC using the configured custom client. The hosted service stores connection display details, settings and status for the app.
 
 Email details needed to approve an action can be displayed in an open approval and are removed when the approval closes. Push notifications omit the email preview. When you authorize an agent to access Gmail, results are returned to that agent. If the agent runs through a third-party AI provider, the provider may process those results to answer the request. Information included in an agent's chat output can appear in synchronized chat history.
+
+## Google Search Console
+
+Connecting Google Search Console under MCP is a separate, optional authorization for each Google account. When a connected coding agent uses it, the PC agent calls Google's Search Console API directly from your PC with that account's token. It uses the following permission only to provide the Search Console features you request.
+
+- **`webmasters`** lists your Search Console properties and your permission level, reads search performance data, URL inspection results and sitemaps, and, when you approve the action, adds or removes properties and submits or removes sitemaps.
+
+Results are returned to the coding agent that asked for them and are not stored by the hosted service, except where they appear in an agent's synchronized chat output. The same token storage, Limited Use and third-party AI provider terms described for Gmail apply.
 
 Pocket Agent uses and transfers Google user data only to provide or improve user-facing features you request, subject to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including its Limited Use requirements. We do not sell Google user data, use it for advertising or use it to train generalized AI or machine learning models. We do not permit human access to Google user data unless you affirmatively allow access to specific data, it is necessary for security or legal compliance, or the data has been aggregated and anonymized for internal operations as allowed by that policy.
 

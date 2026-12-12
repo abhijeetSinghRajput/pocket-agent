@@ -97,7 +97,16 @@ export interface TemplateDefinition {
   secrets?: readonly { name: string; target: 'header' | 'env'; prefix?: string }[];
   /** Tools sensitive whatever the server's annotations say. */
   sensitive?: readonly string[];
+  /**
+   * A server built into the PC agent (the service has no MCP server of its own): the PC runs it in process and it
+   * calls the service's API at `transport.url` with the connection's Google token. Stored per connection as an
+   * ordinary `http` connection, so older PCs and apps read it unchanged (an older PC just can't reach it).
+   */
+  builtin?: BuiltinServerId;
 }
+
+/** Servers built into the PC agent. */
+export type BuiltinServerId = 'google-search-console';
 
 /** The catalog's last entry: any https MCP server (not a registry connector). */
 export const CUSTOM_REMOTE_LISTING = {
@@ -450,6 +459,59 @@ export const CONNECTOR_DEFINITIONS: readonly ConnectorDefinition[] = [
     tools: { read: ['list_calendars', 'list_events', 'get_event', 'search_events', 'suggest_time'] },
   },
   {
+    // Google has no documented Search Console MCP server (checked 2026-12-12), so the PC agent has one built in
+    // that calls the official Search Console API (searchconsole.googleapis.com) with Pocket Agent's Google app.
+    // The host is claimed so a custom server there is recognised as this connector. All 10 working API methods
+    // are tools; the retired Mobile-Friendly Test is not.
+    id: 'google-search-console',
+    catalog: {
+      template: 'google_search_console',
+      title: 'Google Search Console',
+      description: 'Search performance, URL inspection, sites and sitemaps, through the Search Console API.',
+      order: 16,
+      fromPhone: true,
+      since: 2,
+      flag: 'CATALOG_GOOGLE_SEARCH_CONSOLE',
+      agentVersion: '3.8.0',
+    },
+    template: {
+      needs: 'google-sign-in',
+      cliDescription: 'Google Search Console, built into Pocket Agent. Connect with your Google account.',
+      transport: { type: 'http', url: 'https://searchconsole.googleapis.com/' },
+      google: { scopes: ['https://www.googleapis.com/auth/webmasters'] },
+      sensitive: ['add_site', 'delete_site', 'submit_sitemap', 'delete_sitemap'],
+      builtin: 'google-search-console',
+    },
+    release: 'active',
+    auth: [
+      {
+        kind: 'managed',
+        provider: 'google',
+        scopes: {
+          required: ['https://www.googleapis.com/auth/webmasters'],
+          note: 'Pocket Agent can read your Search Console data and add or remove sites and sitemaps. Changes still ask you first.',
+        },
+      },
+      { kind: 'manual', unsupported: GOOGLE_TOKENS_ONLY },
+    ],
+    kind: 'service',
+    name: 'Google Search Console',
+    website: 'https://search.google.com/search-console',
+    brand: brand('google-search-console'),
+    match: { templates: ['google_search_console'], hosts: ['searchconsole.googleapis.com'] },
+    capabilities: oauthAccount('oidc'),
+    tools: {
+      read: [
+        'list_sites',
+        'get_site',
+        'list_sitemaps',
+        'get_sitemap',
+        'query_search_analytics',
+        'inspect_url',
+      ],
+    },
+  },
+  {
     // Local folders, set up on the PC only (D7): granting disk access is the owner's decision there.
     id: 'filesystem',
     catalog: {
@@ -503,6 +565,22 @@ export function connectorById(
 ): ConnectorDefinition | null {
   if (!id) return null;
   return (opts.includePlanned ? CONNECTOR_DEFINITIONS : ACTIVE_CONNECTORS).find((d) => d.id === id) ?? null;
+}
+
+/**
+ * The built-in server a connection runs, decided only by its registry template (never by the server URL alone):
+ * the template must be a built-in connector's and the connection must use that connector's host.
+ */
+export function builtinFor(c: {
+  template?: string | null;
+  url?: string | null;
+}): { id: BuiltinServerId; sensitive: readonly string[] } | null {
+  if (!c.template) return null;
+  const def = ACTIVE_CONNECTORS.find((d) => d.catalog?.template === c.template);
+  const t = def?.template;
+  if (!t?.builtin || t.transport.type !== 'http') return null;
+  if (mcpHost(c.url) !== mcpHost(t.transport.url)) return null;
+  return { id: t.builtin, sensitive: t.sensitive ?? [] };
 }
 
 /** Every scope a managed strategy asks for: the provider's base scopes, then the connector's. */
@@ -687,6 +765,9 @@ function listingProblems(d: ConnectorDefinition): string[] {
       out.push('Google scopes need a managed Google strategy');
     }
     if (t.google?.scopes.some((x) => !SCOPE.test(x))) out.push('template scopes must be scope tokens');
+    if (t.builtin && (t.transport.type !== 'http' || !t.google)) {
+      out.push('a built-in server is an http template with Google sign-in');
+    }
     const sens = t.sensitive ?? [];
     if (new Set(sens).size !== sens.length) out.push('sensitive tools must be unique');
   }

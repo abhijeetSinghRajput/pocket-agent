@@ -11,6 +11,9 @@ import {
   type Transport,
 } from '@modelcontextprotocol/client';
 import { getDefaultEnvironment, StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import { builtinFor } from '@pocket-agent/core';
+import { InMemoryTransport } from '@modelcontextprotocol/server';
+import { BUILTIN_SERVERS } from './builtin-servers.js';
 import type { IntegrationConfig } from './config.js';
 import { NeedsAuthError, type FetchFn } from './google-oauth.js';
 import { guardedFetch, type Resolver } from './net-guard.js';
@@ -123,6 +126,13 @@ export class Upstream {
     return this.config.id;
   }
 
+  /** The server built into the PC agent this connection runs, by its registry template (never by URL alone). */
+  private get builtin() {
+    const t = this.config.transport;
+    if (t.type === 'stdio' || this.config.auth.kind !== 'google') return null;
+    return builtinFor({ template: this.config.template ?? null, url: t.url })?.id ?? null;
+  }
+
   status(): UpstreamStatus {
     const s = structuredClone(this.status_);
     if (this.authSignal) s.authSignal = { ...this.authSignal };
@@ -181,7 +191,7 @@ export class Upstream {
     const ctx: CallContext = { tool, args, approvedByUser, ...caller, ...(signal ? { signal } : {}) };
     this.active.add(ctx);
     try {
-      return await this.track(() =>
+      const result = await this.track(() =>
         this.calls.run(
           ctx,
           () =>
@@ -191,6 +201,9 @@ export class Upstream {
             ) as Promise<CallToolResult>,
         ),
       );
+      // A built-in server reports a rejected sign-in as a tool error: the connection needs sign-in all the same.
+      if (this.authFailure && this.builtin) throw this.authFailure;
+      return result;
     } catch (err) {
       if (this.authFailure) {
         // Signed out since connecting (token revoked, password changed): say so, and start over.
@@ -467,6 +480,13 @@ export class Upstream {
       }
       return res;
     };
+    const builtin = this.builtin;
+    if (builtin) {
+      // In process: the server gets only this connection's authenticated fetch (one instance per connection).
+      const [client, server] = InMemoryTransport.createLinkedPair();
+      await BUILTIN_SERVERS[builtin](authed, this.deps.clientVersion ?? '0').connect(server);
+      return client;
+    }
     const url = new URL(t.url);
     return t.type === 'http'
       ? new StreamableHTTPClientTransport(url, { fetch: authed })

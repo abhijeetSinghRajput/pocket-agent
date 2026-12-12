@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { CATALOG, integrationsView } from '../src/integrations/service.js';
+import { CATALOG, connectorGate, integrationsView } from '../src/integrations/service.js';
 import type { Device } from '../src/generated/prisma/client.js';
 
 /**
@@ -99,5 +99,38 @@ describe('catalog v2 (apps that ask for it)', () => {
     ]);
     // Catalog v1 never changes, whatever the switches say.
     expect(JSON.stringify(integrationsView(device(), true).catalog)).toBe(recorded);
+  });
+});
+
+describe('catalog v2: Google Search Console', () => {
+  const v2 = (flags: Record<string, boolean>, agentVersion: string) =>
+    integrationsView(device({ agentVersion }), true, {
+      catalog: { version: 2, flags, boundCompletionRequired: true },
+    }).catalog.map((e) => e.template);
+
+  it('is listed only with its own switch on and a PC from 3.8.0', () => {
+    expect(v2({}, '3.8.0')).not.toContain('google_search_console');
+    expect(v2({ CATALOG_GOOGLE_SEARCH_CONSOLE: true }, '3.7.5')).not.toContain('google_search_console');
+    expect(v2({ CATALOG_GOOGLE_SEARCH_CONSOLE: true }, '3.8.0')).toContain('google_search_console');
+    // Calendar's switch doesn't list it.
+    expect(v2({ CATALOG_GOOGLE_CALENDAR: true }, '3.8.0')).not.toContain('google_search_console');
+  });
+});
+
+describe('connectorGate: a connector’s own minimum PC version', () => {
+  const ctx = {
+    env: {
+      CATALOG_GOOGLE_SEARCH_CONSOLE: true,
+      CATALOG_GOOGLE_CALENDAR: true,
+      OAUTH_BOUND_COMPLETION_REQUIRED: true,
+    },
+  } as unknown as Parameters<typeof connectorGate>[0];
+
+  it('refuses Search Console on a PC older than 3.8.0, and Calendar keeps 3.6.0', () => {
+    expect(() => connectorGate(ctx, { agentVersion: '3.7.5' }, 'google-search-console')).toThrow(/3\.8\.0/);
+    expect(connectorGate(ctx, { agentVersion: '3.8.0' }, 'google-search-console').id).toBe(
+      'google-search-console',
+    );
+    expect(connectorGate(ctx, { agentVersion: '3.6.0' }, 'google-calendar').id).toBe('google-calendar');
   });
 });

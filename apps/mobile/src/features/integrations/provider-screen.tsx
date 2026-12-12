@@ -8,7 +8,7 @@ import {
   managedOnPc,
   setupTimeLeft,
 } from '@pocket-agent/core';
-import type { IntegrationMirror } from '@pocket-agent/protocol';
+import { ACCOUNT_TEMPLATES, type AccountTemplate, type IntegrationMirror } from '@pocket-agent/protocol';
 import { useRouter } from 'expo-router';
 import { Plus, Star } from 'lucide-react-native';
 import { useState } from 'react';
@@ -79,7 +79,10 @@ export function ProviderScreen({ deviceId, provider }: { deviceId: string; provi
   const caps = group.capabilities;
   const active = group.connections.filter((x) => !isPendingSetup(x));
   const template = first.template;
-  const canAdd = caps.multiple && caps.addFromPhone && ['gmail', 'github', 'remote'].includes(template);
+  const canAdd =
+    caps.multiple &&
+    caps.addFromPhone &&
+    (template === 'remote' || (ACCOUNT_TEMPLATES as readonly string[]).includes(template));
   const defaultAccount = active.find((x) => x.connectionId && x.connectionId === group.defaultConnectionId);
 
   const open = (i: IntegrationMirror) =>
@@ -91,7 +94,7 @@ export function ProviderScreen({ deviceId, provider }: { deviceId: string; provi
       const added = await friendly(() =>
         template === 'remote'
           ? actions.addRemoteAccount({ name: baseName(first.name), url: first.url ?? '' })
-          : actions.addAccount(template as 'gmail' | 'github'),
+          : actions.addAccount(template as AccountTemplate),
       );
       buzz(true);
       if (added) open(added);

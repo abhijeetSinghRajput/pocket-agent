@@ -50,11 +50,25 @@ const SCREENS: Screen[] = [
     height: 1144,
   },
   {
+    src: '/screens/question.webp',
+    alt: 'A chat where Claude asks whether to publish an update, with the answers to pick from and a timer',
+    caption: 'Answer when it asks',
+    width: 540,
+    height: 1144,
+  },
+  {
     src: '/screens/agents.webp',
     alt: 'Agents screen: two PCs, one online with six coding agents ready',
     caption: 'Your PCs and agents',
     width: 540,
     height: 1146,
+  },
+  {
+    src: '/screens/email.webp',
+    alt: 'A chat where the agent read the git history and drafted an email, using the Gmail connector',
+    caption: 'Your tools, in the chat',
+    width: 540,
+    height: 1150,
   },
   {
     src: '/screens/usage.webp',

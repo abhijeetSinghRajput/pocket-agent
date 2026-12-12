@@ -88,11 +88,14 @@ export async function DownloadSection({ screens }: { screens: Screen[] }) {
         {screens.length > 0 && (
           // Phones in a row; on a small screen they scroll sideways.
           <div
-            className="-mx-5 mt-14 flex snap-x snap-mandatory gap-5 overflow-x-auto px-5 pb-4 sm:-mx-8 sm:px-8 lg:mx-0 lg:grid lg:grid-cols-4 lg:gap-8 lg:overflow-visible lg:px-0"
+            className="-mx-5 mt-14 flex snap-x snap-mandatory gap-5 overflow-x-auto px-5 pb-4 sm:-mx-8 sm:px-8 lg:mx-0 lg:grid lg:grid-cols-3 lg:gap-x-10 lg:gap-y-14 lg:overflow-visible lg:px-0"
             aria-label="Screenshots of the Pocket Agent Android app"
           >
             {screens.map((s) => (
-              <figure key={s.src} className="w-[62%] shrink-0 snap-center sm:w-[38%] lg:w-auto">
+              <figure
+                key={s.src}
+                className="w-[62%] shrink-0 snap-center sm:w-[38%] lg:mx-auto lg:w-full lg:max-w-65"
+              >
                 <div className="overflow-hidden rounded-[1.75rem] border-[5px] border-neutral-900 bg-neutral-900 shadow-[0_24px_48px_-20px_rgba(0,0,0,0.35)]">
                   <Image
                     src={s.src}

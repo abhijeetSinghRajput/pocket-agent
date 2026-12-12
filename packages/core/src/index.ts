@@ -24,6 +24,7 @@ export * from './grants.js';
 export * from './links.js';
 export * from './shells.js';
 export * from './email.js';
+export * from './email-format.js';
 export * from './execution-activity.js';
 export * from './pixel-spinners.js';
 export * from './connect-flow.js';

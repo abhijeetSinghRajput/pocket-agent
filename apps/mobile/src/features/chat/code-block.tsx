@@ -107,7 +107,7 @@ export const CodeBlock = memo(function CodeBlock({ code, lang }: { code: string;
   }, [code, lang]);
 
   return (
-    <View style={{ borderRadius: radius.md, backgroundColor: c.card, overflow: 'hidden' }}>
+    <View style={{ borderRadius: radius.md, backgroundColor: c.chatCard, overflow: 'hidden' }}>
       <View
         style={{
           height: 32,

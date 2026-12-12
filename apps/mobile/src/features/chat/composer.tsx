@@ -518,7 +518,7 @@ export function Composer({
           {
             borderRadius: radius.xl,
             borderWidth: 1.5,
-            backgroundColor: c.card,
+            backgroundColor: c.chatCard,
             overflow: 'hidden',
           },
           edge,

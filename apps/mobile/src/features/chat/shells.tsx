@@ -147,7 +147,7 @@ function RunningShells({
             paddingHorizontal: 12,
             height: 34,
             borderRadius: radius.full,
-            backgroundColor: c.card,
+            backgroundColor: c.chatCard,
             borderWidth: 1,
             borderColor: c.border,
           }}

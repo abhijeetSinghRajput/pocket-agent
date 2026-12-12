@@ -20,7 +20,7 @@ const config: ExpoConfig = {
   name: cryptoCheck ? 'PA Encryption Check' : 'Pocket Agent',
   slug: 'pocket-agent',
   owner: 'pocket-agents-team',
-  version: '2.7.0',
+  version: '2.8.0',
   orientation: 'portrait',
   icon: './assets/images/icon.png',
   scheme: cryptoCheck ? 'pocketagentcheck' : 'pocketagent',
@@ -31,7 +31,7 @@ const config: ExpoConfig = {
   },
   android: {
     package: cryptoCheck ? 'com.mrcodium.pocketagent.cryptocheck' : 'com.mrcodium.pocketagent',
-    versionCode: 14,
+    versionCode: 15,
     // Firebase config for push (Firebase console → project settings → the Android app). Locally:
     // GOOGLE_SERVICES_JSON=./google-services.json; on EAS: a file environment variable of that name.
     ...(process.env.GOOGLE_SERVICES_JSON && !cryptoCheck

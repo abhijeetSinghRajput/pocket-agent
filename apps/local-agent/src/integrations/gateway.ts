@@ -1,6 +1,13 @@
 import type { RequestKind } from '@pocket-agent/core';
 import type { CallToolResult, ElicitRequest, ElicitResult, Tool } from '@modelcontextprotocol/client';
-import { baseName, composeName, gatedPolicy, isReadOnlyTool, providerName } from '@pocket-agent/core';
+import {
+  baseName,
+  composeName,
+  emailBodies,
+  gatedPolicy,
+  isReadOnlyTool,
+  providerName,
+} from '@pocket-agent/core';
 import { EmailReceipt, type EmailDraft, type IntegrationMirror } from '@pocket-agent/protocol';
 import { completeOf, providerFor, type Accounts } from './accounts.js';
 import { GMAIL_MCP_URL } from './catalog.js';
@@ -557,7 +564,15 @@ export class McpGateway {
     if (!current?.enabled || isPending(current) || this.policyFor(current, tool) === 'off')
       return { error: 'This Gmail account changed before sending.' };
     try {
-      const result = await upstream.call('send_message', draft, true, undefined, { pinnedAccessToken });
+      // Drafts are written in Markdown: Gmail gets rich HTML and a clean plain-text alternative,
+      // never the raw markers (its send_message says not to put Markdown in `body`).
+      const result = await upstream.call(
+        'send_message',
+        { ...draft, ...emailBodies(draft.body) },
+        true,
+        undefined,
+        { pinnedAccessToken },
+      );
       this.audit(id, 'send_message', 'app', result.isError ? 'ran (tool error)' : 'ran');
       if (result.isError)
         return { error: 'Gmail returned an error. Check Sent before trying again.', unknown: true };

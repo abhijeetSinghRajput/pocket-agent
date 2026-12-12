@@ -9,6 +9,8 @@ const light = {
   background: '#eff0f3',
   /** Behind a conversation. */
   chatBackground: '#eff0f3',
+  /** A card in a conversation (questions, code, the message box). */
+  chatCard: '#ffffff',
   foreground: '#151619',
   card: '#ffffff',
   popover: '#ffffff',
@@ -51,6 +53,8 @@ const dark: typeof light = {
   background: '#000000',
   // The conversation itself sits on a softer dark: pure black under long text was too harsh.
   chatBackground: '#1a1a19',
+  // A step lighter than the softer chat background, so cards still stand out on it.
+  chatCard: '#2a2a28',
   foreground: '#f2f2f2',
   card: '#202020',
   popover: '#262626',

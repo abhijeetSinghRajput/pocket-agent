@@ -25,6 +25,9 @@ import { tap } from '@/ui/core';
  */
 
 /** Reading size of a reply: a touch larger than UI text, like a chat app's. */
+/** Inline code up to this many characters is drawn as a rounded chip. */
+const INLINE_CHIP_MAX = 28;
+
 const BODY: TextStyle = { fontFamily: fonts.regular, fontSize: 16.5, lineHeight: 25.5 };
 const GAP = 8;
 
@@ -89,6 +92,27 @@ function inline(tokens: Token[] | undefined, c: Colors, prefix: string, mark: Ma
         const code = (t as Tokens.Codespan).text;
         // Claude often writes a link as code (`https://…`): it still opens when tapped.
         const url = /^https?:\/\/\S+$/.test(code.trim()) ? code.trim() : null;
+        // Short code is a rounded chip sitting inside the line, shorter than the line so it never
+        // touches the lines above and below. Long code has to wrap, so it stays a text run.
+        if (!url && code.length <= INLINE_CHIP_MAX && !code.includes('\n')) {
+          out.push(
+            <View
+              key={key}
+              style={{
+                backgroundColor: c.codeInline,
+                borderRadius: 6,
+                paddingHorizontal: 5,
+                // Inline views sit on the baseline; this drops the chip to the text's middle.
+                transform: [{ translateY: 4 }],
+              }}
+            >
+              <Text style={{ fontFamily: fonts.mono, fontSize: 13, lineHeight: 19, color: c.foreground }}>
+                {mark(code, key)}
+              </Text>
+            </View>,
+          );
+          break;
+        }
         out.push(
           <Text
             key={key}

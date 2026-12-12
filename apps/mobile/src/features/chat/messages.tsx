@@ -92,6 +92,7 @@ import Animated, {
   withDelay,
   withRepeat,
   withSequence,
+  withSpring,
   withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
@@ -667,7 +668,7 @@ function ToolStep({ item, ...join }: { item: Of<'tool'> } & Join) {
       {block && (
         // The open output scrolls on its own, so it sits outside the tap area: on Android a
         // pressable around a ScrollView takes the touch and the output never scrolls.
-        <View style={{ marginTop: 4, borderRadius: radius.sm, backgroundColor: c.card, overflow: 'hidden' }}>
+        <View style={{ marginTop: 4, borderRadius: radius.sm, backgroundColor: c.chatCard, overflow: 'hidden' }}>
           <Press
             accessibilityRole="button"
             accessibilityState={more ? { expanded: open } : undefined}
@@ -707,7 +708,7 @@ function ToolStep({ item, ...join }: { item: Of<'tool'> } & Join) {
                     // The fold fades out at its foot (tap shows all).
                     <LinearGradient
                       pointerEvents="none"
-                      colors={[alpha(c.card, 0), c.card]}
+                      colors={[alpha(c.chatCard, 0), c.chatCard]}
                       style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 26 }}
                     />
                   )}
@@ -773,7 +774,7 @@ function QuestionCard({ item }: { item: Of<'question'> }) {
       testID="question-card"
       style={{
         borderRadius: radius.lg,
-        backgroundColor: c.card,
+        backgroundColor: c.chatCard,
         paddingHorizontal: 14,
         paddingVertical: 12,
       }}
@@ -915,7 +916,7 @@ function PermissionMessage({ item }: { item: Of<'permission'> }) {
     <View
       style={{
         borderRadius: radius.lg,
-        backgroundColor: c.card,
+        backgroundColor: c.chatCard,
         paddingHorizontal: 12,
         paddingVertical: 10,
         gap: 6,
@@ -1040,6 +1041,8 @@ function ShimmerLetter({
   progress,
   base,
   light,
+  wave = false,
+  textStyle,
 }: {
   char: string;
   index: number;
@@ -1047,15 +1050,38 @@ function ShimmerLetter({
   progress: SharedValue<number>;
   base: string;
   light: string;
+  /** Letters rise and swell as the light passes, and pop in when typed. */
+  wave?: boolean;
+  textStyle?: TextStyle;
 }) {
+  const reduce = useReducedMotion();
+  // A newly typed letter pops: starts big and lifted, springs into place.
+  const pop = useSharedValue(0);
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    if (!wave || reduce || char === ' ') return;
+    pop.set(1);
+    pop.set(withSpring(0, { damping: 9, stiffness: 260, mass: 0.6 }));
+  }, [char, wave, reduce, pop]);
   const style = useAnimatedStyle(() => {
     // The highlight travels from past the right edge to past the left, like the web's gradient.
     const pos = (1 - progress.get()) * (count + 2 * SHIMMER_WIDTH) - SHIMMER_WIDTH;
     const t = Math.max(0, 1 - Math.abs(index - pos) / SHIMMER_WIDTH);
-    return { color: interpolateColor(t, [0, 1], [base, light]) };
+    if (!wave) return { color: interpolateColor(t, [0, 1], [base, light]) };
+    // Eased crest so the wave reads as a smooth swell rather than a sawtooth.
+    const crest = t * t * (3 - 2 * t);
+    const p = pop.get();
+    return {
+      color: interpolateColor(Math.max(t, p), [0, 1], [base, light]),
+      transform: [{ translateY: -2.5 * crest - 4 * p }, { scale: 1 + 0.14 * crest + 0.35 * p }],
+    };
   });
   return (
-    <Animated.Text style={[{ fontFamily: fonts.medium, fontSize: 14, lineHeight: 20 }, style]}>
+    <Animated.Text style={[{ fontFamily: fonts.medium, fontSize: 14, lineHeight: 20 }, textStyle, style]}>
       {char}
     </Animated.Text>
   );
@@ -1119,6 +1145,7 @@ function ShimmerText({ text, cursor }: { text: string; cursor: number | null }) 
       progress={progress}
       base={c.primary}
       light={light}
+      wave
     />
   );
   return (
@@ -1126,6 +1153,45 @@ function ShimmerText({ text, cursor }: { text: string; cursor: number | null }) 
       {letters.slice(0, at).map((ch, i) => letter(ch, i))}
       <BlockCursor blink={cursor === null} />
       {letters.slice(at).map((ch, i) => letter(ch, at + i))}
+    </View>
+  );
+}
+
+/** Letters shown before a running label is cut off (each shimmering letter is its own view). */
+const SHIMMER_LABEL_MAX = 56;
+
+/** A one-line muted label with the light sweeping across it, for a run that is still going. */
+function ShimmerLabel({ text }: { text: string }) {
+  const { c } = useTheme();
+  const reduce = useReducedMotion();
+  const progress = useSharedValue(0);
+  useEffect(() => {
+    if (reduce) return;
+    progress.set(withRepeat(withTiming(1, { duration: SHIMMER_MS, easing: Easing.linear }), -1, false));
+    return () => cancelAnimation(progress);
+  }, [reduce, progress]);
+  const letters = [...(text.length > SHIMMER_LABEL_MAX ? `${text.slice(0, SHIMMER_LABEL_MAX - 1).trimEnd()}…` : text)];
+  if (reduce) {
+    return (
+      <T variant="small" tone="muted" numberOfLines={1} style={{ flexShrink: 1 }}>
+        {text}
+      </T>
+    );
+  }
+  return (
+    <View accessible accessibilityLabel={text} style={{ flexDirection: 'row', flexShrink: 1, overflow: 'hidden' }}>
+      {letters.map((ch, i) => (
+        <ShimmerLetter
+          key={i}
+          char={ch}
+          index={i}
+          count={letters.length}
+          progress={progress}
+          base={c.mutedForeground}
+          light={c.foreground}
+          textStyle={{ fontFamily: fonts.regular, fontSize: 14, lineHeight: 20 }}
+        />
+      ))}
     </View>
   );
 }
@@ -1491,10 +1557,14 @@ function ActivityRow({ item }: { item: Of<'activity'> }) {
         {/* One quiet line, as in ChatGPT or Claude: what it did, and a way in. */}
         {indicator && <PixelSpinner phase={indicator.phase} size={14} />}
         <ConnectorMarks handles={connectors} size={18} />
-        <T variant="small" tone="muted" numberOfLines={1} style={{ flexShrink: 1 }}>
-          {/* The agent's words for what it is doing ("Run the tests"); else "Running code…", "Ran 2 commands". */}
-          {item.description ?? (indicator ? indicator.label : title)}
-        </T>
+        {/* The agent's words for what it is doing ("Run the tests"); else "Running code…", "Ran 2 commands". */}
+        {indicator ? (
+          <ShimmerLabel text={item.description ?? indicator.label} />
+        ) : (
+          <T variant="small" tone="muted" numberOfLines={1} style={{ flexShrink: 1 }}>
+            {item.description ?? title}
+          </T>
+        )}
         {!indicator && item.failed > 0 && (
           <T variant="small" style={{ color: alpha(c.destructive, 0.85) }}>
             · {item.failed} failed
@@ -1577,7 +1647,7 @@ function TurnSummary({ item }: { item: Of<'summary'> }) {
         borderRadius: radius.xl,
         borderWidth: dark ? 0 : StyleSheet.hairlineWidth,
         borderColor: c.border,
-        backgroundColor: c.card,
+        backgroundColor: c.chatCard,
         paddingHorizontal: 14,
         paddingVertical: 12,
         gap: 8,

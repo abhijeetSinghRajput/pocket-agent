@@ -6,6 +6,7 @@ import { Check } from 'lucide-react';
 import { AgentRow } from '@/components/home/agent-row';
 import { Comparison } from '@/components/home/comparison';
 import { FaqChat } from '@/components/home/faq-chat';
+import { DownloadSection, type Screen } from '@/components/home/download-section';
 import { ConnectDemo, NotifyDemo, SteerDemo } from '@/components/home/feature-demos';
 import { HeroDemo } from '@/components/home/hero-demo';
 import { HeroHeadline } from '@/components/home/hero-headline';
@@ -38,6 +39,38 @@ export const metadata: Metadata = {
   twitter: { card: 'summary', title: SITE_TITLE, description: SITE_DESCRIPTION },
   robots: { index: true, follow: true },
 };
+
+/** Screenshots of the Android app, taken on a phone (public/screens). */
+const SCREENS: Screen[] = [
+  {
+    src: '/screens/chats.webp',
+    alt: 'Chats list: every agent chat on your PCs, with its latest message',
+    caption: 'Every chat, one list',
+    width: 540,
+    height: 1144,
+  },
+  {
+    src: '/screens/agents.webp',
+    alt: 'Agents screen: two PCs, one online with six coding agents ready',
+    caption: 'Your PCs and agents',
+    width: 540,
+    height: 1146,
+  },
+  {
+    src: '/screens/usage.webp',
+    alt: 'Profile screen: Claude session and weekly usage limits',
+    caption: 'Limits at a glance',
+    width: 540,
+    height: 1144,
+  },
+  {
+    src: '/screens/mcp.webp',
+    alt: 'MCP screen: connected tools like Gmail, Calendar and Vercel, and a recommended GitHub connector',
+    caption: 'Tools for your agents',
+    width: 540,
+    height: 1142,
+  },
+];
 
 const STEPS = [
   {
@@ -177,6 +210,9 @@ export default function HomePage() {
             <a href="#how" className="hover:text-foreground">
               How it works
             </a>
+            <a href="#download" className="hover:text-foreground">
+              Download
+            </a>
             <a href="#compare" className="hover:text-foreground">
               Compare
             </a>
@@ -237,6 +273,8 @@ export default function HomePage() {
             <HeroDemo />
           </div>
         </section>
+
+        <DownloadSection screens={SCREENS} />
 
         <section id="how" className="scroll-mt-20 border-b">
           <div className="mx-auto max-w-6xl px-5 py-20 sm:px-8 sm:py-28">

@@ -92,7 +92,6 @@ import Animated, {
   withDelay,
   withRepeat,
   withSequence,
-  withSpring,
   withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
@@ -1024,13 +1023,6 @@ export function typeOver(from: string, to: string, i: number): string {
 
 const TYPE_STEP_MS = 55;
 
-/** `hex` moved `t` of the way to white. */
-function lighten(hex: string, t: number): string {
-  const n = Number.parseInt(hex.slice(1), 16);
-  const ch = (v: number) => Math.round(v + (255 - v) * t);
-  return `rgb(${ch((n >> 16) & 255)}, ${ch((n >> 8) & 255)}, ${ch(n & 255)})`;
-}
-
 const SHIMMER_MS = 2200;
 const SHIMMER_WIDTH = 2.5;
 
@@ -1041,7 +1033,6 @@ function ShimmerLetter({
   progress,
   base,
   light,
-  wave = false,
   textStyle,
 }: {
   char: string;
@@ -1050,35 +1041,13 @@ function ShimmerLetter({
   progress: SharedValue<number>;
   base: string;
   light: string;
-  /** Letters rise and swell as the light passes, and pop in when typed. */
-  wave?: boolean;
   textStyle?: TextStyle;
 }) {
-  const reduce = useReducedMotion();
-  // A newly typed letter pops: starts big and lifted, springs into place.
-  const pop = useSharedValue(0);
-  const first = useRef(true);
-  useEffect(() => {
-    if (first.current) {
-      first.current = false;
-      return;
-    }
-    if (!wave || reduce || char === ' ') return;
-    pop.set(1);
-    pop.set(withSpring(0, { damping: 9, stiffness: 260, mass: 0.6 }));
-  }, [char, wave, reduce, pop]);
   const style = useAnimatedStyle(() => {
     // The highlight travels from past the right edge to past the left, like the web's gradient.
     const pos = (1 - progress.get()) * (count + 2 * SHIMMER_WIDTH) - SHIMMER_WIDTH;
     const t = Math.max(0, 1 - Math.abs(index - pos) / SHIMMER_WIDTH);
-    if (!wave) return { color: interpolateColor(t, [0, 1], [base, light]) };
-    // Eased crest so the wave reads as a smooth swell rather than a sawtooth.
-    const crest = t * t * (3 - 2 * t);
-    const p = pop.get();
-    return {
-      color: interpolateColor(Math.max(t, p), [0, 1], [base, light]),
-      transform: [{ translateY: -2.5 * crest - 4 * p }, { scale: 1 + 0.14 * crest + 0.35 * p }],
-    };
+    return { color: interpolateColor(t, [0, 1], [base, light]) };
   });
   return (
     <Animated.Text style={[{ fontFamily: fonts.medium, fontSize: 14, lineHeight: 20 }, textStyle, style]}>
@@ -1123,30 +1092,87 @@ function BlockCursor({ blink }: { blink: boolean }) {
   );
 }
 
-/** Shimmering letters, with the block cursor at `cursor` (a letter index; the end when null). */
+/** `a` mixed with `b`: `t` of `a`, the rest `b` (both `#rrggbb`), like CSS color-mix. */
+function mix(a: string, b: string, t: number): string {
+  const x = Number.parseInt(a.slice(1), 16);
+  const y = Number.parseInt(b.slice(1), 16);
+  const ch = (s: number) => Math.round(((x >> s) & 255) * t + ((y >> s) & 255) * (1 - t));
+  return `rgb(${ch(16)}, ${ch(8)}, ${ch(0)})`;
+}
+
+/** One pass of the colour wave through a letter. */
+const WAVE_MS = 2000;
+/** How far behind its left neighbour each letter lights up. */
+const WAVE_STEP_MS = 90;
+/** How high a newly typed letter hops, as a share of the font size. */
+const WAVE_HOP = 0.1;
+const WAVE_FONT = 14;
+
+/**
+ * A letter of the working verb. A colour wave runs through the word from left to right: each
+ * letter brightens to full orange a quarter of the way through its 2s cycle and settles back to
+ * dim by halfway, 90ms after the letter before it. A newly typed letter hops once, up and down.
+ */
+function WaveLetter({
+  char,
+  index,
+  clock,
+  dim,
+  bright,
+}: {
+  char: string;
+  index: number;
+  clock: SharedValue<number>;
+  dim: string;
+  bright: string;
+}) {
+  const reduce = useReducedMotion();
+  const hop = useSharedValue(0);
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    if (reduce || char === ' ') return;
+    const half = { duration: 130, easing: Easing.inOut(Easing.ease) };
+    hop.set(withSequence(withTiming(1, half), withTiming(0, half)));
+  }, [char, reduce, hop]);
+  const style = useAnimatedStyle(() => {
+    if (reduce) return { color: bright };
+    const ms = clock.get() * WAVE_MS - index * WAVE_STEP_MS;
+    const phase = (((ms % WAVE_MS) + WAVE_MS) % WAVE_MS) / WAVE_MS;
+    // dim at 0%, bright at 25%, dim again at 50%, resting until the next pass.
+    const up = phase < 0.25 ? phase / 0.25 : phase < 0.5 ? (0.5 - phase) / 0.25 : 0;
+    const t = up * up * (3 - 2 * up); // ease-in-out on each half
+    return {
+      color: interpolateColor(t, [0, 1], [dim, bright]),
+      transform: [{ translateY: -WAVE_HOP * WAVE_FONT * hop.get() }],
+    };
+  });
+  return (
+    <Animated.Text style={[{ fontFamily: fonts.medium, fontSize: WAVE_FONT, lineHeight: 20 }, style]}>
+      {char}
+    </Animated.Text>
+  );
+}
+
+/** The working verb with its colour wave, and the block cursor at `cursor` (the end when null). */
 function ShimmerText({ text, cursor }: { text: string; cursor: number | null }) {
   const { c } = useTheme();
   const reduce = useReducedMotion();
-  const progress = useSharedValue(0);
+  const clock = useSharedValue(0);
   useEffect(() => {
     if (reduce) return;
-    progress.set(withRepeat(withTiming(1, { duration: SHIMMER_MS, easing: Easing.linear }), -1, false));
-    return () => cancelAnimation(progress);
-  }, [reduce, progress]);
-  const light = lighten(c.primary, 0.65);
+    clock.set(withRepeat(withTiming(1, { duration: WAVE_MS, easing: Easing.linear }), -1, false));
+    return () => cancelAnimation(clock);
+  }, [reduce, clock]);
+  // Resting letters are the orange 45% of the way from the chat background, as in the design.
+  const dim = mix(c.primary, c.chatBackground, 0.45);
   const letters = [...text];
   const at = cursor === null ? letters.length : Math.min(cursor, letters.length);
   const letter = (ch: string, i: number) => (
-    <ShimmerLetter
-      key={i}
-      char={ch}
-      index={i}
-      count={letters.length}
-      progress={progress}
-      base={c.primary}
-      light={light}
-      wave
-    />
+    <WaveLetter key={i} char={ch} index={i} clock={clock} dim={dim} bright={c.primary} />
   );
   return (
     <View aria-hidden style={{ flexDirection: 'row', alignItems: 'center' }}>

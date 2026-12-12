@@ -33,34 +33,158 @@ const DOUBLE_TAP_ZOOM = 2.5;
 const DISMISS_DISTANCE = 120;
 const DISMISS_VELOCITY = 900;
 
-type ViewerGesture = ReturnType<typeof useExclusiveGestures>;
+type SharedNumber = ReturnType<typeof useSharedValue<number>>;
+
+/** What a page's gestures move, shared by every page (only the page in view uses them). */
+interface Motion {
+  progress: SharedNumber;
+  scale: SharedNumber;
+  saved: SharedNumber;
+  tx: SharedNumber;
+  ty: SharedNumber;
+  drag: SharedNumber;
+  from: ReturnType<typeof useSharedValue<{ x: number; y: number }>>;
+}
 
 /**
- * One picture's page. Every page keeps the same views whether or not it is the one in view (only the
- * gesture and the moving style switch over), so the picture never remounts mid-swipe: a remount made
- * it load again and fade back in, a flicker on every swipe.
+ * One picture's page. Every page builds the same gestures and the same moving style whether or not
+ * it is the one in view; only `enabled` and what the style reads switch over. Swapping in a different
+ * gesture (or none) changed the native detector under the picture, which remounted it: it loaded
+ * again and faded back in, a flicker every time the page changed mid-swipe.
  */
 function Page({
   active,
-  gesture,
-  style,
+  zoomed,
+  motion,
   width,
   height,
+  setZoomed,
+  onClose,
+  onTap,
   children,
 }: {
   active: boolean;
-  gesture: ViewerGesture;
-  style: ReturnType<typeof useAnimatedStyle>;
+  zoomed: boolean;
+  motion: Motion;
   width: number;
   height: number;
+  setZoomed: (z: boolean) => void;
+  onClose: () => void;
+  onTap: () => void;
   children: ReactNode;
 }) {
-  // A page out of view takes no touches (its sideways swipes are the pages').
-  const idle = useExclusiveGestures(useTapGesture({ enabled: false }));
+  const { progress, scale, saved, tx, ty, drag, from } = motion;
+
+  const resetZoom = () => {
+    'worklet';
+    scale.set(withSpring(1, settleSpring));
+    saved.set(1);
+    tx.set(withSpring(0, settleSpring));
+    ty.set(withSpring(0, settleSpring));
+    scheduleOnRN(setZoomed, false);
+  };
+
+  /** How far a zoomed picture may move before its edge would leave the screen. */
+  const bound = (s: number, size: number) => {
+    'worklet';
+    return Math.max(0, (size * s - size) / 2);
+  };
+
+  const pinch = usePinchGesture({
+    enabled: active,
+    onUpdate: (e) => {
+      'worklet';
+      scale.set(Math.min(MAX_ZOOM, Math.max(0.8, saved.get() * e.scale)));
+    },
+    onDeactivate: () => {
+      'worklet';
+      const s = scale.get();
+      if (s <= 1.01) resetZoom();
+      else {
+        saved.set(s);
+        scheduleOnRN(setZoomed, true);
+      }
+    },
+  });
+  // Zoomed: drag to look around, never past the picture's edges.
+  const look = usePanGesture({
+    enabled: active && zoomed,
+    onBegin: () => {
+      'worklet';
+      from.set({ x: tx.get(), y: ty.get() });
+    },
+    onUpdate: (e) => {
+      'worklet';
+      const s = scale.get();
+      const bx = bound(s, width);
+      const by = bound(s, height);
+      tx.set(Math.min(bx, Math.max(-bx, from.get().x + e.translationX)));
+      ty.set(Math.min(by, Math.max(-by, from.get().y + e.translationY)));
+    },
+  });
+  // Not zoomed: pull the picture down (or up) to close; a sideways move is left to the pages.
+  const dismiss = usePanGesture({
+    enabled: active && !zoomed,
+    activeOffsetY: [-12, 12],
+    failOffsetX: [-12, 12],
+    onUpdate: (e) => {
+      'worklet';
+      drag.set(e.translationY);
+    },
+    onDeactivate: (e) => {
+      'worklet';
+      if (Math.abs(e.translationY) > DISMISS_DISTANCE || Math.abs(e.velocityY) > DISMISS_VELOCITY)
+        scheduleOnRN(onClose);
+      else drag.set(withSpring(0, settleSpring));
+    },
+  });
+  const doubleTap = useTapGesture({
+    enabled: active,
+    numberOfTaps: 2,
+    onDeactivate: (e) => {
+      'worklet';
+      if (e.canceled) return;
+      if (scale.get() > 1.01) resetZoom();
+      else {
+        scale.set(withSpring(DOUBLE_TAP_ZOOM, settleSpring));
+        saved.set(DOUBLE_TAP_ZOOM);
+        scheduleOnRN(setZoomed, true);
+      }
+    },
+  });
+  const singleTap = useTapGesture({
+    enabled: active,
+    onDeactivate: (e) => {
+      'worklet';
+      if (!e.canceled) scheduleOnRN(onTap);
+    },
+  });
+  const zoomAndLook = useSimultaneousGestures(pinch, look);
+  const gesture = useExclusiveGestures(zoomAndLook, dismiss, doubleTap, singleTap);
+
+  // The page in view follows the zoom and the pull; the others only fade in with the viewer.
+  const style = useAnimatedStyle(() => {
+    if (!active)
+      return { opacity: progress.get(), transform: [{ translateX: 0 }, { translateY: 0 }, { scale: 1 }] };
+    return {
+      opacity: progress.get(),
+      transform: [
+        { translateX: tx.get() },
+        { translateY: ty.get() + drag.get() },
+        {
+          scale:
+            (0.95 + 0.05 * progress.get()) *
+            scale.get() *
+            interpolate(Math.abs(drag.get()), [0, 400], [1, 0.85], 'clamp'),
+        },
+      ],
+    };
+  });
+
   return (
     <View style={{ width, height }}>
-      <GestureDetector gesture={active ? gesture : idle}>
-        <Animated.View style={active ? style : null} collapsable={false}>
+      <GestureDetector gesture={gesture}>
+        <Animated.View style={style} collapsable={false}>
           {children}
         </Animated.View>
       </GestureDetector>
@@ -171,15 +295,6 @@ export function ImageViewer({
     };
   }, [open, index, files, originals, link]);
 
-  const resetZoom = () => {
-    'worklet';
-    scale.set(withSpring(1, settleSpring));
-    saved.set(1);
-    tx.set(withSpring(0, settleSpring));
-    ty.set(withSpring(0, settleSpring));
-    scheduleOnRN(setZoomed, false);
-  };
-
   const toggleChrome = () => setChrome((v) => !v);
   /** The page the swipe settled on (native paging: the system's own swipe between pictures). */
   const onPage = (x: number) => {
@@ -193,97 +308,10 @@ export function ImageViewer({
     ty.set(0);
   };
 
-  /** How far a zoomed picture may move before its edge would leave the screen. */
-  const bound = (s: number, size: number) => {
-    'worklet';
-    return Math.max(0, (size * s - size) / 2);
-  };
-
-  const pinch = usePinchGesture({
-    onUpdate: (e) => {
-      'worklet';
-      scale.set(Math.min(MAX_ZOOM, Math.max(0.8, saved.get() * e.scale)));
-    },
-    onDeactivate: () => {
-      'worklet';
-      const s = scale.get();
-      if (s <= 1.01) resetZoom();
-      else {
-        saved.set(s);
-        scheduleOnRN(setZoomed, true);
-      }
-    },
-  });
-  // Zoomed: drag to look around, never past the picture's edges.
-  const look = usePanGesture({
-    enabled: zoomed,
-    onBegin: () => {
-      'worklet';
-      from.set({ x: tx.get(), y: ty.get() });
-    },
-    onUpdate: (e) => {
-      'worklet';
-      const s = scale.get();
-      const bx = bound(s, width);
-      const by = bound(s, height);
-      tx.set(Math.min(bx, Math.max(-bx, from.get().x + e.translationX)));
-      ty.set(Math.min(by, Math.max(-by, from.get().y + e.translationY)));
-    },
-  });
-  // Not zoomed: pull the picture down (or up) to close; a sideways move is left to the pages.
-  const dismiss = usePanGesture({
-    enabled: !zoomed,
-    activeOffsetY: [-12, 12],
-    failOffsetX: [-12, 12],
-    onUpdate: (e) => {
-      'worklet';
-      drag.set(e.translationY);
-    },
-    onDeactivate: (e) => {
-      'worklet';
-      if (Math.abs(e.translationY) > DISMISS_DISTANCE || Math.abs(e.velocityY) > DISMISS_VELOCITY)
-        scheduleOnRN(onClose);
-      else drag.set(withSpring(0, settleSpring));
-    },
-  });
-  const doubleTap = useTapGesture({
-    numberOfTaps: 2,
-    onDeactivate: (e) => {
-      'worklet';
-      if (e.canceled) return;
-      if (scale.get() > 1.01) resetZoom();
-      else {
-        scale.set(withSpring(DOUBLE_TAP_ZOOM, settleSpring));
-        saved.set(DOUBLE_TAP_ZOOM);
-        scheduleOnRN(setZoomed, true);
-      }
-    },
-  });
-  const singleTap = useTapGesture({
-    onDeactivate: (e) => {
-      'worklet';
-      if (!e.canceled) scheduleOnRN(toggleChrome);
-    },
-  });
-  const zoomAndLook = useSimultaneousGestures(pinch, look);
-  const gesture = useExclusiveGestures(zoomAndLook, dismiss, doubleTap, singleTap);
-
   const backdrop = useAnimatedStyle(() => ({
     opacity: progress.get() * interpolate(Math.abs(drag.get()), [0, 400], [1, 0.2], 'clamp'),
   }));
-  const current = useAnimatedStyle(() => ({
-    opacity: progress.get(),
-    transform: [
-      { translateX: tx.get() },
-      { translateY: ty.get() + drag.get() },
-      {
-        scale:
-          (0.95 + 0.05 * progress.get()) *
-          scale.get() *
-          interpolate(Math.abs(drag.get()), [0, 400], [1, 0.85], 'clamp'),
-      },
-    ],
-  }));
+  const motion: Motion = { progress, scale, saved, tx, ty, drag, from };
 
   if (!mounted) return null;
   const file = files[index] ?? files[0]!;
@@ -331,10 +359,13 @@ export function ImageViewer({
               <Page
                 key={f.id}
                 active={i === index}
-                gesture={gesture}
-                style={current}
+                zoomed={zoomed}
+                motion={motion}
                 width={width}
                 height={height}
+                setZoomed={setZoomed}
+                onClose={onClose}
+                onTap={toggleChrome}
               >
                 {picture}
               </Page>

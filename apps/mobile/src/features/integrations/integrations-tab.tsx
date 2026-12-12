@@ -6,7 +6,7 @@ import { RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PLATFORM } from '@/features/devices/device-status';
 import { ConnectorIcon } from '@/features/integrations/connector-icon';
-import { IntegrationsList } from '@/features/integrations/integrations-list-screen';
+import { AddConnectorButton, IntegrationsList } from '@/features/integrations/integrations-list-screen';
 import { useDevices } from '@/lib/data';
 import { useIntegrations } from '@/lib/integrations';
 import { useTheme } from '@/lib/theme';
@@ -33,6 +33,7 @@ export function IntegrationsTab() {
       title="MCP"
       subtitle={only ? only.name : pcs.length > 1 ? 'Choose a PC' : undefined}
       scroll={false}
+      actions={only ? <AddConnectorButton deviceId={only.id} /> : undefined}
     >
       {only ? (
         <IntegrationsList deviceId={only.id} bottomInset={TAB_BAR_HEIGHT} footer={<EncryptionCheckRow />} />

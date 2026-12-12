@@ -18,7 +18,7 @@ import { useDevices } from '@/lib/data';
 import { pinStateFor, useIntegrations, type IntegrationsView } from '@/lib/integrations';
 import { enter } from '@/lib/motion';
 import { useTheme } from '@/lib/theme';
-import { Button, T } from '@/ui/core';
+import { Button, IconButton, T } from '@/ui/core';
 import { EmptyState, Notice, Skeleton } from '@/ui/feedback';
 import { NavBar } from '@/ui/screen';
 
@@ -86,9 +86,38 @@ export function IntegrationsListScreen({ deviceId }: { deviceId: string }) {
   const device = devices.state.data?.find((d) => d.id === deviceId);
   return (
     <View style={{ flex: 1, backgroundColor: c.background }}>
-      <NavBar title="MCP" subtitle={device?.name ?? 'PC'} />
+      <NavBar
+        title="MCP"
+        subtitle={device?.name ?? 'PC'}
+        right={<AddConnectorButton deviceId={deviceId} />}
+      />
       <IntegrationsList deviceId={deviceId} />
     </View>
+  );
+}
+
+/** The header's "+": opens the Add a connector menu (hidden until the PC can manage connectors). */
+export function AddConnectorButton({ deviceId }: { deviceId: string }) {
+  const { state } = useIntegrations(deviceId);
+  const data = state.data;
+  const [menu, setMenu] = useState(false);
+  if (!data?.supported) return null;
+  return (
+    <Animated.View entering={enter.fade}>
+      <IconButton
+        icon={Plus}
+        label="Add a connector"
+        tone="default"
+        testID="add-integration"
+        onPress={() => setMenu(true)}
+      />
+      <AddConnectorMenu
+        deviceId={deviceId}
+        open={menu}
+        blocked={changesBlocked(data)}
+        onClose={() => setMenu(false)}
+      />
+    </Animated.View>
   );
 }
 
@@ -110,7 +139,6 @@ export function IntegrationsList({
   const data = state.data;
   const readiness = useSealReadiness(deviceId, data);
   const blocked = data ? changesBlocked(data) : null;
-  const [menu, setMenu] = useState(false);
   const adding = useAddTemplate(deviceId);
   // Verified connectors not on this PC yet, one tap to add (hidden while changes can't reach the PC).
   const recommended = data && data.supported && !blocked ? recommendedConnectors(data) : [];
@@ -244,21 +272,9 @@ export function IntegrationsList({
             </Animated.View>
           )}
           {!!adding.error && recommended.length > 0 && <Notice>{adding.error}</Notice>}
-          {data.supported && (
-            <Button
-              label="Add a connector"
-              icon={Plus}
-              variant="outline"
-              size="lg"
-              full
-              testID="add-integration"
-              onPress={() => setMenu(true)}
-            />
-          )}
         </>
       )}
       {footer}
-      <AddConnectorMenu deviceId={deviceId} open={menu} blocked={blocked} onClose={() => setMenu(false)} />
     </ScrollView>
   );
 }

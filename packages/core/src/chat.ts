@@ -178,6 +178,8 @@ export type ChatItem =
       key: string;
       at: string;
       text: string;
+      /** Still being written (M10's draft): drawn as it streams in. */
+      live?: boolean;
       /** On a turn's last reply: the tokens the turn used (input without cache reads, output). */
       tokens?: TurnTokens;
     }

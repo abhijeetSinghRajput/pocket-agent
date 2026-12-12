@@ -64,7 +64,7 @@ export function useReplyDraft(sessionId: string, history: readonly ChatItem[], w
       const row = i.kind === 'assistant' ? took.get(i.key) : undefined;
       return row ? { ...i, key: row } : i;
     });
-    if (key && text !== undefined && at) keyed.push({ kind: 'assistant', key, at, text });
+    if (key && text !== undefined && at) keyed.push({ kind: 'assistant', key, at, text, live: true });
     return keyed;
   }, [history, took, key, text, at]);
   return { drafting: show, visible };

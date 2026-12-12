@@ -99,6 +99,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ConnectorMarks } from '@/features/chat/chat-connectors';
 import { MatchAnchor, SearchQuery, useMark } from '@/features/chat/search-mark';
 import { Markdown } from '@/features/chat/markdown';
+import { StreamingReply } from '@/features/chat/streaming-reply';
 import { PixelSpinner } from '@/features/chat/pixel-spinner';
 import { useSentAnswers } from '@/features/approvals/answered';
 import { EmailCard } from '@/features/chat/email-card';
@@ -559,6 +560,15 @@ function Step({
 
 type Join = { joinAbove: boolean; joinBelow: boolean };
 
+/**
+ * A reply's text. One that streamed in here keeps drawing as it did while written (in blocks)
+ * after its final form arrives, so the end of the stream changes nothing on screen.
+ */
+function ReplyText({ text, live }: { text: string; live: boolean }) {
+  const [streamed] = useState(live);
+  return streamed ? <StreamingReply text={text} live={live} /> : <Markdown text={text} />;
+}
+
 function AssistantMessage({ item, ...join }: { item: Of<'assistant'> } & Join) {
   const agent = useContext(AgentName);
   return (
@@ -568,7 +578,7 @@ function AssistantMessage({ item, ...join }: { item: Of<'assistant'> } & Join) {
         {/* No long-press on a reply: a press held on a table must stay free to scroll it. Copying
             is the button under the reply; your own messages keep their long-press menu. */}
         <View accessibilityLabel={`${agent}:`}>
-          <Markdown text={item.text} />
+          <ReplyText text={item.text} live={!!item.live} />
         </View>
         {/* Under the reply: Copy (on the reply that ends a turn, as in the editor) and the time. */}
         <View
@@ -1852,6 +1862,22 @@ export function ChatMessages({
   const rows = useMemo(() => buildRows(groupConnectorRuns(items), typing).reverse(), [items, typing]);
   const list = useRef<FlatList<Row>>(null);
   const atBottom = useRef(true);
+
+  // The room under the newest message follows the floating message box: when it grows (one-tap
+  // replies arriving, a longer message) the conversation glides up with it, on the box's own
+  // curve, instead of jumping. The first measure just sets it.
+  const roomHeight = useSharedValue(bottomInset + 44);
+  const measured = useRef(bottomInset > 0);
+  useEffect(() => {
+    const to = bottomInset + 44;
+    if (!measured.current) {
+      measured.current = bottomInset > 0;
+      roomHeight.set(to);
+      return;
+    }
+    roomHeight.set(withTiming(to, { duration: dur.enter, easing: ease.move }));
+  }, [bottomInset, roomHeight]);
+  const room = useAnimatedStyle(() => ({ height: roomHeight.value }));
   const scrolled = useRef(false);
   const [away, setAway] = useState(false);
 
@@ -1892,7 +1918,7 @@ export function ChatMessages({
   // Just sent: the bottom is where you are, whatever moves under you (see `following` below).
   const following = useRef(0);
   const pin = useCallback(() => {
-    if (dragging.current || offset.current === 0) return;
+    if (dragging.current || offset.current < 1) return;
     if (Date.now() < following.current) stick.current = true;
     if (stick.current && Date.now() > gliding.current)
       list.current?.scrollToOffset({ offset: 0, animated: false });
@@ -2073,8 +2099,9 @@ export function ChatMessages({
           ListHeaderComponent={
             // Room between the newest message and the floating message box: clear of the fade above
             // the box (28) and a breath more, so the last line never sits against the input.
-            <View style={{ paddingBottom: bottomInset + 44 }}>
+            <View>
               {footer ? <View style={{ paddingHorizontal: PAD, paddingBottom: GAP }}>{footer}</View> : null}
+              <Animated.View style={room} />
             </View>
           }
           ListFooterComponent={

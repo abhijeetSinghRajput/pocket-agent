@@ -28,6 +28,8 @@ import { useEffect, useEffectEvent, useRef, useState, type ComponentRef } from '
 import { findNodeHandle, Keyboard, Pressable, ScrollView, TextInput, View } from 'react-native';
 import Animated, {
   cancelAnimation,
+  FadeIn,
+  FadeInDown,
   interpolateColor,
   useAnimatedStyle,
   useSharedValue,
@@ -243,6 +245,16 @@ export function MicButton({
 }
 
 // ── Composer ─────────────────────────────────────────────────────────────────
+
+/** The one-tap replies' row arriving: a short rise with the box growing under the chat. */
+const repliesIn = FadeInDown.duration(dur.enter)
+  .easing(ease.out)
+  .withInitialValues({ opacity: 0, transform: [{ translateY: 10 }] });
+/** Each reply a beat after the one before. */
+const replyIn = (i: number) =>
+  FadeIn.duration(dur.enter)
+    .easing(ease.out)
+    .delay(60 + Math.min(i, 5) * 45);
 
 /** Message box pinned to the bottom of a chat. The button sends; files attach from the +. */
 export function Composer({
@@ -484,7 +496,9 @@ export function Composer({
         </Animated.View>
       )}
       {offerReplies && (
-        <Animated.View entering={enter.fade} exiting={exit.fade} layout={layout}>
+        // They rise in with the box making room for them (the chat above glides up on the same
+        // curve), each a beat after the one before; going, they just fade.
+        <Animated.View entering={repliesIn} exiting={exit.fade} layout={layout}>
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
@@ -492,27 +506,30 @@ export function Composer({
             contentContainerStyle={{ gap: 8 }}
             testID="quick-replies"
           >
-            {(replies?.length ? replies : QUICK_REPLIES.map((r) => ({ label: r, message: r }))).map((r) => (
-              <Press
-                key={r.label}
-                accessibilityRole="button"
-                accessibilityLabel={`Send: ${r.message}`}
-                onPress={() => send(r.message)}
-                scale={0.96}
-                style={{
-                  borderRadius: radius.full,
-                  borderWidth: 1,
-                  borderColor: alpha(c.primary, 0.35),
-                  backgroundColor: tint(c.primary, 0.1, c.chatBackground),
-                  paddingHorizontal: 14,
-                  paddingVertical: 7,
-                }}
-              >
-                <T variant="smallMedium" tone="primary">
-                  {r.label}
-                </T>
-              </Press>
-            ))}
+            {(replies?.length ? replies : QUICK_REPLIES.map((r) => ({ label: r, message: r }))).map(
+              (r, i) => (
+                <Animated.View key={r.label} entering={replyIn(i)}>
+                  <Press
+                    accessibilityRole="button"
+                    accessibilityLabel={`Send: ${r.message}`}
+                    onPress={() => send(r.message)}
+                    scale={0.96}
+                    style={{
+                      borderRadius: radius.full,
+                      borderWidth: 1,
+                      borderColor: alpha(c.primary, 0.35),
+                      backgroundColor: tint(c.primary, 0.1, c.chatBackground),
+                      paddingHorizontal: 14,
+                      paddingVertical: 7,
+                    }}
+                  >
+                    <T variant="smallMedium" tone="primary">
+                      {r.label}
+                    </T>
+                  </Press>
+                </Animated.View>
+              ),
+            )}
           </ScrollView>
         </Animated.View>
       )}

@@ -1,5 +1,6 @@
 import * as Linking from 'expo-linking';
 import { Check } from 'lucide-react-native';
+import { FADE_MARK_BASE, FADE_MARKS } from '@pocket-agent/core';
 import { lexer, type Token, type Tokens } from 'marked';
 import {
   createContext,
@@ -29,7 +30,8 @@ import { tap } from '@/ui/core';
 const INLINE_CHIP_MAX = 28;
 
 const BODY: TextStyle = { fontFamily: fonts.regular, fontSize: 16.5, lineHeight: 25.5 };
-const GAP = 8;
+/** Space between blocks (exported so a reply streamed in blocks keeps the same rhythm). */
+export const GAP = 8;
 
 /** The running text colour (blockquotes read in the muted colour). */
 const TextColor = createContext<string | null>(null);
@@ -41,8 +43,54 @@ function useTextColor(): string {
 
 const openLink = (href: string) => {
   tap();
-  void Linking.openURL(href).catch(() => undefined);
+  void Linking.openURL(unmark(href)).catch(() => undefined);
 };
+
+// ── Fading in (a reply being written) ─────────────────────────────────────────
+
+const ANY_MARK = /[\ue000-\ue0ff]/;
+const SPLIT_MARKS = /([\ue000-\ue0ff])/;
+/** Without the fade marks a streaming reply's last block carries (see core `withFadeMarks`). */
+const unmark = (s: string) => (ANY_MARK.test(s) ? s.replace(FADE_MARKS, '') : s);
+
+/**
+ * The alphas of the fade marks in the text being drawn (mark k → alphas[k]), and the alpha the
+ * text reached so far in reading order: a newly revealed word may start in one token (` `) and go
+ * on in the next (`**bold**`).
+ */
+const Fades = createContext<{ alphas: readonly number[]; carry: { a: number } } | null>(null);
+
+/** `useMark`, drawing text after a fade mark at that mark's alpha. */
+function useFadingMark(): Mark {
+  const mark = useMark();
+  const fades = useContext(Fades);
+  const color = useTextColor();
+  if (!fades) return mark;
+  return (text, key = 'm') => {
+    if (!ANY_MARK.test(text) && fades.carry.a >= 1) return mark(text, key);
+    const out: ReactNode[] = [];
+    text.split(SPLIT_MARKS).forEach((part, i) => {
+      if (!part) return;
+      const code = part.length === 1 ? part.charCodeAt(0) - FADE_MARK_BASE : -1;
+      if (code >= 0 && code <= 0xff) {
+        fades.carry.a = fades.alphas[code] ?? 1;
+        return;
+      }
+      const k = `${key}f${i}`;
+      const a = fades.carry.a;
+      out.push(
+        a >= 1 ? (
+          <Fragment key={k}>{mark(part, k)}</Fragment>
+        ) : (
+          <Text key={k} style={{ color: alpha(color, a) }}>
+            {mark(part, k)}
+          </Text>
+        ),
+      );
+    });
+    return out;
+  };
+}
 
 // ── Inline ───────────────────────────────────────────────────────────────────
 
@@ -290,7 +338,7 @@ function cellStyle(header: boolean, align: Tokens.TableCell['align'], color: str
  */
 function Table({ table }: { table: Tokens.Table }) {
   const { c } = useTheme();
-  const mark = useMark();
+  const mark = useFadingMark();
   const bleed = useContext(BleedContext);
   const { width: screen } = useWindowDimensions();
   const cols = table.header.length;
@@ -417,7 +465,7 @@ function Table({ table }: { table: Tokens.Table }) {
 function Blocks({ tokens, depth = 0 }: { tokens: Token[]; depth?: number }) {
   const { c } = useTheme();
   // Searching in the chat: the searched words are marked.
-  const mark = useMark();
+  const mark = useFadingMark();
   const out: ReactNode[] = [];
   tokens.forEach((t, i) => {
     switch (t.type) {
@@ -447,7 +495,13 @@ function Blocks({ tokens, depth = 0 }: { tokens: Token[]; depth?: number }) {
       case 'code': {
         const code = t as Tokens.Code;
         const lang = code.lang?.trim().split(/\s+/)[0]?.toLowerCase();
-        out.push(<CodeBlock key={i} code={code.text.replace(/\n$/, '')} lang={lang || undefined} />);
+        out.push(
+          <CodeBlock
+            key={i}
+            code={unmark(code.text).replace(/\n$/, '')}
+            lang={lang ? unmark(lang) : undefined}
+          />,
+        );
         return;
       }
       case 'blockquote':
@@ -490,7 +544,16 @@ function Blocks({ tokens, depth = 0 }: { tokens: Token[]; depth?: number }) {
  * Markdown as the chat draws it. `contained` keeps wide content (tables) inside its box, for
  * Markdown shown in a card; in the chat a table uses the whole screen width.
  */
-export const Markdown = memo(function Markdown({ text, contained }: { text: string; contained?: boolean }) {
+export const Markdown = memo(function Markdown({
+  text,
+  contained,
+  fades,
+}: {
+  text: string;
+  contained?: boolean;
+  /** A streaming reply's last block: the alphas of the fade marks in `text` (its newest words). */
+  fades?: readonly number[];
+}) {
   const tokens = useMemo((): Token[] => {
     try {
       return lexer(text, { gfm: true, breaks: false });
@@ -498,11 +561,14 @@ export const Markdown = memo(function Markdown({ text, contained }: { text: stri
       return [{ type: 'paragraph', raw: text, text, tokens: [{ type: 'text', raw: text, text }] }];
     }
   }, [text]);
+  const blocks = (
+    <View style={{ gap: GAP }}>
+      <Blocks tokens={tokens} />
+    </View>
+  );
   return (
     <BleedContext.Provider value={!contained}>
-      <View style={{ gap: GAP }}>
-        <Blocks tokens={tokens} />
-      </View>
+      {fades ? <Fades.Provider value={{ alphas: fades, carry: { a: 1 } }}>{blocks}</Fades.Provider> : blocks}
     </BleedContext.Provider>
   );
 });

@@ -139,6 +139,25 @@ describe('flagged projected chat history', () => {
     });
   });
 
+  it('brings a built chat up to date when it is read, so the last reply comes with its "waiting" status', async () => {
+    const c = await chat();
+    await c.user('First');
+    await c.reply('First answer');
+    await c.idle();
+    await replayNextChatProjection(t.ctx, { sessionId: c.id });
+    expect((await ready(c.id)).messages[0]?.text).toBe('First answer');
+
+    // No job runs in between: the read itself folds the new events in.
+    await c.user('Second');
+    await c.reply('Last answer');
+    await c.idle();
+    const head = await ready(c.id);
+    expect(head.messages[0]?.text).toBe('Last answer');
+    expect(await t.ctx.prisma.chatProjectionWork.findUnique({ where: { sessionId: c.id } })).toMatchObject({
+      pending: false,
+    });
+  });
+
   it.each(ProviderId.options)(
     'matches rendered messages and compact activity for %s with details loaded separately',
     async (provider) => {

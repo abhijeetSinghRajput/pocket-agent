@@ -10,6 +10,9 @@ const PageQuery = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(30),
 });
 
+/** How many unread notifications older than the first page it brings along. */
+const OLDER_UNREAD_CAP = 100;
+
 export async function notificationRoutes(app: FastifyInstance, ctx: NotifyServices): Promise<void> {
   const user = requireUser(ctx);
   const trusted = requireTrustedOrigin(ctx);
@@ -27,9 +30,26 @@ export async function notificationRoutes(app: FastifyInstance, ctx: NotifyServic
       }),
       ctx.prisma.notification.count({ where: { userId, readAt: null } }),
     ]);
+    const last = rows[rows.length - 1];
+    // The first page also carries every unread notification older than it (up to a cap): the
+    // count on the bell includes them, so the Unread list must be able to show them.
+    const olderUnread =
+      !q.data.before && last && rows.length === q.data.limit && unread > rows.filter((r) => !r.readAt).length
+        ? await ctx.prisma.notification.findMany({
+            // Older than the page's last row (a cursor would need that row to be unread too).
+            where: {
+              userId,
+              readAt: null,
+              OR: [{ createdAt: { lt: last.createdAt } }, { createdAt: last.createdAt, id: { lt: last.id } }],
+            },
+            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+            take: OLDER_UNREAD_CAP,
+          })
+        : [];
     return {
-      notifications: rows.map(toNotificationDto),
-      nextCursor: rows.length === q.data.limit ? rows[rows.length - 1]!.id : null,
+      notifications: [...rows, ...olderUnread].map(toNotificationDto),
+      // Paging carries on from the newest page itself, not from the extra unread ones.
+      nextCursor: rows.length === q.data.limit ? last!.id : null,
       unread,
     };
   });

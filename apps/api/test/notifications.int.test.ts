@@ -163,6 +163,47 @@ describe('notifications', () => {
     expect(page.notifications.filter((n) => !n.readAt).map((n) => n.link)).toEqual(['/agents/chat-b']);
   });
 
+  it('the first page brings unread notifications older than it, so the bell count is always listable', async () => {
+    const u = await user();
+    const mk = (i: number) =>
+      notify(services(), {
+        userId: u.user.id,
+        category: 'task_completed',
+        title: `Done ${i}`,
+        body: 'Waiting for your next message.',
+        link: `/agents/chat-${i}`,
+        dedupeKey: `old-unread:${i}:${randomUUID()}`,
+      });
+    const old = await mk(0);
+    for (let i = 1; i <= 4; i++) await mk(i);
+    // Spread them out in time, the old one first, then read every newer one.
+    const all = await t.ctx.prisma.notification.findMany({ where: { userId: u.user.id } });
+    for (const n of all) {
+      const i = Number(n.title.split(' ')[1]);
+      await t.ctx.prisma.notification.update({
+        where: { id: n.id },
+        data: { createdAt: new Date(Date.now() - (10 - i) * 60_000), readAt: i === 0 ? null : new Date() },
+      });
+    }
+    const page = NotificationPage.parse(
+      (await t.app.inject({ method: 'GET', url: '/notifications?limit=2', headers: { cookie: u.cookie } })).json(),
+    );
+    expect(page.unread).toBe(1);
+    expect(page.notifications.map((n) => n.title)).toEqual(['Done 4', 'Done 3', 'Done 0']);
+    expect(page.notifications.find((n) => n.id === old!.id)?.readAt).toBeNull();
+    // Paging still carries on from the newest page itself.
+    const next = NotificationPage.parse(
+      (
+        await t.app.inject({
+          method: 'GET',
+          url: `/notifications?limit=2&before=${page.nextCursor}`,
+          headers: { cookie: u.cookie },
+        })
+      ).json(),
+    );
+    expect(next.notifications.map((n) => n.title)).toEqual(['Done 2', 'Done 1']);
+  });
+
   it('a request asked only on the PC still notifies the phone, saying to answer it there', async () => {
     const u = await user();
     const d = await pairDevice(t, u.cookie);

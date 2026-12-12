@@ -139,7 +139,7 @@ export function ToolPermissions({
   if (tools.length === 0) {
     return (
       <Card style={{ padding: 16 }}>
-        <EmptyState icon={Wrench} title="No tools listed yet" body="Test the connection to list its tools." />
+        <EmptyState icon={Wrench} title="No tools listed yet" body="Its tools appear here once it connects." />
       </Card>
     );
   }

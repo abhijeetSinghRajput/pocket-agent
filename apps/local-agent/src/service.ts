@@ -398,6 +398,9 @@ export class AgentService {
       version: opts.agentVersion,
       // Expired setups are removed and older files migrated before anything is loaded (Milestone 7).
       accounts: opened.accounts,
+      // Connections check themselves (after a sign-in, at start-up, after a drop): no Test needed.
+      autoConnect: true,
+      toolCacheFile: path.join(opts.home, 'mcp-tools-cache.json'),
     });
     // Managing integrations from the app (Milestone 4): requests are checked and applied here.
     this.integrationSnapshot = { store: integrationStore, vault: integrationVault };

@@ -44,6 +44,7 @@ import {
   type GrantGroup,
 } from './grant-groups.js';
 import { reconcileTools } from './tool-fingerprint.js';
+import { ToolCache } from './tool-cache.js';
 import { Upstream, type CallContext, type UpstreamDeps, type UpstreamStatus } from './upstream.js';
 import type { Vault } from './vault.js';
 
@@ -189,6 +190,14 @@ export interface GatewayOptions {
   accounts?: Accounts;
   /** Chat approvals (tests: a clock / report sink). */
   grants?: ChatGrants;
+  /**
+   * The running PC agent (not the CLI): connections check themselves — remote servers at start-up and after a
+   * drop or failure (with back-off), any server right after its sign-in, key or settings changed — so the app
+   * shows them connected with their tools without a Test. Local (stdio) servers otherwise start on first use.
+   */
+  autoConnect?: boolean;
+  /** Where the last tool list of each connection is kept between runs (display only). */
+  toolCacheFile?: string;
 }
 
 /** What the gateway knows about a connection's account (Milestone 7). */
@@ -231,6 +240,9 @@ export class McpGateway {
   /** Chat approvals ("Allow for this chat"), in memory only. */
   readonly grants: ChatGrants;
 
+  private loaded = false;
+  private readonly toolCache: ToolCache | null;
+
   /** Fingerprint saves in progress (awaited by close). */
   private readonly saving = new Set<Promise<void>>();
 
@@ -240,6 +252,12 @@ export class McpGateway {
   constructor(private readonly opts: GatewayOptions) {
     this.approver = opts.approver ?? DENY_ALL;
     this.grants = opts.grants ?? new ChatGrants(opts.log ? { log: opts.log } : {});
+    this.toolCache = opts.toolCacheFile ? new ToolCache(opts.toolCacheFile, opts.log) : null;
+  }
+
+  /** Whether a connection checks itself without being asked (on, finished setup, in the PC agent). */
+  private autoChecks(c: IntegrationConfig): boolean {
+    return Boolean(this.opts.autoConnect) && c.enabled && !isPending(c);
   }
 
   /**
@@ -249,6 +267,7 @@ export class McpGateway {
   private onTools(id: string, tools: Tool[]): void {
     const current = this.configs.get(id);
     if (!current) return;
+    this.toolCache?.set(id, tools);
     const next = structuredClone(current);
     const result = reconcileTools(next, tools);
     if (!result.dirty) return;
@@ -286,25 +305,47 @@ export class McpGateway {
     }
     this.identities = identities;
     const next = new Map(list.map((c) => [c.id, c]));
+    const saved = this.toolCache ? await this.toolCache.load() : null;
     for (const [id, up] of this.upstreams) {
       if (!next.has(id)) {
         await up.close();
         this.upstreams.delete(id);
       }
     }
+    // Connections that are new or were reset by this change: they check themselves right away.
+    const fresh: Upstream[] = [];
     for (const c of list) {
-      const up = this.upstreams.get(c.id);
+      let up = this.upstreams.get(c.id);
       const before = this.configs.get(c.id);
       // How it signs in is fixed when the connection is made (its token source): a sign-in found or
       // changed later (a server added before its probe found OAuth) needs a new connection, or it
       // keeps sending no token and the server answers 401 after every sign-in (Firecrawl, 2026-12-11).
-      if (up && before && signInShape(before) === signInShape(c)) await up.reconfigure(c);
-      else {
+      if (up && before && signInShape(before) === signInShape(c)) {
+        if (await up.reconfigure(c)) fresh.push(up);
+      } else {
         if (up) await up.close();
-        this.upstreams.set(c.id, this.makeUpstream(c));
+        up = this.makeUpstream(c);
+        const kept = saved?.get(c.id);
+        if (kept) up.seedTools(kept);
+        this.upstreams.set(c.id, up);
+        fresh.push(up);
       }
+      const remote = c.transport.type !== 'stdio';
+      up.setAutoConnect(this.autoChecks(c) && remote);
     }
     this.configs = next;
+    this.toolCache?.keepOnly(new Set(next.keys()));
+    const firstLoad = !this.loaded;
+    this.loaded = true;
+    if (!this.opts.autoConnect) return;
+    for (const up of fresh) {
+      const c = next.get(up.id)!;
+      if (!this.autoChecks(c)) continue;
+      // At start-up only remote servers connect; a local one starts when it is first used (no needless npx).
+      // Later, a connection just added, turned on or given new settings is checked whatever it runs on.
+      if (firstLoad && c.transport.type === 'stdio') continue;
+      up.warm(true);
+    }
   }
 
   /** Resolves once no tool-fingerprint save is in progress. */
@@ -314,6 +355,7 @@ export class McpGateway {
 
   async close(): Promise<void> {
     this.grants.close();
+    await this.toolCache?.flush();
     await Promise.all([...this.saving]);
     await Promise.all([...this.upstreams.values()].map((u) => u.close()));
   }
@@ -501,12 +543,16 @@ export class McpGateway {
       .tools?.find((t) => t.name === name);
   }
 
-  /** Drops the connection so the next use reconnects (a secret or sign-in changed). */
+  /**
+   * New credentials (a sign-in, a token, a sign-out): drops the connection and, in the PC agent, connects again at
+   * once so the app shows it connected with its tools.
+   */
   async reconnect(id: string): Promise<void> {
     const config = this.configs.get(id);
     const up = this.upstreams.get(id);
     if (!config || !up) return;
     await up.restart();
+    if (this.autoChecks(config)) up.warm(true);
   }
 
   async test(id: string): Promise<UpstreamStatus> {
@@ -1013,6 +1059,7 @@ export class McpGateway {
       ...(tokens && accessToken ? { accessToken, invalidateToken: () => tokens.invalidate() } : {}),
       onElicitation: (prompt, call) => this.onElicitation(config.id, prompt, call),
       onTools: (tools) => this.onTools(config.id, tools),
+      onStatus: () => this.onChanged?.(),
       onAuthChallenge: (c) => this.onAuthChallenge?.(config.id, c),
       ...(this.opts.fetch ? { fetch: this.opts.fetch } : {}),
       ...(this.opts.log ? { log: this.opts.log } : {}),

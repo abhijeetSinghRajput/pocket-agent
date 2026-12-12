@@ -244,6 +244,13 @@ function liveStatus(i: IntegrationMirror): IntegrationStatusView {
       return { label: 'Connecting…', tone: 'muted', hint: null };
     case 'disabled':
       return { label: 'Off', tone: 'muted', hint: null };
+    case 'idle':
+      // Not connected right now, but it worked before (its tools are known): usable, it connects when needed.
+      // Never "Connected": that is only said of a live connection.
+      if (i.tools.length) return { label: 'Available', tone: 'muted', hint: null };
+      // A local server starts on first use (PC agent 3.10.0+ connects remote ones by itself).
+      if (i.transport === 'stdio') return { label: 'Starts when used', tone: 'muted', hint: null };
+      return { label: 'Not checked yet', tone: 'muted', hint: 'Test the connection.' };
     default:
       return { label: 'Not checked yet', tone: 'muted', hint: 'Test the connection.' };
   }

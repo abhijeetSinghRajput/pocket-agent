@@ -140,6 +140,26 @@ describe('status', () => {
       ).label,
     ).toBe('Not checked yet');
   });
+  it('says Connected only for a live connection: known tools without one are Available', () => {
+    const idle = { state: 'idle' as const, error: null, protocolVersion: null, checkedAt: null };
+    const tool = {
+      name: 'list_sites',
+      policy: 'ask' as const,
+      sensitive: false,
+      readOnly: true,
+      changed: false,
+    };
+    expect(integrationStatus(integration({ status: idle, tools: [tool] }))).toMatchObject({
+      label: 'Available',
+      tone: 'muted',
+    });
+    expect(integrationStatus(integration({ status: idle, tools: [], transport: 'stdio' })).label).toBe(
+      'Starts when used',
+    );
+    expect(
+      integrationStatus(integration({ status: { ...idle, state: 'connecting' }, tools: [tool] })).label,
+    ).toBe('Connecting…');
+  });
   it('uses what the PC found out about signing in (3.2.0+)', () => {
     const conn = (over: Record<string, unknown> = {}) => ({
       kind: 'oauth' as const,

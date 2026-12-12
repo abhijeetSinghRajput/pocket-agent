@@ -205,7 +205,8 @@ export function mirrorOf(
   extras: MirrorExtras = {},
 ): IntegrationMirror {
   const stored = vault?.integrations[config.id];
-  const tools = (status.tools ?? []).slice(0, 300).map((t) => ({
+  // The live list, or the last one known (an earlier connection, or saved by an earlier run).
+  const tools = (status.tools ?? status.lastTools ?? []).slice(0, 300).map((t) => ({
     name: t.name.slice(0, 128),
     ...(t.title ? { title: clip(t.title, 200)! } : {}),
     ...(t.description ? { description: clip(t.description, 300)! } : {}),

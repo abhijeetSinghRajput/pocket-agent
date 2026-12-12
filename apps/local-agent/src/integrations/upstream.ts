@@ -40,6 +40,11 @@ export interface UpstreamStatus {
   /** The server's own icons (serverInfo.icons), validated later by the gateway before use. */
   serverIcons?: { src: string; mimeType?: string; sizes?: string[]; theme?: 'light' | 'dark' }[];
   tools?: Tool[];
+  /**
+   * The tools from an earlier connection (this run, or saved on disk), shown while there is no live list.
+   * Display only: calls and policies always use a fresh `tools` list.
+   */
+  lastTools?: Tool[];
   connectedAt?: number;
   /** The last authentication answer from the server (400/401/403): mapped for the app, never shown raw. */
   authSignal?: { status: number; wwwAuthenticate: string | null; body: string };
@@ -76,6 +81,8 @@ export interface UpstreamDeps {
   resolver?: Resolver;
   /** Every fresh tool list, before it is used (tool fingerprints, plan §9.4). */
   onTools?: (tools: Tool[]) => void;
+  /** The connection's state changed in a background check (the app's mirror should follow). */
+  onStatus?: () => void;
   /**
    * An authentication challenge (401, or 403) on any request (M8.3): initialize, tools/list, tools/call, the
    * stream. Not awaited: a call never waits for re-discovery.
@@ -96,6 +103,8 @@ const LIST_TIMEOUT_MS = 30_000;
 /** A call may wait on the user's decision on their phone. */
 const CALL_TIMEOUT_MS = 15 * 60_000;
 const MAX_BACKOFF_MS = 60_000;
+/** Automatic reconnects after failures wait at most this long between attempts. */
+const MAX_AUTO_RETRY_MS = 5 * 60_000;
 
 export class Upstream {
   private client: Client | null = null;
@@ -114,6 +123,13 @@ export class Upstream {
   private authFailure: Error | null = null;
   /** The last 400/401/403 answer (status, challenge, start of the body), cleared by a success. */
   private authSignal: UpstreamStatus['authSignal'] | null = null;
+  /** The background check in progress: every caller (sign-in, start-up, Test) shares it. */
+  private checking: Promise<UpstreamStatus> | null = null;
+  private retryTimer: NodeJS.Timeout | null = null;
+  /** Keep this connection up by itself: connect now, and again after a drop or a failure (with back-off). */
+  private auto = false;
+  /** Bumped by every close: a connection that finishes after it was closed is thrown away. */
+  private generation = 0;
 
   constructor(
     private config: IntegrationConfig,
@@ -139,24 +155,100 @@ export class Upstream {
     return s;
   }
 
-  /** New configuration: drops the connection if anything that matters for it changed. */
-  async reconfigure(config: IntegrationConfig): Promise<void> {
+  /** The tools to show without a live list (an earlier connection's, or saved ones). */
+  private kept(): Pick<UpstreamStatus, 'lastTools'> {
+    const t = this.status_.tools ?? this.status_.lastTools;
+    return t ? { lastTools: t } : {};
+  }
+
+  /** Tools saved by an earlier run, shown until the server is listed again. */
+  seedTools(tools: Tool[]): void {
+    if (!this.status_.tools && !this.status_.lastTools) this.status_ = { ...this.status_, lastTools: tools };
+  }
+
+  /** Whether this connection keeps itself up (remote servers in the running PC agent). */
+  setAutoConnect(on: boolean): void {
+    this.auto = on;
+    if (!on) this.clearRetry();
+  }
+
+  /**
+   * Connects and lists the tools now, in the background. One check at a time: a sign-in, start-up and the Test
+   * button all share it. `force` ignores a back-off (the user asked, or the credentials are new).
+   */
+  check(force = false): Promise<UpstreamStatus> {
+    if (force && !this.client && this.status_.retryAt) {
+      const { retryAt: _skip, ...rest } = this.status_;
+      this.status_ = rest;
+    }
+    if (this.checking) return this.checking;
+    this.clearRetry();
+    const p = (async () => {
+      try {
+        await this.tools(true);
+      } catch {
+        // the status says what went wrong
+      }
+      this.scheduleRetry();
+      this.deps.onStatus?.();
+      return this.status();
+    })().finally(() => {
+      if (this.checking === p) this.checking = null;
+    });
+    this.checking = p;
+    // "Connecting…" right away.
+    this.deps.onStatus?.();
+    return p;
+  }
+
+  /** Starts a check unless it is turned off; never throws. */
+  warm(force = false): void {
+    if (!this.config.enabled) return;
+    void this.check(force);
+  }
+
+  private clearRetry(): void {
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+  }
+
+  /** After a failure that may pass (network, server down): try again later, waiting longer each time. */
+  private scheduleRetry(delayMs?: number): void {
+    if (!this.auto || !this.config.enabled || this.retryTimer) return;
+    if (delayMs === undefined) {
+      if (this.status_.state !== 'error' || this.client) return;
+      const backoff = Math.min(MAX_AUTO_RETRY_MS, 2000 * 2 ** Math.max(0, this.failures - 1));
+      delayMs = Math.max(backoff, (this.status_.retryAt ?? 0) - this.now());
+    }
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      void this.check();
+    }, delayMs);
+    this.retryTimer.unref?.();
+  }
+
+  /** New configuration: drops the connection if anything that matters for it changed. True when it did. */
+  async reconfigure(config: IntegrationConfig): Promise<boolean> {
     const reconnect =
       JSON.stringify([config.transport, config.secrets, config.auth]) !==
       JSON.stringify([this.config.transport, this.config.secrets, this.config.auth]);
     this.config = config;
     if (!config.enabled) {
       await this.close();
-      this.status_ = { state: 'disabled' };
-      return;
+      this.status_ = { state: 'disabled', ...this.kept() };
+      return false;
     }
     if (reconnect) {
       await this.close();
       this.failures = 0;
-      this.status_ = { state: 'idle' };
-    } else if (this.status_.state === 'disabled') {
-      this.status_ = { state: 'idle' };
+      this.status_ = { state: 'idle', ...this.kept() };
+      return true;
     }
+    if (this.status_.state === 'disabled') {
+      this.status_ = { state: 'idle', ...this.kept() };
+      return true;
+    }
+    return false;
   }
 
   /** The server's tools (connecting first if needed). */
@@ -209,7 +301,7 @@ export class Upstream {
         // Signed out since connecting (token revoked, password changed): say so, and start over.
         const failure = this.authFailure;
         await this.close();
-        this.status_ = { state: 'needs_auth', error: this.redact(failure.message) };
+        this.status_ = { state: 'needs_auth', error: this.redact(failure.message), ...this.kept() };
         throw new NeedsAuthError(`${this.config.name} needs sign-in: ${this.redact(failure.message)}`);
       }
       // No `cause`: the original error may hold a secret value; only the redacted text goes on.
@@ -227,32 +319,27 @@ export class Upstream {
     // What the server said about the old credentials no longer applies.
     this.authSignal = null;
     this.authFailure = null;
-    this.status_ = { state: this.config.enabled ? 'idle' : 'disabled' };
+    // A check of the old credentials no longer counts: the next one starts fresh.
+    this.checking = null;
+    this.status_ = { state: this.config.enabled ? 'idle' : 'disabled', ...this.kept() };
   }
 
   /** Connects now (for `mcp test` and the app's Test button, even during a back-off); resolves with the status. */
-  async test(): Promise<UpstreamStatus> {
-    if (!this.client && this.status_.retryAt) {
-      const { retryAt: _skip, ...rest } = this.status_;
-      this.status_ = rest;
-    }
-    try {
-      await this.tools(true);
-    } catch {
-      // the status says what went wrong
-    }
-    return this.status();
+  test(): Promise<UpstreamStatus> {
+    return this.check(true);
   }
 
   async close(): Promise<void> {
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = null;
+    this.clearRetry();
+    this.generation++;
     const c = this.client;
     this.client = null;
     this.connecting = null;
     if (c) await c.close().catch(() => undefined);
     if (this.status_.state === 'ready' || this.status_.state === 'connecting') {
-      this.status_ = { state: this.config.enabled ? 'idle' : 'disabled' };
+      this.status_ = { state: this.config.enabled ? 'idle' : 'disabled', ...this.kept() };
     }
   }
 
@@ -302,7 +389,8 @@ export class Upstream {
   }
 
   private async connect(): Promise<Client> {
-    this.status_ = { state: 'connecting' };
+    const generation = this.generation;
+    this.status_ = { state: 'connecting', ...this.kept() };
     this.stderrTail = '';
     this.authFailure = null;
     const client = new Client(
@@ -331,13 +419,31 @@ export class Upstream {
       await withTimeout(client.connect(transport), CONNECT_TIMEOUT_MS, 'connecting timed out');
     } catch (err) {
       await client.close().catch(() => undefined);
+      if (generation !== this.generation) {
+        // No `cause`: the original error may hold a secret value.
+        // eslint-disable-next-line preserve-caught-error
+        throw new Error(`${this.config.name}: connection was reset`);
+      }
       throw this.fail(err as Error);
+    }
+    if (generation !== this.generation) {
+      // Closed while connecting (new credentials, turned off): this connection is not the current one.
+      await client.close().catch(() => undefined);
+      throw new Error(`${this.config.name}: connection was reset`);
     }
     client.onclose = () => {
       if (this.client !== client) return;
       this.client = null;
-      this.status_ = { ...this.status_, state: this.config.enabled ? 'idle' : 'disabled' };
+      const { tools, ...rest } = this.status_;
+      this.status_ = {
+        ...rest,
+        ...(tools ? { lastTools: tools } : {}),
+        state: this.config.enabled ? 'idle' : 'disabled',
+      };
       this.deps.log?.('info', `${this.config.id}: connection closed`);
+      // Dropped by the network or the server: connect again shortly.
+      this.scheduleRetry(1000);
+      this.deps.onStatus?.();
     };
     client.onerror = (err) => {
       this.deps.log?.('warn', `${this.config.id}: ${this.redact(err.message)}`);
@@ -347,6 +453,7 @@ export class Upstream {
     const server = client.getServerVersion();
     this.status_ = {
       state: 'ready',
+      ...this.kept(),
       connectedAt: this.now(),
       ...(client.getNegotiatedProtocolVersion()
         ? { protocolVersion: client.getNegotiatedProtocolVersion()! }
@@ -375,12 +482,12 @@ export class Upstream {
         .join(' — '),
     );
     if (needsAuth) {
-      this.status_ = { state: 'needs_auth', error: detail };
+      this.status_ = { state: 'needs_auth', error: detail, ...this.kept() };
       return new NeedsAuthError(`${this.config.name} needs sign-in: ${detail}`);
     }
     this.failures++;
     const backoff = Math.min(MAX_BACKOFF_MS, 1000 * 2 ** (this.failures - 1));
-    this.status_ = { state: 'error', error: detail, retryAt: this.now() + backoff };
+    this.status_ = { state: 'error', error: detail, retryAt: this.now() + backoff, ...this.kept() };
     return new Error(`${this.config.name} could not connect: ${detail}`);
   }
 

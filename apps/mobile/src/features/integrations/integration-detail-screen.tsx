@@ -525,7 +525,7 @@ export function IntegrationDetailScreen({
             <Row
               key="health"
               title="Health"
-              subtitle={i.status.checkedAt ? `Checked ${timeAgo(i.status.checkedAt)}` : 'Not checked yet'}
+              subtitle={i.status.checkedAt ? `Connected ${timeAgo(i.status.checkedAt)}` : 'Checks itself · Test to check now'}
               right={
                 <Button
                   label="Test"

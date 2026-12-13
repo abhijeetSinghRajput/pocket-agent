@@ -90,7 +90,9 @@ export function gitState(git, { remote = 'origin', main = 'main' } = {}) {
   const commit = git(['rev-parse', 'HEAD']);
   const branch = git(['rev-parse', '--abbrev-ref', 'HEAD']);
   try {
-    git(['fetch', '--quiet', '--tags', remote]);
+    // --prune: a branch deleted on the remote must not still count as "pushed" below. No --tags (with
+    // --prune it would delete local-only tags); tags are checked against the remote with ls-remote.
+    git(['fetch', '--quiet', '--prune', remote]);
   } catch (e) {
     problems.push(
       problem('offline', `Can't fetch ${remote} to check this checkout is current: ${firstLine(e)}`),
@@ -107,7 +109,9 @@ export function gitState(git, { remote = 'origin', main = 'main' } = {}) {
           `Pull or rebase onto ${upstream} first.`,
       ),
     );
-  const branches = lines(git(['branch', '-r', '--contains', 'HEAD'])).filter((b) => !b.includes('->'));
+  const branches = lines(git(['branch', '-r', '--contains', 'HEAD'])).filter(
+    (b) => b.startsWith(`${remote}/`) && !b.includes('->'),
+  );
   const tags = lines(git(['tag', '--points-at', 'HEAD'])).filter((t) => {
     try {
       return git(['ls-remote', '--tags', remote, `refs/tags/${t}`]) !== '';
@@ -211,7 +215,7 @@ export function summary(s) {
       'Native fingerprint',
       `${s.fingerprint}${s.recorded ? (s.recorded === s.fingerprint ? ' (matches the APK)' : ` (APK: ${s.recorded})`) : ' (no APK record)'}`,
     ],
-    ['Replaces', s.replaces ?? 'nothing (first update for this version)'],
+    ['Replaces', s.replaces ?? 'nothing found (no manifest for this version, or it could not be read)'],
     ['Message', s.message],
   ];
   if (s.bypassed?.length) rows.push(['FORCED', s.bypassed.map((p) => p.id).join(', ')]);
@@ -277,7 +281,7 @@ export function rollbackSummary(s) {
     ['Target version', `${s.target} (runtime version, policy appVersion)`],
     ['Channel', `release ${s.channel}, manifest-${s.target}.json`],
     ['Phones install', s.installedApk ?? 'unknown'],
-    ['Replaces', s.replaces ?? 'nothing (no update published for this version)'],
+    ['Replaces', s.replaces ?? 'nothing found (no manifest for this version, or it could not be read)'],
     ['From', `${s.branch} at ${s.commit}${s.remoteRefs?.length ? ` (on ${s.remoteRefs.join(', ')})` : ''}`],
   ];
   const w = Math.max(...rows.map(([k]) => k.length));

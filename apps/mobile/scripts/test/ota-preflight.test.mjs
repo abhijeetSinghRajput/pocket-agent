@@ -128,6 +128,36 @@ describe('stale checkouts', () => {
     assert.deepEqual(s.remoteRefs, ['tag ota/2.8.2/1']);
   });
 
+  it('refuses a commit whose only remote branch was deleted on origin', () => {
+    const w = world();
+    const me = w.clone('me');
+    sh(me, 'checkout', '-q', '-b', 'feat/gone');
+    w.commit(me, 'app.ts', 'on a branch that goes away');
+    sh(w.seed, 'push', '--quiet', 'origin', '--delete', 'feat/gone');
+    // `me` still has origin/feat/gone locally until a pruning fetch.
+    assert.deepEqual(ids(gitState(gitIn(me)).problems), ['unpushed']);
+  });
+
+  it('counts only origin, not another remote that has the commit', () => {
+    const w = world();
+    const me = w.clone('me');
+    const fork = path.join(scratch, `fork${n++}.git`);
+    sh(scratch, 'init', '--bare', '--quiet', fork);
+    sh(me, 'remote', 'add', 'fork', fork);
+    w.commit(me, 'app.ts', 'only on the fork', false);
+    sh(me, 'push', '--quiet', 'fork', 'HEAD:refs/heads/x');
+    sh(me, 'fetch', '--quiet', 'fork');
+    assert.deepEqual(ids(gitState(gitIn(me)).problems), ['unpushed']);
+  });
+
+  it('keeps local-only tags (the fetch does not prune tags)', () => {
+    const w = world();
+    const me = w.clone('me');
+    sh(me, 'tag', 'my-local-tag');
+    gitState(gitIn(me));
+    assert.equal(sh(me, 'tag', '--list', 'my-local-tag'), 'my-local-tag');
+  });
+
   it('refuses when origin cannot be fetched (nothing else can be checked)', () => {
     const w = world();
     const me = w.clone('me');

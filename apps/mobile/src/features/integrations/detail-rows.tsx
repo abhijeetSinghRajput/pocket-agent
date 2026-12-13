@@ -61,7 +61,9 @@ export function Group({
         {rows.map((row, n) => (
           <Fragment key={row.key ?? n}>
             {n > 0 && (
-              <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: c.border, marginLeft: PAD }} />
+              <View
+                style={{ height: StyleSheet.hairlineWidth, backgroundColor: c.border, marginLeft: PAD }}
+              />
             )}
             {row}
           </Fragment>
@@ -219,7 +221,13 @@ export function RichRow({
       scale={0.99}
       onPress={onPress}
       testID={testID}
-      style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: PAD, paddingVertical: 12 }}
+      style={{
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        paddingHorizontal: PAD,
+        paddingVertical: 12,
+      }}
     >
       {left}
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
@@ -245,16 +253,16 @@ export function CountBadge({ count, label }: { count: number; label: string }) {
     <View
       accessibilityLabel={label}
       style={{
-        minWidth: 40,
-        height: 40,
-        paddingHorizontal: 10,
+        minWidth: 26,
+        height: 24,
+        paddingHorizontal: 8,
         borderRadius: radius.full,
         backgroundColor: bg,
         alignItems: 'center',
         justifyContent: 'center',
       }}
     >
-      <T variant="bodyMedium" style={{ color: fg, fontSize: 17 }} numberOfLines={1}>
+      <T variant="captionMedium" style={{ color: fg, fontSize: 12.5, lineHeight: 16 }} numberOfLines={1}>
         {String(count)}
       </T>
     </View>

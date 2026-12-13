@@ -94,10 +94,11 @@ export function BrowseConnectorsScreen({ deviceId }: { deviceId: string }) {
   });
   const [headerH, setHeaderH] = useState(0);
   const rowTop = insets.top + 8;
-  const ROW = 52;
+  // The app's standard sizes: 40 px buttons (as in every NavBar), a 24 px title.
+  const ROW = 40;
   const GAP = 8;
   /** The room the large title takes below the row; folding it away is how far the header moves up. */
-  const FOLD = 52;
+  const FOLD = 40;
   const headerShift = useAnimatedStyle(() => ({
     transform: [{ translateY: -interpolate(y.get(), [0, FOLD], [0, FOLD], Extrapolation.CLAMP) }],
   }));
@@ -108,8 +109,8 @@ export function BrowseConnectorsScreen({ deviceId }: { deviceId: string }) {
       transform: [
         { translateX: t * (ROW + 12) },
         // Its centre (half its 36 px line below where it starts) onto the row's centre.
-        { translateY: -t * (ROW / 2 + GAP + 18) },
-        { scale: 1 - 0.42 * t },
+        { translateY: -t * (ROW / 2 + GAP + 15) },
+        { scale: 1 - 0.3 * t },
       ],
     };
   });
@@ -137,7 +138,6 @@ export function BrowseConnectorsScreen({ deviceId }: { deviceId: string }) {
       ]}
     >
       <SearchField
-        large
         value={query}
         onChangeText={setQuery}
         label="Search connectors"
@@ -285,7 +285,7 @@ export function BrowseConnectorsScreen({ deviceId }: { deviceId: string }) {
           titleMorph,
         ]}
       >
-        <T variant="display" accessibilityRole="header" numberOfLines={1}>
+        <T variant="title" accessibilityRole="header" numberOfLines={1}>
           Browse connectors
         </T>
       </Animated.View>
@@ -350,8 +350,8 @@ function Chip({
       onPress={onPress}
       scale={0.96}
       style={{
-        paddingHorizontal: 16,
-        height: 38,
+        paddingHorizontal: 14,
+        height: 32,
         justifyContent: 'center',
         borderRadius: radius.full,
         backgroundColor: selected ? c.muted : 'transparent',
@@ -359,7 +359,7 @@ function Chip({
         borderColor: c.border,
       }}
     >
-      <T variant="bodyMedium" tone={selected ? 'default' : 'muted'} numberOfLines={1}>
+      <T variant="smallMedium" tone={selected ? 'default' : 'muted'} numberOfLines={1}>
         {label}
       </T>
     </Press>
@@ -406,32 +406,34 @@ function EntryCard({
         onPress={onPress}
         scale={0.99}
         testID={`browse-${entry.id}`}
-        style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 14, paddingVertical: 14 }}
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 12,
+          paddingHorizontal: 14,
+          paddingVertical: 12,
+        }}
       >
         <View style={{ alignSelf: 'flex-start', paddingTop: 2 }}>
           <EntryIcon entry={entry} />
         </View>
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <T
-              variant="heading"
-              numberOfLines={1}
-              style={{ flexShrink: 1, fontFamily: fonts.regular, fontSize: 19, letterSpacing: 0 }}
-            >
+            <T variant="subheading" numberOfLines={1} style={{ flexShrink: 1, fontFamily: fonts.regular }}>
               {entry.title}
             </T>
             {entry.source === 'verified' && (
-              <BadgeCheck size={17} color={c.mutedForeground} accessibilityLabel="Verified by Pocket Agent" />
+              <BadgeCheck size={15} color={c.mutedForeground} accessibilityLabel="Verified by Pocket Agent" />
             )}
             {entry.interactive && <Badge label="Interactive" />}
           </View>
           {!!entry.description && (
-            <T variant="body" tone="muted" numberOfLines={2}>
+            <T variant="small" tone="muted" numberOfLines={2}>
               {entry.description}
             </T>
           )}
           {(connected || pending) && (
-            <T variant="body" tone="muted">
+            <T variant="small" tone="muted">
               {pending ? 'Adding…' : 'Connected'}
             </T>
           )}
@@ -443,7 +445,7 @@ function EntryCard({
 }
 
 /** The connector mark: small, as in Claude's directory. */
-const ICON = 28;
+const ICON = 26;
 
 /**
  * A verified connector's reviewed brand mark, or a community entry's icon on a white tile (publishers draw their

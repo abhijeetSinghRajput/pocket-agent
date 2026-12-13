@@ -1,8 +1,8 @@
 import type { ConnectorDetail } from '@pocket-agent/protocol';
-import { useRouter } from 'expo-router';
-import { ArrowLeft, BadgeCheck, Mail } from 'lucide-react-native';
+import { BadgeCheck, Mail } from 'lucide-react-native';
 import { useState } from 'react';
 import { Linking, ScrollView, View } from 'react-native';
+import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Markdown } from '@/features/chat/markdown';
 import { connectedTo, useConnectEntry } from '@/features/integrations/add-connector';
@@ -13,10 +13,11 @@ import { Command } from '@/features/integrations/parts';
 import { useConnectorDetail } from '@/lib/connector-directory';
 import { useIntegrations } from '@/lib/integrations';
 import { fonts, radius, useTheme } from '@/lib/theme';
-import { Badge, Button, IconButton, T, tap } from '@/ui/core';
+import { Badge, Button, T, tap } from '@/ui/core';
 import { CopyIconButton } from '@/ui/copy';
 import { Notice, Skeleton } from '@/ui/feedback';
 import { GroupTile } from '@/ui/group-tile';
+import { FoldingTitleBar, useFoldingTitle } from '@/ui/large-title';
 import { Sheet } from '@/ui/sheet';
 
 const SIGN_IN: Record<ConnectorDetail['signIn'], string> = {
@@ -60,7 +61,7 @@ function openLink(url: string) {
 export function ConnectorDetailScreen({ deviceId, entryId }: { deviceId: string; entryId: string }) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
-  const router = useRouter();
+  const fold = useFoldingTitle();
   const query = useConnectorDetail(deviceId, entryId);
   const integrations = useIntegrations(deviceId);
   const view = integrations.state.data;
@@ -85,28 +86,17 @@ export function ConnectorDetailScreen({ deviceId, entryId }: { deviceId: string;
 
   return (
     <View style={{ flex: 1, backgroundColor: c.background }}>
-      <ScrollView
+      {/* The large title folds into the top row as the page scrolls, as on Browse connectors. */}
+      <Animated.ScrollView
+        onScroll={fold.onScroll}
+        {...fold.snap}
         contentContainerStyle={{
-          paddingTop: insets.top + 8,
+          paddingTop: fold.contentTop,
           paddingHorizontal: 16,
           paddingBottom: insets.bottom + 104,
           gap: 16,
         }}
       >
-        <View style={{ flexDirection: 'row' }}>
-          <IconButton
-            icon={ArrowLeft}
-            label="Back"
-            tone="default"
-            filled
-            size={40}
-            onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
-          />
-        </View>
-        <T variant="title" accessibilityRole="header">
-          Connector details
-        </T>
-
         {query.isPending && (
           <View style={{ gap: 12 }} accessibilityState={{ busy: true }}>
             <Skeleton height={56} round={radius.xl} />
@@ -259,7 +249,8 @@ export function ConnectorDetailScreen({ deviceId, entryId }: { deviceId: string;
             {error && <Notice>{error}</Notice>}
           </>
         )}
-      </ScrollView>
+      </Animated.ScrollView>
+      <FoldingTitleBar title="Connector details" y={fold.y} rowTop={fold.rowTop} />
 
       {entry && action && (
         // The one action stays in reach at the bottom, as in Claude's page.

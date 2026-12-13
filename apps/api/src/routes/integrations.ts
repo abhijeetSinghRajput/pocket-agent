@@ -17,6 +17,7 @@ import {
 } from '@pocket-agent/core';
 import {
   AddIntegrationRequest,
+  ConnectorDetailForQuery,
   ConnectorDetailQuery,
   DirectoryEntryId,
   ConnectorDirectoryQuery,
@@ -82,6 +83,7 @@ import { GoogleBrokerError, googleBroker, managedGoogleConfigured } from '../int
 import { registryIcon, registryIconPath } from '../integrations/connector-identities.js';
 import {
   connectorDetail,
+  connectorDetailFor,
   connectorDirectory,
   listingById,
   listingForUrl,
@@ -185,6 +187,22 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
       if (!page) return invalid(reply, 'This list position is no longer valid. Start again from the top.');
       reply.header('cache-control', 'private, max-age=60');
       return page;
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  // A connection's detail page, by its template or server address (the ⓘ on its screens).
+  app.get('/connectors/detail', { preHandler: user, config: limit(ctx, 60) }, async (req, reply) => {
+    const q = ConnectorDetailForQuery.safeParse(req.query);
+    if (!q.success) return invalid(reply);
+    try {
+      const device = await ownedDevice(ctx, req.user!.id, q.data.deviceId);
+      const detail = connectorDetailFor(ctx, device, q.data);
+      if (!detail)
+        return reply.code(404).send({ error: 'not_found', message: 'This connector is not listed.' });
+      reply.header('cache-control', 'private, max-age=600');
+      return detail;
     } catch (err) {
       return sendError(reply, err);
     }

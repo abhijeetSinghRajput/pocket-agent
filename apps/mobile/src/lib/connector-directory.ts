@@ -1,6 +1,6 @@
 import { ConnectorDetail, ConnectorDirectoryResponse } from '@pocket-agent/protocol';
 import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { API_URL, apiRequest, authHeaders } from '@/lib/api';
+import { API_URL, ApiClientError, apiRequest, authHeaders } from '@/lib/api';
 
 /** One page of the connector directory (Milestone 9.3): 30 entries; the first page also has the category groups. */
 const PAGE = 30;
@@ -37,6 +37,34 @@ export function useConnectorDetail(deviceId: string, id: string) {
         ConnectorDetail,
         { signal },
       ),
+    staleTime: 10 * 60_000,
+  });
+}
+
+/**
+ * A connection's detail page by its catalog template or server address (its screens' ⓘ): null when it is not
+ * listed in Browse (a custom server).
+ */
+export function useConnectorDetailFor(
+  deviceId: string,
+  by: { template?: string | null; url?: string | null },
+) {
+  const template = by.template && /^[a-z][a-z0-9_]{1,31}$/.test(by.template) ? by.template : null;
+  const url = by.url?.startsWith('https://') ? by.url : null;
+  return useQuery({
+    queryKey: ['connector-detail-for', deviceId, template ?? '', url ?? ''],
+    enabled: !!(template || url),
+    queryFn: async ({ signal }) => {
+      const params = new URLSearchParams({ deviceId });
+      if (template) params.set('template', template);
+      if (url) params.set('url', url);
+      try {
+        return await apiRequest(`/connectors/detail?${params}`, ConnectorDetail, { signal });
+      } catch (err) {
+        if (err instanceof ApiClientError && err.status === 404) return null;
+        throw err;
+      }
+    },
     staleTime: 10 * 60_000,
   });
 }

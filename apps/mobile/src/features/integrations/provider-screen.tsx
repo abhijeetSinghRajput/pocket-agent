@@ -25,6 +25,7 @@ import { alpha, useTheme } from '@/lib/theme';
 import { Avatar, T, buzz } from '@/ui/core';
 import { Notice, Skeleton } from '@/ui/feedback';
 import { NavBar } from '@/ui/screen';
+import { ConnectorInfoButton } from '@/features/integrations/connector-info-button';
 import { useToast } from '@/ui/toast';
 
 /**
@@ -58,6 +59,7 @@ export function ProviderScreen({ deviceId, provider }: { deviceId: string; provi
         </T>
       }
       subtitle={device?.name}
+      right={first && <ConnectorInfoButton deviceId={deviceId} integration={first} />}
     />
   );
 

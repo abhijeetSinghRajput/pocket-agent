@@ -503,3 +503,23 @@ export function connectorDetail(
     tools: [...new Set([...(rec?.tools ?? []), ...known])].slice(0, 300),
   });
 }
+
+/**
+ * The detail page of a connection on a PC, by its catalog template or its server's address: the verified connector
+ * with that template or host, else the Browse listing at that host. Null when it is in neither.
+ */
+export function connectorDetailFor(
+  ctx: Pick<Services, 'env'>,
+  device: Pick<Device, 'agentVersion' | 'platform'>,
+  by: { template?: string | undefined; url?: string | undefined },
+): ConnectorDetail | null {
+  const host = by.url ? mcpHost(by.url) : null;
+  const verified = verifiedEntries(ctx, device, '').find(
+    (e) =>
+      (by.template && e.template === by.template) ||
+      (host && e.connector && connectorById(e.connector)?.match.hosts.includes(host)),
+  );
+  if (verified) return connectorDetail(ctx, device, verified.id);
+  const listed = by.url ? listingForUrl(by.url) : null;
+  return listed ? connectorDetail(ctx, device, listed.id) : null;
+}

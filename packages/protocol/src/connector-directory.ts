@@ -146,3 +146,19 @@ export const ConnectorDetail = z.object({
   tools: z.array(z.string().max(128)).max(300),
 });
 export type ConnectorDetail = z.infer<typeof ConnectorDetail>;
+
+/**
+ * A connection's detail page by what the PC knows of it (`GET /connectors/detail`): its catalog template, or its
+ * server's address (the Browse listing or verified connector at that host).
+ */
+export const ConnectorDetailForQuery = z
+  .object({
+    deviceId: z.uuid(),
+    template: z
+      .string()
+      .regex(/^[a-z][a-z0-9_]{1,31}$/)
+      .optional(),
+    url: HttpsUrl.optional(),
+  })
+  .refine((q) => q.template !== undefined || q.url !== undefined, { message: 'template or url' });
+export type ConnectorDetailForQuery = z.infer<typeof ConnectorDetailForQuery>;

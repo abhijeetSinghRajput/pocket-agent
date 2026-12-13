@@ -14,6 +14,7 @@ import {
   cleanHttps,
   cleanText,
   connectorDetail,
+  connectorDetailFor,
   connectorDirectory,
   curatedDirectory,
   curatedEntries,
@@ -319,7 +320,13 @@ async function route(integrations: IntegrationMirror[] = [], env: Record<string,
         ? { authorization: 'Bearer owner-session-token-0001', 'x-pocket-agent-client': 'mobile' }
         : { 'x-pocket-agent-client': 'mobile' },
     });
-  return { app, deviceId, get, detail };
+  const detailFor = (query: string) =>
+    app.inject({
+      method: 'GET',
+      url: `/connectors/detail?${query}`,
+      headers: { authorization: 'Bearer owner-session-token-0001', 'x-pocket-agent-client': 'mobile' },
+    });
+  return { app, deviceId, get, detail, detailFor };
 }
 
 describe('GET /connectors', () => {
@@ -537,6 +544,34 @@ describe('connector detail pages', () => {
     expect((await r.detail('mcp:no-such-listing', `deviceId=${r.deviceId}`)).statusCode).toBe(404);
     expect((await r.detail('../etc', `deviceId=${r.deviceId}`)).statusCode).toBe(400);
     expect((await r.detail('mcp:notion', 'deviceId=not-a-uuid')).statusCode).toBe(400);
+    await r.app.close();
+  });
+});
+
+describe('a connection’s detail page (by template or address)', () => {
+  it('a verified connector by its template or host, a listed server by its host; nothing else', () => {
+    const ctx = ctxWith() as never;
+    expect(connectorDetailFor(ctx, PC, { template: 'gmail' })!.entry.id).toBe('pa:gmail');
+    expect(connectorDetailFor(ctx, PC, { url: 'https://gmailmcp.googleapis.com/mcp/v1' })!.entry.id).toBe(
+      'pa:gmail',
+    );
+    expect(connectorDetailFor(ctx, PC, { url: 'https://mcp.notion.com/mcp' })!.entry.id).toBe('mcp:notion');
+    expect(connectorDetailFor(ctx, PC, { url: 'https://mcp.example.com/mcp' })).toBeNull();
+  });
+
+  it('GET /connectors/detail: found, not listed, or an invalid query', async () => {
+    const r = await route();
+    const ok = await r.detailFor(
+      `deviceId=${r.deviceId}&url=${encodeURIComponent('https://mcp.notion.com/mcp')}`,
+    );
+    expect(ok.statusCode).toBe(200);
+    expect(ConnectorDetail.parse(ok.json()).entry.title).toBe('Notion');
+    expect(
+      (await r.detailFor(`deviceId=${r.deviceId}&url=${encodeURIComponent('https://mcp.example.com/mcp')}`))
+        .statusCode,
+    ).toBe(404);
+    expect((await r.detailFor(`deviceId=${r.deviceId}`)).statusCode).toBe(400);
+    expect((await r.detailFor(`deviceId=${r.deviceId}&url=http://x.dev`)).statusCode).toBe(400);
     await r.app.close();
   });
 });

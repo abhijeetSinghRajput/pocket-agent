@@ -50,6 +50,7 @@ import { Button, Card, Press, T, buzz } from '@/ui/core';
 import { Notice, Skeleton } from '@/ui/feedback';
 import { Toggle } from '@/ui/form';
 import { NavBar } from '@/ui/screen';
+import { ConnectorInfoButton } from '@/features/integrations/connector-info-button';
 import { useToast } from '@/ui/toast';
 import { ChevronRight } from 'lucide-react-native';
 import { ToolPermissions } from '@/features/integrations/tool-permissions';
@@ -441,6 +442,7 @@ export function IntegrationDetailScreen({
         title={inDetails ? service : pending ? `New ${i.name} account` : i.name}
         subtitle={device?.name}
         leading={inDetails ? undefined : <ConnectorIcon key={i.id} integration={i} size={36} />}
+        right={<ConnectorInfoButton deviceId={deviceId} integration={i} />}
       />
       {autoStart && (
         <AutoStart

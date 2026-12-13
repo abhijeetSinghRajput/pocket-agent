@@ -5,6 +5,7 @@ import {
   LAUNCH_TTL_MS,
   catalogV1,
   connectorById,
+  connectorFor,
   catalogV2,
   checkIconBytes,
   findConnection,
@@ -208,7 +209,8 @@ export function integrationsView(
     phoneChanges: mirror.phoneChanges,
     integrations: integrations.map((i) => {
       const icon = registryIcon({
-        connectorId: i.template,
+        // Only known connector templates are identities. The generic remote template is shared.
+        connectorId: connectorFor(i)?.id,
         url: i.url,
         provider: i.provider,
         packageId: i.packageId,

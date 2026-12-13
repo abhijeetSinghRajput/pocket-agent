@@ -325,26 +325,33 @@ describe('GET /connectors', () => {
   });
 });
 
-it('resolves a manually configured Ahrefs connection with community Browse disabled', async () => {
+it('resolves each remote connection by its provider identity even with Browse disabled', async () => {
+  const connectors = [
+    ['ahrefs_2', 'https://api.ahrefs.com/mcp/mcp', 'ahrefs'],
+    ['firecrawl_2', 'https://mcp.firecrawl.dev/v2/mcp-search', 'firecrawl'],
+    ['hostinger_connector_2', 'https://mcp.hostinger.com/', 'hostinger-connector'],
+    ['vercel_3', 'https://mcp.vercel.com/', 'vercel'],
+    ['remote_2', 'https://mcp.remote.com/mcp', 'remote'],
+    ['unknown_remote', 'https://unknown.example.com/mcp', undefined],
+  ] as const;
   const r = await route(
-    [
-      {
-        id: 'renamed_mcp',
-        name: 'My custom server',
-        template: 'custom',
-        origin: 'cli',
-        trust: 'untrusted',
-        enabled: true,
-        transport: 'http',
-        url: 'https://api.ahrefs.com/mcp/mcp',
-        agents: 'all',
-        auth: 'none',
-        google: null,
-        secrets: [],
-        status: { state: 'idle', error: null, protocolVersion: null, checkedAt: null },
-        tools: [],
-      },
-    ],
+    connectors.map(([id, url]) => ({
+      id,
+      name: 'My custom server',
+      template: 'remote',
+      provider: `remote:${new URL(url).hostname}`,
+      origin: 'cli',
+      trust: 'untrusted',
+      enabled: true,
+      transport: 'http',
+      url,
+      agents: 'all',
+      auth: 'none',
+      google: null,
+      secrets: [],
+      status: { state: 'idle', error: null, protocolVersion: null, checkedAt: null },
+      tools: [],
+    })),
     { CONNECTOR_DIRECTORY: 'off' },
   );
   try {
@@ -356,11 +363,11 @@ it('resolves a manually configured Ahrefs connection with community Browse disab
       headers: { authorization: 'Bearer owner-session-token-0001', 'x-pocket-agent-client': 'mobile' },
     });
     expect(res.statusCode).toBe(200);
-    expect(res.json().integrations[0]).toMatchObject({
-      id: 'renamed_mcp',
-      registryIcon: 'ahrefs',
-      trust: 'untrusted',
-    });
+    const integrations = res.json().integrations as IntegrationMirror[];
+    expect(integrations.map((i) => [i.id, i.registryIcon])).toEqual(
+      connectors.map(([id, , icon]) => [id, icon]),
+    );
+    expect(integrations.every((i) => i.trust === 'untrusted')).toBe(true);
   } finally {
     await r.app.close();
   }

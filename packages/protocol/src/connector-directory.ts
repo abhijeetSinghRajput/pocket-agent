@@ -103,3 +103,46 @@ export const ConnectorDirectoryResponse = z.object({
     .optional(),
 });
 export type ConnectorDirectoryResponse = z.infer<typeof ConnectorDirectoryResponse>;
+
+/** A Browse entry's id in a path: `pa:<connector>` or `mcp:<listing>`. */
+export const DirectoryEntryId = z.string().regex(/^(pa|mcp):[a-z0-9][a-z0-9-]{0,199}$/);
+
+export const ConnectorDetailQuery = z.object({ deviceId: z.uuid() });
+export type ConnectorDetailQuery = z.infer<typeof ConnectorDetailQuery>;
+
+/** A support address: a page, or an e-mail address to write to. */
+const SupportLink = z
+  .string()
+  .max(300)
+  .regex(/^(https:\/\/[^\s]+|mailto:[^\s@]+@[^\s@]+)$/);
+
+/**
+ * A Browse entry's detail page (`GET /connectors/:id/detail`): the entry itself, then what the publisher's public
+ * directory listing says about it (taken from Anthropic's connector directory, kept on the server; the app never
+ * fetches it). Everything but `entry` may be missing for a listing without a directory record.
+ */
+export const ConnectorDetail = z.object({
+  entry: DirectoryEntry,
+  /** One line, under the name. */
+  summary: z.string().max(300).optional(),
+  /** The publisher's description, Markdown (third-party text: shown, never followed). */
+  about: z.string().max(4000).optional(),
+  publisherUrl: HttpsUrl.optional(),
+  /** Its categories with their names. */
+  categories: z.array(z.object({ id: z.string().max(100), name: z.string().max(100) })).max(40),
+  /** Whether connecting asks you to sign in to the service. */
+  signIn: z.enum(['required', 'optional', 'none', 'unknown']),
+  /** When it was listed (YYYY-MM-DD). */
+  added: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+  links: z.object({
+    documentation: HttpsUrl.optional(),
+    support: SupportLink.optional(),
+    privacy: HttpsUrl.optional(),
+  }),
+  /** Its tools' names, as listed (the PC's own list, with settings, once it is connected). */
+  tools: z.array(z.string().max(128)).max(300),
+});
+export type ConnectorDetail = z.infer<typeof ConnectorDetail>;

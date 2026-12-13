@@ -7,11 +7,12 @@ import {
   connectorById,
   mcpHost,
 } from '@pocket-agent/core';
-import type {
-  ConnectorDirectoryQuery,
-  ConnectorDirectoryResponse,
-  DirectoryAccess,
-  DirectoryEntry,
+import {
+  ConnectorDetail,
+  type ConnectorDirectoryQuery,
+  type ConnectorDirectoryResponse,
+  type DirectoryAccess,
+  type DirectoryEntry,
 } from '@pocket-agent/protocol';
 import { z } from 'zod';
 import type { Device } from '../generated/prisma/client.js';
@@ -389,4 +390,109 @@ export async function connectorDirectory(
     community: 'ok',
     ...(first ? { groups: curatedDirectory().groups } : {}),
   };
+}
+
+// ---------------------------------------------------------------- detail pages
+
+/** One listing's directory record (assets/connector-details.json, exported from the public connector directory). */
+const DetailRecord = z.object({
+  summary: z.string().optional(),
+  about: z.string().optional(),
+  publisherUrl: z.string().optional(),
+  added: z.string().optional(),
+  signIn: z.enum(['required', 'optional', 'none']).optional(),
+  links: z.object({
+    documentation: z.string().optional(),
+    support: z.string().optional(),
+    privacy: z.string().optional(),
+  }),
+  tools: z.array(z.string()),
+});
+type DetailRecord = z.infer<typeof DetailRecord>;
+const DetailsFile = z.object({
+  /** By Browse listing id (without `mcp:`). */
+  byId: z.record(z.string(), DetailRecord),
+  /** By a verified connector's server host. */
+  byHost: z.record(z.string(), DetailRecord),
+});
+
+let details: z.infer<typeof DetailsFile> | null = null;
+/** The detail records, read once. */
+const detailsFile = () =>
+  (details ??= DetailsFile.parse(
+    JSON.parse(readFileSync(new URL('connector-details.json', ASSETS), 'utf8')),
+  ));
+
+/**
+ * A publisher's Markdown as the app may show it: no images (the app never loads them), and only https and mailto
+ * links (`[text](javascript:…)`, `intent:` and the like become their plain text; bare `<scheme:…>` links too).
+ */
+export function safeMarkdown(md: string): string {
+  // A link target may hold one level of brackets (`javascript:alert(1)`), and an optional "title".
+  const target = String.raw`\(\s*((?:[^()\s]|\([^()]*\))*)(?:\s+"[^"]*")?\s*\)`;
+  return md
+    .replace(new RegExp(String.raw`!\[([^\]]*)\]` + target, 'g'), '$1')
+    .replace(new RegExp(String.raw`\[([^\]]*)\]` + target, 'g'), (all, label: string, href: string) =>
+      /^(https:\/\/|mailto:)/i.test(href) ? all : label,
+    )
+    .replace(/<([a-z][a-z0-9+.-]*:[^>\s]*)>/gi, (all, href: string) =>
+      /^(https:\/\/|mailto:)/i.test(href) ? all : href,
+    );
+}
+
+/** How connecting signs in, from the listing's record, else from what the entry says. */
+function signInOf(entry: DirectoryEntry, rec: DetailRecord | undefined): ConnectorDetail['signIn'] {
+  if (rec?.signIn) return rec.signIn;
+  if (entry.auth?.length) return entry.auth.every((a) => a.kind === 'none') ? 'none' : 'required';
+  if (entry.signIn === 'oauth' || entry.signIn === 'api_key') return 'required';
+  return entry.signIn === 'none' ? 'none' : 'unknown';
+}
+
+/**
+ * A Browse entry's detail page: the entry as Browse lists it (verified ones for this PC), with its directory record
+ * (a community listing by its id, a verified connector by its server's host). Null when there is no such entry.
+ */
+export function connectorDetail(
+  ctx: Pick<Services, 'env'>,
+  device: Pick<Device, 'agentVersion' | 'platform'>,
+  id: string,
+): ConnectorDetail | null {
+  let entry: DirectoryEntry | undefined;
+  let rec: DetailRecord | undefined;
+  if (id.startsWith('mcp:')) {
+    if (ctx.env.CONNECTOR_DIRECTORY === 'off') return null;
+    entry = listingById(id) ?? undefined;
+    rec = detailsFile().byId[id.slice(4)];
+  } else {
+    entry = verifiedEntries(ctx, device, '').find((e) => e.id === id);
+    const hosts = entry?.connector ? (connectorById(entry.connector)?.match.hosts ?? []) : [];
+    rec = hosts.map((h) => detailsFile().byHost[h]).find(Boolean);
+  }
+  if (!entry) return null;
+  const names = new Map(
+    curatedDirectory().groups.flatMap((g) => g.categories.map((c) => [c.id, c.name] as const)),
+  );
+  const website = entry.website;
+  // Parsed, so a record that doesn't fit the contract fails here, never in the app.
+  return ConnectorDetail.parse({
+    entry,
+    ...(rec?.summary ? { summary: rec.summary } : {}),
+    ...(rec?.about ? { about: safeMarkdown(rec.about) } : {}),
+    ...(rec?.publisherUrl ? { publisherUrl: rec.publisherUrl } : website ? { publisherUrl: website } : {}),
+    categories: (entry.categories ?? []).flatMap((c) =>
+      names.has(c) ? [{ id: c, name: names.get(c)! }] : [],
+    ),
+    signIn: signInOf(entry, rec),
+    ...(rec?.added ? { added: rec.added } : {}),
+    links: {
+      ...(rec?.links.documentation
+        ? { documentation: rec.links.documentation }
+        : website
+          ? { documentation: website }
+          : {}),
+      ...(rec?.links.support ? { support: rec.links.support } : {}),
+      ...(rec?.links.privacy ? { privacy: rec.links.privacy } : {}),
+    },
+    tools: rec?.tools ?? [],
+  });
 }

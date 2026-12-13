@@ -17,6 +17,8 @@ import {
 } from '@pocket-agent/core';
 import {
   AddIntegrationRequest,
+  ConnectorDetailQuery,
+  DirectoryEntryId,
   ConnectorDirectoryQuery,
   ConvertRequest,
   CompleteSetupRequest,
@@ -78,7 +80,12 @@ import type { NotifyServices } from '../notifications/service.js';
 import { authenticateDevice } from '../auth/device-auth.js';
 import { GoogleBrokerError, googleBroker, managedGoogleConfigured } from '../integrations/google-broker.js';
 import { registryIcon, registryIconPath } from '../integrations/connector-identities.js';
-import { connectorDirectory, listingById, listingForUrl } from '../integrations/mcp-directory.js';
+import {
+  connectorDetail,
+  connectorDirectory,
+  listingById,
+  listingForUrl,
+} from '../integrations/mcp-directory.js';
 import { clientMetadata } from '../integrations/client-metadata.js';
 
 /**
@@ -182,6 +189,27 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
       return sendError(reply, err);
     }
   });
+
+  // A Browse entry's detail page (verified entries as offered to this PC).
+  app.get<{ Params: { id: string } }>(
+    '/connectors/:id/detail',
+    { preHandler: user, config: limit(ctx, 60) },
+    async (req, reply) => {
+      const q = ConnectorDetailQuery.safeParse(req.query);
+      const id = DirectoryEntryId.safeParse(req.params.id);
+      if (!q.success || !id.success) return invalid(reply);
+      try {
+        const device = await ownedDevice(ctx, req.user!.id, q.data.deviceId);
+        const detail = connectorDetail(ctx, device, id.data);
+        if (!detail)
+          return reply.code(404).send({ error: 'not_found', message: 'This connector is no longer listed.' });
+        reply.header('cache-control', 'private, max-age=600');
+        return detail;
+      } catch (err) {
+        return sendError(reply, err);
+      }
+    },
+  );
 
   app.get('/integrations/gmail/senders', { preHandler: user, config: limit(ctx, 30) }, async (req) => {
     const devices = await ctx.prisma.device.findMany({ where: { userId: req.user!.id, revokedAt: null } });

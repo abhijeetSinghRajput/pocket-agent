@@ -3,6 +3,7 @@ import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  ConnectorDetail,
   ConnectorDirectoryResponse,
   type DirectoryEntry,
   type IntegrationMirror,
@@ -12,6 +13,7 @@ import { sha256 } from '../src/lib/crypto.js';
 import {
   cleanHttps,
   cleanText,
+  connectorDetail,
   connectorDirectory,
   curatedDirectory,
   curatedEntries,
@@ -22,6 +24,7 @@ import {
   listingById,
   listingForUrl,
   normalize,
+  safeMarkdown,
 } from '../src/integrations/mcp-directory.js';
 import { connectorIcon, mcpHost } from '@pocket-agent/core';
 import { registryIcon, registryIconPath } from '../src/integrations/connector-identities.js';
@@ -308,7 +311,15 @@ async function route(integrations: IntegrationMirror[] = [], env: Record<string,
         ? { authorization: 'Bearer owner-session-token-0001', 'x-pocket-agent-client': 'mobile' }
         : { 'x-pocket-agent-client': 'mobile' },
     });
-  return { app, deviceId, get };
+  const detail = (id: string, query: string, auth = true) =>
+    app.inject({
+      method: 'GET',
+      url: `/connectors/${encodeURIComponent(id)}/detail?${query}`,
+      headers: auth
+        ? { authorization: 'Bearer owner-session-token-0001', 'x-pocket-agent-client': 'mobile' }
+        : { 'x-pocket-agent-client': 'mobile' },
+    });
+  return { app, deviceId, get, detail };
 }
 
 describe('GET /connectors', () => {
@@ -456,5 +467,69 @@ describe('Browse listings (servers from it are added trusted)', () => {
     expect(listingForUrl('https://evil.example.com/mcp')).toBeNull();
     expect(listingForUrl('not a url')).toBeNull();
     expect(listingById('mcp:does-not-exist')).toBeNull();
+  });
+});
+
+describe('connector detail pages', () => {
+  it('a community listing: its directory record (Notion: description, tools, links), categories by name', () => {
+    const d = connectorDetail(ctxWith() as never, PC, 'mcp:notion')!;
+    expect(ConnectorDetail.parse(d)).toBeTruthy();
+    expect(d.entry.id).toBe('mcp:notion');
+    expect(d.about).toMatch(/Key features/);
+    expect(d.signIn).toBe('required');
+    expect(d.added).toBe('2025-11-12');
+    expect(d.tools).toContain('notion-search');
+    expect(d.tools.length).toBeGreaterThan(20);
+    expect(d.links.documentation).toBe('https://developers.notion.com/docs/mcp');
+    expect(d.links.support).toBe('mailto:team@makenotion.com');
+    expect(d.categories.length).toBeGreaterThan(0);
+    for (const c of d.categories) expect(c.name).not.toBe('');
+  });
+
+  it('a verified connector: the entry as offered to this PC (with or without a directory record)', () => {
+    const d = connectorDetail(ctxWith() as never, PC, 'pa:gmail')!;
+    expect(d.entry.source).toBe('verified');
+    expect(d.signIn).toBe('required');
+    expect(ConnectorDetail.parse(d)).toBeTruthy();
+  });
+
+  it('every listing has a valid detail page', () => {
+    for (const { entry } of curatedDirectory().list)
+      expect(
+        ConnectorDetail.safeParse(connectorDetail(ctxWith() as never, PC, entry.id)).success,
+        entry.id,
+      ).toBe(true);
+  });
+
+  it('the publisher’s Markdown keeps only https and mailto links, and no images', () => {
+    expect(safeMarkdown('[Docs](https://x.dev/a) and [hi](mailto:a@b.co)')).toBe(
+      '[Docs](https://x.dev/a) and [hi](mailto:a@b.co)',
+    );
+    expect(
+      safeMarkdown('[click](javascript:alert(1)) [app](intent://x#Intent;end) [web](http://x.dev)'),
+    ).toBe('click app web');
+    expect(safeMarkdown('![logo](https://x.dev/l.png) <javascript:alert(1)> <https://x.dev>')).toBe(
+      'logo javascript:alert(1) <https://x.dev>',
+    );
+  });
+
+  it('an unknown entry, or community listings switched off: none', () => {
+    expect(connectorDetail(ctxWith() as never, PC, 'mcp:no-such-listing')).toBeNull();
+    expect(connectorDetail(ctxWith() as never, PC, 'pa:no-such-connector')).toBeNull();
+    expect(connectorDetail(ctxWith({ CONNECTOR_DIRECTORY: 'off' }) as never, PC, 'mcp:notion')).toBeNull();
+  });
+
+  it('GET /connectors/:id/detail: the owner gets it; session, own PC and a valid id are required', async () => {
+    const r = await route();
+    const ok = await r.detail('mcp:notion', `deviceId=${r.deviceId}`);
+    expect(ok.statusCode).toBe(200);
+    expect(ok.headers['cache-control']).toBe('private, max-age=600');
+    expect(ConnectorDetail.parse(ok.json()).entry.title).toBe('Notion');
+    expect((await r.detail('mcp:notion', `deviceId=${r.deviceId}`, false)).statusCode).toBe(401);
+    expect((await r.detail('mcp:notion', `deviceId=${randomUUID()}`)).statusCode).toBe(404);
+    expect((await r.detail('mcp:no-such-listing', `deviceId=${r.deviceId}`)).statusCode).toBe(404);
+    expect((await r.detail('../etc', `deviceId=${r.deviceId}`)).statusCode).toBe(400);
+    expect((await r.detail('mcp:notion', 'deviceId=not-a-uuid')).statusCode).toBe(400);
+    await r.app.close();
   });
 });

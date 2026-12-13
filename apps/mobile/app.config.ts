@@ -20,7 +20,7 @@ const config: ExpoConfig = {
   name: cryptoCheck ? 'PA Encryption Check' : 'Pocket Agent',
   slug: 'pocket-agent',
   owner: 'pocket-agents-team',
-  version: '2.8.1',
+  version: '2.8.2',
   orientation: 'portrait',
   icon: './assets/images/icon.png',
   scheme: cryptoCheck ? 'pocketagentcheck' : 'pocketagent',
@@ -31,15 +31,19 @@ const config: ExpoConfig = {
   },
   android: {
     package: cryptoCheck ? 'com.mrcodium.pocketagent.cryptocheck' : 'com.mrcodium.pocketagent',
-    versionCode: 16,
+    versionCode: 17,
     // Firebase config for push (Firebase console → project settings → the Android app). Locally:
     // GOOGLE_SERVICES_JSON=./google-services.json; on EAS: a file environment variable of that name.
     ...(process.env.GOOGLE_SERVICES_JSON && !cryptoCheck
       ? { googleServicesFile: process.env.GOOGLE_SERVICES_JSON }
       : {}),
+    // The logo (brand/pa-logo.svg, rendered by brand/render-logo.mjs): its mark over the tile's own gradient,
+    // and the mark alone for Android 13+ themed icons.
     adaptiveIcon: {
-      backgroundColor: BRAND,
+      backgroundColor: '#000000',
+      backgroundImage: './assets/images/adaptive-background.png',
       foregroundImage: './assets/images/adaptive-foreground.png',
+      monochromeImage: './assets/images/adaptive-monochrome.png',
     },
     softwareKeyboardLayoutMode: 'resize',
     // Installing a new version of this app from inside it (Profile → Update): Android still asks

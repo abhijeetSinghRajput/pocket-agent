@@ -31,6 +31,8 @@ import {
  */
 
 const T = 19.7;
+/** Extra seconds the full logo (tile, P and triangle) holds before each loop: 1.6 s → 3.1 s. */
+const HOLD = 1.5;
 const TAU = Math.PI * 2;
 const clamp = (x: number, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
@@ -127,7 +129,8 @@ function Loop({ size }: { size: number }) {
       if (last && now - last < 33) return;
       last = now;
       if (!start) start = now;
-      const t = ((now - start) / 1000) % T;
+      // The loop is T long, plus HOLD seconds of the still logo (t = 0) before it starts again.
+      const t = Math.max(0, (((now - start) / 1000) % (T + HOLD)) - HOLD);
       if (t < lastT) {
         pip = new PipModel('idle', 'neutral');
         next = 0;

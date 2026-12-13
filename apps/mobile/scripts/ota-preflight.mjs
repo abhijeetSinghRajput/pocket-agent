@@ -19,6 +19,11 @@
 //                FORCEABLE no fingerprint is recorded for this version, on this PC (dist/) or with
 //                         the published APK: `--force` = "I checked the change since the APK is code
 //                         only". Never skips a fingerprint that is recorded and differs.
+//
+// A rollback (scripts/ota-rollback.mjs) publishes no code: a signed directive sends the phones of one
+// version back to the code inside their APK. It runs config, offline, stale, unpushed and version
+// (the version it targets must be the one phones install), skips dirty/lockfile/fingerprint because
+// nothing is bundled or shipped, and has nothing --force may skip: --force is refused.
 
 /** The only checks `--force` may skip, and what forcing them means. */
 export const FORCEABLE = Object.freeze({
@@ -41,7 +46,16 @@ export function parseArgs(argv) {
       throw new Error(`Unknown option ${a} (known: --force, --yes=<version>, --installed=<version>)`);
     else words.push(a);
   }
-  return { ...opts, message: words.join(' ').trim() || 'Update' };
+  return { ...opts, words, message: words.join(' ').trim() || 'Update' };
+}
+
+/** A release file's JSON (latest.json, manifest-<v>.json), or null. `gh(args)` returns stdout. */
+export function readReleaseJson(gh, repo, tag, file) {
+  try {
+    return JSON.parse(gh(['release', 'download', tag, '--repo', repo, '--pattern', file, '--output', '-']));
+  } catch {
+    return null;
+  }
 }
 
 /** The version and runtime version from app.config.ts, checked against package.json. */
@@ -113,7 +127,8 @@ export function gitState(git, { remote = 'origin', main = 'main' } = {}) {
 }
 
 /** The version this update is for, against the APK phones install and what the phone says. */
-export function versionCheck({ version, latestApk, installed }) {
+export function versionCheck({ version, latestApk, installed, what = 'update' }) {
+  const subject = what === 'rollback' ? `this rollback targets ${version}` : `this checkout is ${version}`;
   const problems = [];
   if (!latestApk)
     problems.push(problem('version', "Can't read the published APK's version (mobile-preview/latest.json)."));
@@ -121,13 +136,13 @@ export function versionCheck({ version, latestApk, installed }) {
     problems.push(
       problem(
         'version',
-        `Phones install ${latestApk.versionName} (mobile-preview/latest.json) but this checkout is ${version}: ` +
-          `an update for ${version} reaches none of them. Check out the code of ${latestApk.versionName}, or release the ${version} APK first.`,
+        `Phones install ${latestApk.versionName} (mobile-preview/latest.json) but ${subject}: ` +
+          `it reaches none of them. Target ${latestApk.versionName}, or release the ${version} APK first.`,
       ),
     );
   if (installed !== undefined && installed !== version)
     problems.push(
-      problem('version', `The phone runs ${installed} (--installed) but this update is for ${version}.`),
+      problem('version', `The phone runs ${installed} (--installed) but this ${what} is for ${version}.`),
     );
   return problems;
 }
@@ -174,9 +189,9 @@ export function decide(problems, force) {
   return { blocking, bypassed };
 }
 
-export function refusal(blocking) {
+export function refusal(blocking, what = 'Update') {
   return (
-    `Update not published: ${blocking.length} check(s) failed.\n` +
+    `${what} not published: ${blocking.length} check(s) failed.\n` +
     blocking
       .map((p) => `  [${p.id}] ${p.message}${p.forceable ? ' (--force may skip this one)' : ''}`)
       .join('\n')
@@ -208,15 +223,65 @@ export function summary(s) {
  * Publishing needs an explicit yes: typing the version at the prompt, or `--yes=<version>` when
  * there is no terminal. `ask(question)` returns the typed answer.
  */
-export async function confirm({ version, yes, interactive, ask }) {
+export async function confirm({
+  version,
+  yes,
+  interactive,
+  ask,
+  phrase = version,
+  action = 'publish this update',
+}) {
   if (yes !== undefined) {
-    if (yes !== version)
-      throw new Error(`--yes=${yes} doesn't match the version being published (${version}).`);
+    if (yes !== phrase) throw new Error(`--yes=${yes} doesn't match: it must be ${phrase} (for ${version}).`);
     return;
   }
-  if (!interactive) throw new Error(`No terminal to confirm in: pass --yes=${version} to publish.`);
-  const answer = (await ask(`Type ${version} to publish this update (anything else cancels): `)).trim();
-  if (answer !== version) throw new Error('Cancelled: nothing was published.');
+  if (!interactive) throw new Error(`No terminal to confirm in: pass --yes=${phrase} to ${action}.`);
+  const answer = (await ask(`Type ${phrase} to ${action} (anything else cancels): `)).trim();
+  if (answer !== phrase) throw new Error('Cancelled: nothing was published.');
+}
+
+// ── Rollback
+
+/** What a rollback must type back (or pass as --yes=): never the same as an update's. */
+export const rollbackPhrase = (version) => `rollback-${version}`;
+
+/**
+ * A rollback's checks. `words` are the command's words (at most a version; app.config.ts's when
+ * none); config, state and latestApk come from releaseConfig, gitState and latest.json.
+ */
+export function rollbackPreflight({ words, config, state, latestApk, installed, force }) {
+  const problems = [...config.problems, ...state.problems];
+  if (words.length > 1)
+    problems.push(problem('usage', `A rollback takes at most a version, not "${words.join(' ')}".`));
+  const target = words[0] ?? config.version;
+  if (!target) problems.push(problem('usage', 'Which version? None given and none in app.config.ts.'));
+  else problems.push(...versionCheck({ version: target, latestApk, installed, what: 'rollback' }));
+  if (force)
+    problems.push(
+      problem(
+        'force',
+        'A rollback has no check --force may skip: run it without --force once the checks pass.',
+      ),
+    );
+  return { target, ...decide(problems, force) };
+}
+
+/** What a rollback is about to do, before anyone confirms it. */
+export function rollbackSummary(s) {
+  const rows = [
+    ['Action', `roll phones on ${s.target} back to the code inside their APK (rollBackToEmbedded)`],
+    [
+      'Rollback source',
+      `the ${s.target} APK's embedded code${s.apkCommit ? `, built from ${s.apkCommit}` : ''} (nothing new is published)`,
+    ],
+    ['Target version', `${s.target} (runtime version, policy appVersion)`],
+    ['Channel', `release ${s.channel}, manifest-${s.target}.json`],
+    ['Phones install', s.installedApk ?? 'unknown'],
+    ['Replaces', s.replaces ?? 'nothing (no update published for this version)'],
+    ['From', `${s.branch} at ${s.commit}${s.remoteRefs?.length ? ` (on ${s.remoteRefs.join(', ')})` : ''}`],
+  ];
+  const w = Math.max(...rows.map(([k]) => k.length));
+  return ['Rollback:', ...rows.map(([k, v]) => `  ${k.padEnd(w)}  ${v}`)].join('\n');
 }
 
 const lines = (s) =>

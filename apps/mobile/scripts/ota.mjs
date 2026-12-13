@@ -35,6 +35,7 @@ import {
   gitState,
   guard,
   parseArgs,
+  readReleaseJson,
   refusal,
   releaseConfig,
   summary,
@@ -73,16 +74,8 @@ const readJson = (text) => {
     return null;
   }
 };
-const fromRelease = (tag, file) => {
-  try {
-    return gh(['release', 'download', tag, '--repo', REPO, '--pattern', file, '--output', '-'], {
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-  } catch {
-    return null;
-  }
-};
-const latestApk = readJson(fromRelease('mobile-preview', 'latest.json') ?? '');
+const quietGh = (a) => gh(a, { stdio: ['ignore', 'pipe', 'pipe'] });
+const latestApk = readReleaseJson(quietGh, REPO, 'mobile-preview', 'latest.json');
 const versionProblems = version ? versionCheck({ version, latestApk, installed: opts.installed }) : [];
 const recordFile = path.join(root, 'dist', `native-fingerprint-${version}.json`);
 const current = nativeFingerprint();
@@ -106,7 +99,7 @@ const { blocking, bypassed } = decide(
 if (blocking.length) throw new Error(refusal(blocking));
 
 // What this update replaces (read only): the manifest now published for this version.
-const previous = readJson(fromRelease(MANIFESTS, `manifest-${version}.json`) ?? '');
+const previous = readReleaseJson(quietGh, REPO, MANIFESTS, `manifest-${version}.json`);
 const previousBody = previous?.body ? readJson(previous.body) : null;
 console.log(
   summary({

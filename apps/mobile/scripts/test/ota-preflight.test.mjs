@@ -1,5 +1,5 @@
-// The over-the-air update's preflight (scripts/ota-preflight.mjs): stale checkouts, wrong versions,
-// uncommitted code, and what --force may and may not skip. Git cases run against real throwaway
+// The over-the-air update's and rollback's preflight (scripts/ota-preflight.mjs): stale checkouts,
+// wrong versions, uncommitted code, and what --force may and may not skip. Git cases run against real throwaway
 // repositories (a bare "origin" and clones of it), nothing touches the network or the releases.
 //
 //   npm run test:release
@@ -20,6 +20,9 @@ import {
   parseArgs,
   refusal,
   releaseConfig,
+  rollbackPhrase,
+  rollbackPreflight,
+  rollbackSummary,
   summary,
   versionCheck,
 } from '../ota-preflight.mjs';
@@ -297,6 +300,7 @@ describe('--force', () => {
       force: true,
       yes: undefined,
       installed: '2.8.2',
+      words: ['Fix', 'login'],
       message: 'Fix login',
     });
     assert.throws(() => parseArgs(['--forse', 'x']), /Unknown option --forse/);
@@ -342,5 +346,117 @@ describe('summary and confirmation', () => {
     await assert.rejects(confirm({ version: '2.8.2', interactive: false }), /--yes=2\.8\.2/);
     await assert.rejects(confirm({ version: '2.8.2', yes: '2.7.0', interactive: false }), /doesn't match/);
     await confirm({ version: '2.8.2', yes: '2.8.2', interactive: false });
+  });
+});
+
+describe('rollback', () => {
+  const config = releaseConfig(CONFIG, '2.8.2');
+  const current = () => gitState(gitIn(world().clone('me')));
+  const run = (over = {}) =>
+    rollbackPreflight({
+      words: [],
+      config,
+      state: current(),
+      latestApk: APK,
+      installed: undefined,
+      force: false,
+      ...over,
+    });
+
+  it('passes for the version phones install, from a current, pushed checkout', () => {
+    const r = run();
+    assert.equal(r.target, '2.8.2');
+    assert.deepEqual(r.blocking, []);
+    assert.deepEqual(run({ words: ['2.8.2'] }).blocking, []);
+  });
+
+  it('refuses a version phones do not install (rolling back 2.7.0 while phones run 2.8.2)', () => {
+    const r = run({ words: ['2.7.0'] });
+    assert.deepEqual(ids(r.blocking), ['version']);
+    assert.match(r.blocking[0].message, /this rollback targets 2\.7\.0/);
+  });
+
+  it('refuses when the phone (--installed) runs another version', () => {
+    assert.deepEqual(ids(run({ installed: '2.8.1' }).blocking), ['version']);
+  });
+
+  it('refuses a stale checkout', () => {
+    const w = world();
+    const me = w.clone('me');
+    w.commit(w.seed, 'app.ts', 'newer');
+    assert.deepEqual(ids(run({ state: gitState(gitIn(me)) }).blocking), ['stale']);
+  });
+
+  it('refuses an unpushed commit, and an unreachable origin', () => {
+    const w = world();
+    const me = w.clone('me');
+    w.commit(me, 'app.ts', 'local only', false);
+    assert.deepEqual(ids(run({ state: gitState(gitIn(me)) }).blocking), ['unpushed']);
+    sh(me, 'remote', 'set-url', 'origin', path.join(scratch, 'gone.git'));
+    assert.deepEqual(ids(run({ state: gitState(gitIn(me)) }).blocking), ['offline']);
+  });
+
+  it('refuses a bad runtime policy and more than a version', () => {
+    const bad = releaseConfig(CONFIG.replace("'appVersion'", "'fingerprint'"), '2.8.2');
+    assert.ok(ids(run({ config: bad }).blocking).includes('config'));
+    assert.deepEqual(ids(run({ words: ['2.8.2', 'now'] }).blocking), ['usage']);
+  });
+
+  it('does not check fingerprints or the working tree: it ships no code', () => {
+    const w = world();
+    const me = w.clone('me');
+    writeFileSync(path.join(me, 'apps', 'mobile', 'app.ts'), 'uncommitted');
+    const r = run({ state: gitState(gitIn(me)), latestApk: { ...APK, fingerprint: undefined } });
+    assert.deepEqual(r.blocking, []);
+  });
+
+  describe('--force', () => {
+    it('is refused even when every check passes', () => {
+      const r = run({ force: true });
+      assert.deepEqual(ids(r.blocking), ['force']);
+      assert.deepEqual(r.bypassed, []);
+    });
+
+    it('bypasses nothing: stale, unpushed, version and installed checks all still block', () => {
+      const w = world();
+      const me = w.clone('me');
+      w.commit(w.seed, 'app.ts', 'newer');
+      w.commit(me, 'app.ts', 'mine', false);
+      const r = run({ state: gitState(gitIn(me)), words: ['2.7.0'], installed: '2.8.1', force: true });
+      assert.deepEqual(ids(r.blocking).sort(), ['force', 'stale', 'unpushed', 'version', 'version'].sort());
+      assert.deepEqual(r.bypassed, []);
+      assert.match(refusal(r.blocking, 'Rollback'), /^Rollback not published: 5 check\(s\) failed/);
+    });
+  });
+
+  it('shows the rollback source, target version and channel', () => {
+    const text = rollbackSummary({
+      target: '2.8.2',
+      apkCommit: 'abc123',
+      channel: 'ota-updates',
+      installedApk: '2.8.2',
+      replaces: 'Fix login (2026-12-13T19:26:25Z)',
+      branch: 'main',
+      commit: 'c0ffee',
+      remoteRefs: ['origin/main'],
+    });
+    for (const line of [
+      /Action\s+roll phones on 2\.8\.2 back to the code inside their APK \(rollBackToEmbedded\)/,
+      /Rollback source\s+the 2\.8\.2 APK's embedded code, built from abc123 \(nothing new is published\)/,
+      /Target version\s+2\.8\.2/,
+      /Channel\s+release ota-updates, manifest-2\.8\.2\.json/,
+      /Replaces\s+Fix login/,
+      /From\s+main at c0ffee \(on origin\/main\)/,
+    ])
+      assert.match(text, line);
+  });
+
+  it("needs rollback-<version> typed back; an update's confirmation does not count", async () => {
+    const base = { version: '2.8.2', phrase: rollbackPhrase('2.8.2'), action: 'publish this rollback' };
+    await confirm({ ...base, interactive: true, ask: async () => 'rollback-2.8.2' });
+    await assert.rejects(confirm({ ...base, interactive: true, ask: async () => '2.8.2' }), /Cancelled/);
+    await assert.rejects(confirm({ ...base, yes: '2.8.2', interactive: false }), /must be rollback-2\.8\.2/);
+    await assert.rejects(confirm({ ...base, interactive: false }), /--yes=rollback-2\.8\.2/);
+    await confirm({ ...base, yes: 'rollback-2.8.2', interactive: false });
   });
 });

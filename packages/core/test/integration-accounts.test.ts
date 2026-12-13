@@ -9,6 +9,7 @@ import {
   groupConnections,
   isReadOnlyTool,
   labelProblem,
+  neverConnected,
   providerOf,
   pushIntegrationName,
   rollupStatus,
@@ -128,6 +129,56 @@ describe('groupConnections', () => {
       ['github', 1],
       ['gmail', 1],
     ]);
+  });
+});
+
+describe('a connection never signed in is not an account (cancelled sign-in, live 2026-12-13)', () => {
+  const fresh = mirror({ google: { signedIn: false, email: null } });
+
+  it('a Google connection added but never signed in', () => {
+    expect(neverConnected(fresh)).toBe(true);
+    const [g] = groupConnections([fresh], { now: NOW });
+    expect(g!.activeCount).toBe(0);
+    expect(g!.countText).toBe('Not set up yet');
+    expect(g!.connections).toHaveLength(1);
+  });
+
+  it('signed in, or one that worked before (tools, a last good connection), still counts', () => {
+    expect(neverConnected(mirror({}))).toBe(false);
+    const tool = { name: 't', policy: 'ask' as const, sensitive: false, readOnly: true, changed: false };
+    expect(neverConnected(mirror({ google: { signedIn: false, email: null }, tools: [tool] }))).toBe(false);
+    expect(
+      neverConnected(
+        mirror({ google: { signedIn: false, email: null }, lastOkAt: new Date(NOW).toISOString() }),
+      ),
+    ).toBe(false);
+  });
+
+  it('a server with its own sign-in, never signed in and no key; a key set counts', () => {
+    const signIn = {
+      method: 'browser' as const,
+      host: 'mcp.notion.com',
+      signedIn: false,
+      account: null,
+      scopes: [],
+      pending: false,
+    };
+    const conn = {
+      kind: 'oauth' as const,
+      signIn,
+      signInUnavailable: null,
+      failure: null,
+      serverDocs: null,
+      checkedAt: null,
+    };
+    const notion = mirror({
+      auth: 'none' as never,
+      google: undefined,
+      connection: conn as never,
+      template: 'remote',
+    });
+    expect(neverConnected(notion)).toBe(true);
+    expect(neverConnected({ ...notion, secrets: [{ name: 'Authorization', set: true }] })).toBe(false);
   });
 });
 

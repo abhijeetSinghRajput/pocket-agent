@@ -10,6 +10,7 @@ import {
   hasSensitiveTools,
   integrationErrorMessage,
   isPendingSetup,
+  neverConnected,
   providerOf,
   integrationStatus,
   managedOnPc,
@@ -303,11 +304,32 @@ export function IntegrationDetailScreen({
         }),
       );
     });
+  /**
+   * Sign-in cancelled for a connector added just now (opened with `connect`) that never connected: it isn't added at
+   * all. It is removed and the screen closes, so no "Needs sign-in" account is left behind. Returns whether it was.
+   */
+  const dropUnfinished = async () => {
+    if (!connect || !neverConnected(i)) return false;
+    try {
+      await friendly(() => actions.remove(i.id));
+    } catch {
+      return false; // left as it is: it shows as not set up, and can be signed in or removed later
+    }
+    toast({ title: `${service} wasn't added: sign-in was cancelled`, key: 'integration-signin' });
+    if (!siblings.some((account) => !setupExpired(account)))
+      router.dismissTo({ pathname: '/devices/[id]/integrations', params: { id: deviceId } });
+    else router.back();
+    return true;
+  };
   /** After a browser sign-in: connected (say so), cancelled (nothing to say), or an older server's flow. */
   const finishBrowserSignIn = async (r: BrowserSignInResult<unknown>) => {
     if (r.kind === 'done')
       toast({ title: `Connected to ${service}`, tone: 'success', key: 'integration-signin' });
-    if (r.kind !== 'cancelled') await refresh();
+    if (r.kind === 'cancelled') {
+      await dropUnfinished();
+      return;
+    }
+    await refresh();
   };
   // A custom server that is really a registry connector (M8.3 `suggestedConnector`): switch in place, then sign in.
   const suggested = i.connection?.suggestedConnector
@@ -873,7 +895,10 @@ export function IntegrationDetailScreen({
         onClose={() => setDeviceStart(null)}
         onCancel={() => {
           setDeviceStart(null);
-          void act('cancel', () => actions.oauthCancel(i.id));
+          void act('cancel', async () => {
+            await actions.oauthCancel(i.id);
+            await dropUnfinished();
+          });
         }}
         onNewCode={() => void act('signin', async () => setDeviceStart(await actions.deviceSignIn(i.id)))}
       />

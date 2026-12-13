@@ -96,6 +96,20 @@ export const SETUP_TTL_MS = 24 * 60 * 60 * 1000;
 
 export const isPendingSetup = (m: Pick<IntegrationMirror, 'setup'>) => m.setup?.state === 'pending';
 
+/**
+ * Added but never signed in or connected: no tools ever listed, no successful connection, and its sign-in (Google, or
+ * the server's own) not done, no key set. It is not an account yet: not counted, nor shown as one, until it connects.
+ * (A connection that worked before and was signed out still counts: it has tools or a last good connection.)
+ */
+export function neverConnected(
+  m: Pick<IntegrationMirror, 'setup' | 'tools' | 'lastOkAt' | 'auth' | 'google' | 'connection' | 'secrets'>,
+): boolean {
+  if (isPendingSetup(m) || m.tools.length > 0 || m.lastOkAt) return false;
+  if (m.auth === 'google') return !m.google?.signedIn;
+  const c = m.connection;
+  return c?.kind === 'oauth' && !!c.signIn && !c.signIn.signedIn && !m.secrets.some((s) => s.set);
+}
+
 /** A pending connection past its 24 hours (the PC removes it; until then nothing may use or change it). */
 export function setupExpired(m: Pick<IntegrationMirror, 'setup'>, now = Date.now()): boolean {
   if (!isPendingSetup(m)) return false;
@@ -209,8 +223,10 @@ export function groupConnections(
   for (const [provider, list] of byProvider) {
     const settings = opts.providers?.[provider];
     const defaultId = settings?.defaultConnectionId ?? null;
-    const active = list.filter((m) => !isPendingSetup(m));
-    const pending = list.filter(isPendingSetup);
+    // Unfinished: a pending "Add account", or one added but never signed in (cancelled sign-in, say).
+    const unfinished = (m: IntegrationMirror) => isPendingSetup(m) || neverConnected(m);
+    const active = list.filter((m) => !unfinished(m));
+    const pending = list.filter(unfinished);
     const byTitle = (a: IntegrationMirror, b: IntegrationMirror) =>
       connectionTitle(a).localeCompare(connectionTitle(b));
     active.sort((a, b) => {

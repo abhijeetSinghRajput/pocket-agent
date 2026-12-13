@@ -9,6 +9,7 @@ import { ConnectStatus, ConnectSteps, type ConnectMode } from '@/components/devi
 import { usePairing } from '@/components/devices/use-pairing';
 import { useSmoothTheme } from '@/components/theme';
 import { Button } from '@/components/ui/button';
+import { Pip } from '@/components/ui/pip';
 import { playSound } from '@/components/ui/sound';
 import { UserAvatar } from '@/components/user-avatar';
 import { useAuth } from '@/lib/auth';
@@ -88,6 +89,8 @@ function Welcome({ firstName, onStart }: { firstName: string | undefined; onStar
   return (
     <div className="stagger">
       <div className="border-t pt-8">
+        {/* Meet Pip: it hatches, then settles in with a happy face. */}
+        <Pip size={96} state="hatch" face="happy" className="-mb-1 -ml-4" />
         <p className="text-xs font-semibold tracking-[0.12em] text-primary uppercase">Welcome aboard</p>
         <h1 className="mt-2 text-3xl leading-tight font-bold tracking-tight text-balance">
           {firstName ? `Hey, ${firstName}` : 'Hey there'}{' '}
@@ -158,7 +161,7 @@ function Welcome({ firstName, onStart }: { firstName: string | undefined; onStar
   );
 }
 
-/** The PC is online: a big tick that draws itself, then the way into the app. */
+/** The PC is online: Pip celebrates, then the way into the app. */
 function Connected({ device, onDone }: { device: DeviceDto; onDone: () => void }) {
   useEffect(() => playSound('success'), []);
   return (
@@ -166,22 +169,8 @@ function Connected({ device, onDone }: { device: DeviceDto; onDone: () => void }
       className="flex min-h-dvh flex-col items-center justify-center px-6 text-center"
       data-testid="onboarding-connected"
     >
-      <div className="relative grid size-32 place-items-center">
-        <span aria-hidden className="success-ring absolute inset-0 rounded-full bg-success/30" />
-        <span className="success-badge relative grid size-32 place-items-center rounded-full bg-success text-white shadow-[0_18px_50px_-12px_var(--success)]">
-          <svg viewBox="0 0 24 24" className="size-16" fill="none" aria-hidden>
-            <path
-              d="M5 12.5l4.5 4.5L19 7.5"
-              pathLength={1}
-              className="success-tick"
-              stroke="currentColor"
-              strokeWidth={2.6}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-        </span>
-      </div>
+      {/* Pip celebrates the pairing: a burst of dots, then a proud face. */}
+      <Pip size={150} state="burst" face="proud" />
       <h1 className="rise-in mt-9 text-3xl font-bold tracking-tight" style={{ animationDelay: '420ms' }}>
         Your PC is connected!
       </h1>

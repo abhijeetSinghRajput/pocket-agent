@@ -10,6 +10,7 @@ import {
   permissionMessage,
   projectedActivitySteps,
   tokensText,
+  type ExecutionPhase,
 } from '@pocket-agent/core';
 import {
   ChatActivityDetail,
@@ -26,7 +27,6 @@ import {
   ChevronDown,
   ChevronRight,
   CircleAlert,
-  CircleCheck,
   Clock,
   ExternalLink,
   Laptop,
@@ -44,7 +44,7 @@ import {
   type ReactNode,
 } from 'react';
 import { ConnectorIcon } from '@/components/devices/device-integrations';
-import { PixelSpinner } from '@/components/agents/pixel-spinner';
+import { Pip, type PipState } from '@/components/ui/pip';
 import { SentAttachments } from '@/components/agents/attachments';
 import { Markdown } from '@/components/agents/markdown';
 import { EmailCard } from '@/components/agents/email-card';
@@ -468,7 +468,13 @@ export function TypingIndicator({ kind, since }: { kind: 'working' | 'starting';
   const word = kind === 'starting' ? 'Starting' : 'Working';
   return (
     <div className="flex items-center gap-2 py-1 text-sm" role="status" data-testid="typing-indicator">
-      <PixelSpinner phase="thinking" />
+      {/* Pip hatches as a session starts, then melts into thinking dots. */}
+      <Pip
+        size={28}
+        state={kind === 'starting' ? 'hatch' : 'thinking'}
+        after="thinking"
+        className="-my-1.5 -ml-1"
+      />
       <span className="shimmer-text font-medium" aria-hidden>
         {word}…
       </span>
@@ -594,7 +600,9 @@ function ActivityRow({ item }: { item: Of<'activity'> }) {
         onClick={() => setOpen(true)}
         className="flex max-w-full items-center gap-1.5 rounded-md py-1 text-left text-sm text-muted-foreground hover:text-foreground"
       >
-        {indicator && <PixelSpinner phase={indicator.phase} size={14} />}
+        {indicator && (
+          <Pip size={24} state={PHASE_PIP[indicator.phase]} after="thinking" className="-my-1.5 -ml-1" />
+        )}
         {item.connectors?.map((handle) => {
           const connection = connections.get(handle);
           const name = connection?.name ?? connectorHandleName(handle);
@@ -823,6 +831,37 @@ export function ChatMessages({
  * Claude finished a turn: how long it took, the files it changed and the commands it ran, at a
  * glance (the steps themselves are above). A long file list folds.
  */
+/**
+ * Pip on a finished turn: proud when it all worked, confused when steps failed. A summary that has
+ * just arrived celebrates once (a burst of dots); history is simply there and stays still.
+ */
+function SummaryPip({ at, failed }: { at: string; failed: boolean }) {
+  const [fresh, setFresh] = useState(() => Date.now() - Date.parse(at) < 8000);
+  useEffect(() => {
+    if (!fresh) return;
+    const timer = window.setTimeout(() => setFresh(false), 3200);
+    return () => window.clearTimeout(timer);
+  }, [fresh]);
+  return (
+    <Pip
+      size={24}
+      face={failed ? 'confused' : 'proud'}
+      state={fresh && !failed ? 'burst' : 'idle'}
+      live={fresh}
+      className="-m-1"
+    />
+  );
+}
+
+/** Pip's pose for what a live run is doing: thinking dots, morphing while it works, "!" when it asks. */
+const PHASE_PIP: Record<ExecutionPhase, PipState> = {
+  thinking: 'thinking',
+  searching: 'working',
+  writing: 'working',
+  running: 'working',
+  asking: 'alert',
+};
+
 function TurnSummary({ item }: { item: Extract<ChatItem, { kind: 'summary' }> }) {
   const agent = useContext(AgentName);
   const [open, setOpen] = useState(false);
@@ -837,10 +876,7 @@ function TurnSummary({ item }: { item: Extract<ChatItem, { kind: 'summary' }> })
       className="rounded-xl border bg-card px-4 py-3 text-sm"
     >
       <div className="flex items-center gap-2">
-        <CircleCheck
-          className={cn('size-4 shrink-0', item.failed ? 'text-amber-500' : 'text-emerald-600')}
-          aria-hidden
-        />
+        <SummaryPip at={item.at} failed={item.failed > 0} />
         <span className="shrink-0 font-medium">Done in {first}</span>
         {rest.length > 0 && <span className="truncate text-muted-foreground">· {rest.join(' · ')}</span>}
       </div>

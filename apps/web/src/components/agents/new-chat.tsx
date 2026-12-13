@@ -34,6 +34,7 @@ import { NewSessionDialog, useDevices } from '@/components/agents/new-session-di
 import { ModelPicker, ModePicker } from '@/components/agents/remote-control';
 import { useMounted } from '@/components/theme';
 import { Button } from '@/components/ui/button';
+import { Pip } from '@/components/ui/pip';
 import { playSound } from '@/components/ui/sound';
 import { apiRequest } from '@/lib/api';
 import { getNewChatDraft, saveNewChatDraft } from '@/lib/drafts';
@@ -295,6 +296,14 @@ function NewChatIn({ deviceId, path, name }: { deviceId: string; path: string; n
               className="rise-in flex flex-1 flex-col justify-center gap-2.5 px-5 py-6 sm:px-8"
               style={{ animationDelay: `${Math.min(agents.length, 8) * 50}ms` }}
             >
+              {/* Pip naps while the PC is offline, watches the message box while you type. */}
+              <Pip
+                size={88}
+                state={device && device.status !== 'Online' ? 'sleep' : 'idle'}
+                face={locked ? 'confused' : text.trim() ? 'attentive' : 'neutral'}
+                gaze={text.trim() && !locked ? { nx: 0, ny: 0.9 } : null}
+                className="-mb-1.5 -ml-3.5"
+              />
               <h2 className="overflow-hidden text-2xl font-semibold tracking-tight">
                 <span key={title} className="roll-in block">
                   {title}

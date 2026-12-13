@@ -36,6 +36,8 @@ const light = {
   bubbleOutLink: '#9a3d0a',
   bubbleMeta: '#645048',
   toolLink: '#0465af',
+  /** Pip, the mascot: the brand orange (its clay light and shade are derived from it). */
+  mascot: '#ee6a1b',
   code: '#f6f7f9',
   overlay: 'rgba(10, 10, 12, 0.45)',
   hlKeyword: '#cf222e',
@@ -78,6 +80,7 @@ const dark: typeof light = {
   bubbleOutLink: '#f6b48c',
   bubbleMeta: '#d3c0b1',
   toolLink: '#68b5f5',
+  mascot: '#f67f2f',
   code: '#141414',
   overlay: 'rgba(0, 0, 0, 0.6)',
   hlKeyword: '#ff7b72',

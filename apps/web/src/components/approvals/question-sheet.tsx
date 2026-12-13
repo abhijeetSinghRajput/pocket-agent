@@ -11,6 +11,7 @@ import type { AskedQuestion } from '@/lib/chat';
 import { mmss } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { Linked } from '@/components/ui/linked-text';
+import { Pip } from '@/components/ui/pip';
 
 const NO_PICK: Pick = { labels: [], other: '' };
 const OTHER = '\u0000other';
@@ -93,7 +94,9 @@ function QuestionBlock({
     <fieldset disabled={disabled} className="min-w-0">
       <legend className="sr-only">{q.question}</legend>
       <div className="flex items-center justify-between gap-3">
-        <span className="text-xs font-semibold tracking-wide text-primary uppercase">
+        {/* Pip tilts its head: it needs a decision from you. */}
+        <Pip size={30} face="curious" className="-my-2 -ml-1.5 -mr-2" />
+        <span className="flex-1 text-xs font-semibold tracking-wide text-primary uppercase">
           {q.header || 'Claude is asking'}
         </span>
         {timer}

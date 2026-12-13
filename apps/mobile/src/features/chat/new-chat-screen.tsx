@@ -49,6 +49,7 @@ import { dur, ease, enter, exit, layout } from '@/lib/motion';
 import { alpha, fonts, radius, useTheme } from '@/lib/theme';
 import { buzz, IconButton, T, thud } from '@/ui/core';
 import { Notice, Roll } from '@/ui/feedback';
+import { Pip } from '@/ui/pip';
 
 const fetchCommand = (id: string) => apiRequest(`/commands/${id}`, CommandResponse).then((r) => r.command);
 
@@ -295,6 +296,15 @@ export function NewChatScreen({ deviceId, path, name }: { deviceId: string; path
                   gap: 10,
                 }}
               >
+                {/* Pip naps while the PC is offline, watches the message box while you type. */}
+                <View style={{ marginLeft: -14, marginBottom: -6 }}>
+                  <Pip
+                    size={88}
+                    state={device && device.status !== 'Online' ? 'sleep' : 'idle'}
+                    face={locked ? 'confused' : text.trim() ? 'attentive' : 'neutral'}
+                    gaze={text.trim() && !locked ? { nx: 0, ny: 0.9 } : null}
+                  />
+                </View>
                 <View accessibilityRole="header">
                   <Roll text={`What should ${agentName(agent)} do?`} variant="title" />
                 </View>

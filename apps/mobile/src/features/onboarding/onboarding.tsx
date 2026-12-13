@@ -12,7 +12,7 @@ import { ease, enter, exit } from '@/lib/motion';
 import { alpha, radius, useTheme } from '@/lib/theme';
 import { playSound } from '@/lib/sound';
 import { Avatar, Button, buzz, Divider, IconTile, Press, Spinner, T } from '@/ui/core';
-import { SuccessTick } from '@/ui/feedback';
+import { Pip } from '@/ui/pip';
 import { Sheet } from '@/ui/sheet';
 
 const STEPS = [
@@ -127,6 +127,10 @@ function Welcome({ firstName, onStart }: { firstName: string | undefined; onStar
       <Animated.View entering={enter.rise(0)}>
         <Divider />
         <View style={{ paddingTop: 32, gap: 8 }}>
+          {/* Meet Pip: it hatches, then settles in with a happy face. */}
+          <View style={{ marginLeft: -16, marginBottom: -4 }}>
+            <Pip size={96} state="hatch" face="happy" />
+          </View>
           <T variant="overline" tone="primary">
             WELCOME ABOARD
           </T>
@@ -293,7 +297,8 @@ function Connected({ device, onDone }: { device: DeviceDto; onDone: () => void }
       testID="onboarding-connected"
       style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24 }}
     >
-      <SuccessTick size={128} />
+      {/* Pip celebrates the pairing: a burst of dots, then a proud face. */}
+      <Pip size={150} state="burst" face="proud" />
       <Animated.View entering={riseAfter(420)}>
         <T variant="display" center accessibilityRole="header" style={{ marginTop: 36 }}>
           Your PC is connected!

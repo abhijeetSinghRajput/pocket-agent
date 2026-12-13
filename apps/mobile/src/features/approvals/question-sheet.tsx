@@ -17,6 +17,7 @@ import { alpha, fonts, radius, useTheme } from '@/lib/theme';
 import { buzz, Divider, Press, T, tap } from '@/ui/core';
 import { Notice } from '@/ui/feedback';
 import { Linked } from '@/ui/linked-text';
+import { Pip } from '@/ui/pip';
 import { rememberAnswers } from './answered';
 import { AnswerButtons, BigButton, CountdownInline, OptionMark, SentNote, SheetFrame } from './parts';
 import {
@@ -184,6 +185,10 @@ function QuestionBlock({
   return (
     <View accessibilityLabel={q.question} style={{ minWidth: 0 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+        {/* Pip tilts its head: it needs a decision from you. */}
+        <View style={{ marginVertical: -8, marginLeft: -6, marginRight: -8 }}>
+          <Pip size={32} face="curious" />
+        </View>
         <T
           variant="overline"
           tone="primary"

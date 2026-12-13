@@ -6,6 +6,7 @@ import { Check, CheckCheck, Clock, X } from 'lucide-react';
 import { useState } from 'react';
 import { describeRequest, readableInput, useCountdown } from '@/components/approvals/approval-card';
 import { Button } from '@/components/ui/button';
+import { Pip } from '@/components/ui/pip';
 import { shellTokens } from '@/components/ui/command-line';
 import { apiRequest } from '@/lib/api';
 import { agentName, requestTarget } from '@/lib/chat';
@@ -59,7 +60,9 @@ export function PermissionSheet({
     >
       <div className="flex flex-col overflow-y-auto px-4 pt-4 pb-2">
         <div className="flex items-center justify-between gap-3">
-          <span className="text-xs font-semibold tracking-wide text-warning uppercase">
+          {/* Pip turns into a "!" for each new request, then waits with a shy face. */}
+          <Pip key={approval.id} size={30} state="alert" face="shy" className="-my-2 -ml-1.5 -mr-2" />
+          <span className="flex-1 text-xs font-semibold tracking-wide text-warning uppercase">
             Permission needed{more > 0 ? ` · ${more} more waiting` : ''}
           </span>
           <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground tabular-nums">

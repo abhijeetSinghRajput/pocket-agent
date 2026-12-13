@@ -24,6 +24,7 @@ import {
   tokensText,
   type AskedQuestion,
   type ChatItem,
+  type ExecutionPhase,
 } from '@pocket-agent/core';
 import { ChatActivityDetail, type CommandStatus } from '@pocket-agent/protocol';
 import { useQuery } from '@tanstack/react-query';
@@ -38,7 +39,6 @@ import {
   ChevronDown,
   ChevronRight,
   CircleAlert,
-  CircleCheck,
   Clock,
   Copy as CopyIcon,
   ExternalLink,
@@ -100,7 +100,6 @@ import { ConnectorMarks } from '@/features/chat/chat-connectors';
 import { MatchAnchor, SearchQuery, useMark } from '@/features/chat/search-mark';
 import { Markdown } from '@/features/chat/markdown';
 import { StreamingReply } from '@/features/chat/streaming-reply';
-import { PixelSpinner } from '@/features/chat/pixel-spinner';
 import { useSentAnswers } from '@/features/approvals/answered';
 import { EmailCard } from '@/features/chat/email-card';
 import { SelectTextSheet } from '@/features/chat/select-text-sheet';
@@ -110,6 +109,7 @@ import { alpha, fonts, radius, useTheme, type Colors } from '@/lib/theme';
 import { CopyIconButton } from '@/ui/copy';
 import { CodeBlock } from '@/ui/code-block';
 import { LabelSeparator } from '@/ui/separator';
+import { Pip, type PipState } from '@/ui/pip';
 import { Sheet } from '@/ui/sheet';
 import { Button, Divider, Dot, Press, T, thud } from '@/ui/core';
 
@@ -1249,6 +1249,21 @@ function ShimmerLabel({ text }: { text: string }) {
 
 export type TypingKind = 'working' | 'starting' | 'sending';
 
+const TYPING_PIP: Record<TypingKind, PipState> = {
+  sending: 'wink',
+  starting: 'hatch',
+  working: 'thinking',
+};
+
+/** Pip's pose for what a live run is doing: thinking dots, morphing while it works, "!" when it asks. */
+const PHASE_PIP: Record<ExecutionPhase, PipState> = {
+  thinking: 'thinking',
+  searching: 'working',
+  writing: 'working',
+  running: 'working',
+  asking: 'alert',
+};
+
 /**
  * "Churning… (12s)": the pixel spinner, a verb typed over the last one every few seconds and
  * shimmering text while the agent works. All the ticking lives here, so the conversation itself
@@ -1309,7 +1324,10 @@ export function TypingIndicator({ kind, since }: { kind: TypingKind; since: stri
       testID="typing-indicator"
       style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4 }}
     >
-      <PixelSpinner phase="thinking" />
+      {/* Pip winks as a message goes, hatches as a session starts, then melts into thinking dots. */}
+      <View style={{ marginVertical: -6, marginLeft: -4 }}>
+        <Pip size={30} state={TYPING_PIP[kind]} after="thinking" />
+      </View>
       <ShimmerText text={word} cursor={kind === 'starting' ? null : cursor} />
       <T variant="caption" tone="muted" style={{ fontVariant: ['tabular-nums'] }}>
         ({elapsed(now - start)})
@@ -1611,7 +1629,11 @@ function ActivityRow({ item }: { item: Of<'activity'> }) {
         style={{ flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', paddingVertical: 6, gap: 6 }}
       >
         {/* One quiet line, as in ChatGPT or Claude: what it did, and a way in. */}
-        {indicator && <PixelSpinner phase={indicator.phase} size={14} />}
+        {indicator && (
+          <View style={{ marginVertical: -6, marginLeft: -4 }}>
+            <Pip size={26} state={PHASE_PIP[indicator.phase]} after="thinking" />
+          </View>
+        )}
         <ConnectorMarks handles={connectors} size={18} />
         {/* The agent's words for what it is doing ("Run the tests"); else "Running code…", "Ran 2 commands". */}
         {indicator ? (
@@ -1687,6 +1709,29 @@ function splitPath(p: string): { name: string; dir: string } {
  * Claude finished a turn: how long it took, the files it changed and the commands it ran, at a
  * glance (the steps themselves are above). A long file list folds.
  */
+/**
+ * Pip on a finished turn: proud when it all worked, confused when steps failed. A summary that has
+ * just arrived celebrates once (a burst of dots); history is simply there and stays still.
+ */
+function SummaryPip({ at, failed }: { at: string; failed: boolean }) {
+  const [fresh, setFresh] = useState(() => Date.now() - Date.parse(at) < 8000);
+  useEffect(() => {
+    if (!fresh) return;
+    const timer = setTimeout(() => setFresh(false), 3200);
+    return () => clearTimeout(timer);
+  }, [fresh]);
+  return (
+    <View style={{ margin: -4 }}>
+      <Pip
+        size={24}
+        face={failed ? 'confused' : 'proud'}
+        state={fresh && !failed ? 'burst' : 'idle'}
+        live={fresh}
+      />
+    </View>
+  );
+}
+
 function TurnSummary({ item }: { item: Of<'summary'> }) {
   const agent = useContext(AgentName);
   const { c, dark } = useTheme();
@@ -1710,7 +1755,7 @@ function TurnSummary({ item }: { item: Of<'summary'> }) {
       }}
     >
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-        <CircleCheck size={16} color={item.failed ? c.warning : c.success} strokeWidth={2.4} />
+        <SummaryPip at={item.at} failed={item.failed > 0} />
         <T variant="smallMedium" style={{ flexShrink: 0 }}>
           Done in {first}
         </T>

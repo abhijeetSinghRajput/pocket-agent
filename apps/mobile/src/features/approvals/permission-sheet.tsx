@@ -7,6 +7,7 @@ import { layout } from '@/lib/motion';
 import { T } from '@/ui/core';
 import { Notice } from '@/ui/feedback';
 import { CodeBlock } from '@/ui/code-block';
+import { Pip } from '@/ui/pip';
 import { IntegrationDetails, IntegrationMark, IntegrationTitle } from './integration-details';
 import { CountdownInline, PermissionDecision, SheetFrame } from './parts';
 import {
@@ -47,6 +48,10 @@ export function PermissionSheet({
         <View
           style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}
         >
+          {/* Pip turns into a "!" for each new request, then waits with a shy face. */}
+          <View key={approval.id} style={{ marginVertical: -8, marginLeft: -6, marginRight: -8 }}>
+            <Pip size={32} state="alert" face="shy" />
+          </View>
           <T
             variant="overline"
             tone="warning"

@@ -57,8 +57,14 @@ export function cleanHttps(value: unknown): string | undefined {
 
 // ---------------------------------------------------------------- verified connectors
 
-/** Hosts of every active registry connector: community copies of them are folded into the verified entry. */
-export const FOLD_HOSTS: ReadonlySet<string> = new Set(ACTIVE_CONNECTORS.flatMap((d) => [...d.match.hosts]));
+/**
+ * Hosts of the registry connectors that Browse lists as verified (those with a catalog entry): a community copy of
+ * one is folded into the verified entry. A registry connector without one (Notion, Linear: there for its name and
+ * logo) has no verified entry, so its community listing stays; folding it hid the service altogether.
+ */
+export const FOLD_HOSTS: ReadonlySet<string> = new Set(
+  ACTIVE_CONNECTORS.filter((d) => d.catalog).flatMap((d) => [...d.match.hosts]),
+);
 
 function matches(search: string, ...fields: Array<string | undefined>): boolean {
   if (!search) return true;

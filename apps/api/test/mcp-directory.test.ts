@@ -96,6 +96,14 @@ describe('the hand-picked list', () => {
 
   it('leaves out copies of verified connectors’ own servers', () => {
     for (const { entry } of list) expect(FOLD_HOSTS.has(mcpHost(entry.remote!.url)!)).toBe(false);
+    // GitHub has a verified entry; its community copy is folded into it.
+    expect(FOLD_HOSTS.has('api.githubcopilot.com')).toBe(true);
+  });
+
+  it('keeps services the registry only names (no verified entry), such as Notion and Linear', () => {
+    const hosts = list.map(({ entry }) => mcpHost(entry.remote!.url));
+    expect(hosts).toContain('mcp.notion.com');
+    expect(hosts).toContain('mcp.linear.app');
   });
 
   it('groups list only categories that hold entries, with their counts', () => {
@@ -108,9 +116,9 @@ describe('the hand-picked list', () => {
   });
 
   it('without a search: "Most used first", the list’s own order', () => {
-    expect(titles(curatedEntries('').slice(0, 3))).toEqual(['Atlassian', 'Supabase', 'Vercel']);
-    // Slack, Notion… are verified connectors: their copies on the list are left out.
-    expect(titles(curatedEntries(''))).not.toContain('Slack');
+    expect(titles(curatedEntries('').slice(0, 3))).toEqual(['Notion', 'Atlassian', 'Supabase']);
+    // GitHub is a verified connector (listed first, from the catalog): its copy on the list is left out.
+    expect(curatedEntries('').map((e) => e.id)).not.toContain('mcp:github');
   });
 
   it('search is fuzzy: typos still find the service, best match first', () => {

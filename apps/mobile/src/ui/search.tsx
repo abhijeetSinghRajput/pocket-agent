@@ -10,15 +10,15 @@ export function SearchField({
   label = 'Search',
   placeholder = 'Search',
   testID,
-  outline,
+  large,
   ...input
 }: Omit<TextInputProps, 'value' | 'onChangeText'> & {
   value: string;
   onChangeText: (next: string) => void;
   /** What the field is for (read by screen readers). */
   label?: string;
-  /** A taller, outlined field (a screen's main search, like Browse connectors) instead of the filled pill. */
-  outline?: boolean;
+  /** A taller pill (a screen's main search, like Browse connectors), as in Claude's connector directory. */
+  large?: boolean;
 }) {
   const { c } = useTheme();
   return (
@@ -26,17 +26,15 @@ export function SearchField({
       style={{
         flexDirection: 'row',
         alignItems: 'center',
-        height: outline ? 52 : 40,
-        borderRadius: outline ? radius.lg : radius.full,
-        backgroundColor: outline ? 'transparent' : c.muted,
-        borderWidth: outline ? 1 : 0,
-        borderColor: c.border,
-        paddingLeft: outline ? 16 : 12,
+        height: large ? 48 : 40,
+        borderRadius: radius.full,
+        backgroundColor: c.muted,
+        paddingLeft: large ? 16 : 12,
         paddingRight: 4,
         gap: 8,
       }}
     >
-      <Search size={outline ? 20 : 16} color={c.mutedForeground} strokeWidth={2} />
+      <Search size={large ? 20 : 16} color={c.mutedForeground} strokeWidth={2} />
       <TextInput
         {...input}
         value={value}
@@ -51,7 +49,7 @@ export function SearchField({
         returnKeyType="search"
         clearButtonMode="never"
         testID={testID}
-        style={{ flex: 1, fontFamily: fonts.regular, fontSize: 16, color: c.foreground, paddingVertical: 0 }}
+        style={{ flex: 1, fontFamily: fonts.regular, fontSize: large ? 17 : 16, color: c.foreground, paddingVertical: 0 }}
       />
       <Fade visible={!!value}>
         <IconButton icon={X} label="Clear search" size={32} onPress={() => onChangeText('')} />

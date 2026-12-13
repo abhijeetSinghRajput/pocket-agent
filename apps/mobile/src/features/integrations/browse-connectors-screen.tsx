@@ -2,7 +2,7 @@ import type { ConnectorDirectoryResponse, DirectoryEntry } from '@pocket-agent/p
 import { useRouter } from 'expo-router';
 import { ArrowLeft, BadgeCheck, ChevronRight, ListFilter, SearchX } from 'lucide-react-native';
 import { useDeferredValue, useMemo, useState } from 'react';
-import { ScrollView, View } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
 import Animated, {
   Extrapolation,
   interpolate,
@@ -17,8 +17,8 @@ import { changesBlocked } from '@/features/integrations/integrations-list-screen
 import { Command } from '@/features/integrations/parts';
 import { useConnectorDirectory } from '@/lib/connector-directory';
 import { ADD_TEMPLATES, useIntegrations, type AddTemplate } from '@/lib/integrations';
-import { radius, useTheme } from '@/lib/theme';
-import { Badge, Card, IconButton, Press, T } from '@/ui/core';
+import { fonts, radius, useTheme } from '@/lib/theme';
+import { Badge, IconButton, Press, T } from '@/ui/core';
 import { EmptyState, Notice, Skeleton } from '@/ui/feedback';
 import { SearchField } from '@/ui/search';
 import { Sheet } from '@/ui/sheet';
@@ -137,7 +137,7 @@ export function BrowseConnectorsScreen({ deviceId }: { deviceId: string }) {
       ]}
     >
       <SearchField
-        outline
+        large
         value={query}
         onChangeText={setQuery}
         label="Search connectors"
@@ -191,11 +191,14 @@ export function BrowseConnectorsScreen({ deviceId }: { deviceId: string }) {
           paddingTop: (headerH || rowTop + ROW + GAP + FOLD + 120) + 4,
           paddingHorizontal: 16,
           paddingBottom: insets.bottom + 24,
-          gap: 6,
+          // One grouped list (as in Claude's directory): rows split by a thin gap, round only at its ends.
+          gap: 2,
         }}
-        renderItem={({ item }) => (
+        renderItem={({ item, index }) => (
           <EntryCard
             entry={item}
+            first={index === 0}
+            last={index === items.length - 1}
             connected={!!connectedTo(item, view)}
             pending={pending === item.id}
             disabled={!!pending}
@@ -210,7 +213,7 @@ export function BrowseConnectorsScreen({ deviceId }: { deviceId: string }) {
           directory.isPending ? (
             <View style={{ gap: 6 }}>
               {[0, 1, 2, 3, 4].map((n) => (
-                <Skeleton key={n} height={96} round={radius.xl} />
+                <Skeleton key={n} height={84} round={radius.xl} />
               ))}
             </View>
           ) : directory.isError ? (
@@ -229,7 +232,7 @@ export function BrowseConnectorsScreen({ deviceId }: { deviceId: string }) {
           )
         }
         ListFooterComponent={
-          directory.isFetchingNextPage ? <Skeleton height={96} round={radius.xl} /> : undefined
+          directory.isFetchingNextPage ? <Skeleton height={84} round={radius.xl} /> : undefined
         }
       />
       {header}
@@ -347,8 +350,8 @@ function Chip({
       onPress={onPress}
       scale={0.96}
       style={{
-        paddingHorizontal: 18,
-        height: 44,
+        paddingHorizontal: 16,
+        height: 38,
         justifyContent: 'center',
         borderRadius: radius.full,
         backgroundColor: selected ? c.muted : 'transparent',
@@ -365,44 +368,65 @@ function Chip({
 
 function EntryCard({
   entry,
+  first,
+  last,
   connected,
   pending,
   disabled,
   onPress,
 }: {
   entry: DirectoryEntry;
+  first: boolean;
+  last: boolean;
   connected: boolean;
   pending: boolean;
   disabled: boolean;
   onPress: () => void;
 }) {
-  const { c } = useTheme();
+  const { c, dark } = useTheme();
+  const outer = radius.xl;
+  const inner = 4;
   return (
-    <Card>
+    <View
+      style={{
+        backgroundColor: c.card,
+        borderTopLeftRadius: first ? outer : inner,
+        borderTopRightRadius: first ? outer : inner,
+        borderBottomLeftRadius: last ? outer : inner,
+        borderBottomRightRadius: last ? outer : inner,
+        borderWidth: dark ? 0 : StyleSheet.hairlineWidth,
+        borderColor: c.border,
+        overflow: 'hidden',
+      }}
+    >
       <Press
         accessibilityRole="button"
         accessibilityLabel={`${entry.title}${connected ? ', connected' : ''}`}
         disabled={disabled}
         onPress={onPress}
-        scale={0.98}
+        scale={0.99}
         testID={`browse-${entry.id}`}
-        style={{ flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16 }}
+        style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 14, paddingVertical: 14 }}
       >
-        <View style={{ alignSelf: 'flex-start' }}>
+        <View style={{ alignSelf: 'flex-start', paddingTop: 2 }}>
           <EntryIcon entry={entry} />
         </View>
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <T variant="heading" numberOfLines={1} style={{ flexShrink: 1 }}>
+            <T
+              variant="heading"
+              numberOfLines={1}
+              style={{ flexShrink: 1, fontFamily: fonts.regular, fontSize: 19, letterSpacing: 0 }}
+            >
               {entry.title}
             </T>
             {entry.source === 'verified' && (
-              <BadgeCheck size={18} color={c.mutedForeground} accessibilityLabel="Verified by Pocket Agent" />
+              <BadgeCheck size={17} color={c.mutedForeground} accessibilityLabel="Verified by Pocket Agent" />
             )}
             {entry.interactive && <Badge label="Interactive" />}
           </View>
           {!!entry.description && (
-            <T variant="body" tone="muted" numberOfLines={3}>
+            <T variant="body" tone="muted" numberOfLines={2}>
               {entry.description}
             </T>
           )}
@@ -414,9 +438,12 @@ function EntryCard({
         </View>
         <ChevronRight size={20} color={c.mutedForeground} />
       </Press>
-    </Card>
+    </View>
   );
 }
+
+/** The connector mark: small, as in Claude's directory. */
+const ICON = 28;
 
 /**
  * A verified connector's reviewed brand mark, or a community entry's icon on a white tile (publishers draw their
@@ -426,7 +453,7 @@ function EntryIcon({ entry }: { entry: DirectoryEntry }) {
   return (
     <ConnectorIcon
       integration={{ template: entry.template, url: entry.remote?.url ?? null, registryIcon: entry.icon }}
-      size={44}
+      size={ICON}
     />
   );
 }

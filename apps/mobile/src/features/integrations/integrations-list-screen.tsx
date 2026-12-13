@@ -12,7 +12,7 @@ import {
   useAddTemplate,
 } from '@/features/integrations/add-connector';
 import { ConnectorIcon } from '@/features/integrations/connector-icon';
-import { Group, RichRow, Tag } from '@/features/integrations/detail-rows';
+import { CountBadge, Group, RichRow, Tag } from '@/features/integrations/detail-rows';
 import { Banner, Command, StatusDot } from '@/features/integrations/parts';
 import { useDevices } from '@/lib/data';
 import { pinStateFor, useIntegrations, type IntegrationsView } from '@/lib/integrations';
@@ -215,12 +215,17 @@ export function IntegrationsList({
                       const unfinished = all.some(isPendingSetup);
                       const summary =
                         g.activeCount === 0 ? 'Not set up yet' : `${g.status.label} · ${g.countText}`;
+                      // Tools of its set-up accounts, each tool once (every account of a service has the same).
+                      const tools = new Set(
+                        all.filter((i) => !isPendingSetup(i)).flatMap((i) => i.tools.map((t) => t.name)),
+                      ).size;
+                      const toolsText = `${tools} ${tools === 1 ? 'tool' : 'tools'}`;
                       return (
                         <RichRow
                           key={g.provider}
                           testID="integration-card"
-                          accessibilityLabel={`${g.name}, ${summary}${untrusted ? ', untrusted' : ''}`}
-                          left={<ConnectorIcon integration={all[0]!} size={40} />}
+                          accessibilityLabel={`${g.name}, ${summary}${g.activeCount ? `, ${toolsText}` : ''}${untrusted ? ', untrusted' : ''}`}
+                          left={<ConnectorIcon integration={all[0]!} size={32} />}
                           title={g.name}
                           lines={[
                             <View key="s" style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -230,6 +235,15 @@ export function IntegrationsList({
                               </T>
                             </View>,
                           ]}
+                          right={
+                            g.activeCount === 0 ? (
+                              <T variant="bodyMedium" tone="muted">
+                                Set up
+                              </T>
+                            ) : (
+                              <CountBadge count={tools} label={toolsText} />
+                            )
+                          }
                           tags={[
                             untrusted && <Tag key="u" label="Untrusted" tone="warning" />,
                             changed && <Tag key="c" label="Tools changed" tone="warning" />,

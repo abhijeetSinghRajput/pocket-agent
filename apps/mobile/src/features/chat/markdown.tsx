@@ -26,8 +26,17 @@ import { tap } from '@/ui/core';
  */
 
 /** Reading size of a reply: a touch larger than UI text, like a chat app's. */
-/** Inline code up to this many characters is drawn as a rounded chip. */
+/** The longest piece of inline code drawn as one unbroken chip; longer words are cut so they can wrap. */
 const INLINE_CHIP_MAX = 28;
+
+/** Inline code as pieces a line can break between: words (with their space), long words in chunks. */
+function codePieces(code: string): string[] {
+  const pieces: string[] = [];
+  for (const word of code.split(/(?<= )/)) {
+    for (let i = 0; i < word.length; i += INLINE_CHIP_MAX) pieces.push(word.slice(i, i + INLINE_CHIP_MAX));
+  }
+  return pieces.length ? pieces : [code];
+}
 
 const BODY: TextStyle = { fontFamily: fonts.regular, fontSize: 16.5, lineHeight: 25.5 };
 /** Space between blocks (exported so a reply streamed in blocks keeps the same rhythm). */
@@ -140,25 +149,35 @@ function inline(tokens: Token[] | undefined, c: Colors, prefix: string, mark: Ma
         const code = (t as Tokens.Codespan).text;
         // Claude often writes a link as code (`https://…`): it still opens when tapped.
         const url = /^https?:\/\/\S+$/.test(code.trim()) ? code.trim() : null;
-        // Short code is a rounded chip sitting inside the line, shorter than the line so it never
-        // touches the lines above and below. Long code has to wrap, so it stays a text run.
-        if (!url && code.length <= INLINE_CHIP_MAX && !code.includes('\n')) {
-          out.push(
-            <View
-              key={key}
-              style={{
-                backgroundColor: c.codeInline,
-                borderRadius: 6,
-                paddingHorizontal: 5,
-                // Inline views sit on the baseline; this drops the chip to the text's middle.
-                transform: [{ translateY: 4 }],
-              }}
-            >
-              <Text style={{ fontFamily: fonts.mono, fontSize: 13, lineHeight: 19, color: c.foreground }}>
-                {mark(code, key)}
-              </Text>
-            </View>,
-          );
+        // Code is a rounded chip sitting inside the line, shorter than the line so it never touches the
+        // lines above and below. Long code is split into word pieces (each long word into chunks) that sit
+        // edge to edge, so it can wrap and still looks like one chip, rounded only at its two ends.
+        if (!url && !code.includes('\n')) {
+          const pieces = codePieces(code);
+          pieces.forEach((piece, n) => {
+            const first = n === 0;
+            const last = n === pieces.length - 1;
+            out.push(
+              <View
+                key={`${key}.${n}`}
+                style={{
+                  backgroundColor: c.codeInline,
+                  borderTopLeftRadius: first ? 6 : 0,
+                  borderBottomLeftRadius: first ? 6 : 0,
+                  borderTopRightRadius: last ? 6 : 0,
+                  borderBottomRightRadius: last ? 6 : 0,
+                  paddingLeft: first ? 5 : 0,
+                  paddingRight: last ? 5 : 0,
+                  // Inline views sit on the baseline; this drops the chip to the text's middle.
+                  transform: [{ translateY: 4 }],
+                }}
+              >
+                <Text style={{ fontFamily: fonts.mono, fontSize: 13, lineHeight: 19, color: c.foreground }}>
+                  {mark(piece, `${key}.${n}`)}
+                </Text>
+              </View>,
+            );
+          });
           break;
         }
         out.push(

@@ -195,6 +195,7 @@ export function RichRow({
   title,
   lines,
   tags,
+  right,
   onPress,
   accessibilityLabel,
   testID,
@@ -203,6 +204,8 @@ export function RichRow({
   title: string;
   lines: ReactNode[];
   tags?: ReactNode[];
+  /** What sits on the right (a count badge, "Set up"); replaces the chevron. */
+  right?: ReactNode;
   onPress: () => void;
   accessibilityLabel: string;
   testID?: string;
@@ -228,7 +231,32 @@ export function RichRow({
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>{shownTags}</View>
         )}
       </View>
-      <ChevronRight size={18} color={c.mutedForeground} />
+      {right ?? <ChevronRight size={18} color={c.mutedForeground} />}
     </Press>
+  );
+}
+
+/** A count in a round blue badge (a connector's tools), as in Claude's connector list. */
+export function CountBadge({ count, label }: { count: number; label: string }) {
+  const { dark } = useTheme();
+  const bg = dark ? '#0d2a4d' : '#dce9fd';
+  const fg = dark ? '#7db4ff' : '#1a5fc8';
+  return (
+    <View
+      accessibilityLabel={label}
+      style={{
+        minWidth: 40,
+        height: 40,
+        paddingHorizontal: 10,
+        borderRadius: radius.full,
+        backgroundColor: bg,
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+    >
+      <T variant="bodyMedium" style={{ color: fg, fontSize: 17 }} numberOfLines={1}>
+        {String(count)}
+      </T>
+    </View>
   );
 }

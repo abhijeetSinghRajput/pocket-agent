@@ -15,13 +15,14 @@ export const metadata: Metadata = {
   applicationName: 'Pocket Agent',
   // Installed to the Home Screen, iOS 16.4+ can receive web push.
   appleWebApp: { capable: true, title: 'Pocket Agent', statusBarStyle: 'default' },
+  // `?v=2`: the logo changed (2026-12-13); a new address makes browsers drop the favicon they cached.
   icons: {
     icon: [
-      { url: '/icons/favicon-32.png', sizes: '32x32', type: 'image/png' },
-      { url: '/icons/favicon-16.png', sizes: '16x16', type: 'image/png' },
-      { url: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
+      { url: '/icons/favicon-32.png?v=2', sizes: '32x32', type: 'image/png' },
+      { url: '/icons/favicon-16.png?v=2', sizes: '16x16', type: 'image/png' },
+      { url: '/icons/icon-192.png?v=2', sizes: '192x192', type: 'image/png' },
     ],
-    apple: '/icons/apple-touch-icon.png',
+    apple: '/icons/apple-touch-icon.png?v=2',
   },
 };
 

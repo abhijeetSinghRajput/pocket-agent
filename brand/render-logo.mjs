@@ -94,6 +94,8 @@ const w = 'apps/web/public/icons';
 await png('full', 16, `${w}/favicon-16.png`);
 await png('full', 32, `${w}/favicon-32.png`);
 await png('full', 64, `${w}/logo-64.png`);
+// The home page's hero (the agents' lines meet at it).
+await png('full', 512, `${w}/hero-pocket-agent.png`);
 await png('full', 192, `${w}/icon-192.png`);
 await png('full', 512, `${w}/icon-512.png`);
 await onBackground(512, 0.5, `${w}/icon-maskable-512.png`);

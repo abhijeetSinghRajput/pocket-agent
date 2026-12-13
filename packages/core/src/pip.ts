@@ -311,6 +311,8 @@ function silPoints(t: Sil, scale: number, out: Pt[] = []): Pt[] {
 
 /** Pip's body: a triangle with generous rounded corners. */
 const TRIANGLE = roundedPolygonRadii(3, 1.12, 0.34, -90);
+/** Pip's resting body: 64 radii (Pip units, PIP_SCALE = 100), angle i/64 of a turn from +x, y down. */
+export const PIP_TRIANGLE_RADII: readonly number[] = TRIANGLE;
 const SQUIRCLE = normalize(superellipse(4.2), 1.15);
 const HEXAGON = roundedPolygonRadii(6, 1.04, 0.26, 0);
 const PEBBLE = normalize(

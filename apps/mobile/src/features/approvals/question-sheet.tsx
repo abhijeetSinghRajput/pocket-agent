@@ -185,8 +185,9 @@ function QuestionBlock({
   return (
     <View accessibilityLabel={q.question} style={{ minWidth: 0 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-        {/* Pip tilts its head: it needs a decision from you. */}
-        <View style={{ marginVertical: -8, marginLeft: -6, marginRight: -8 }}>
+        {/* Pip tilts its head: it needs a decision from you. Pulled up only 3 px: any more and the
+            sheet's scroll area cuts off the top of its body. */}
+        <View style={{ marginVertical: -3, marginLeft: -6, marginRight: -8 }}>
           <Pip size={32} face="curious" />
         </View>
         <T

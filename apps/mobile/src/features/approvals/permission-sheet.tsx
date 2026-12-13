@@ -49,7 +49,7 @@ export function PermissionSheet({
           style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}
         >
           {/* Pip turns into a "!" for each new request, then waits with a shy face. */}
-          <View key={approval.id} style={{ marginVertical: -8, marginLeft: -6, marginRight: -8 }}>
+          <View key={approval.id} style={{ marginVertical: -3, marginLeft: -6, marginRight: -8 }}>
             <Pip size={32} state="alert" face="shy" />
           </View>
           <T

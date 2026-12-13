@@ -18,7 +18,7 @@ import { alpha, radius, useTheme, type Colors } from '@/lib/theme';
 import { AgentsIcon } from '@/ui/agents-icon';
 import { Dot, T, type Tone } from '@/ui/core';
 import { Roll } from '@/ui/feedback';
-import { Pip, type PipFace, type PipShape, type PipState } from '@/ui/pip';
+import { Pip, type PipFace } from '@/ui/pip';
 import { dur, ease } from '@/lib/motion';
 
 /** "<1 min", "12 min", "2 h 5 min", "3 d 2 h": how long a session has been going (or went). */
@@ -336,35 +336,39 @@ function PresenceSpinner({ color, size }: { color: string; size: number }) {
 }
 
 /** Round chat avatar: the agent's logo, with a mark when it is busy or needs approval. */
-type PipMoment = { face: PipFace; state?: PipState; shape?: PipShape };
-const PIP_MOMENTS: PipMoment[] = [
-  { face: 'happy', state: 'wink' },
-  { face: 'curious' },
-  { face: 'neutral', shape: 'hexagon' },
-  { face: 'surprised', state: 'wide' },
-  { face: 'proud' },
-  { face: 'confused' },
-  { face: 'excited', shape: 'squircle' },
-  { face: 'laughing' },
-  { face: 'suspicious', shape: 'pebble' },
-  { face: 'happy', state: 'exclaim' },
+/** Two faces per visit: the first while it looks around, the second before it goes. */
+const PIP_FACES: [PipFace, PipFace][] = [
+  ['happy', 'laughing'],
+  ['curious', 'happy'],
+  ['surprised', 'happy'],
+  ['neutral', 'proud'],
+  ['confused', 'curious'],
+  ['excited', 'happy'],
+  ['suspicious', 'neutral'],
 ];
 
-/** What Pip does on a visit: what the session is doing when that says something, otherwise a mood. */
-function pipMoment(status: AgentStatus, n: number): PipMoment {
-  if (status === 'Running' || status === 'Starting')
-    return { face: n % 2 ? 'curious' : 'attentive', state: 'working' };
-  if (status === 'WaitingForPermission') return { face: 'shy', state: n % 2 ? 'idle' : 'alert' };
-  if (status === 'Failed') return { face: n % 2 ? 'confused' : 'sad' };
-  return PIP_MOMENTS[n % PIP_MOMENTS.length]!;
+/** The faces of a visit: what the session is doing when that says something, otherwise a mood. */
+function pipFaces(status: AgentStatus, visit: number): [PipFace, PipFace] {
+  if (status === 'Running' || status === 'Starting') return ['attentive', 'curious'];
+  if (status === 'WaitingForPermission') return ['shy', 'curious'];
+  if (status === 'Failed') return ['sad', 'confused'];
+  return PIP_FACES[visit % PIP_FACES.length]!;
 }
 
+type Gaze = { nx: number; ny: number } | null;
+/** A visit, beat by beat: arrives, looks one way, then the other, then a last face and it goes. */
+const PIP_BEATS: { face: 0 | 1; gaze: Gaze; ms: number }[] = [
+  { face: 0, gaze: null, ms: 900 },
+  { face: 0, gaze: { nx: -0.9, ny: 0.1 }, ms: 800 },
+  { face: 0, gaze: { nx: 0.9, ny: -0.2 }, ms: 800 },
+  { face: 1, gaze: null, ms: 1300 },
+];
 const PIP_FIRST = 5000;
 const PIP_EVERY = 11000;
-const PIP_STAY = 3800;
 
 /**
- * The agent's logo now and then turns into Pip for a few seconds (two faces or shapes), then back.
+ * The agent's logo now and then turns into Pip for a few seconds: it makes a face, looks around,
+ * makes another face and turns back into the logo. Pip keeps its triangle; no shapes, no states.
  * Just the logo when motion is reduced.
  */
 function LogoOrPip({
@@ -390,21 +394,23 @@ function LogoOrPip({
     const at = (ms: number, run: () => void) => {
       timer = setTimeout(run, ms);
     };
-    const visitPip = () => {
-      setVisit((v) => v + 1);
-      setBeat(0);
-      setMounted(true);
-      setOn(true);
-      at(PIP_STAY / 2, () => {
-        setBeat(1);
-        at(PIP_STAY / 2, () => {
-          setOn(false);
-          at(dur.enter + 60, () => {
-            setMounted(false);
-            at(PIP_EVERY - PIP_STAY, visitPip);
-          });
+    const stay = PIP_BEATS.reduce((sum, b) => sum + b.ms, 0);
+    const play = (i: number) => {
+      setBeat(i);
+      if (i + 1 < PIP_BEATS.length) return at(PIP_BEATS[i]!.ms, () => play(i + 1));
+      at(PIP_BEATS[i]!.ms, () => {
+        setOn(false);
+        at(dur.enter + 60, () => {
+          setMounted(false);
+          at(PIP_EVERY - stay, visitPip);
         });
       });
+    };
+    const visitPip = () => {
+      setVisit((v) => v + 1);
+      setMounted(true);
+      setOn(true);
+      play(0);
     };
     at(PIP_FIRST, visitPip);
     return () => clearTimeout(timer);
@@ -418,8 +424,8 @@ function LogoOrPip({
     opacity: withTiming(on ? 1 : 0, shift),
     transform: [{ scale: withTiming(on ? 1 : 0.5, shift) }],
   }));
-  const n = visit * 2 + beat;
-  const moment = pipMoment(status, n);
+  const step = PIP_BEATS[beat]!;
+  const face = pipFaces(status, visit)[step.face];
   return (
     <>
       <Animated.View style={logoStyle}>
@@ -429,17 +435,16 @@ function LogoOrPip({
         <Animated.View
           style={[
             StyleSheet.absoluteFill,
-            { borderRadius: box / 2, backgroundColor: c.card, alignItems: 'center', justifyContent: 'center' },
+            {
+              borderRadius: box / 2,
+              backgroundColor: c.card,
+              alignItems: 'center',
+              justifyContent: 'center',
+            },
             pipStyle,
           ]}
         >
-          <Pip
-            size={box * 0.86}
-            face={moment.face}
-            state={moment.state ?? 'idle'}
-            shape={moment.shape ?? 'triangle'}
-            playKey={n}
-          />
+          <Pip size={box * 0.86} face={face} gaze={step.gaze} />
         </Animated.View>
       )}
     </>

@@ -4,7 +4,7 @@ import { View } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
 import {
   Circle,
-  ClipPath,
+  Mask,
   Defs,
   G,
   Image,
@@ -45,10 +45,11 @@ const hop = (t: number, a: number, d: number, h: number) => {
 
 /** The logo's play triangle, turned to point up: 64 radii (logo units) from its centre. */
 const PLAY = [
-  55.16, 59.71, 65.77, 74.04, 81.15, 79.37, 68.69, 60.12, 53.91, 49.29, 45.81, 43.18, 41.21, 39.78, 38.8, 38.23,
-  38.04, 38.21, 38.77, 39.72, 41.14, 43.08, 45.68, 49.12, 53.68, 59.8, 68.09, 74.37, 77.43, 77.81, 75.61, 70.69,
-  65.26, 61.16, 58.06, 55.78, 54.17, 53.15, 52.66, 52.69, 53.23, 54.3, 55.98, 58.34, 61.52, 65.74, 71.32, 76.29,
-  74.79, 67, 60.62, 55.85, 52.24, 49.51, 47.49, 46.05, 45.12, 44.65, 44.61, 45.01, 45.86, 47.2, 49.12, 51.71,
+  55.16, 59.71, 65.77, 74.04, 81.15, 79.37, 68.69, 60.12, 53.91, 49.29, 45.81, 43.18, 41.21, 39.78, 38.8,
+  38.23, 38.04, 38.21, 38.77, 39.72, 41.14, 43.08, 45.68, 49.12, 53.68, 59.8, 68.09, 74.37, 77.43, 77.81,
+  75.61, 70.69, 65.26, 61.16, 58.06, 55.78, 54.17, 53.15, 52.66, 52.69, 53.23, 54.3, 55.98, 58.34, 61.52,
+  65.74, 71.32, 76.29, 74.79, 67, 60.62, 55.85, 52.24, 49.51, 47.49, 46.05, 45.12, 44.65, 44.61, 45.01, 45.86,
+  47.2, 49.12, 51.71,
 ];
 /** Its centre in the logo (viewBox -2 -6 508 508). */
 const CX = 188.8;
@@ -58,7 +59,7 @@ const GROW = 2.218;
 /** The video's logo is 630 px wide: its distances in px times this = ours, per px of logo. */
 const PX = 1 / 630;
 
-const COLORS = { top: '#feaf38', mid: '#fd8512', bottom: '#fc710b', body: '#f57618', eyes: '#fffaf5', dot: '#1e9bf0' };
+const COLORS = { top: '#feaf38', mid: '#fd8512', bottom: '#fc710b', body: '#f57618', dot: '#1e9bf0' };
 
 type Ev = [number, 'face', PipFace] | [number, 'state', PipState] | [number, 'gaze', [number, number] | null];
 const EVENTS: Ev[] = [
@@ -81,7 +82,8 @@ const EVENTS: Ev[] = [
 ];
 
 /** 0: the play triangle in the logo, 1: Pip. */
-const popAt = (t: number) => (t < 8 ? seg(t, 1.7, 2.9) : 1 - seg(t, 17.3, 18.5));
+// 0.8 s each way: out of the P at the start, back into it at the end.
+const popAt = (t: number) => (t < 8 ? seg(t, 1.7, 2.5) : 1 - seg(t, 17.7, 18.5));
 
 function polar(radii: readonly number[], rot: number) {
   const n = radii.length;
@@ -171,12 +173,13 @@ function Loop({ size }: { size: number }) {
     hop(t, 14.1, 0.3, 34) +
     hop(t, 16.35, 0.45, 55);
   const y =
-    lerp(home.y, mid.y, m) + (-190 * Math.sin(Math.PI * p) + m * 9 * Math.sin((TAU * t * 6) / T) + m * hops) * px;
+    lerp(home.y, mid.y, m) +
+    (-190 * Math.sin(Math.PI * p) + m * 9 * Math.sin((TAU * t * 6) / T) + m * hops) * px;
   const k = lerp(s, s * GROW, back(p));
   let sq = 0;
   if (t < 1.7) sq = 0.14 * Math.sin((seg(t, 1.25, 1.7) * Math.PI) / 2);
   else if (t < 2.0) sq = 0.14 * (1 - seg(t, 1.7, 1.85)) - 0.1 * Math.sin(seg(t, 1.75, 2.0) * Math.PI);
-  const land = seg(t, 2.85, 3.35);
+  const land = seg(t, 2.45, 2.95);
   if (land > 0 && land < 1) sq += 0.13 * Math.sin(land * TAU) * (1 - land);
   const isPip = p >= 0.999;
   const morph = io(seg(p, 0.35, 0.95));
@@ -211,26 +214,52 @@ function Loop({ size }: { size: number }) {
 
   return (
     <View style={{ width: S, height: S, overflow: 'visible' }}>
-      <Svg width={3 * S} height={3 * S} style={{ position: 'absolute', left: -S, top: -S }} pointerEvents="none">
+      <Svg
+        width={3 * S}
+        height={3 * S}
+        style={{ position: 'absolute', left: -S, top: -S }}
+        pointerEvents="none"
+      >
         <Defs>
           <LinearGradient id={`${id}f`} x1="0" y1="-75" x2="0" y2="75" gradientUnits="userSpaceOnUse">
             <Stop offset="0" stopColor={COLORS.top} />
             <Stop offset="0.55" stopColor={COLORS.mid} />
             <Stop offset="1" stopColor={COLORS.bottom} />
           </LinearGradient>
-          <RadialGradient id={`${id}c`} cx={-0.32 * W} cy={-0.4 * W} r={1.55 * W} gradientUnits="userSpaceOnUse">
+          <RadialGradient
+            id={`${id}c`}
+            cx={-0.32 * W}
+            cy={-0.4 * W}
+            r={1.55 * W}
+            gradientUnits="userSpaceOnUse"
+          >
             <Stop offset="0" stopColor={pipMixHex(COLORS.body, '#ffffff', 0.5)} />
             <Stop offset="0.32" stopColor={pipMixHex(COLORS.body, '#ffffff', 0.12)} />
             <Stop offset="0.72" stopColor={COLORS.body} />
             <Stop offset="1" stopColor={pipMixHex(COLORS.body, '#0a0a0c', 0.4)} />
           </RadialGradient>
-          <ClipPath id={`${id}b`}>
-            <Path d={body} />
-          </ClipPath>
+          {/* The eyes (and the notification's notch) are holes: the background shows through. */}
+          <Mask id={`${id}m`} maskUnits="userSpaceOnUse" x={-400} y={-400} width={800} height={800}>
+            <Path d={body} fill="#fff" />
+            {eyes > 0 &&
+              f.eyes.map((e, i) => (
+                <Path
+                  key={i}
+                  d={e.d}
+                  fill="#000"
+                  opacity={e.alpha * eyes}
+                  transform={`matrix(${e.matrix.join(',')})`}
+                />
+              ))}
+            {isPip && f.notch && <Circle cx={f.notch.x} cy={f.notch.y} r={f.notch.r} fill="#000" />}
+          </Mask>
         </Defs>
 
         {tg < 1 && (
-          <G opacity={1 - tg} transform={`translate(${c0} ${c0}) scale(${tileScale}) translate(${-c0} ${-c0})`}>
+          <G
+            opacity={1 - tg}
+            transform={`translate(${c0} ${c0}) scale(${tileScale}) translate(${-c0} ${-c0})`}
+          >
             <Image href={require('@/assets/images/logo-tile.png')} x={O} y={O} width={S} height={S} />
           </G>
         )}
@@ -244,23 +273,14 @@ function Loop({ size }: { size: number }) {
         )}
 
         <G transform={`translate(${x} ${y}) scale(${k * (1 + sq)} ${k * (1 - sq)})`} opacity={alpha}>
-          {clay < 1 && <Path d={body} fill={`url(#${id}f)`} />}
-          {clay > 0 && <Path d={body} fill={`url(#${id}c)`} opacity={clay} />}
-          {eyes > 0 && (
-            <G clipPath={`url(#${id}b)`}>
-              {f.eyes.map((e, i) => (
-                <Path
-                  key={i}
-                  d={e.d}
-                  fill={COLORS.eyes}
-                  opacity={e.alpha * eyes}
-                  transform={`matrix(${e.matrix.join(',')})`}
-                />
-              ))}
-            </G>
-          )}
+          <G mask={`url(#${id}m)`}>
+            {clay < 1 && <Path d={body} fill={`url(#${id}f)`} />}
+            {clay > 0 && <Path d={body} fill={`url(#${id}c)`} opacity={clay} />}
+          </G>
           {isPip &&
-            f.dots.map((d, i) => <Circle key={i} cx={d.x} cy={d.y} r={d.r} fill={COLORS.body} opacity={d.opacity} />)}
+            f.dots.map((d, i) => (
+              <Circle key={i} cx={d.x} cy={d.y} r={d.r} fill={COLORS.body} opacity={d.opacity} />
+            ))}
           {isPip && f.notif && <Circle cx={f.notif.x} cy={f.notif.y} r={f.notif.r} fill={COLORS.dot} />}
         </G>
 

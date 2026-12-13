@@ -1,5 +1,5 @@
-import { ConnectorDirectoryResponse } from '@pocket-agent/protocol';
-import { keepPreviousData, useInfiniteQuery } from '@tanstack/react-query';
+import { ConnectorDetail, ConnectorDirectoryResponse } from '@pocket-agent/protocol';
+import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { API_URL, apiRequest, authHeaders } from '@/lib/api';
 
 /** One page of the connector directory (Milestone 9.3): 30 entries; the first page also has the category groups. */
@@ -24,6 +24,20 @@ export function useConnectorDirectory(deviceId: string, search: string, category
     staleTime: 60_000,
     // A new search or category keeps the current list on screen until its first page arrives.
     placeholderData: keepPreviousData,
+  });
+}
+
+/** A Browse entry's detail page (`pa:<connector>` or `mcp:<listing>`), for this PC. */
+export function useConnectorDetail(deviceId: string, id: string) {
+  return useQuery({
+    queryKey: ['connector-detail', deviceId, id],
+    queryFn: ({ signal }) =>
+      apiRequest(
+        `/connectors/${encodeURIComponent(id)}/detail?${new URLSearchParams({ deviceId })}`,
+        ConnectorDetail,
+        { signal },
+      ),
+    staleTime: 10 * 60_000,
   });
 }
 

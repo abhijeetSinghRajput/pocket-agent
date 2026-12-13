@@ -25,6 +25,10 @@ export default function AppLayout() {
           <Stack.Screen name="alerts" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen name="devices/[id]/integrations/index" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen name="devices/[id]/integrations/add" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen
+            name="devices/[id]/integrations/connector/[entry]"
+            options={{ animation: 'slide_from_right' }}
+          />
           <Stack.Screen name="devices/[id]/integrations/[iid]" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen
             name="devices/[id]/integrations/p/[provider]"

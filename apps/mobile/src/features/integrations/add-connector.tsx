@@ -82,6 +82,38 @@ export function useAddTemplate(deviceId: string) {
 }
 
 /**
+ * Connecting a Browse entry, as its detail page does it: a connection this PC already has opens; a PC-only one shows
+ * its command (`pcOnly`); a listed server is added trusted; a verified one by its template. `blocked` says why
+ * changes can't reach the PC now.
+ */
+export function useConnectEntry(
+  deviceId: string,
+  view: IntegrationsView | null | undefined,
+  blocked: string | null,
+) {
+  const router = useRouter();
+  const { add, addListed, pending, error, setError } = useAddTemplate(deviceId);
+  const [pcOnly, setPcOnly] = useState<DirectoryEntry | null>(null);
+  const connect = async (entry: DirectoryEntry) => {
+    setError(null);
+    const existing = connectedTo(entry, view);
+    if (existing)
+      return router.push({
+        pathname: '/devices/[id]/integrations/[iid]',
+        params: { id: deviceId, iid: existing },
+      });
+    if (entry.access === 'pc_only') return setPcOnly(entry);
+    if (blocked) return setError(blocked);
+    // From Claude's verified connector list: added trusted straight away (no untrusted-server warning).
+    if (entry.source === 'community' && entry.remote) return addListed({ ...entry, remote: entry.remote });
+    if (!entry.template || !ADD_TEMPLATES.includes(entry.template))
+      return setError('Update the Pocket Agent app to add this connector.');
+    await add(entry.id, entry.template as AddTemplate);
+  };
+  return { connect, pending, error, pcOnly, closePcOnly: () => setPcOnly(null) };
+}
+
+/**
  * The “Add a connector” menu: browse the directory, or add any MCP server by its address. While changes can't
  * reach the PC (`blocked`), browsing still works and the custom form says why it is off.
  */

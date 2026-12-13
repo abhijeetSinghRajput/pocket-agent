@@ -11,12 +11,10 @@ import Animated, {
   useSharedValue,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { connectedTo, useAddTemplate } from '@/features/integrations/add-connector';
+import { connectedTo } from '@/features/integrations/add-connector';
 import { ConnectorIcon } from '@/features/integrations/connector-icon';
-import { changesBlocked } from '@/features/integrations/integrations-list-screen';
-import { Command } from '@/features/integrations/parts';
 import { useConnectorDirectory } from '@/lib/connector-directory';
-import { ADD_TEMPLATES, useIntegrations, type AddTemplate } from '@/lib/integrations';
+import { useIntegrations } from '@/lib/integrations';
 import { fonts, radius, useTheme } from '@/lib/theme';
 import { Badge, IconButton, Press, T } from '@/ui/core';
 import { EmptyState, Notice, Skeleton } from '@/ui/feedback';
@@ -45,13 +43,10 @@ export function BrowseConnectorsScreen({ deviceId }: { deviceId: string }) {
   const search = useDeferredValue(query.trim());
   const [category, setCategory] = useState<string | null>(null);
   const [filterOpen, setFilterOpen] = useState(false);
-  const [pcOnly, setPcOnly] = useState<DirectoryEntry | null>(null);
-  const { add, addListed, pending, error, setError } = useAddTemplate(deviceId);
 
   const directory = useConnectorDirectory(deviceId, search, category);
   const integrations = useIntegrations(deviceId);
   const view = integrations.state.data;
-  const blocked = view ? changesBlocked(view) : null;
 
   // The groups come with every first page (the previous list stays on screen while a new one loads).
   const groups: Groups = directory.data?.pages[0]?.groups ?? NO_GROUPS;
@@ -71,21 +66,12 @@ export function BrowseConnectorsScreen({ deviceId }: { deviceId: string }) {
     return [...picked, ...topic.map(({ id, name }) => ({ id, name }))];
   }, [groups, category, names]);
 
-  const open = (iid: string) =>
-    router.push({ pathname: '/devices/[id]/integrations/[iid]', params: { id: deviceId, iid } });
-
-  const onPress = async (entry: DirectoryEntry) => {
-    setError(null);
-    const existing = connectedTo(entry, view);
-    if (existing) return open(existing);
-    if (entry.access === 'pc_only') return setPcOnly(entry);
-    if (blocked) return setError(blocked);
-    // From Claude's verified connector list: added trusted straight away (no untrusted-server warning).
-    if (entry.source === 'community' && entry.remote) return addListed({ ...entry, remote: entry.remote });
-    if (!entry.template || !ADD_TEMPLATES.includes(entry.template))
-      return setError('Update the Pocket Agent app to add this connector.');
-    await add(entry.id, entry.template as AddTemplate);
-  };
+  // A tap opens the entry's detail page; it is connected from there (as in Claude's directory).
+  const openDetail = (entry: DirectoryEntry) =>
+    router.push({
+      pathname: '/devices/[id]/integrations/connector/[entry]',
+      params: { id: deviceId, entry: entry.id },
+    });
 
   // The large title folds into the top row as the list scrolls (the iOS large-title pattern); the
   // search and categories ride up with it and then stay at the top, the list scrolling under them.
@@ -164,7 +150,6 @@ export function BrowseConnectorsScreen({ deviceId }: { deviceId: string }) {
           ))}
         </ScrollView>
       )}
-      {error && <Notice>{error}</Notice>}
       <Animated.View
         pointerEvents="none"
         style={[
@@ -201,9 +186,7 @@ export function BrowseConnectorsScreen({ deviceId }: { deviceId: string }) {
             first={index === 0}
             last={index === items.length - 1}
             connected={!!connectedTo(item, view)}
-            pending={pending === item.id}
-            disabled={!!pending}
-            onPress={() => void onPress(item)}
+            onPress={() => openDetail(item)}
           />
         )}
         onEndReachedThreshold={0.6}
@@ -316,15 +299,6 @@ export function BrowseConnectorsScreen({ deviceId }: { deviceId: string }) {
           ))}
         </ScrollView>
       </Sheet>
-
-      <Sheet open={!!pcOnly} onClose={() => setPcOnly(null)} title={pcOnly?.title}>
-        {pcOnly?.pc && (
-          <View style={{ gap: 8 }}>
-            <T variant="small" tone="muted">{`${pcOnly.title} is set up on the PC itself. Run there:`}</T>
-            <Command>{pcOnly.pc.command}</Command>
-          </View>
-        )}
-      </Sheet>
     </View>
   );
 }
@@ -372,16 +346,12 @@ function EntryCard({
   first,
   last,
   connected,
-  pending,
-  disabled,
   onPress,
 }: {
   entry: DirectoryEntry;
   first: boolean;
   last: boolean;
   connected: boolean;
-  pending: boolean;
-  disabled: boolean;
   onPress: () => void;
 }) {
   const { c } = useTheme();
@@ -390,7 +360,6 @@ function EntryCard({
       <Press
         accessibilityRole="button"
         accessibilityLabel={`${entry.title}${connected ? ', connected' : ''}`}
-        disabled={disabled}
         onPress={onPress}
         scale={0.99}
         testID={`browse-${entry.id}`}
@@ -420,9 +389,9 @@ function EntryCard({
               {entry.description}
             </T>
           )}
-          {(connected || pending) && (
+          {connected && (
             <T variant="small" tone="muted">
-              {pending ? 'Adding…' : 'Connected'}
+              Connected
             </T>
           )}
         </View>
@@ -439,11 +408,11 @@ const ICON = 26;
  * A verified connector's reviewed brand mark, or a community entry's icon on a white tile (publishers draw their
  * marks for light backgrounds, so white keeps dark logos visible in dark mode too).
  */
-function EntryIcon({ entry }: { entry: DirectoryEntry }) {
+export function EntryIcon({ entry, size = ICON }: { entry: DirectoryEntry; size?: number }) {
   return (
     <ConnectorIcon
       integration={{ template: entry.template, url: entry.remote?.url ?? null, registryIcon: entry.icon }}
-      size={ICON}
+      size={size}
     />
   );
 }

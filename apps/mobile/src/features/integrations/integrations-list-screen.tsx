@@ -108,6 +108,7 @@ export function AddConnectorButton({ deviceId }: { deviceId: string }) {
         icon={Plus}
         label="Add a connector"
         tone="default"
+        filled
         testID="add-integration"
         onPress={() => setMenu(true)}
       />

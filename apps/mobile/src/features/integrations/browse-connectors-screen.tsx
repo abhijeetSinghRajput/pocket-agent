@@ -1,7 +1,7 @@
 import type { ConnectorDirectoryResponse, DirectoryEntry } from '@pocket-agent/protocol';
 import { useRouter } from 'expo-router';
 import { ArrowLeft, BadgeCheck, ChevronRight, ListFilter, SearchX } from 'lucide-react-native';
-import { useDeferredValue, useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { ScrollView, View } from 'react-native';
 import Animated, {
   Extrapolation,
@@ -28,6 +28,9 @@ const NO_GROUPS: Groups = [];
 
 /** The group whose categories are offered as chips under the search (the rest are in the filter sheet). */
 const CHIP_GROUP = 'topic';
+
+/** The "All" chip's key among the category chips. */
+const ALL = '\u0000all';
 
 /**
  * Browse connectors (Milestone 9.3): Pocket Agent's verified connectors, then a hand-picked list of popular remote
@@ -72,6 +75,21 @@ export function BrowseConnectorsScreen({ deviceId }: { deviceId: string }) {
       pathname: '/devices/[id]/integrations/connector/[entry]',
       params: { id: deviceId, entry: entry.id },
     });
+
+  // The picked category's chip scrolls to the middle of the strip (also one picked in the filter sheet, which
+  // moves to the front first: its place is read after the strip has laid it out).
+  const strip = useRef<ComponentRef<typeof ScrollView>>(null);
+  const places = useRef(new Map<string, { x: number; width: number }>());
+  const [stripW, setStripW] = useState(0);
+  const placeChip = (id: string, at: { x: number; width: number }) => places.current.set(id, at);
+  useEffect(() => {
+    const t = setTimeout(() => {
+      const at = places.current.get(category ?? ALL);
+      if (!at || !stripW) return;
+      strip.current?.scrollTo({ x: Math.max(0, at.x + at.width / 2 - stripW / 2), animated: true });
+    }, 60);
+    return () => clearTimeout(t);
+  }, [category, stripW]);
 
   // The large title folds into the top row as the list scrolls (the iOS large-title pattern); the
   // search and categories ride up with it and then stay at the top, the list scrolling under them.
@@ -133,20 +151,25 @@ export function BrowseConnectorsScreen({ deviceId }: { deviceId: string }) {
       />
       {chips.length > 0 && (
         <ScrollView
+          ref={strip}
           horizontal
           showsHorizontalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
+          onLayout={(e) => setStripW(e.nativeEvent.layout.width)}
           style={{ marginHorizontal: -16 }}
           contentContainerStyle={{ paddingHorizontal: 16, gap: 4 }}
         >
-          <Chip label="All" selected={!category} onPress={() => setCategory(null)} />
+          <View onLayout={(e) => placeChip(ALL, e.nativeEvent.layout)}>
+            <Chip label="All" selected={!category} onPress={() => setCategory(null)} />
+          </View>
           {chips.map((chip) => (
-            <Chip
-              key={chip.id}
-              label={chip.name}
-              selected={category === chip.id}
-              onPress={() => setCategory(category === chip.id ? null : chip.id)}
-            />
+            <View key={chip.id} onLayout={(e) => placeChip(chip.id, e.nativeEvent.layout)}>
+              <Chip
+                label={chip.name}
+                selected={category === chip.id}
+                onPress={() => setCategory(category === chip.id ? null : chip.id)}
+              />
+            </View>
           ))}
         </ScrollView>
       )}

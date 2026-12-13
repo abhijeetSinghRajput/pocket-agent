@@ -187,19 +187,21 @@ export function NavBar({
       style={{
         paddingTop: insets.top + 4,
         paddingBottom: 8,
-        paddingHorizontal: 8,
+        paddingHorizontal: 12,
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 4,
+        gap: 10,
         backgroundColor: c.bar,
         borderBottomWidth: 1,
         borderBottomColor: c.border,
       }}
     >
+      {/* A filled 40 px circle, like Browse's: easy to see and to hit. */}
       <IconButton
         icon={ArrowLeft}
         label="Back"
         tone="default"
+        filled
         onPress={onBack ?? (() => (router.canGoBack() ? router.back() : router.replace('/')))}
       />
       {leading && <View style={{ marginEnd: 6 }}>{leading}</View>}

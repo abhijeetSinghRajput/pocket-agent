@@ -2,8 +2,16 @@
 // Publishes the app's code as an over-the-air update, served by Pocket Agent's API
 // (apps/api/src/routes/updates.ts) in Expo's update protocol, without Expo's hosting.
 //
-//   npm run ota -- "What changed"            (refuses if native parts changed since the APK)
-//   npm run ota -- --force "What changed"    (after checking that the change is code only)
+//   npm run ota -- "What changed"
+//   npm run ota -- --installed=2.8.2 "What changed"   (also check the version the phone's Profile shows)
+//   npm run ota -- --yes=2.8.2 "What changed"          (no terminal: the confirmation, as the version)
+//   npm run ota -- --force "What changed"              (only when no native fingerprint is recorded
+//                                                       for this version; see ota-preflight.mjs)
+//
+// 0. Checks first (scripts/ota-preflight.mjs): committed code, `npm ci` packages, the version against
+//    package.json and the APK phones install, a checkout not behind origin/main, a commit that is on
+//    origin, and the native fingerprint against the APK's. Then a summary, and nothing is published
+//    until the version is typed back (or given as --yes=<version>).
 //
 // 1. Bundles the code (`expo export`) with the same environment as the APK.
 // 2. Uploads its files (bundle, images, fonts) to the GitHub release `ota-assets`, named by
@@ -18,7 +26,20 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, copyFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createInterface } from 'node:readline/promises';
 import { assertInstalledFromLockfile, nativeFingerprint, releaseEnv, releaseSource } from './release-env.mjs';
+import {
+  confirm,
+  decide,
+  fingerprintCheck,
+  gitState,
+  guard,
+  parseArgs,
+  refusal,
+  releaseConfig,
+  summary,
+  versionCheck,
+} from './ota-preflight.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const REPO = 'abhijeetSinghRajput/pocket-agent';
@@ -31,34 +52,87 @@ const run = (cmd, args, opts = {}) =>
 // gh is a plain program: no shell (a shell would split text with spaces and quotes).
 const gh = (args, opts = {}) => execFileSync('gh', args, { cwd: root, encoding: 'utf8', ...opts });
 
-const args = process.argv.slice(2);
-const force = args.includes('--force');
-const message =
-  args
-    .filter((a) => a !== '--force')
-    .join(' ')
-    .trim() || 'Update';
+const opts = parseArgs(process.argv.slice(2));
+const { message } = opts;
 if (!existsSync(key)) throw new Error('No signing key at keys/private-key.pem: updates must be signed.');
 
-const config = readFileSync(path.join(root, 'app.config.ts'), 'utf8');
-const version = /version: '([^']+)'/.exec(config)?.[1];
-if (!version) throw new Error('No version in app.config.ts');
+// ── 0. Preflight: every check runs, then every failure is listed at once.
+const repoRoot = path.resolve(root, '..', '..');
+const git = (gitArgs) =>
+  execFileSync('git', gitArgs, { cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const pkgVersion = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')).version;
+const config = releaseConfig(readFileSync(path.join(root, 'app.config.ts'), 'utf8'), pkgVersion);
+const { version } = config;
+const source = guard('dirty', releaseSource);
+const lock = guard('lockfile', assertInstalledFromLockfile);
+const state = gitState(git);
+const readJson = (text) => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+};
+const fromRelease = (tag, file) => {
+  try {
+    return gh(['release', 'download', tag, '--repo', REPO, '--pattern', file, '--output', '-'], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } catch {
+    return null;
+  }
+};
+const latestApk = readJson(fromRelease('mobile-preview', 'latest.json') ?? '');
+const versionProblems = version ? versionCheck({ version, latestApk, installed: opts.installed }) : [];
+const recordFile = path.join(root, 'dist', `native-fingerprint-${version}.json`);
+const current = nativeFingerprint();
+const fp = fingerprintCheck({
+  version,
+  current,
+  local: existsSync(recordFile) ? readJson(readFileSync(recordFile, 'utf8')) : null,
+  published: latestApk?.versionName === version ? (latestApk.fingerprint ?? null) : null,
+});
+const { blocking, bypassed } = decide(
+  [
+    ...config.problems,
+    ...source.problems,
+    ...lock.problems,
+    ...state.problems,
+    ...versionProblems,
+    ...fp.problems,
+  ],
+  opts.force,
+);
+if (blocking.length) throw new Error(refusal(blocking));
 
-// An update, like the APK, is made from committed code and the lockfile's exact packages.
-releaseSource();
-assertInstalledFromLockfile();
-
-// Guard: an update may only change code. Native parts changed since this version's APK → refuse.
-const built = path.join(root, 'dist', `native-fingerprint-${version}.json`);
-const now = nativeFingerprint();
-if (!existsSync(built)) {
-  if (!force)
-    throw new Error(`No APK of ${version} built on this PC to compare with. Build it first, or --force.`);
-} else if (JSON.parse(readFileSync(built, 'utf8')).fingerprint !== now && !force) {
-  throw new Error(
-    `Native parts changed since the ${version} APK: release a new APK (bump the version) instead,\n` +
-      'or, if you have checked that only code changed, run again with --force.',
-  );
+// What this update replaces (read only): the manifest now published for this version.
+const previous = readJson(fromRelease(MANIFESTS, `manifest-${version}.json`) ?? '');
+const previousBody = previous?.body ? readJson(previous.body) : null;
+console.log(
+  summary({
+    branch: state.branch,
+    commit: state.commit,
+    remoteRefs: state.remoteRefs,
+    version,
+    runtimeVersion: config.runtimeVersion,
+    channel: MANIFESTS,
+    installedApk: latestApk?.versionName,
+    fingerprint: current,
+    recorded: fp.recorded,
+    replaces: previous
+      ? previous.kind === 'directive'
+        ? 'a rollback directive'
+        : `${previousBody?.metadata?.message ?? 'an update'} (${previousBody?.createdAt ?? 'unknown date'})`
+      : null,
+    message,
+    bypassed,
+  }),
+);
+const rl = process.stdin.isTTY ? createInterface({ input: process.stdin, output: process.stdout }) : null;
+try {
+  await confirm({ version, yes: opts.yes, interactive: !!rl, ask: (q) => rl.question(q) });
+} finally {
+  rl?.close();
 }
 
 const env = releaseEnv();
@@ -102,6 +176,10 @@ const describe = (rel, ext, launch) => {
 const launchAsset = describe(meta.bundle, 'bundle', true);
 const assets = meta.assets.map((a) => describe(a.path, a.ext, false));
 
+// Still the commit that was checked and confirmed, nothing changed while bundling.
+if (releaseSource().commit !== state.commit)
+  throw new Error('The commit changed while bundling: nothing was published.');
+
 // Releases that hold the files and the manifests (made once).
 const ensure = (tag, notes) => {
   try {
@@ -136,7 +214,7 @@ const manifest = JSON.stringify({
   runtimeVersion: version,
   launchAsset,
   assets,
-  metadata: { message },
+  metadata: { message, commit: state.commit, branch: state.branch },
   extra: { expoClient },
 });
 const signature = createSign('RSA-SHA256').update(manifest, 'utf8').sign(readFileSync(key, 'utf8'), 'base64');

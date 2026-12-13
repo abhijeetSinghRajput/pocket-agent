@@ -2,7 +2,8 @@
 // Publishes the APK built by `npm run apk` so the app can update itself: uploads it as
 // `pocket-agent.apk` with `latest.json` (version, size, MD5) to the `mobile-preview` release. The
 // app compares the version, downloads the APK, checks size and MD5, then Android checks the
-// signature and asks before installing.
+// signature and asks before installing. It also records the APK's native fingerprint and commit,
+// which over-the-air updates for this version are checked against (scripts/ota-preflight.mjs).
 //
 //   npm run release:apk -- "What's new, one line per change"
 import { createHash } from 'node:crypto';
@@ -23,7 +24,7 @@ if (!versionName || !versionCode) throw new Error('No version / versionCode in a
 // Only the APK built from the commit checked out now (by `npm run apk`, which records it).
 const { commit } = releaseSource();
 const record = path.join(root, 'dist', `native-fingerprint-${versionName}.json`);
-const builtFrom = JSON.parse(readFileSync(record, 'utf8')).commit;
+const { commit: builtFrom, fingerprint } = JSON.parse(readFileSync(record, 'utf8'));
 if (builtFrom !== commit)
   throw new Error(
     `dist/pocket-agent-${versionName}.apk was built from ${builtFrom ?? 'an unrecorded commit'}, not ${commit}: run \`npm run apk\` again.`,
@@ -42,6 +43,10 @@ const latest = {
   md5: createHash('md5').update(data).digest('hex'),
   sha256: createHash('sha256').update(data).digest('hex'),
   notes: process.argv.slice(2).join(' ').trim() || undefined,
+  // For over-the-air updates (scripts/ota.mjs), on any PC: the native parts this APK was built with,
+  // and the commit it was built from. The app and the website ignore these.
+  fingerprint,
+  commit,
 };
 const json = path.join(tmp, 'latest.json');
 writeFileSync(json, JSON.stringify(latest, null, 2));

@@ -10,6 +10,7 @@ import { execFileSync } from 'node:child_process';
 import { copyFileSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { releaseSource } from './release-env.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const REPO = 'abhijeetSinghRajput/pocket-agent';
@@ -18,6 +19,15 @@ const config = readFileSync(path.join(root, 'app.config.ts'), 'utf8');
 const versionName = /version: '([^']+)'/.exec(config)?.[1];
 const versionCode = Number(/versionCode: (\d+)/.exec(config)?.[1]);
 if (!versionName || !versionCode) throw new Error('No version / versionCode in app.config.ts');
+
+// Only the APK built from the commit checked out now (by `npm run apk`, which records it).
+const { commit } = releaseSource();
+const record = path.join(root, 'dist', `native-fingerprint-${versionName}.json`);
+const builtFrom = JSON.parse(readFileSync(record, 'utf8')).commit;
+if (builtFrom !== commit)
+  throw new Error(
+    `dist/pocket-agent-${versionName}.apk was built from ${builtFrom ?? 'an unrecorded commit'}, not ${commit}: run \`npm run apk\` again.`,
+  );
 
 const built = path.join(root, 'dist', `pocket-agent-${versionName}.apk`);
 const data = readFileSync(built);

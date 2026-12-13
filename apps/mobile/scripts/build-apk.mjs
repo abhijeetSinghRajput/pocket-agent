@@ -9,12 +9,16 @@
 //   POCKET_AGENT_VARIANT=crypto-check npm run apk -- --clean
 //                             → the encryption-check test build (own package id; never released)
 //
+// Always from committed code with a fresh `npm ci`: refuses uncommitted changes in the app or the
+// shared packages, reinstalls node_modules from package-lock.json, and records the commit and the
+// lockfile with the APK's native fingerprint, so an update for this version can be checked against it.
+//
 // Needs: JDK 17 and the Android SDK (JAVA_HOME / ANDROID_HOME), credentials.json + the keystore
 // from `eas credentials` (never committed), google-services.json. Windows: long paths enabled.
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { nativeFingerprint, releaseEnv } from './release-env.mjs';
+import { assertInstalledFromLockfile, nativeFingerprint, releaseEnv, releaseSource } from './release-env.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const win = process.platform === 'win32';
@@ -26,6 +30,20 @@ if (!creds)
   throw new Error('credentials.json has no android keystore: run `eas credentials -p android` → download');
 // The same environment as over-the-air updates (see release-env.mjs).
 const env = releaseEnv();
+
+// 0. Committed code only, and exactly the lockfile's packages (a Gradle daemon from an earlier build
+// holds files in node_modules open on Windows: stopped first).
+const source = releaseSource();
+const gradlew = win ? path.join(root, 'android', 'gradlew.bat') : path.join(root, 'android', 'gradlew');
+if (existsSync(gradlew)) {
+  try {
+    run(gradlew, ['--stop'], { cwd: path.join(root, 'android'), env });
+  } catch {
+    /* none running */
+  }
+}
+run('npm', ['ci', '--no-audit', '--no-fund']);
+assertInstalledFromLockfile();
 const cryptoCheck = process.env.POCKET_AGENT_VARIANT === 'crypto-check';
 // The native project is generated for one package id: switching between the app and the test
 // build needs a fresh one.
@@ -131,7 +149,19 @@ if (cryptoCheck) process.exit(0);
 
 // The native parts this APK was built with: an over-the-air update for this version is refused
 // when they have changed since (scripts/ota.mjs).
+// Still the same commit, nothing changed by the build.
+if (releaseSource().commit !== source.commit) throw new Error('The commit changed during the build.');
 writeFileSync(
   path.join(root, 'dist', `native-fingerprint-${version}.json`),
-  JSON.stringify({ version, fingerprint: nativeFingerprint(), builtAt: new Date().toISOString() }, null, 2),
+  JSON.stringify(
+    {
+      version,
+      fingerprint: nativeFingerprint(),
+      commit: source.commit,
+      lockfile: source.lockfile,
+      builtAt: new Date().toISOString(),
+    },
+    null,
+    2,
+  ),
 );

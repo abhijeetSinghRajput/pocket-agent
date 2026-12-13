@@ -18,7 +18,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, copyFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { nativeFingerprint, releaseEnv } from './release-env.mjs';
+import { assertInstalledFromLockfile, nativeFingerprint, releaseEnv, releaseSource } from './release-env.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const REPO = 'abhijeetSinghRajput/pocket-agent';
@@ -43,6 +43,10 @@ if (!existsSync(key)) throw new Error('No signing key at keys/private-key.pem: u
 const config = readFileSync(path.join(root, 'app.config.ts'), 'utf8');
 const version = /version: '([^']+)'/.exec(config)?.[1];
 if (!version) throw new Error('No version in app.config.ts');
+
+// An update, like the APK, is made from committed code and the lockfile's exact packages.
+releaseSource();
+assertInstalledFromLockfile();
 
 // Guard: an update may only change code. Native parts changed since this version's APK → refuse.
 const built = path.join(root, 'dist', `native-fingerprint-${version}.json`);

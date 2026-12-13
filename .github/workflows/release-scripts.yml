@@ -1,0 +1,25 @@
+# The mobile release scripts' tests (apps/mobile/scripts/test): the OTA update and rollback
+# preflight against throwaway git repos. They use only Node and git, so nothing is installed.
+name: Release scripts
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm run test:release

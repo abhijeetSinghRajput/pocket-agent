@@ -491,6 +491,13 @@ describe('connector detail pages', () => {
     expect(d.entry.source).toBe('verified');
     expect(d.signIn).toBe('required');
     expect(ConnectorDetail.parse(d)).toBeTruthy();
+    // Its directory page (description, links), and every tool the page or the registry lists.
+    expect(d.about).toMatch(/Gmail/);
+    expect(d.links.privacy).toBe('https://policies.google.com/privacy');
+    expect(d.tools).toEqual(expect.arrayContaining(['search_threads', 'send_message', 'create_draft']));
+    expect(new Set(d.tools).size).toBe(d.tools.length);
+    // Pocket Agent's own connector (no directory page): its tools from the registry.
+    expect(connectorDetail(ctxWith() as never, PC, 'pa:google-search-console')!.tools).toHaveLength(10);
   });
 
   it('every listing has a valid detail page', () => {

@@ -459,6 +459,8 @@ export function connectorDetail(
 ): ConnectorDetail | null {
   let entry: DirectoryEntry | undefined;
   let rec: DetailRecord | undefined;
+  /** A verified connector's tools as Pocket Agent's registry knows them (its sensitive and read-only ones). */
+  let known: readonly string[] = [];
   if (id.startsWith('mcp:')) {
     if (ctx.env.CONNECTOR_DIRECTORY === 'off') return null;
     entry = listingById(id) ?? undefined;
@@ -467,6 +469,10 @@ export function connectorDetail(
     entry = verifiedEntries(ctx, device, '').find((e) => e.id === id);
     const hosts = entry?.connector ? (connectorById(entry.connector)?.match.hosts ?? []) : [];
     rec = hosts.map((h) => detailsFile().byHost[h]).find(Boolean);
+    const def = entry?.connector ? connectorById(entry.connector) : null;
+    // Only a registry that lists both its read-only and its sensitive tools describes them all (Gmail,
+    // Calendar, Search Console); GitHub's names only its sensitive ones, which alone would read as its tools.
+    if (def?.tools?.read?.length) known = [...(def.template?.sensitive ?? []), ...def.tools.read];
   }
   if (!entry) return null;
   const names = new Map(
@@ -493,6 +499,7 @@ export function connectorDetail(
       ...(rec?.links.support ? { support: rec.links.support } : {}),
       ...(rec?.links.privacy ? { privacy: rec.links.privacy } : {}),
     },
-    tools: rec?.tools ?? [],
+    // The directory page lists only its first tools; the registry adds the rest it knows of.
+    tools: [...new Set([...(rec?.tools ?? []), ...known])].slice(0, 300),
   });
 }

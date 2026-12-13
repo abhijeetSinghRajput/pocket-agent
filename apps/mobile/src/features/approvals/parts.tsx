@@ -1,5 +1,5 @@
 import { mmss } from '@pocket-agent/core';
-import { Check, CheckCheck, Clock, Send, X, type LucideIcon } from 'lucide-react-native';
+import { Check, Clock, Send, type LucideIcon } from 'lucide-react-native';
 import { useEffect, type ReactNode } from 'react';
 import { View } from 'react-native';
 import Animated, {
@@ -113,6 +113,7 @@ export function BigButton({
   loading,
   disabled,
   grow = true,
+  compact,
   testID,
 }: {
   label: string;
@@ -123,6 +124,8 @@ export function BigButton({
   disabled?: boolean;
   /** Share the row equally (off for a narrow Skip). */
   grow?: boolean;
+  /** Three in a row: a pill with less padding, its words shrinking a little to fit. */
+  compact?: boolean;
   testID?: string;
 }) {
   const { c } = useTheme();
@@ -144,9 +147,9 @@ export function BigButton({
       haptic={false}
       style={{
         flex: grow ? 1 : undefined,
-        height: 52,
-        paddingHorizontal: 20,
-        borderRadius: radius.xl,
+        height: compact ? 48 : 52,
+        paddingHorizontal: compact ? 10 : 20,
+        borderRadius: compact ? radius.full : radius.xl,
         backgroundColor: bg,
         flexDirection: 'row',
         alignItems: 'center',
@@ -155,46 +158,16 @@ export function BigButton({
       }}
     >
       {loading ? <Spinner tone={spinnerTone} /> : Icon && <Icon size={19} color={fg} strokeWidth={2.2} />}
-      <T variant="subheading" style={{ color: fg }} numberOfLines={1}>
+      <T
+        variant="subheading"
+        style={[{ color: fg }, compact ? { fontSize: 15 } : null]}
+        numberOfLines={1}
+        adjustsFontSizeToFit={compact}
+        minimumFontScale={0.8}
+      >
         {label}
       </T>
     </Press>
-  );
-}
-
-/**
- * The pair that decides a permission request: Deny, then Allow. Each shows its busy word while
- * its decision is on its way; both lock meanwhile and once expired.
- */
-export function DecisionButtons({
-  busy,
-  disabled,
-  onDecide,
-}: {
-  busy: Decision | null;
-  disabled: boolean;
-  onDecide: (d: Decision) => void;
-}) {
-  return (
-    <View style={{ flexDirection: 'row', gap: 8 }}>
-      <BigButton
-        label={busy === 'deny' ? 'Denying…' : 'Deny'}
-        icon={X}
-        look="deny"
-        loading={busy === 'deny'}
-        disabled={!!busy || disabled}
-        onPress={() => onDecide('deny')}
-        testID="deny"
-      />
-      <BigButton
-        label={busy === 'allow' ? 'Allowing…' : 'Allow'}
-        icon={Check}
-        loading={busy === 'allow'}
-        disabled={!!busy || disabled}
-        onPress={() => onDecide('allow')}
-        testID="allow"
-      />
-    </View>
   );
 }
 
@@ -322,8 +295,8 @@ export function SheetFrame({ children, testID }: { children: ReactNode; testID?:
 }
 
 /**
- * How a permission request is decided, wherever it shows (its card, the sheet in its chat): Deny
- * or Allow, and "Allow for this session" when the PC offers it; once sent, what was sent.
+ * How a permission request is decided, wherever it shows (its card, the sheet in its chat): one row of pills,
+ * Deny, "For this chat" when the PC offers a chat approval, and Allow once; once sent, what was sent.
  */
 export function PermissionDecision({
   approval,
@@ -337,25 +310,37 @@ export function PermissionDecision({
   const { busy, sent, forSession, decide } = decision;
   const allowingSession = forSession && busy === 'allow';
   if (sent) return <SentNote text={sentText(sent, false, forSession)} />;
+  const once = !forSession && busy;
   return (
-    <>
-      <DecisionButtons
-        busy={forSession ? null : busy}
+    <View style={{ flexDirection: 'row', gap: 8 }}>
+      <BigButton
+        label="Deny"
+        look="deny"
+        compact
+        loading={once === 'deny'}
         disabled={expired || !!busy}
-        onDecide={(d) => void decide(d)}
+        onPress={() => void decide('deny')}
+        testID="deny"
       />
       {approval.remember && (
         <BigButton
-          label={allowingSession ? 'Allowing for this session…' : 'Allow for this session'}
-          icon={CheckCheck}
+          label="For this chat"
           look="secondary"
-          grow={false}
+          compact
           loading={allowingSession}
           disabled={expired || !!busy}
           onPress={() => void decide('allow', { remember: true })}
           testID="allow-session"
         />
       )}
-    </>
+      <BigButton
+        label="Allow once"
+        compact
+        loading={once === 'allow'}
+        disabled={expired || !!busy}
+        onPress={() => void decide('allow')}
+        testID="allow"
+      />
+    </View>
   );
 }

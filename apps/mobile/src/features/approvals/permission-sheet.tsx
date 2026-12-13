@@ -7,7 +7,7 @@ import { layout } from '@/lib/motion';
 import { T } from '@/ui/core';
 import { Notice } from '@/ui/feedback';
 import { CodeBlock } from '@/ui/code-block';
-import { IntegrationDetails } from './integration-details';
+import { IntegrationDetails, IntegrationMark, IntegrationTitle } from './integration-details';
 import { CountdownInline, PermissionDecision, SheetFrame } from './parts';
 import {
   describeRequest,
@@ -57,12 +57,24 @@ export function PermissionSheet({
           </T>
           <CountdownInline left={left} accent="warning" />
         </View>
-        <T variant="heading" style={{ marginTop: 6 }}>
-          {agentName(approval.provider)} wants to {what.verb}
-        </T>
-        <T variant="small" tone="muted">
-          {what.label} · {approval.preview ? approval.preview.tool : approval.toolName}
-        </T>
+        {approval.preview ? (
+          // An MCP tool: the MCP's logo, then what it wants to use, from which MCP.
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 10 }}>
+            <IntegrationMark approval={approval} size={40} />
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <IntegrationTitle approval={approval} />
+            </View>
+          </View>
+        ) : (
+          <>
+            <T variant="heading" style={{ marginTop: 6 }}>
+              {agentName(approval.provider)} wants to {what.verb}
+            </T>
+            <T variant="small" tone="muted">
+              {what.label} · {approval.toolName}
+            </T>
+          </>
+        )}
         {purpose && (
           <T variant="small" numberOfLines={4} style={{ marginTop: 8 }}>
             {purpose}

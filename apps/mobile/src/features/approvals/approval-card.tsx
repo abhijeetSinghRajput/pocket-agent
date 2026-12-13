@@ -18,7 +18,7 @@ import { Notice } from '@/ui/feedback';
 import { CodeBlock } from '@/ui/code-block';
 import { Linked } from '@/ui/linked-text';
 import { AgentLogo, agentBackdrop } from '@/features/sessions/badges';
-import { IntegrationDetails } from './integration-details';
+import { IntegrationDetails, IntegrationMark, IntegrationTitle } from './integration-details';
 import { AnswerButtons, BigButton, CountdownPill, OptionMark, PermissionDecision, SentNote } from './parts';
 import {
   answerText,
@@ -300,29 +300,37 @@ export function ApprovalCard({
                 ],
           ]}
         >
-          {/* The agent asking, by its own mark. */}
-          <View
-            accessibilityElementsHidden
-            importantForAccessibility="no-hide-descendants"
-            style={{
-              width: 40,
-              height: 40,
-              borderRadius: 20,
-              backgroundColor: agentBackdrop(approval.provider, dark),
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <AgentLogo provider={approval.provider} size={22} />
-          </View>
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <T
-              variant={inSheet ? 'heading' : 'subheading'}
-              accessibilityRole={inSheet ? 'header' : undefined}
-              style={inSheet ? undefined : { fontSize: 15, lineHeight: 20 }}
+          {/* An MCP tool: the MCP's logo. Otherwise the agent asking, by its own mark. */}
+          {approval.preview && !answering ? (
+            <IntegrationMark approval={approval} size={40} />
+          ) : (
+            <View
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+              style={{
+                width: 40,
+                height: 40,
+                borderRadius: 20,
+                backgroundColor: agentBackdrop(approval.provider, dark),
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
             >
-              {answering ? approval.projectName : `${agentName(approval.provider)} wants to ${what.verb}`}
-            </T>
+              <AgentLogo provider={approval.provider} size={22} />
+            </View>
+          )}
+          <View style={{ flex: 1, minWidth: 0 }}>
+            {approval.preview && !answering ? (
+              <IntegrationTitle approval={approval} inSheet={inSheet} />
+            ) : (
+              <T
+                variant={inSheet ? 'heading' : 'subheading'}
+                accessibilityRole={inSheet ? 'header' : undefined}
+                style={inSheet ? undefined : { fontSize: 15, lineHeight: 20 }}
+              >
+                {answering ? approval.projectName : `${agentName(approval.provider)} wants to ${what.verb}`}
+              </T>
+            )}
             <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 2, minWidth: 0 }}>
               {answering ? (
                 <T variant="caption" tone="muted" numberOfLines={1} style={{ flexShrink: 1 }}>
@@ -424,13 +432,15 @@ export function ApprovalCard({
         ) : (
           // Exactly what will run: the decision applies to this, unchanged.
           <View style={inSheet ? { gap: 6 } : { paddingHorizontal: 16, paddingVertical: 12, gap: 6 }}>
-            <T
-              variant="overline"
-              tone="muted"
-              style={{ fontSize: 11, lineHeight: 15, letterSpacing: 0.6, textTransform: 'uppercase' }}
-            >
-              {what.label} · {approval.preview ? approval.preview.tool : approval.toolName}
-            </T>
+            {!approval.preview && (
+              <T
+                variant="overline"
+                tone="muted"
+                style={{ fontSize: 11, lineHeight: 15, letterSpacing: 0.6, textTransform: 'uppercase' }}
+              >
+                {what.label} · {approval.toolName}
+              </T>
+            )}
             {approval.preview ? (
               <IntegrationDetails
                 preview={approval.preview}

@@ -119,7 +119,7 @@ export function sentText(sent: Decision, answering: boolean, forSession = false)
       ? 'Answer sent. Waiting for your PC to confirm…'
       : 'Skipped. Waiting for your PC to confirm…';
   }
-  const what = sent === 'allow' ? (forSession ? 'Allowed for this session' : 'Allowed') : 'Denied';
+  const what = sent === 'allow' ? (forSession ? 'Allowed for this chat' : 'Allowed once') : 'Denied';
   return `${what} — waiting for your PC to confirm…`;
 }
 

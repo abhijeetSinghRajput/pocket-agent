@@ -64,6 +64,9 @@ const ON_BUBBLE_DEEP = 'rgba(0, 0, 0, 0.2)';
 const Surface = createContext({ card: ON_BUBBLE, deep: ON_BUBBLE_DEEP });
 
 /** One sent photo or PDF: its preview; tapping opens the original (while it still exists). */
+
+/** A file card is as wide as its name, up to this (it never stretches across the chat). */
+const FILE_CARD_MAX = 300;
 function SentFile({
   file,
   single,
@@ -125,10 +128,10 @@ function SentFile({
   );
 
   if (!isPreviewable(file.mime)) {
-    // Not a picture: the file as a card (type, name, size); tapping opens it.
+    // Not a picture: the file as a card (type, name, size), as wide as its name (at most 300); tapping opens it.
     const ext = fileExtension(file.name) || 'file';
     return (
-      <View style={{ width: '100%', minWidth: 0 }}>
+      <View style={{ maxWidth: FILE_CARD_MAX, minWidth: 0 }}>
         <Press
           accessibilityRole="button"
           accessibilityLabel={`Open ${file.name}`}
@@ -164,7 +167,7 @@ function SentFile({
               </T>
             )}
           </View>
-          <View style={{ flex: 1, minWidth: 0 }}>
+          <View style={{ flexShrink: 1, minWidth: 0 }}>
             <T variant="smallMedium" style={{ color: fg, fontSize: 13 }} numberOfLines={1}>
               {file.name}
             </T>
@@ -308,7 +311,7 @@ function UploadingTile({ file, single, fg }: { file: UploadingFile; single: bool
         accessibilityLabel={label}
         testID="attachment-uploading"
         style={{
-          width: '100%',
+          maxWidth: FILE_CARD_MAX,
           minWidth: 0,
           flexDirection: 'row',
           alignItems: 'center',
@@ -336,7 +339,7 @@ function UploadingTile({ file, single, fg }: { file: UploadingFile; single: bool
             <ActivityIndicator size="small" color={WHITE} />
           )}
         </View>
-        <View style={{ flex: 1, minWidth: 0 }}>
+        <View style={{ flexShrink: 1, minWidth: 0 }}>
           <T variant="smallMedium" style={{ color: fg, fontSize: 13 }} numberOfLines={1}>
             {file.name}
           </T>

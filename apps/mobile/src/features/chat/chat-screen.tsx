@@ -235,7 +235,7 @@ function Header({
           borderRadius: radius.lg,
         }}
       >
-        <SessionAvatar session={s} size="sm" />
+        <SessionAvatar session={s} size="sm" pip />
         <View style={{ flex: 1, minWidth: 0 }}>
           <T variant="subheading" numberOfLines={1} accessibilityRole="header">
             {s.projectName}

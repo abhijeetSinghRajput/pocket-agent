@@ -1252,17 +1252,62 @@ export type TypingKind = 'working' | 'starting' | 'sending';
 const TYPING_PIP: Record<TypingKind, PipState> = {
   sending: 'wink',
   starting: 'hatch',
-  working: 'thinking',
+  // At the bottom of the chat, while the agent works, Pip keeps morphing through shapes.
+  working: 'working',
 };
 
-/** Pip's pose for what a live run is doing: thinking dots, morphing while it works, "!" when it asks. */
+/** Pip's pose for a live run: the thinking dots while it runs, "!" when it asks. */
 const PHASE_PIP: Record<ExecutionPhase, PipState> = {
   thinking: 'thinking',
-  searching: 'working',
-  writing: 'working',
-  running: 'working',
+  searching: 'thinking',
+  writing: 'thinking',
+  running: 'thinking',
   asking: 'alert',
 };
+
+const RUN_PIP = 26;
+/** How far the slot pokes out: the margins that pull Pip into the line. */
+const RUN_PIP_LEFT = -4;
+const RUN_GAP = 6;
+
+/**
+ * A live run's Pip. When the run ends it fades and shrinks while its slot closes, so the line slides
+ * over smoothly instead of jumping.
+ */
+function RunPip({ state }: { state: PipState | null }) {
+  const reduce = useReducedMotion();
+  const [last, setLast] = useState(state);
+  if (state && state !== last) setLast(state);
+  const open = useSharedValue(state ? 1 : 0);
+  const [shown, setShown] = useState(!!state);
+  if (state && !shown) setShown(true);
+  useEffect(() => {
+    const ms = reduce ? 0 : dur.enter;
+    open.set(withTiming(state ? 1 : 0, { duration: ms, easing: state ? ease.out : ease.move }));
+    if (state) return;
+    const gone = setTimeout(() => setShown(false), ms + 40);
+    return () => clearTimeout(gone);
+  }, [state, open, reduce]);
+  const style = useAnimatedStyle(() => {
+    const k = open.get();
+    return {
+      width: RUN_PIP * k,
+      marginLeft: RUN_PIP_LEFT * k,
+      // The row's gap stays until the slot is gone: take it back as the slot closes.
+      marginRight: -RUN_GAP * (1 - k),
+      opacity: k,
+      transform: [{ scale: 0.5 + 0.5 * k }],
+    };
+  });
+  if (!shown || !last) return null;
+  return (
+    <Animated.View style={[{ height: RUN_PIP, marginVertical: -6, alignItems: 'center', justifyContent: 'center' }, style]}>
+      <View style={{ width: RUN_PIP, height: RUN_PIP }}>
+        <Pip size={RUN_PIP} state={last} after="thinking" />
+      </View>
+    </Animated.View>
+  );
+}
 
 /**
  * "Churning… (12s)": the pixel spinner, a verb typed over the last one every few seconds and
@@ -1324,9 +1369,9 @@ export function TypingIndicator({ kind, since }: { kind: TypingKind; since: stri
       testID="typing-indicator"
       style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4 }}
     >
-      {/* Pip winks as a message goes, hatches as a session starts, then melts into thinking dots. */}
+      {/* Pip winks as a message goes, hatches as a session starts, then morphs through shapes as it works. */}
       <View style={{ marginVertical: -6, marginLeft: -4 }}>
-        <Pip size={30} state={TYPING_PIP[kind]} after="thinking" />
+        <Pip size={30} state={TYPING_PIP[kind]} after="working" />
       </View>
       <ShimmerText text={word} cursor={kind === 'starting' ? null : cursor} />
       <T variant="caption" tone="muted" style={{ fontVariant: ['tabular-nums'] }}>
@@ -1629,11 +1674,7 @@ function ActivityRow({ item }: { item: Of<'activity'> }) {
         style={{ flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', paddingVertical: 6, gap: 6 }}
       >
         {/* One quiet line, as in ChatGPT or Claude: what it did, and a way in. */}
-        {indicator && (
-          <View style={{ marginVertical: -6, marginLeft: -4 }}>
-            <Pip size={26} state={PHASE_PIP[indicator.phase]} after="thinking" />
-          </View>
-        )}
+        <RunPip state={indicator ? PHASE_PIP[indicator.phase] : null} />
         <ConnectorMarks handles={connectors} size={18} />
         {/* The agent's words for what it is doing ("Run the tests"); else "Running code…", "Ran 2 commands". */}
         {indicator ? (

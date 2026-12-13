@@ -94,4 +94,17 @@ describe('Pip', () => {
     expect(mid).not.toEqual(before);
     expect(mid).not.toEqual(after);
   });
+
+  it('morphs its body into another shape and settles there', () => {
+    const pip = new Pip();
+    const triangle = pip.sample(1).bodyPath;
+    pip.setShape('hexagon', 1);
+    const mid = pip.sample(1.1).bodyPath;
+    const hexagon = pip.sample(2).bodyPath;
+    expect(mid).not.toBe(triangle);
+    expect(mid).not.toBe(hexagon);
+    pip.setShape('triangle', 2);
+    expect(radiiOf(pip.sample(3).bodyPath)).toHaveLength(radiiOf(triangle).length);
+    expect(pip.sample(3).eyes).toHaveLength(2);
+  });
 });

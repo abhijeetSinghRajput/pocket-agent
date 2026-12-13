@@ -1,7 +1,7 @@
 import { hooksAreConnected } from '@pocket-agent/core';
 import type { AgentSessionDto, AgentStatus, ProviderId } from '@pocket-agent/protocol';
 import { Code, EyeOff, SquareTerminal } from 'lucide-react-native';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Image, StyleSheet, View } from 'react-native';
 import Animated, {
   cancelAnimation,
@@ -18,6 +18,8 @@ import { alpha, radius, useTheme, type Colors } from '@/lib/theme';
 import { AgentsIcon } from '@/ui/agents-icon';
 import { Dot, T, type Tone } from '@/ui/core';
 import { Roll } from '@/ui/feedback';
+import { Pip, type PipFace } from '@/ui/pip';
+import { dur, ease } from '@/lib/motion';
 
 /** "<1 min", "12 min", "2 h 5 min", "3 d 2 h": how long a session has been going (or went). */
 export function duration(fromIso: string, toIso: string | null, now = Date.now()): string {
@@ -334,14 +336,132 @@ function PresenceSpinner({ color, size }: { color: string; size: number }) {
 }
 
 /** Round chat avatar: the agent's logo, with a mark when it is busy or needs approval. */
+/** Two faces per visit: the first while it looks around, the second before it goes. */
+const PIP_FACES: [PipFace, PipFace][] = [
+  ['happy', 'laughing'],
+  ['curious', 'happy'],
+  ['surprised', 'happy'],
+  ['neutral', 'proud'],
+  ['confused', 'curious'],
+  ['excited', 'happy'],
+  ['suspicious', 'neutral'],
+];
+
+/** The faces of a visit: what the session is doing when that says something, otherwise a mood. */
+function pipFaces(status: AgentStatus, visit: number): [PipFace, PipFace] {
+  if (status === 'Running' || status === 'Starting') return ['attentive', 'curious'];
+  if (status === 'WaitingForPermission') return ['shy', 'curious'];
+  if (status === 'Failed') return ['sad', 'confused'];
+  return PIP_FACES[visit % PIP_FACES.length]!;
+}
+
+type Gaze = { nx: number; ny: number } | null;
+/** A visit, beat by beat: arrives, looks one way, then the other, then a last face and it goes. */
+const PIP_BEATS: { face: 0 | 1; gaze: Gaze; ms: number }[] = [
+  { face: 0, gaze: null, ms: 900 },
+  { face: 0, gaze: { nx: -0.9, ny: 0.1 }, ms: 800 },
+  { face: 0, gaze: { nx: 0.9, ny: -0.2 }, ms: 800 },
+  { face: 1, gaze: null, ms: 1300 },
+];
+const PIP_FIRST = 5000;
+const PIP_EVERY = 11000;
+
+/**
+ * The agent's logo now and then turns into Pip for a few seconds: it makes a face, looks around,
+ * makes another face and turns back into the logo. Pip keeps its triangle; no shapes, no states.
+ * Just the logo when motion is reduced.
+ */
+function LogoOrPip({
+  provider,
+  status,
+  logo,
+  box,
+}: {
+  provider: ProviderId;
+  status: AgentStatus;
+  logo: number;
+  box: number;
+}) {
+  const { c } = useTheme();
+  const reduce = useReducedMotion();
+  const [visit, setVisit] = useState(0);
+  const [beat, setBeat] = useState(0);
+  const [on, setOn] = useState(false);
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    if (reduce) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const at = (ms: number, run: () => void) => {
+      timer = setTimeout(run, ms);
+    };
+    const stay = PIP_BEATS.reduce((sum, b) => sum + b.ms, 0);
+    const play = (i: number) => {
+      setBeat(i);
+      if (i + 1 < PIP_BEATS.length) return at(PIP_BEATS[i]!.ms, () => play(i + 1));
+      at(PIP_BEATS[i]!.ms, () => {
+        setOn(false);
+        at(dur.enter + 60, () => {
+          setMounted(false);
+          at(PIP_EVERY - stay, visitPip);
+        });
+      });
+    };
+    const visitPip = () => {
+      setVisit((v) => v + 1);
+      setMounted(true);
+      setOn(true);
+      play(0);
+    };
+    at(PIP_FIRST, visitPip);
+    return () => clearTimeout(timer);
+  }, [reduce]);
+  const shift = { duration: dur.enter, easing: ease.move };
+  const logoStyle = useAnimatedStyle(() => ({
+    opacity: withTiming(on ? 0 : 1, shift),
+    transform: [{ scale: withTiming(on ? 0.5 : 1, shift) }],
+  }));
+  const pipStyle = useAnimatedStyle(() => ({
+    opacity: withTiming(on ? 1 : 0, shift),
+    transform: [{ scale: withTiming(on ? 1 : 0.5, shift) }],
+  }));
+  const step = PIP_BEATS[beat]!;
+  const face = pipFaces(status, visit)[step.face];
+  return (
+    <>
+      <Animated.View style={logoStyle}>
+        <AgentLogo provider={provider} size={logo} />
+      </Animated.View>
+      {mounted && (
+        <Animated.View
+          style={[
+            StyleSheet.absoluteFill,
+            {
+              borderRadius: box / 2,
+              backgroundColor: c.card,
+              alignItems: 'center',
+              justifyContent: 'center',
+            },
+            pipStyle,
+          ]}
+        >
+          <Pip size={box * 0.86} face={face} gaze={step.gaze} />
+        </Animated.View>
+      )}
+    </>
+  );
+}
+
 export function SessionAvatar({
   session,
   size = 'md',
   terminalRunning = false,
+  pip = false,
 }: {
   session: Pick<AgentSessionDto, 'provider' | 'status'>;
   size?: 'sm' | 'md' | 'lg';
   terminalRunning?: boolean;
+  /** Now and then the logo turns into Pip, the Pocket Agent mascot, for a few seconds. */
+  pip?: boolean;
 }) {
   const { c, dark } = useTheme();
   const s = STATUS[session.status];
@@ -363,7 +483,11 @@ export function SessionAvatar({
         justifyContent: 'center',
       }}
     >
-      <AgentLogo provider={session.provider} size={d.logo} />
+      {pip ? (
+        <LogoOrPip provider={session.provider} status={session.status} logo={d.logo} box={d.box} />
+      ) : (
+        <AgentLogo provider={session.provider} size={d.logo} />
+      )}
       {/* The spinner takes priority over the terminal badge and the presence dot. */}
       {showBadge && (
         <View

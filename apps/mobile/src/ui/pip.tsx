@@ -11,11 +11,12 @@ import {
   pipMixHex,
   type PipFace,
   type PipFrame,
+  type PipShape,
   type PipState,
 } from '@pocket-agent/core';
 import { useTheme } from '@/lib/theme';
 
-export type { PipFace, PipState } from '@pocket-agent/core';
+export type { PipFace, PipShape, PipState } from '@pocket-agent/core';
 
 /** Below this size Pip is drawn flat (no clay light): the gradient turns to mud at a few pixels. */
 const FLAT_BELOW = 24;
@@ -39,6 +40,8 @@ export function Pip({
   after = 'idle',
   playKey = 0,
   live = true,
+  shape = 'triangle',
+  paper,
 }: {
   size: number;
   state?: PipState;
@@ -48,23 +51,36 @@ export function Pip({
   after?: PipState;
   playKey?: number;
   live?: boolean;
+  /** Its body shape; changing it morphs. */
+  shape?: PipShape;
+  /** Fill its eyes with this colour (white, as on the logo) instead of cutting them out. */
+  paper?: string;
 }) {
   const reduceMotion = useReducedMotion();
   const moving = live && !reduceMotion;
   return (
     <View aria-hidden importantForAccessibility="no-hide-descendants" style={{ width: size, height: size }}>
       {moving ? (
-        <LivePip size={size} state={state} face={face} gaze={gaze} after={after} playKey={playKey} />
+        <LivePip
+          size={size}
+          state={state}
+          face={face}
+          gaze={gaze}
+          after={after}
+          playKey={playKey}
+          shape={shape}
+          paper={paper}
+        />
       ) : (
-        <StillPip size={size} state={state} face={face} />
+        <StillPip size={size} state={state} face={face} paper={paper} />
       )}
     </View>
   );
 }
 
-function StillPip({ size, state, face }: { size: number; state: PipState; face: PipFace }) {
+function StillPip({ size, state, face, paper }: { size: number; state: PipState; face: PipFace; paper?: string }) {
   const frame = useMemo(() => new PipModel(state, face).sample(pipFrozenAt(state)), [state, face]);
-  return <PipSvg frame={frame} size={size} />;
+  return <PipSvg frame={frame} size={size} paper={paper} />;
 }
 
 /** Frames per second: smooth while something is happening, gentle while Pip just breathes. */
@@ -78,6 +94,8 @@ function LivePip({
   gaze,
   after,
   playKey,
+  shape,
+  paper,
 }: {
   size: number;
   state: PipState;
@@ -85,6 +103,8 @@ function LivePip({
   gaze: Gaze | undefined;
   after: PipState;
   playKey: number;
+  shape: PipShape;
+  paper: string | undefined;
 }) {
   const [model] = useState(() => new PipModel('idle', face));
   const clockRef = useRef({ t: 0.35, busyUntil: 0 });
@@ -95,6 +115,12 @@ function LivePip({
     model.setFace(face, clock.t);
     clock.busyUntil = clock.t + 0.6;
   }, [model, face]);
+
+  useEffect(() => {
+    const clock = clockRef.current;
+    model.setShape(shape, clock.t);
+    clock.busyUntil = clock.t + 0.6;
+  }, [model, shape]);
 
   const gx = gaze ? gaze.nx : null;
   const gy = gaze ? gaze.ny : null;
@@ -133,10 +159,10 @@ function LivePip({
     return () => cancelAnimationFrame(raf);
   }, [model]);
 
-  return <PipSvg frame={frame} size={size} />;
+  return <PipSvg frame={frame} size={size} paper={paper} />;
 }
 
-function PipSvg({ frame, size }: { frame: PipFrame; size: number }) {
+function PipSvg({ frame, size, paper }: { frame: PipFrame; size: number; paper?: string }) {
   const { c } = useTheme();
   const id = useId().replace(/[^a-zA-Z0-9]/g, '');
   const maskId = `pip-mask-${id}`;
@@ -186,6 +212,7 @@ function PipSvg({ frame, size }: { frame: PipFrame; size: number }) {
         )}
       </Defs>
       {frame.dotsBehind ? frame.dots.map((d, i) => dot(d, `b${i}`)) : null}
+      {paper ? <Path d={frame.bodyPath} fill={paper} opacity={frame.bodyAlpha} /> : null}
       <G mask={`url(#${maskId})`} opacity={frame.bodyAlpha}>
         <Rect x={-W} y={-W} width={K} height={K} fill={fill} />
       </G>

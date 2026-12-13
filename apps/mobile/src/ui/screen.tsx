@@ -1,4 +1,3 @@
-import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { ArrowLeft } from 'lucide-react-native';
 import { type ComponentRef, type ReactNode, type Ref } from 'react';
@@ -17,6 +16,7 @@ import { enter } from '@/lib/motion';
 import { useTheme } from '@/lib/theme';
 import { IconButton, T } from '@/ui/core';
 import { ConnectionStrip } from '@/ui/connection-strip';
+import { LogoLoop } from '@/ui/pip-logo-loop';
 
 /** Height of the floating tab bar above the bottom inset (content pads itself by this). */
 export const TAB_BAR_HEIGHT = 64;
@@ -99,11 +99,8 @@ export function Screen({
             accessibilityLabel={`Pocket Agent, ${title}`}
             style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}
           >
-            <Image
-              source={require('@/assets/images/logo.png')}
-              style={{ width: 36, height: 36, borderRadius: 10 }}
-              accessibilityIgnoresInvertColors
-            />
+            {/* The logo, alive: it turns into Pip, the mascot, and back, on a loop. */}
+            <LogoLoop size={36} />
             <T variant="title" numberOfLines={1} style={{ flexShrink: 1 }}>
               Pocket Agent
             </T>

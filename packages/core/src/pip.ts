@@ -56,6 +56,9 @@ export type PipState =
   | 'hatch'
   | 'burst';
 
+/** Pip's body shapes; changing it morphs (the mascot is a triangle unless something says otherwise). */
+export type PipShape = 'triangle' | 'squircle' | 'hexagon' | 'pebble';
+
 export type PipFace =
   | 'neutral'
   | 'attentive'
@@ -487,6 +490,13 @@ function thinkPulse(t: number, i: number) {
 }
 
 // working: the body keeps morphing through shapes while the eyes scan, like reading
+const SHAPE_RADII: Record<PipShape, number[]> = {
+  triangle: TRIANGLE,
+  squircle: SQUIRCLE,
+  hexagon: HEXAGON,
+  pebble: PEBBLE,
+};
+
 const WORK_SEQ = [TRIANGLE, SQUIRCLE, HEXAGON, PEBBLE, TRIANGLE];
 const WORK_SEG = 1.1;
 const WORK_MORPH = 0.5;
@@ -987,6 +997,11 @@ export class Pip {
   private lookPrev: Look = NO_LOOK;
   private lookAt = -10;
   private lookMorph = 0.24;
+  private shape: number[] = TRIANGLE;
+  private shapePrev: number[] | null = null;
+  private shapeStart = -10;
+  /** The body's radii at the time being drawn (the shape, mid-morph or not). */
+  private radiiNow: number[] = TRIANGLE;
 
   constructor(state: PipState = 'idle', face: PipFace = 'neutral') {
     this.cur = state;
@@ -1002,6 +1017,24 @@ export class Pip {
     this.facePrev = this.faceAt(at);
     this.face = faceOf(id);
     this.faceStart = at;
+  }
+
+  /** Morph the body into another shape (its resting shape; states that pose their own body still do). */
+  setShape(id: PipShape, at: number) {
+    const next = SHAPE_RADII[id];
+    if (next === this.shape) return;
+    this.shapePrev = this.shapeAt(at);
+    this.shape = next;
+    this.shapeStart = at;
+  }
+
+  private shapeAt(t: number): number[] {
+    const a = this.shapePrev;
+    if (!a) return this.shape;
+    const r = (t - this.shapeStart) / FACE_MORPH;
+    if (r >= 1) return this.shape;
+    const k = easeOutQuint(clamp(r));
+    return this.shape.map((v, i) => lerp(a[i] ?? v, v, k));
   }
 
   /** Look towards nx, ny in -1..1 (null: let the eyes wander on their own). */
@@ -1057,7 +1090,7 @@ export class Pip {
 
   private posed(st: StateDef, t: number, face: Face): Pose {
     let r = st.pose(t);
-    if (st.baseBody) r = { ...r, sil: { ...r.sil, radii: TRIANGLE } };
+    if (st.baseBody) r = { ...r, sil: { ...r.sil, radii: this.radiiNow } };
     if (st.baseFace) r = { ...r, gaze: face.gaze, split: face.split, eyes: face.eyes };
     return r;
   }
@@ -1078,6 +1111,7 @@ export class Pip {
   }
 
   private composed(t: number): Pose {
+    this.radiiNow = this.shapeAt(t);
     const st = stateOf(this.cur);
     const face = this.faceAt(t);
     const r = this.posed(st, Math.max(0, t - this.tCur), face);
@@ -1089,6 +1123,7 @@ export class Pip {
 
   /** One frame of Pip at time t (seconds), at PIP_SCALE units. */
   sample(t: number): PipFrame {
+    this.radiiNow = this.shapeAt(t);
     const scale = PIP_SCALE;
     const st = stateOf(this.cur);
     const face = this.faceAt(t);

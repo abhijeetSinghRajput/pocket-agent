@@ -36,17 +36,17 @@ const APP_PATHS = ['apps/mobile', 'packages/core', 'packages/protocol'];
 /**
  * A release (APK or update) is made only from committed code, so it can always be rebuilt exactly:
  * refuses when anything that goes into the app is changed or new and not committed. Returns the
- * commit and the lockfile's hash, recorded with the APK.
+ * commit and the lockfile's hash, recorded with the APK. `at`: the repository (tests use a scratch one).
  */
-export function releaseSource() {
-  const git = (args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+export function releaseSource(at = repo) {
+  const git = (args) => execFileSync('git', args, { cwd: at, encoding: 'utf8' }).trim();
   const dirty = git(['status', '--porcelain', '--untracked-files=all', '--', ...APP_PATHS]);
   if (dirty)
     throw new Error(`A release is made only from committed code. Commit or remove these first:\n${dirty}`);
   return {
     commit: git(['rev-parse', 'HEAD']),
     lockfile: createHash('sha256')
-      .update(readFileSync(path.join(mobile, 'package-lock.json')))
+      .update(readFileSync(path.join(at, 'apps', 'mobile', 'package-lock.json')))
       .digest('hex'),
   };
 }

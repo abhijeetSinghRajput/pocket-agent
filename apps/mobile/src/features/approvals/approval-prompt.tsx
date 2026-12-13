@@ -1,3 +1,4 @@
+import { parseQuestions } from '@pocket-agent/core';
 import { usePathname, useRouter } from 'expo-router';
 import { MessageSquare } from 'lucide-react-native';
 import { useState } from 'react';
@@ -6,6 +7,7 @@ import { useApprovals } from '@/lib/data';
 import { Button } from '@/ui/core';
 import { Sheet } from '@/ui/sheet';
 import { ApprovalCard } from './approval-card';
+import { QuestionSheet } from './question-sheet';
 
 /** The session whose chat is open (`/chat/<id>`), if any. */
 function openChatId(pathname: string): string | null {
@@ -28,11 +30,53 @@ export function ApprovalPrompt() {
   // The last one shown stays while the sheet slides away.
   const [shown, setShown] = useState(next);
   if (next && next !== shown) setShown(next);
+  // Claude's question: the same sheet as in its chat (options, pages, Skip / Next), not the card.
+  const questions = shown?.toolName === 'AskUserQuestion' ? parseQuestions(shown.input) : [];
+
+  // The decision is the main thing; putting it off or going to the chat is quieter.
+  const laterOrChat = (a: NonNullable<typeof shown>) => (
+    <View
+      style={{
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        marginTop: 8,
+        marginHorizontal: -8,
+      }}
+    >
+      <Button label="Later" variant="ghost" size="sm" onPress={() => dismiss(a.id)} testID="later" />
+      <Button
+        label="Open chat"
+        icon={MessageSquare}
+        variant="ghost"
+        size="sm"
+        onPress={() => {
+          dismiss(a.id);
+          router.push({ pathname: '/chat/[id]', params: { id: a.sessionId } });
+        }}
+        testID="open-chat"
+      />
+    </View>
+  );
 
   return (
     // No sheet title: the request's own header ("Claude wants to run a command") is the title.
     <Sheet open={!!next} onClose={() => next && dismiss(next.id)}>
-      {shown && (
+      {shown && questions.length > 0 && (
+        <View testID="approval-prompt">
+          <QuestionSheet
+            key={shown.id}
+            approval={shown}
+            questions={questions}
+            bare
+            onDone={() => {
+              dismiss(shown.id);
+              void refresh();
+            }}
+            footer={laterOrChat(shown)}
+          />
+        </View>
+      )}
+      {shown && questions.length === 0 && (
         <View testID="approval-prompt">
           <ApprovalCard
             key={shown.id}
@@ -43,34 +87,7 @@ export function ApprovalPrompt() {
               void refresh();
             }}
           />
-          {/* The decision is the main thing; putting it off or going to the chat is quieter. */}
-          <View
-            style={{
-              flexDirection: 'row',
-              justifyContent: 'space-between',
-              marginTop: 8,
-              marginHorizontal: -8,
-            }}
-          >
-            <Button
-              label="Later"
-              variant="ghost"
-              size="sm"
-              onPress={() => dismiss(shown.id)}
-              testID="later"
-            />
-            <Button
-              label="Open chat"
-              icon={MessageSquare}
-              variant="ghost"
-              size="sm"
-              onPress={() => {
-                dismiss(shown.id);
-                router.push({ pathname: '/chat/[id]', params: { id: shown.sessionId } });
-              }}
-              testID="open-chat"
-            />
-          </View>
+          {laterOrChat(shown)}
         </View>
       )}
     </Sheet>

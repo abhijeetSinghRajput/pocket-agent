@@ -263,10 +263,19 @@ export function QuestionSheet({
   approval,
   questions,
   onDone,
+  bare,
+  footer,
 }: {
   approval: ApprovalDto;
   questions: AskedQuestion[];
   onDone: () => void;
+  /**
+   * Inside the pop-up sheet (outside the chat): no frame of its own, the pop-up's is used, so the
+   * question looks the same wherever it is asked.
+   */
+  bare?: boolean;
+  /** Under the buttons (the pop-up's Later / Open chat). */
+  footer?: ReactNode;
 }) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
@@ -394,8 +403,9 @@ export function QuestionSheet({
   );
   const autoNext = page < last ? () => setQueued(page + 1) : undefined;
 
+  const Frame = bare ? BareFrame : SheetFrame;
   return (
-    <SheetFrame testID="question-sheet">
+    <Frame testID="question-sheet">
       {paged && (
         <View
           accessibilityLabel={`Question ${page + 1} of ${questions.length}`}
@@ -484,7 +494,12 @@ export function QuestionSheet({
       </Pager>
       <Animated.View
         layout={layout}
-        style={{ paddingHorizontal: 16, paddingTop: 8, paddingBottom: 12 + insets.bottom, gap: 12 }}
+        style={{
+          paddingHorizontal: 16,
+          paddingTop: 8,
+          paddingBottom: bare ? 0 : 12 + insets.bottom,
+          gap: 12,
+        }}
       >
         <T variant="caption" tone="muted">
           Sent straight to your PC. If the timer runs out, Claude carries on without it.
@@ -542,7 +557,17 @@ export function QuestionSheet({
             onDecide={(d) => void decide(d)}
           />
         )}
+        {footer}
       </Animated.View>
-    </SheetFrame>
+    </Frame>
+  );
+}
+
+/** The pop-up sheet already pads its content by 20: the question's own 16 lines up with the chat's. */
+function BareFrame({ children, testID }: { children: ReactNode; testID?: string }) {
+  return (
+    <View testID={testID} style={{ marginHorizontal: -20 }}>
+      {children}
+    </View>
   );
 }

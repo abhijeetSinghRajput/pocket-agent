@@ -2,7 +2,7 @@ import type { ConnectorDirectoryResponse, DirectoryEntry } from '@pocket-agent/p
 import { useRouter } from 'expo-router';
 import { ArrowLeft, BadgeCheck, ChevronRight, ListFilter, SearchX } from 'lucide-react-native';
 import { useDeferredValue, useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { ScrollView, View } from 'react-native';
 import Animated, {
   Extrapolation,
   interpolate,
@@ -21,6 +21,7 @@ import { fonts, radius, useTheme } from '@/lib/theme';
 import { Badge, IconButton, Press, T } from '@/ui/core';
 import { EmptyState, Notice, Skeleton } from '@/ui/feedback';
 import { SearchField } from '@/ui/search';
+import { GROUP_GAP, GroupTile } from '@/ui/group-tile';
 import { Sheet } from '@/ui/sheet';
 
 type Groups = NonNullable<ConnectorDirectoryResponse['groups']>;
@@ -192,7 +193,7 @@ export function BrowseConnectorsScreen({ deviceId }: { deviceId: string }) {
           paddingHorizontal: 16,
           paddingBottom: insets.bottom + 24,
           // One grouped list (as in Claude's directory): rows split by a thin gap, round only at its ends.
-          gap: 2,
+          gap: GROUP_GAP,
         }}
         renderItem={({ item, index }) => (
           <EntryCard
@@ -383,22 +384,9 @@ function EntryCard({
   disabled: boolean;
   onPress: () => void;
 }) {
-  const { c, dark } = useTheme();
-  const outer = radius.xl;
-  const inner = 4;
+  const { c } = useTheme();
   return (
-    <View
-      style={{
-        backgroundColor: c.card,
-        borderTopLeftRadius: first ? outer : inner,
-        borderTopRightRadius: first ? outer : inner,
-        borderBottomLeftRadius: last ? outer : inner,
-        borderBottomRightRadius: last ? outer : inner,
-        borderWidth: dark ? 0 : StyleSheet.hairlineWidth,
-        borderColor: c.border,
-        overflow: 'hidden',
-      }}
-    >
+    <GroupTile first={first} last={last}>
       <Press
         accessibilityRole="button"
         accessibilityLabel={`${entry.title}${connected ? ', connected' : ''}`}
@@ -440,7 +428,7 @@ function EntryCard({
         </View>
         <ChevronRight size={20} color={c.mutedForeground} />
       </Press>
-    </View>
+    </GroupTile>
   );
 }
 

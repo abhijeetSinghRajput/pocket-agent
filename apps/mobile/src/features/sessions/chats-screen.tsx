@@ -15,13 +15,14 @@ import { useApprovals, useDevices, useNotifications, useSessions } from '@/lib/d
 import { parseNewChatDraftKey, useDrafts, type Draft } from '@/lib/drafts';
 import { enter, exit, layout } from '@/lib/motion';
 import { useRunningShellSessions } from '@/lib/shells';
-import { alpha, fonts, radius, useTheme } from '@/lib/theme';
+import { alpha, fonts, useTheme } from '@/lib/theme';
 import { useArrivals } from '@/ui/arrive';
 import { CountBubble, IconButton, Press, T, thud } from '@/ui/core';
 import { Notice, Skeleton } from '@/ui/feedback';
 import { Segmented } from '@/ui/form';
 import { SwipePages } from '@/ui/pages';
 import { Screen, TAB_BAR_HEIGHT } from '@/ui/screen';
+import { GROUP_GAP, GroupTile } from '@/ui/group-tile';
 import { SearchField } from '@/ui/search';
 import { TerminalGuide } from '@/ui/terminal-guide';
 
@@ -77,14 +78,13 @@ function SessionRow({
       accessibilityHint="Long-press to pin or archive"
       accessibilityActions={[{ name: 'longpress', label: 'Pin or archive' }]}
       onAccessibilityAction={onLongPress}
-      scale={0.98}
+      scale={0.99}
       style={{
         flexDirection: 'row',
         alignItems: 'center',
         gap: 12,
         paddingHorizontal: 12,
         paddingVertical: 12,
-        borderRadius: radius.xl,
       }}
     >
       <SessionAvatar session={s} terminalRunning={terminalRunning} />
@@ -187,14 +187,13 @@ function NewChatDraftRow({ d, onPress }: { d: NewChatDraft; onPress: () => void 
       accessibilityHint="Opens New chat with the unsent message"
       testID="new-chat-draft"
       onPress={onPress}
-      scale={0.98}
+      scale={0.99}
       style={{
         flexDirection: 'row',
         alignItems: 'center',
         gap: 12,
         paddingHorizontal: 12,
         paddingVertical: 12,
-        borderRadius: radius.xl,
       }}
     >
       <View
@@ -413,39 +412,45 @@ function SessionsPage({
         itemLayoutAnimation={layout}
         renderItem={({ item, index }) => (
           <Animated.View entering={arriving(item.id, index)} exiting={exit.fade}>
-            <SessionRow
-              s={item}
-              waiting={waitingBySession.get(item.id) ?? 0}
-              terminalRunning={
-                runningShellSessions
-                  .get(item.deviceId)
-                  ?.some((owner) =>
-                    sameShellOwner(owner, { providerId: item.provider, sessionId: item.externalSessionId }),
-                  ) ?? false
-              }
-              draft={drafts.get(item.id)}
-              onPress={() => open(item.id)}
-              onLongPress={() => {
-                thud();
-                setMenu(item);
-              }}
-            />
+            {/* The chats as one grouped list: tiles a thin gap apart, round at its two ends. */}
+            <GroupTile first={index === 0} last={index === sessions.length - 1}>
+              <SessionRow
+                s={item}
+                waiting={waitingBySession.get(item.id) ?? 0}
+                terminalRunning={
+                  runningShellSessions
+                    .get(item.deviceId)
+                    ?.some((owner) =>
+                      sameShellOwner(owner, { providerId: item.provider, sessionId: item.externalSessionId }),
+                    ) ?? false
+                }
+                draft={drafts.get(item.id)}
+                onPress={() => open(item.id)}
+                onLongPress={() => {
+                  thud();
+                  setMenu(item);
+                }}
+              />
+            </GroupTile>
           </Animated.View>
         )}
         ListHeaderComponent={
           newDrafts.length ? (
-            <View>
+            // Unsent new chats: a group of their own above the chats.
+            <View style={{ gap: GROUP_GAP, marginBottom: sessions.length ? 10 : 0 }}>
               {newDrafts.map((d, i) => (
                 <Animated.View key={d.key} entering={arriving(d.key, i)} exiting={exit.fade}>
-                  <NewChatDraftRow
-                    d={d}
-                    onPress={() =>
-                      router.push({
-                        pathname: '/new-chat',
-                        params: { deviceId: d.deviceId, path: d.path, name: d.name },
-                      })
-                    }
-                  />
+                  <GroupTile first={i === 0} last={i === newDrafts.length - 1}>
+                    <NewChatDraftRow
+                      d={d}
+                      onPress={() =>
+                        router.push({
+                          pathname: '/new-chat',
+                          params: { deviceId: d.deviceId, path: d.path, name: d.name },
+                        })
+                      }
+                    />
+                  </GroupTile>
                 </Animated.View>
               ))}
             </View>
@@ -459,7 +464,8 @@ function SessionsPage({
         showsVerticalScrollIndicator={false}
         style={{ width }}
         contentContainerStyle={{
-          paddingHorizontal: 8,
+          paddingHorizontal: 12,
+          gap: GROUP_GAP,
           // Room for the last chat to scroll clear of the floating New chat button.
           paddingBottom: insets.bottom + TAB_BAR_HEIGHT + 100,
         }}

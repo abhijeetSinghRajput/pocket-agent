@@ -1,8 +1,9 @@
 import { ChevronRight, ExternalLink } from 'lucide-react-native';
 import { Children, isValidElement, type ReactNode } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { View } from 'react-native';
 import { alpha, radius, useTheme } from '@/lib/theme';
 import { Press, T } from '@/ui/core';
+import { GROUP_GAP, GroupTile } from '@/ui/group-tile';
 
 /**
  * Connector details as a settings list: a small label over each group, then rows of one card,
@@ -10,8 +11,6 @@ import { Press, T } from '@/ui/core';
  */
 
 const PAD = 16;
-/** The corners between the rows of a group (its two ends use radius.xl). */
-const INNER = 5;
 
 /** A group: its label (and a note on the right), then its rows as tiles with thin gaps, round at the ends. */
 export function Group({
@@ -27,7 +26,6 @@ export function Group({
   children: ReactNode;
   testID?: string;
 }) {
-  const { c, dark } = useTheme();
   const rows = Children.toArray(children).filter(isValidElement);
   if (!rows.length) return null;
   return (
@@ -52,28 +50,12 @@ export function Group({
         </View>
       )}
       {/* A grouped list: each row its own tile with a thin gap between, round only at the two ends. */}
-      <View style={{ gap: 2 }}>
-        {rows.map((row, n) => {
-          const first = n === 0;
-          const last = n === rows.length - 1;
-          return (
-            <View
-              key={row.key ?? n}
-              style={{
-                backgroundColor: c.card,
-                borderTopLeftRadius: first ? radius.xl : INNER,
-                borderTopRightRadius: first ? radius.xl : INNER,
-                borderBottomLeftRadius: last ? radius.xl : INNER,
-                borderBottomRightRadius: last ? radius.xl : INNER,
-                borderWidth: dark ? 0 : StyleSheet.hairlineWidth,
-                borderColor: c.border,
-                overflow: 'hidden',
-              }}
-            >
-              {row}
-            </View>
-          );
-        })}
+      <View style={{ gap: GROUP_GAP }}>
+        {rows.map((row, n) => (
+          <GroupTile key={row.key ?? n} first={n === 0} last={n === rows.length - 1}>
+            {row}
+          </GroupTile>
+        ))}
       </View>
       {footer && (
         <T variant="caption" tone="muted" style={{ paddingHorizontal: 4 }}>

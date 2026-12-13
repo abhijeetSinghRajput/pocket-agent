@@ -1023,15 +1023,18 @@ function elapsed(ms: number): string {
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
 }
 
-/** One step of typing `to` over `from`: `i` letters are already the new word. */
+/**
+ * One step of typing `to` over `from`: `i` letters are already the new word. The new letters replace
+ * the old ones from the left; once it is all typed, what is left of a longer old word goes at once.
+ */
 export function typeOver(from: string, to: string, i: number): string {
-  // First the new letters replace the old ones from the left…
-  if (i <= to.length) return to.slice(0, i) + from.slice(i);
-  // …then what is left of a longer old word is deleted from the end.
-  return to + from.slice(to.length, Math.max(to.length, from.length - (i - to.length)));
+  return i >= to.length ? to : to.slice(0, i) + from.slice(i);
 }
 
-const TYPE_STEP_MS = 55;
+/** Per typed letter. */
+const TYPE_STEP_MS = 90;
+/** The cursor goes back to the start this long before the next word is typed. */
+const TYPE_RETURN_MS = 200;
 
 const SHIMMER_MS = 2200;
 const SHIMMER_WIDTH = 2.5;
@@ -1066,6 +1069,9 @@ function ShimmerLetter({
   );
 }
 
+/** The block cursor's width. */
+const CURSOR_W = 7.5;
+
 /**
  * A terminal's block cursor: a solid rounded rectangle in the accent. Solid while typing; resting,
  * it blinks softly (still when motion is reduced).
@@ -1095,7 +1101,7 @@ function BlockCursor({ blink }: { blink: boolean }) {
   return (
     <Animated.View
       style={[
-        { width: 7.5, height: 15, borderRadius: 1.5, marginHorizontal: 1, backgroundColor: c.primary },
+        { width: CURSOR_W, height: 15, borderRadius: 1.5, backgroundColor: c.primary },
         style,
       ]}
     />
@@ -1181,14 +1187,23 @@ function ShimmerText({ text, cursor }: { text: string; cursor: number | null }) 
   const dim = mix(c.primary, c.chatBackground, 0.45);
   const letters = [...text];
   const at = cursor === null ? letters.length : Math.min(cursor, letters.length);
-  const letter = (ch: string, i: number) => (
-    <WaveLetter key={i} char={ch} index={i} clock={clock} dim={dim} bright={c.primary} />
+  // One keyed list with the cursor in it: a letter keeps its view as the cursor passes it (two lists
+  // remounted every letter the cursor crossed, so only the first letter ever hopped).
+  const row: ReactNode[] = letters.map((ch, i) => (
+    <WaveLetter key={`l${i}`} char={ch} index={i} clock={clock} dim={dim} bright={c.primary} />
+  ));
+  // The cursor sits over the next letter instead of pushing it aside (no width of its own), so the
+  // word never shifts as it moves; room is kept at the end for it to rest after the word.
+  row.splice(
+    at,
+    0,
+    <View key="cursor" style={{ marginRight: -CURSOR_W, zIndex: 1 }}>
+      <BlockCursor blink={cursor === null} />
+    </View>,
   );
   return (
-    <View aria-hidden style={{ flexDirection: 'row', alignItems: 'center' }}>
-      {letters.slice(0, at).map((ch, i) => letter(ch, i))}
-      <BlockCursor blink={cursor === null} />
-      {letters.slice(at).map((ch, i) => letter(ch, at + i))}
+    <View aria-hidden style={{ flexDirection: 'row', alignItems: 'center', paddingRight: CURSOR_W }}>
+      {row}
     </View>
   );
 }
@@ -1255,6 +1270,7 @@ export function TypingIndicator({ kind, since }: { kind: TypingKind; since: stri
   useEffect(() => {
     const clock = setInterval(() => setNow(Date.now()), 1000);
     let typing: ReturnType<typeof setInterval> | undefined;
+    let back: ReturnType<typeof setTimeout> | undefined;
     // Every few seconds the next verb is typed over the current one, like a typewriter.
     const words = setInterval(() => {
       const from = current.current;
@@ -1262,22 +1278,26 @@ export function TypingIndicator({ kind, since }: { kind: TypingKind; since: stri
       while (to === from) to = VERBS[Math.floor(Math.random() * VERBS.length)]!;
       current.current = to;
       if (reduce) return setShown(to);
-      let i = 0;
-      const steps = Math.max(to.length, from.length);
       clearInterval(typing);
-      typing = setInterval(() => {
-        i += 1;
-        const next = typeOver(from, to, i);
-        setShown(next);
-        // Over the old letters it stands where it types; deleting the rest, at the end.
-        setCursor(i >= steps ? null : i <= to.length ? i : next.length);
-        if (i >= steps) clearInterval(typing);
-      }, TYPE_STEP_MS);
+      clearTimeout(back);
+      // The cursor goes back to the start, then types the new word over the old one letter by letter
+      // (each new letter hops once), standing just after what it has typed.
+      setCursor(0);
+      back = setTimeout(() => {
+        let i = 0;
+        typing = setInterval(() => {
+          i += 1;
+          setShown(typeOver(from, to, i));
+          setCursor(i >= to.length ? null : i);
+          if (i >= to.length) clearInterval(typing);
+        }, TYPE_STEP_MS);
+      }, TYPE_RETURN_MS);
     }, 3500);
     return () => {
       clearInterval(clock);
       clearInterval(words);
       clearInterval(typing);
+      clearTimeout(back);
     };
   }, [reduce]);
 

@@ -4,9 +4,10 @@ import { Check, ChevronRight, Wrench } from 'lucide-react-native';
 import { useState } from 'react';
 import { View } from 'react-native';
 import { ConnectorIcon } from '@/features/integrations/connector-icon';
+import { Group } from '@/features/integrations/detail-rows';
 import { Chip } from '@/features/integrations/parts';
 import { useTheme } from '@/lib/theme';
-import { Card, Divider, Press, T, buzz } from '@/ui/core';
+import { Card, Press, T, buzz } from '@/ui/core';
 import { EmptyState } from '@/ui/feedback';
 import { Sheet } from '@/ui/sheet';
 
@@ -139,7 +140,11 @@ export function ToolPermissions({
   if (tools.length === 0) {
     return (
       <Card style={{ padding: 16 }}>
-        <EmptyState icon={Wrench} title="No tools listed yet" body="Its tools appear here once it connects." />
+        <EmptyState
+          icon={Wrench}
+          title="No tools listed yet"
+          body="Its tools appear here once it connects."
+        />
       </Card>
     );
   }
@@ -169,40 +174,39 @@ export function ToolPermissions({
       <Card style={{ overflow: 'hidden' }}>
         {row('Set all tools', allToolsSummary(tools), () => setAll(true), 'set-all-tools')}
       </Card>
-      <Card style={{ overflow: 'hidden' }}>
-        {tools.map((t, n) => (
-          <View key={t.name}>
-            {n > 0 && <Divider />}
-            <Press
-              accessibilityRole="button"
-              accessibilityLabel={`${toolTitle(t)}, ${SHORT[t.policy]}`}
-              testID="tool-row"
-              disabled={disabled}
-              scale={0.99}
-              onPress={() => setTool(t)}
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 12,
-                paddingVertical: 14,
-                paddingHorizontal: 16,
-              }}
-            >
-              <ConnectorIcon integration={i} size={32} />
-              <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-                <T variant="body" numberOfLines={2}>
-                  {toolTitle(t)}
-                </T>
-                {t.changed && <Chip label="Changed: reset to Ask" tone="warning" />}
-              </View>
-              <T variant="body" style={{ color: c.primary }}>
-                {SHORT[t.policy]}
+      {/* One tile per tool, grouped (round at the ends), as in Claude's tool list. */}
+      <Group>
+        {tools.map((t) => (
+          <Press
+            key={t.name}
+            accessibilityRole="button"
+            accessibilityLabel={`${toolTitle(t)}, ${SHORT[t.policy]}`}
+            testID="tool-row"
+            disabled={disabled}
+            scale={0.99}
+            onPress={() => setTool(t)}
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 12,
+              paddingVertical: 14,
+              paddingHorizontal: 16,
+            }}
+          >
+            <ConnectorIcon integration={i} size={32} />
+            <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+              <T variant="body" numberOfLines={2}>
+                {toolTitle(t)}
               </T>
-              <ChevronRight size={18} color={c.mutedForeground} />
-            </Press>
-          </View>
+              {t.changed && <Chip label="Changed: reset to Ask" tone="warning" />}
+            </View>
+            <T variant="body" style={{ color: c.primary }}>
+              {SHORT[t.policy]}
+            </T>
+            <ChevronRight size={18} color={c.mutedForeground} />
+          </Press>
         ))}
-      </Card>
+      </Group>
 
       <Sheet open={!!tool} onClose={() => setTool(null)} title={tool ? toolTitle(tool) : ''}>
         {tool && (

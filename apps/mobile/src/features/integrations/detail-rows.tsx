@@ -1,5 +1,5 @@
 import { ChevronRight, ExternalLink } from 'lucide-react-native';
-import { Children, Fragment, isValidElement, type ReactNode } from 'react';
+import { Children, isValidElement, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { alpha, radius, useTheme } from '@/lib/theme';
 import { Press, T } from '@/ui/core';
@@ -10,8 +10,10 @@ import { Press, T } from '@/ui/core';
  */
 
 const PAD = 16;
+/** The corners between the rows of a group (its two ends use radius.xl). */
+const INNER = 5;
 
-/** A group: its label (and a note on the right), then its rows in one card with hairlines between. */
+/** A group: its label (and a note on the right), then its rows as tiles with thin gaps, round at the ends. */
 export function Group({
   title,
   right,
@@ -49,25 +51,29 @@ export function Group({
           )}
         </View>
       )}
-      <View
-        style={{
-          borderRadius: radius.xl,
-          backgroundColor: c.card,
-          borderWidth: dark ? 0 : StyleSheet.hairlineWidth,
-          borderColor: c.border,
-          overflow: 'hidden',
-        }}
-      >
-        {rows.map((row, n) => (
-          <Fragment key={row.key ?? n}>
-            {n > 0 && (
-              <View
-                style={{ height: StyleSheet.hairlineWidth, backgroundColor: c.border, marginLeft: PAD }}
-              />
-            )}
-            {row}
-          </Fragment>
-        ))}
+      {/* A grouped list: each row its own tile with a thin gap between, round only at the two ends. */}
+      <View style={{ gap: 2 }}>
+        {rows.map((row, n) => {
+          const first = n === 0;
+          const last = n === rows.length - 1;
+          return (
+            <View
+              key={row.key ?? n}
+              style={{
+                backgroundColor: c.card,
+                borderTopLeftRadius: first ? radius.xl : INNER,
+                borderTopRightRadius: first ? radius.xl : INNER,
+                borderBottomLeftRadius: last ? radius.xl : INNER,
+                borderBottomRightRadius: last ? radius.xl : INNER,
+                borderWidth: dark ? 0 : StyleSheet.hairlineWidth,
+                borderColor: c.border,
+                overflow: 'hidden',
+              }}
+            >
+              {row}
+            </View>
+          );
+        })}
       </View>
       {footer && (
         <T variant="caption" tone="muted" style={{ paddingHorizontal: 4 }}>

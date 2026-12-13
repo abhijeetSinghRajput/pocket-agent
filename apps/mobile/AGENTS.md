@@ -103,3 +103,26 @@ same screens, the same behaviour and the same words, drawn with native component
 - The SDK's APIs have changed (see the top of this file): read the package's `.d.ts` in
   `node_modules` (or the versioned docs) before using an Expo / navigation / Reanimated / gesture
   API from memory.
+
+## Releasing (read before any APK or over-the-air update)
+
+Full guide: `docs/releases.md`. What has gone wrong before, so it doesn't again:
+
+- **Never release from the main checkout.** Its repo root has a pnpm `node_modules` (API, web) that
+  Expo autolinking picks up, so the native fingerprint differs from the APK's and `npm run ota`
+  refuses ("Native parts changed"). That was the 2.8.0 `--force` problem: the APK was fine.
+- **Release from the clean worktree `C:\par`** (no `node_modules` at its root, short path for
+  Windows): `git -C C:/par checkout --detach <pushed commit>`, then in `C:\par\apps\mobile`:
+  `npm run apk -- --clean`, `node scripts/release-apk.mjs "notes"`, `node scripts/ota.mjs "notes"`.
+  Missing? `git worktree add --detach C:/par <commit>` and copy the ignored `credentials.json`,
+  `credentials/`, `keys/`, `google-services.json` into its `apps/mobile`.
+- **Committed and pushed code only, `npm ci` only.** The scripts enforce it (uncommitted app code,
+  or `node_modules` not exactly `package-lock.json`, is refused; `apk` runs `npm ci` itself and
+  records commit + lockfile with the fingerprint). Never install with pnpm or `npm install` there.
+- **Don't use `--force`** to get past a fingerprint mismatch. Find the cause (compare the sources of
+  `npx expo-updates fingerprint:generate --platform android`); a real native change needs a new APK
+  (bump `version` + `versionCode` in `app.config.ts`, `package.json`, `package-lock.json`).
+- The build needs JDK 17 and the SDK: `source ~/AndroidDev/env.sh` (the default `java` is JDK 11).
+  A leftover Gradle daemon locks `node_modules` on Windows: `android/gradlew.bat --stop` first.
+- Windows `npm run` cuts an argument at a newline: run `node scripts/release-apk.mjs "..."` directly
+  for notes on several lines.

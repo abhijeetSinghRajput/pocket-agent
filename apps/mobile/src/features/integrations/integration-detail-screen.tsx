@@ -6,6 +6,7 @@ import {
   agentProduct,
   ALL_AGENTS,
   connectionTitle,
+  connectorFor,
   hasSensitiveTools,
   integrationErrorMessage,
   isPendingSetup,
@@ -13,9 +14,12 @@ import {
   integrationStatus,
   managedOnPc,
   PENDING_AGENTS,
+  resolveCredentialGuide,
   setupExpired,
+  sharedSignInFor,
   timeAgo,
   toggleAgent,
+  type CredentialGuide,
   type StatusTone,
 } from '@pocket-agent/core';
 import type { IntegrationMirror, ProviderId } from '@pocket-agent/protocol';
@@ -38,12 +42,6 @@ import { Chip, ConfirmSheet, Section, StatusDot } from '@/features/integrations/
 import { TokenSheet } from '@/features/integrations/token-sheet';
 import { useDevices } from '@/lib/data';
 import { friendly, useIntegrationActions, useIntegrations, type DeviceStart } from '@/lib/integrations';
-import {
-  connectorFor,
-  resolveCredentialGuide,
-  sharedSignInFor,
-  type CredentialGuide,
-} from '@pocket-agent/core';
 import { browserSignIn, type BrowserSignInResult } from '@/lib/oauth-session';
 import { alpha, radius, useTheme } from '@/lib/theme';
 import { Group, Row } from '@/features/integrations/detail-rows';

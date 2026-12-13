@@ -197,6 +197,10 @@ export const IntegrationMirror = z.object({
   connection: ConnectionInfo.optional(),
   /** Validated server icons (light / dark / any), PCs from 3.2.0. */
   icons: z.array(IntegrationIconRef).max(3).optional(),
+  /** Public package name only, for matching a local MCP server to its logo. */
+  packageId: z.string().max(160).optional(),
+  /** API-resolved logo key. This does not affect a connector's trust or discovery. */
+  registryIcon: z.string().max(100).optional(),
   // Milestone 7 (PCs from 3.4.0; all optional: older PCs send none, app 2.7.0 ignores them).
   /** Canonical connection id (§3.1). `id` stays the handle (vault key, agent server name `pa_<id>`). */
   connectionId: ConnectionId.optional(),

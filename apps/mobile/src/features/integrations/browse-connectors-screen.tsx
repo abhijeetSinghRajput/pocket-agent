@@ -1,7 +1,6 @@
 import type { ConnectorDirectoryResponse, DirectoryEntry } from '@pocket-agent/protocol';
-import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
-import { ArrowLeft, BadgeCheck, ChevronRight, ListFilter, Plug, SearchX } from 'lucide-react-native';
+import { ArrowLeft, BadgeCheck, ChevronRight, ListFilter, SearchX } from 'lucide-react-native';
 import { useDeferredValue, useMemo, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import Animated, {
@@ -16,7 +15,7 @@ import { connectedTo, useAddTemplate } from '@/features/integrations/add-connect
 import { ConnectorIcon } from '@/features/integrations/connector-icon';
 import { changesBlocked } from '@/features/integrations/integrations-list-screen';
 import { Command } from '@/features/integrations/parts';
-import { directoryIconSource, useConnectorDirectory } from '@/lib/connector-directory';
+import { useConnectorDirectory } from '@/lib/connector-directory';
 import { ADD_TEMPLATES, useIntegrations, type AddTemplate } from '@/lib/integrations';
 import { radius, useTheme } from '@/lib/theme';
 import { Badge, Card, IconButton, Press, T } from '@/ui/core';
@@ -424,36 +423,10 @@ function EntryCard({
  * marks for light backgrounds, so white keeps dark logos visible in dark mode too).
  */
 function EntryIcon({ entry }: { entry: DirectoryEntry }) {
-  const { c } = useTheme();
-  const [failed, setFailed] = useState(false);
-  if (entry.source === 'verified' && entry.template)
-    return (
-      <ConnectorIcon integration={{ template: entry.template, url: entry.remote?.url ?? null }} size={44} />
-    );
-  const tile = {
-    width: 44,
-    height: 44,
-    borderRadius: 12,
-    alignItems: 'center' as const,
-    justifyContent: 'center' as const,
-    overflow: 'hidden' as const,
-  };
-  if (!entry.icon || failed)
-    return (
-      <View style={[tile, { backgroundColor: c.muted }]}>
-        <Plug size={22} color={c.mutedForeground} />
-      </View>
-    );
   return (
-    <View style={[tile, { backgroundColor: '#ffffff' }]}>
-      <Image
-        source={directoryIconSource(entry.icon)}
-        style={{ width: 32, height: 32 }}
-        contentFit="contain"
-        cachePolicy="disk"
-        onError={() => setFailed(true)}
-        accessibilityIgnoresInvertColors
-      />
-    </View>
+    <ConnectorIcon
+      integration={{ template: entry.template, url: entry.remote?.url ?? null, registryIcon: entry.icon }}
+      size={44}
+    />
   );
 }

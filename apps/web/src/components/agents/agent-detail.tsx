@@ -369,6 +369,7 @@ export function AgentDetail({ id }: { id: string }) {
       ) : (
         <AgentName.Provider value={agentName(s.provider)}>
           <ChatMessages
+            deviceId={s.deviceId}
             items={
               // The question being asked is shown below, not also in the conversation.
               question ? items.filter((i) => !(i.kind === 'question' && i.state === 'running')) : items

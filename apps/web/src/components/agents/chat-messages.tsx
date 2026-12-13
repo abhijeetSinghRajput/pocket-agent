@@ -2,6 +2,7 @@
 
 import {
   activityDetailPath,
+  connectorHandleName,
   agentName,
   emailDraftParts,
   executionIndicator,
@@ -10,7 +11,12 @@ import {
   projectedActivitySteps,
   tokensText,
 } from '@pocket-agent/core';
-import { ChatActivityDetail, type CommandStatus } from '@pocket-agent/protocol';
+import {
+  ChatActivityDetail,
+  IntegrationsResponse,
+  type CommandStatus,
+  type IntegrationMirror,
+} from '@pocket-agent/protocol';
 import { useQuery } from '@tanstack/react-query';
 import { apiRequest } from '@/lib/api';
 import {
@@ -37,6 +43,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { ConnectorIcon } from '@/components/devices/device-integrations';
 import { PixelSpinner } from '@/components/agents/pixel-spinner';
 import { SentAttachments } from '@/components/agents/attachments';
 import { Markdown } from '@/components/agents/markdown';
@@ -560,7 +567,10 @@ function RunLink({ url, action }: { url: string; action?: boolean }) {
   );
 }
 
+const ChatConnections = createContext<ReadonlyMap<string, IntegrationMirror>>(new Map());
+
 function ActivityRow({ item }: { item: Of<'activity'> }) {
+  const connections = useContext(ChatConnections);
   const [open, setOpen] = useState(false);
   const target = item.detail;
   const detail = useQuery({
@@ -585,6 +595,19 @@ function ActivityRow({ item }: { item: Of<'activity'> }) {
         className="flex max-w-full items-center gap-1.5 rounded-md py-1 text-left text-sm text-muted-foreground hover:text-foreground"
       >
         {indicator && <PixelSpinner phase={indicator.phase} size={14} />}
+        {item.connectors?.map((handle) => {
+          const connection = connections.get(handle);
+          const name = connection?.name ?? connectorHandleName(handle);
+          return (
+            <ConnectorIcon
+              key={handle}
+              integration={connection ?? {}}
+              alias={connection ? undefined : name}
+              size={18}
+              fallback={<span className="truncate">{name}</span>}
+            />
+          );
+        })}
         <span className="truncate">{indicator ? indicator.label : item.title}</span>
         {!indicator && item.failed > 0 && (
           <span className="shrink-0 text-destructive/85">· {item.failed} failed</span>
@@ -664,14 +687,24 @@ export function ChatMessages({
   header,
   footer,
   onOlder,
+  deviceId,
 }: {
   items: ChatItem[];
+  deviceId?: string;
   typing: 'working' | 'starting' | null;
   header?: ReactNode;
   footer?: ReactNode;
   onOlder?: () => void;
 }) {
   const agent = useContext(AgentName);
+  const integrations = useQuery({
+    queryKey: ['integrations', deviceId],
+    enabled: !!deviceId,
+    staleTime: 30_000,
+    queryFn: ({ signal }) =>
+      apiRequest(`/devices/${deviceId}/integrations`, IntegrationsResponse, { signal }),
+  });
+  const connections = new Map(integrations.data?.integrations.map((item) => [item.id, item]));
   const waiting = waitingMessages(items);
   const queued = items.filter((i): i is Of<'user'> => waiting.has(i.key));
   const said = queued.length ? items.filter((i) => !waiting.has(i.key)) : items;
@@ -741,7 +774,9 @@ export function ChatMessages({
               aria-label="Conversation"
               {...(settled ? { 'data-enter-new': '' } : {})}
             >
-              {renderItems(said, agent)}
+              <ChatConnections.Provider value={connections}>
+                {renderItems(said, agent)}
+              </ChatConnections.Provider>
             </ol>
           ) : (
             <p className="py-10 text-center text-sm text-muted-foreground" data-testid="timeline">

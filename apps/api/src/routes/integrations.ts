@@ -77,13 +77,8 @@ import {
 import type { NotifyServices } from '../notifications/service.js';
 import { authenticateDevice } from '../auth/device-auth.js';
 import { GoogleBrokerError, googleBroker, managedGoogleConfigured } from '../integrations/google-broker.js';
-import {
-  connectorDirectory,
-  curatedIconForHost,
-  curatedIconPath,
-  listingById,
-  listingForUrl,
-} from '../integrations/mcp-directory.js';
+import { registryIcon, registryIconPath } from '../integrations/connector-identities.js';
+import { connectorDirectory, listingById, listingForUrl } from '../integrations/mcp-directory.js';
 import { clientMetadata } from '../integrations/client-metadata.js';
 
 /**
@@ -798,15 +793,29 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
 
   app.get('/connector-icons/:file', { preHandler: user, config: limit(ctx, 600) }, async (req, reply) => {
     const file = (req.params as { file?: string }).file ?? '';
-    return sendIcon(reply, file.endsWith('.png') ? curatedIconPath(file.slice(0, -4)) : null);
+    const id = file.endsWith('.png') ? file.slice(0, -4) : '';
+    return sendIcon(reply, registryIconPath(id));
   });
-  // The same icons by server host, for connections added from Browse (the integrations list knows only the URL).
+  // The same logos by official server host, including connectors outside Browse.
   app.get(
     '/connector-icons/host/:file',
     { preHandler: user, config: limit(ctx, 600) },
     async (req, reply) => {
       const file = (req.params as { file?: string }).file ?? '';
-      return sendIcon(reply, file.endsWith('.png') ? curatedIconForHost(file.slice(0, -4)) : null);
+      const host = file.endsWith('.png') ? file.slice(0, -4) : '';
+      const icon = host && registryIcon({ host });
+      return sendIcon(reply, icon ? registryIconPath(icon) : null);
+    },
+  );
+
+  app.get(
+    '/connector-icons/alias/:file',
+    { preHandler: user, config: limit(ctx, 600) },
+    async (req, reply) => {
+      const file = (req.params as { file?: string }).file ?? '';
+      const name = file.endsWith('.png') ? file.slice(0, -4) : '';
+      const icon = name.length <= 100 && registryIcon({ name });
+      return sendIcon(reply, icon ? registryIconPath(icon) : null);
     },
   );
 

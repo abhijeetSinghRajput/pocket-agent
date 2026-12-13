@@ -17,14 +17,15 @@ import { z } from 'zod';
 import type { Device } from '../generated/prisma/client.js';
 import { catalogFlags, managedGoogleAvailable } from './service.js';
 import { managedGoogleConfigured } from './google-broker.js';
+import { registryIcon } from './connector-identities.js';
 import type { NotifyServices } from '../notifications/service.js';
 
 /**
  * The connector directory (Milestones 9.2, 9.3). Pocket Agent's verified connectors come from its own registry; the
  * community list is hand-picked: popular remote MCP servers (Streamable HTTP, fixed public https address) that
- * answered a health check, one service each, with categories (assets/connector-directory.json, icons in
- * assets/connector-icons). The list comes from Claude's verified connectors, so a server picked from it is added
- * trusted (the server checks the address is the listing's); an address typed by hand stays untrusted.
+ * answered a health check, one service each, with categories (assets/connector-directory.json). Logos are
+ * looked up in the global identity registry. An approved Browse listing is trusted, with the existing address check;
+ * an address typed by hand stays untrusted.
  */
 
 type Services = NotifyServices;
@@ -172,11 +173,6 @@ const CuratedFile = z.object({
       icon: z.boolean(),
     }),
   ),
-  /**
-   * Server host → icon, for every icon there is, also of servers left out of the list (sign-in refused): a
-   * connection added earlier keeps its icon in the integrations list.
-   */
-  iconHosts: z.record(z.string().regex(/^[a-z0-9.-]{1,253}$/), z.string().regex(/^[a-z0-9-]{1,100}$/)),
 });
 
 interface Curated {
@@ -248,7 +244,6 @@ export function hasCredentialParam(url: string): boolean {
 function loadCurated(): {
   list: Curated[];
   groups: NonNullable<ConnectorDirectoryResponse['groups']>;
-  iconHosts: ReadonlyMap<string, string>;
 } {
   const file = CuratedFile.parse(
     JSON.parse(readFileSync(new URL('connector-directory.json', ASSETS), 'utf8')),
@@ -261,6 +256,7 @@ function loadCurated(): {
     // A copy of a verified connector's server: the verified entry stands for it (the PC refuses it as custom too).
     if (FOLD_HOSTS.has(mcpHost(url)!)) continue;
     const website = cleanHttps(c.docs);
+    const icon = registryIcon({ connectorId: c.id, url }) ?? (c.icon ? c.id : undefined);
     const entry: DirectoryEntry = {
       id: `mcp:${c.id}`,
       source: 'community',
@@ -270,7 +266,7 @@ function loadCurated(): {
       remote: { url, transport: 'streamable-http' },
       ...(website ? { website } : {}),
       publisher: cleanText(c.publisher, 100),
-      ...(c.icon ? { icon: c.id } : {}),
+      ...(icon ? { icon } : {}),
       categories: c.categories,
       signIn: c.signIn,
       interactive: c.interactive,
@@ -295,31 +291,12 @@ function loadCurated(): {
         .filter((cat) => cat.count > 0),
     }))
     .filter((g) => g.categories.length > 0);
-  return { list, groups, iconHosts: new Map(Object.entries(file.iconHosts)) };
+  return { list, groups };
 }
 
 let curated: ReturnType<typeof loadCurated> | null = null;
 /** The hand-picked list, read once. */
 export const curatedDirectory = () => (curated ??= loadCurated());
-
-/** A connector icon's file, if the list has one by that name. */
-export function curatedIconPath(id: string): URL | null {
-  if (!/^[a-z0-9-]{1,100}$/.test(id)) return null;
-  const { list, iconHosts } = curatedDirectory();
-  const known = list.some((c) => c.entry.icon === id) || [...iconHosts.values()].includes(id);
-  return known ? new URL(`connector-icons/${id}.png`, ASSETS) : null;
-}
-
-/**
- * The icon of a server at this host (9.3: a server added from Browse keeps its icon in the integrations list, also
- * after it left the list), or null.
- */
-export function curatedIconForHost(host: string): URL | null {
-  const h = host.toLowerCase();
-  if (!/^[a-z0-9.-]{1,253}$/.test(h)) return null;
-  const icon = curatedDirectory().iconHosts.get(h);
-  return icon ? new URL(`connector-icons/${icon}.png`, ASSETS) : null;
-}
 
 /**
  * The Browse listing a server address belongs to (the same host), or null. The list is taken from Claude's verified

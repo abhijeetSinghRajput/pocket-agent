@@ -4,6 +4,7 @@ import {
   composeName,
   connectorById,
   connectorFor,
+  launchedIntegrationPackage,
   providerName,
   type IconRef,
 } from '@pocket-agent/core';
@@ -205,6 +206,9 @@ export function mirrorOf(
   extras: MirrorExtras = {},
 ): IntegrationMirror {
   const stored = vault?.integrations[config.id];
+  const transport = config.transport;
+  const packageId =
+    transport.type === 'stdio' ? launchedIntegrationPackage(transport.command, transport.args) : undefined;
   // The live list, or the last one known (an earlier connection, or saved by an earlier run).
   const tools = (status.tools ?? status.lastTools ?? []).slice(0, 300).map((t) => ({
     name: t.name.slice(0, 128),
@@ -224,6 +228,7 @@ export function mirrorOf(
     enabled: config.enabled,
     transport: config.transport.type,
     url: shownUrl(config),
+    ...(packageId ? { packageId } : {}),
     agents: config.agents,
     auth: config.auth.kind,
     google:

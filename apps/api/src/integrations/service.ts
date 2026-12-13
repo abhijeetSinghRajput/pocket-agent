@@ -39,6 +39,7 @@ import { Prisma, type Device } from '../generated/prisma/client.js';
 import { audit, type AuditAction } from '../lib/audit.js';
 import { notify, type NotifyServices } from '../notifications/service.js';
 import { notifyUser } from '../realtime/bus.js';
+import { registryIcon } from './connector-identities.js';
 import { sha256Hex, verifyCallbackBinding, verifyCompletion } from './oauth-binding.js';
 import { codeHash, exchangeKey, managedGoogleClient, type GoogleExchangeTicket } from './google-broker.js';
 
@@ -205,7 +206,16 @@ export function integrationsView(
     revision: device.integrationsRevision,
     updatedAt: device.integrationsUpdatedAt?.toISOString() ?? null,
     phoneChanges: mirror.phoneChanges,
-    integrations,
+    integrations: integrations.map((i) => {
+      const icon = registryIcon({
+        connectorId: i.template,
+        url: i.url,
+        provider: i.provider,
+        packageId: i.packageId,
+        name: i.name,
+      });
+      return icon ? { ...i, registryIcon: icon } : i;
+    }),
     multiAccount,
     managedGoogle,
     managed: { google: managedGoogle },

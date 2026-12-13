@@ -1,59 +1,63 @@
 import { connectorIcon, mcpHost, type IconRef } from '@pocket-agent/core';
 import { Image } from 'expo-image';
 import { Plug } from 'lucide-react-native';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { Path, Svg } from 'react-native-svg';
-import { directoryHostIconSource } from '@/lib/connector-directory';
+import {
+  directoryAliasIconSource,
+  directoryHostIconSource,
+  directoryIconSource,
+} from '@/lib/connector-directory';
 import { iconSource } from '@/lib/integrations';
 import { palettes, radius, useTheme } from '@/lib/theme';
 
-/**
- * A connector's icon (docs/mcp-integrations-m6-plan.md §3): the reviewed brand mark for verified
- * hosts/templates, else the server's own icon (validated on the PC, served by our API by hash, with this
- * session), else the generic one. The same rules as the web dashboard (core `connectorIcon`). In place of the
- * generic one, a server from Browse connectors shows its Browse icon (9.3; by host, from our API).
- */
-/** Waits between tries of an icon that didn't load: the API may have been waking up, or offline. */
 const RETRY_MS = [2_000, 5_000, 15_000, 45_000, 120_000];
 
-/**
- * An icon that failed to load is tried again a few times (a cold API, no network for a moment) instead of
- * showing the generic mark for as long as the screen stays open. `key` starts over for another icon.
- */
-function useRetry(key: string | null) {
+function useImageRetry(key: string | undefined) {
   const [state, setState] = useState({ key, attempt: 0, failed: false });
-  const current = state.key === key ? state : { key, attempt: 0, failed: false };
+  const { attempt, failed } = state.key === key ? state : { attempt: 0, failed: false };
   useEffect(() => {
-    if (!current.failed || current.attempt >= RETRY_MS.length) return;
-    const t = setTimeout(
-      () => setState({ key, attempt: current.attempt + 1, failed: false }),
-      RETRY_MS[current.attempt],
-    );
-    return () => clearTimeout(t);
-  }, [key, current.failed, current.attempt]);
-  return {
-    failed: current.failed,
-    attempt: current.attempt,
-    onError: () => setState({ key, attempt: current.attempt, failed: true }),
-  };
+    if (!key || !failed || attempt >= RETRY_MS.length) return;
+    const timer = setTimeout(() => setState({ key, attempt: attempt + 1, failed: false }), RETRY_MS[attempt]);
+    return () => clearTimeout(timer);
+  }, [key, attempt, failed]);
+  return { attempt, failed, onError: () => setState({ key, attempt, failed: true }) };
 }
 
 export function ConnectorIcon({
   integration,
+  alias,
+  fallback,
   size = 40,
 }: {
-  integration: { template: string; url: string | null; icons?: IconRef[] | undefined };
+  integration: {
+    template?: string | null;
+    url?: string | null;
+    registryIcon?: string | undefined;
+    icons?: IconRef[] | undefined;
+  };
+  alias?: string | undefined;
+  fallback?: ReactNode;
   size?: number;
 }) {
   const { c, dark } = useTheme();
-  const source = { template: integration.template, url: integration.url, icons: integration.icons };
-  // Brand tiles are white in both themes, so their marks always use the light palette.
-  const lightView = connectorIcon(source, 'light');
-  const view = dark && lightView.kind !== 'brand' ? connectorIcon(source, 'dark') : lightView;
+  const light = connectorIcon(integration, 'light');
+  const view = dark && light.kind !== 'brand' ? connectorIcon(integration, 'dark') : light;
+  const server = connectorIcon({ ...integration, registryIcon: null }, dark ? 'dark' : 'light');
   const host = mcpHost(integration.url);
-  const server = useRetry(view.kind === 'server' ? view.sha256 : null);
-  const directory = useRetry(host);
+  const official =
+    view.kind === 'registry'
+      ? directoryIconSource(view.id)
+      : host
+        ? directoryHostIconSource(host)
+        : alias
+          ? directoryAliasIconSource(alias)
+          : undefined;
+  // Only known assets get timed retries. A host or old chat alias may have no directory match at all.
+  const registry = useImageRetry(view.kind === 'registry' ? official?.cacheKey : undefined);
+  const upstream = useImageRetry(server.kind === 'server' ? server.sha256 : undefined);
+  const [miss, setMiss] = useState<string>();
   const tile = {
     width: size,
     height: size,
@@ -74,54 +78,53 @@ export function ConnectorIcon({
         testID={`connector-icon-${view.connectorId}`}
       >
         <Svg width={inner} height={inner} viewBox={view.viewBox}>
-          {view.paths.map((p, n) => (
-            <Path key={n} d={p.d} fill={p.fill} />
+          {view.paths.map((path, index) => (
+            <Path key={index} d={path.d} fill={path.fill} />
           ))}
         </Svg>
       </View>
     );
   }
-  if (view.kind === 'server' && !server.failed) {
+  if (official && !registry.failed && miss !== official.cacheKey) {
+    const edge = Math.round(size * 0.72);
     return (
-      <View
-        style={[tile, view.onTile ? null : { backgroundColor: 'transparent' }]}
-        testID="connector-icon-server"
-      >
+      <View style={whiteTile} testID="connector-icon-directory">
         <Image
-          key={server.attempt}
-          source={iconSource(view.sha256)}
-          style={{
-            width: view.onTile ? inner : size,
-            height: view.onTile ? inner : size,
-            borderRadius: radius.sm,
-          }}
+          key={`${official.cacheKey}:${registry.attempt}`}
+          source={official}
+          style={{ width: edge, height: edge }}
           contentFit="contain"
           cachePolicy="disk"
-          onError={server.onError}
+          onError={view.kind === 'registry' ? registry.onError : () => setMiss(official.cacheKey)}
           accessibilityIgnoresInvertColors
         />
       </View>
     );
   }
-  if (host && !directory.failed) {
-    // Publishers draw their marks for light backgrounds: a white tile keeps dark logos visible in dark mode.
+  if (server.kind === 'server' && !upstream.failed) {
+    const edge = server.onTile ? inner : size;
     return (
-      <View style={whiteTile} testID="connector-icon-directory">
+      <View
+        style={[tile, !server.onTile && { backgroundColor: 'transparent' }]}
+        testID="connector-icon-server"
+      >
         <Image
-          key={directory.attempt}
-          source={directoryHostIconSource(host)}
-          style={{ width: Math.round(size * 0.72), height: Math.round(size * 0.72) }}
+          key={`${server.sha256}:${upstream.attempt}`}
+          source={iconSource(server.sha256)}
+          style={{ width: edge, height: edge, borderRadius: radius.sm }}
           contentFit="contain"
           cachePolicy="disk"
-          onError={directory.onError}
+          onError={upstream.onError}
           accessibilityIgnoresInvertColors
         />
       </View>
     );
   }
   return (
-    <View style={tile} testID="connector-icon-generic">
-      <Plug size={Math.round(size * 0.5)} color={c.mutedForeground} />
-    </View>
+    fallback ?? (
+      <View style={tile} testID="connector-icon-generic">
+        <Plug size={Math.round(size * 0.5)} color={c.mutedForeground} />
+      </View>
+    )
   );
 }

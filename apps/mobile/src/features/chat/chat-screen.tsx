@@ -1,4 +1,5 @@
 import { ShellsChip } from '@/features/chat/shells';
+import { ChatConnectorsProvider } from '@/features/chat/chat-connectors';
 import {
   agentName,
   buildChat,
@@ -39,7 +40,6 @@ import {
   useChatWaiting,
   useHiddenCommands,
 } from '@/features/chat/waiting';
-import { ChatConnectorsProvider } from '@/features/chat/chat-connectors';
 import { AgentName, ChatMessages, EditContext, RetryContext, WaitingReason } from '@/features/chat/messages';
 import { SessionInfo } from '@/features/chat/session-info';
 import { thumbUrl } from '@/features/chat/sent-attachments';

@@ -2,6 +2,7 @@ export * from './chat.js';
 export * from './projected-history.js';
 export * from './activity-blocks.js';
 export * from './activity-groups.js';
+export * from './connector-identity.js';
 export * from './activity-highlights.js';
 export * from './commands.js';
 export * from './format.js';

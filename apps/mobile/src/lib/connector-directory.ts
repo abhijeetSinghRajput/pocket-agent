@@ -30,7 +30,7 @@ export function useConnectorDirectory(deviceId: string, search: string, category
 /** A directory entry's icon, from our API (with this session; never from the publisher's site). */
 export function directoryIconSource(icon: string) {
   return {
-    uri: `${API_URL}/connector-icons/${icon}.png`,
+    uri: `${API_URL}/connector-icons/${encodeURIComponent(icon)}.png`,
     headers: authHeaders(),
     cacheKey: `connector-icon-${icon}`,
   };
@@ -42,5 +42,13 @@ export function directoryHostIconSource(host: string) {
     uri: `${API_URL}/connector-icons/host/${encodeURIComponent(host)}.png`,
     headers: authHeaders(),
     cacheKey: `connector-host-icon-${host}`,
+  };
+}
+
+export function directoryAliasIconSource(name: string) {
+  return {
+    uri: `${API_URL}/connector-icons/alias/${encodeURIComponent(name)}.png`,
+    headers: authHeaders(),
+    cacheKey: `connector-alias-icon-${name}`,
   };
 }

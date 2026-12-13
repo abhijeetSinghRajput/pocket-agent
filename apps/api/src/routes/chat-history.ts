@@ -1,4 +1,4 @@
-import { separateUncorrelatedToolResult } from '@pocket-agent/core';
+import { activityConnectorHandles, separateUncorrelatedToolResult } from '@pocket-agent/core';
 import { ChatActivitySummary } from '@pocket-agent/protocol';
 import { AttachmentRef } from '@pocket-agent/protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -162,13 +162,33 @@ export async function chatHistoryRoutes(app: FastifyInstance, ctx: AppContext) {
         const entries = await tx.chatTimelineEntry.findMany({
           where: { sessionId, AND: timelineBounds },
           orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-          select: { id: true, kind: true, createdAt: true, summary: true },
+          select: { id: true, kind: true, createdAt: true, summary: true, eventIds: true },
         });
         const boundaryIds = entries.filter((entry) => entry.kind === 'event').map((entry) => entry.id);
-        const [usage, records] = await Promise.all([
+        const summaries = new Map(
+          entries.flatMap((entry) =>
+            entry.kind === 'activity' ? [[entry.id, ChatActivitySummary.parse(entry.summary)] as const] : [],
+          ),
+        );
+        const oldEventIds = entries.flatMap((entry) =>
+          summaries.has(entry.id) && summaries.get(entry.id)?.connectors === undefined ? entry.eventIds : [],
+        );
+        const [usage, records, oldEvents] = await Promise.all([
           replyUsage(tx, ids),
           boundaryIds.length ? tx.agentEvent.findMany({ where: { id: { in: boundaryIds }, sessionId } }) : [],
+          oldEventIds.length
+            ? tx.agentEvent.findMany({
+                where: { id: { in: oldEventIds }, sessionId },
+                select: { id: true, payload: true },
+              })
+            : [],
         ]);
+        const oldToolNames = new Map(
+          oldEvents.map(({ id, payload }) => [
+            id,
+            payload && typeof payload === 'object' && 'toolName' in payload ? payload.toolName : undefined,
+          ]),
+        );
         const boundaryEvents = records.map(toEventDto);
         await addChatPermissionDecisions(tx, sessionId, boundaryEvents);
         const byId = new Map(boundaryEvents.map((event) => [event.id, event]));
@@ -180,7 +200,12 @@ export async function chatHistoryRoutes(app: FastifyInstance, ctx: AppContext) {
             id,
             kind: 'activity',
             at: entry.createdAt.toISOString(),
-            summary: ChatActivitySummary.parse(entry.summary),
+            summary: {
+              ...summaries.get(id)!,
+              connectors:
+                summaries.get(id)?.connectors ??
+                activityConnectorHandles(entry.eventIds.map((id) => oldToolNames.get(id))),
+            },
           };
         });
         return {

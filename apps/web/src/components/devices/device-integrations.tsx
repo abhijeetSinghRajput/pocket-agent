@@ -10,7 +10,7 @@ import {
 } from '@pocket-agent/core';
 import { IntegrationsResponse, type DeviceDto, type IntegrationMirror } from '@pocket-agent/protocol';
 import { ChevronDown, Plug } from 'lucide-react';
-import { useCallback, useState } from 'react';
+import { useCallback, useState, type ReactNode } from 'react';
 import { useSmoothTheme } from '@/components/theme';
 import { apiBaseUrl, apiRequest } from '@/lib/api';
 import { useLiveRefresh } from '@/lib/live';
@@ -30,13 +30,29 @@ const TONE: Record<IntegrationStatusView['tone'], string> = {
   muted: 'bg-muted-foreground/50',
 };
 
-export function ConnectorIcon({ integration, size = 36 }: { integration: IntegrationMirror; size?: number }) {
+export function ConnectorIcon({
+  integration,
+  alias,
+  fallback,
+  size = 36,
+}: {
+  integration: Partial<Pick<IntegrationMirror, 'template' | 'url' | 'icons' | 'registryIcon'>>;
+  alias?: string | undefined;
+  fallback?: ReactNode;
+  size?: number;
+}) {
   const { resolvedTheme } = useSmoothTheme();
-  const [failed, setFailed] = useState(false);
-  const view = connectorIcon(
-    { template: integration.template, url: integration.url, icons: integration.icons ?? [] },
-    resolvedTheme === 'dark' ? 'dark' : 'light',
-  );
+  const [failedOfficial, setFailedOfficial] = useState<string>();
+  const [failedServer, setFailedServer] = useState<string>();
+  const theme = resolvedTheme === 'dark' ? 'dark' : 'light';
+  const view = connectorIcon(integration, theme);
+  const server = connectorIcon({ ...integration, registryIcon: null }, theme);
+  const official =
+    view.kind === 'registry'
+      ? encodeURIComponent(view.id)
+      : alias
+        ? `alias/${encodeURIComponent(alias)}`
+        : undefined;
   const box = { width: size, height: size };
   if (view.kind === 'brand') {
     return (
@@ -59,37 +75,59 @@ export function ConnectorIcon({ integration, size = 36 }: { integration: Integra
       </span>
     );
   }
-  if (view.kind === 'server' && !failed) {
+  if (official && official !== failedOfficial) {
+    return (
+      <span
+        className="grid shrink-0 place-items-center overflow-hidden rounded-lg bg-white"
+        style={box}
+        data-testid="connector-icon-directory"
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={`${apiBaseUrl()}/connector-icons/${official}.png`}
+          alt=""
+          width={size * 0.72}
+          height={size * 0.72}
+          className="object-contain"
+          referrerPolicy="no-referrer"
+          onError={() => setFailedOfficial(official)}
+        />
+      </span>
+    );
+  }
+  if (server.kind === 'server' && server.sha256 !== failedServer) {
     return (
       <span
         className={cn(
           'grid shrink-0 place-items-center overflow-hidden rounded-lg',
-          view.onTile && 'bg-muted',
+          server.onTile && 'bg-muted',
         )}
         style={box}
       >
         {/* Our API serves only validated raster images, with the session cookie; never the server's host. */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
-          src={`${apiBaseUrl()}/integration-icons/${view.sha256}`}
+          src={`${apiBaseUrl()}/integration-icons/${server.sha256}`}
           alt=""
-          width={view.onTile ? size * 0.56 : size}
-          height={view.onTile ? size * 0.56 : size}
+          width={server.onTile ? size * 0.56 : size}
+          height={server.onTile ? size * 0.56 : size}
           className="object-contain"
           referrerPolicy="no-referrer"
-          onError={() => setFailed(true)}
+          onError={() => setFailedServer(server.sha256)}
         />
       </span>
     );
   }
   return (
-    <span
-      className="grid shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground"
-      style={box}
-      data-testid="connector-icon-generic"
-    >
-      <Plug className="size-4" aria-hidden />
-    </span>
+    fallback ?? (
+      <span
+        className="grid shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground"
+        style={box}
+        data-testid="connector-icon-generic"
+      >
+        <Plug className="size-4" aria-hidden />
+      </span>
+    )
   );
 }
 

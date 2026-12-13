@@ -1,9 +1,8 @@
 import { brandPathsFor, connectorFor, type BrandPath } from './connectors.js';
 
 /**
- * Connector icons (docs/mcp-integrations-m6-plan.md §3, §11): the registry's brand mark for verified
- * hosts/templates, else the server's own `serverInfo.icons` (validated on the PC, served by our API by hash),
- * else the generic MCP icon. Pure functions, shared by the PC (choosing and checking) and the clients (drawing).
+ * Connector icons: a built-in or registry mark, then the MCP server's own validated icon, then the
+ * generic MCP icon. Shared by the PC for validation and the clients for rendering.
  */
 
 /** An entry of MCP `serverInfo.icons` (MCP 2025-11-25+): `{ src, mimeType?, sizes?, theme? }`. */
@@ -147,15 +146,20 @@ export interface IconRef {
 
 export type ConnectorIconView =
   | { kind: 'brand'; connectorId: string; name: string; viewBox: string; paths: BrandPath[] }
+  | { kind: 'registry'; id: string }
   | { kind: 'server'; sha256: string; mimeType: IconMime; onTile: boolean }
   | { kind: 'generic' };
 
 /**
- * The icon to draw: brand (verified template/host only) → the server's icon for this theme (or the other theme's
- * on a neutral tile) → generic.
+ * The icon to draw: a built-in or resolved registry logo, then a server icon, then the generic fallback.
  */
 export function connectorIcon(
-  i: { template?: string | null; url?: string | null; icons?: readonly IconRef[] | null },
+  i: {
+    template?: string | null;
+    url?: string | null;
+    registryIcon?: string | null;
+    icons?: readonly IconRef[] | null;
+  },
   theme: 'light' | 'dark',
 ): ConnectorIconView {
   const c = connectorFor(i);
@@ -167,6 +171,7 @@ export function connectorIcon(
       viewBox: c.icon.viewBox,
       paths: brandPathsFor(c.icon, theme),
     };
+  if (i.registryIcon) return { kind: 'registry', id: i.registryIcon };
   const icons = i.icons ?? [];
   const exact = icons.find((x) => x.theme === theme) ?? icons.find((x) => !x.theme);
   if (exact) return { kind: 'server', sha256: exact.sha256, mimeType: exact.mimeType, onTile: false };

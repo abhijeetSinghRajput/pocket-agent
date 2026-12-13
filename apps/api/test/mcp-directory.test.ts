@@ -2,17 +2,19 @@ import { randomUUID } from 'node:crypto';
 import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
 import { describe, expect, it, vi } from 'vitest';
-import { ConnectorDirectoryResponse, type DirectoryEntry } from '@pocket-agent/protocol';
+import {
+  ConnectorDirectoryResponse,
+  type DirectoryEntry,
+  type IntegrationMirror,
+} from '@pocket-agent/protocol';
 import { loadEnv } from '../src/env.js';
 import { sha256 } from '../src/lib/crypto.js';
 import {
   cleanHttps,
-  curatedIconForHost,
   cleanText,
   connectorDirectory,
   curatedDirectory,
   curatedEntries,
-  curatedIconPath,
   decodeCursor,
   encodeCursor,
   FOLD_HOSTS,
@@ -21,7 +23,8 @@ import {
   listingForUrl,
   normalize,
 } from '../src/integrations/mcp-directory.js';
-import { mcpHost } from '@pocket-agent/core';
+import { connectorIcon, mcpHost } from '@pocket-agent/core';
+import { registryIcon, registryIconPath } from '../src/integrations/connector-identities.js';
 import { integrationRoutes } from '../src/routes/integrations.js';
 import type { NotifyServices } from '../src/notifications/service.js';
 
@@ -130,22 +133,22 @@ describe('the hand-picked list', () => {
     expect(titles(curatedEntries('supabse', 'topic/databases'))[0]).toBe('Supabase');
   });
 
-  it('icons by host: a listed server’s host finds its icon; anything else nothing', () => {
-    const e = list.find((x) => x.entry.icon)!.entry;
-    expect(String(curatedIconForHost(new URL(e.remote!.url).host))).toBe(String(curatedIconPath(e.icon!)));
-    for (const bad of ['unknown.example.com', '../x', '', 'a/b']) expect(curatedIconForHost(bad)).toBeNull();
-    // A server left out of the list (its sign-in is refused) keeps its icon for connections made earlier.
-    expect(list.some((x) => x.entry.id === 'mcp:figma')).toBe(false);
-    expect(String(curatedIconForHost('mcp.figma.com'))).toMatch(/connector-icons\/figma\.png$/);
-  });
-
-  it('icons: only names on the list, never a path', () => {
-    const withIcon = list.find((c) => c.entry.icon)!.entry.icon!;
-    expect(curatedIconPath(withIcon)?.pathname).toMatch(
-      new RegExp(`/assets/connector-icons/${withIcon}\\.png$`),
+  it('resolves logos for original connectors even when excluded from Browse', () => {
+    expect(list.some(({ entry }) => entry.id === 'mcp:figma')).toBe(false);
+    expect(registryIcon({ url: 'https://mcp.figma.com/mcp' })).toBe('figma');
+    expect(registryIcon({ host: 'mcp.figma.com' })).toBe('figma');
+    expect(registryIcon({ url: 'https://api.ahrefs.com/mcp/mcp', name: 'Renamed connection' })).toBe(
+      'ahrefs',
     );
-    for (const bad of ['../package', 'not-on-the-list-x', 'A', '', 'a/b'])
-      expect(curatedIconPath(bad)).toBeNull();
+    expect(registryIcon({ url: 'https://example.com/mcp', name: 'Ahrefs' })).toBeUndefined();
+    expect(registryIcon({ connectorId: 'plugin_012BPvE1mrmpJm1fTDFU7avL' })).toBe('ahrefs');
+    expect(registryIcon({ name: ' AHREFS ' })).toBe('ahrefs');
+    expect(registryIcon({ packageId: '@wonderwhy-er/desktop-commander@latest' })).toBe('desktop-commander');
+    expect(registryIcon({ provider: 'wonderwhy-er/desktopcommandermcp' })).toBe('desktop-commander');
+    expect(registryIconPath('figma')?.pathname).toMatch(/connector-icons\/figma\.png$/);
+    for (const bad of ['../package', 'not-on-the-list-x', 'A', '', 'a/b']) {
+      expect(registryIconPath(bad)).toBeNull();
+    }
   });
 });
 
@@ -246,7 +249,7 @@ describe('connectorDirectory', () => {
 
 // ---------------------------------------------------------------- the route
 
-async function route() {
+async function route(integrations: IntegrationMirror[] = [], env: Record<string, string> = {}) {
   const userId = randomUUID();
   const deviceId = randomUUID();
   const device = {
@@ -256,10 +259,10 @@ async function route() {
     platform: 'windows',
     agentVersion: '3.7.0',
     revokedAt: null,
-    integrations: { phoneChanges: true, integrations: [] },
+    integrations: { phoneChanges: true, integrations },
   };
   const ctx = {
-    ...ctxWith(),
+    ...ctxWith(env),
     redis: { get: async () => null, set: async () => 'OK', incr: async () => 1, expire: async () => 1 },
     now: () => new Date(),
     prisma: {
@@ -322,6 +325,72 @@ describe('GET /connectors', () => {
   });
 });
 
+it('resolves a manually configured Ahrefs connection with community Browse disabled', async () => {
+  const r = await route(
+    [
+      {
+        id: 'renamed_mcp',
+        name: 'My custom server',
+        template: 'custom',
+        origin: 'cli',
+        trust: 'untrusted',
+        enabled: true,
+        transport: 'http',
+        url: 'https://api.ahrefs.com/mcp/mcp',
+        agents: 'all',
+        auth: 'none',
+        google: null,
+        secrets: [],
+        status: { state: 'idle', error: null, protocolVersion: null, checkedAt: null },
+        tools: [],
+      },
+    ],
+    { CONNECTOR_DIRECTORY: 'off' },
+  );
+  try {
+    const browse = await r.get(`deviceId=${r.deviceId}&limit=10&search=Ahrefs`);
+    expect(ConnectorDirectoryResponse.parse(browse.json()).items).toEqual([]);
+    const res = await r.app.inject({
+      method: 'GET',
+      url: `/devices/${r.deviceId}/integrations`,
+      headers: { authorization: 'Bearer owner-session-token-0001', 'x-pocket-agent-client': 'mobile' },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().integrations[0]).toMatchObject({
+      id: 'renamed_mcp',
+      registryIcon: 'ahrefs',
+      trust: 'untrusted',
+    });
+  } finally {
+    await r.app.close();
+  }
+});
+
+it('chooses the expected icon for the release regression connectors', () => {
+  expect(connectorIcon({ template: 'gmail' }, 'light')).toMatchObject({
+    kind: 'brand',
+    connectorId: 'gmail',
+  });
+  expect(connectorIcon({ template: 'github' }, 'light')).toMatchObject({
+    kind: 'brand',
+    connectorId: 'github',
+  });
+  for (const [id, url] of [
+    ['notion', 'https://mcp.notion.com/mcp'],
+    ['ahrefs', 'https://api.ahrefs.com/mcp/mcp'],
+  ] as const) {
+    const integration = { template: 'custom', url, name: 'Renamed' };
+    expect(registryIcon(integration)).toBe(id);
+    const view = connectorIcon({ ...integration, registryIcon: id }, 'light');
+    expect(view).toMatchObject(
+      id === 'notion' ? { kind: 'brand', connectorId: id } : { kind: 'registry', id },
+    );
+  }
+  const unknown = { template: 'custom', url: 'https://unknown.example.com/mcp', name: 'Ahrefs' };
+  expect(registryIcon(unknown)).toBeUndefined();
+  expect(connectorIcon(unknown, 'light')).toEqual({ kind: 'generic' });
+});
+
 describe('GET /connector-icons', () => {
   it('serves a listed icon as a PNG with fixed headers, to a signed-in user only', async () => {
     const r = await route();
@@ -344,6 +413,10 @@ describe('GET /connector-icons', () => {
     const byHost = await get(`/connector-icons/host/${host}.png`);
     expect(byHost.statusCode).toBe(200);
     expect(byHost.rawPayload.equals(ok.rawPayload)).toBe(true);
+    expect((await get('/connector-icons/host/mcp.figma.com.png')).statusCode).toBe(200);
+    expect((await get('/connector-icons/alias/Ahrefs.png')).rawPayload).toEqual(
+      (await get('/connector-icons/host/api.ahrefs.com.png')).rawPayload,
+    );
     for (const bad of [
       `/connector-icons/${icon}`,
       '/connector-icons/nope.png',

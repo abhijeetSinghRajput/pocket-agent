@@ -4,6 +4,7 @@ import {
   deviceVerificationAllowed,
   formatUserCode,
   mcpHost,
+  refusedBeforeSignIn,
   resolveCredentialGuide,
   sharedSignInFor,
   type CredentialGuide,
@@ -99,7 +100,8 @@ export function ConnectionSetupCard({
 
   const signIn = conn.signIn;
   const shared = sharedSignInFor(connector?.id);
-  const failure = conn.failure;
+  // No error while signing in, nor for the first check of a connection never signed in (that 401 is expected).
+  const failure = busy === 'signin' || signIn?.pending || refusedBeforeSignIn(i) ? null : conn.failure;
   const recovery = failure
     ? authFailureMessage(failure.kind, service, {
         signIn: Boolean(signIn?.signedIn) || (conn.kind === 'oauth' && !tokenSet),

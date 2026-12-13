@@ -198,6 +198,21 @@ export function integrationStatus(
   return now;
 }
 
+/**
+ * An OAuth connection that was never signed in: the server turning away the first check (401 → "rejected") is
+ * what happens before anyone signs in, not a problem to show. Signing in is the next step, not "key not accepted".
+ */
+export function refusedBeforeSignIn(i: Pick<IntegrationMirror, 'connection' | 'secrets'>): boolean {
+  const conn = i.connection;
+  return (
+    conn?.kind === 'oauth' &&
+    !!conn.signIn &&
+    !conn.signIn.signedIn &&
+    !i.secrets.some((s) => s.set) &&
+    (conn.failure?.kind === 'rejected' || conn.failure?.kind === 'signin_lost')
+  );
+}
+
 function liveStatus(i: IntegrationMirror): IntegrationStatusView {
   if (!i.enabled) return { label: 'Off', tone: 'muted', hint: null };
   if (i.auth === 'google' && !i.google?.signedIn)
@@ -205,7 +220,7 @@ function liveStatus(i: IntegrationMirror): IntegrationStatusView {
   // Milestone 6: what the PC found out about signing in (PCs from 3.2.0).
   const conn = i.connection;
   const tokenSet = i.secrets.some((s) => s.set);
-  if (conn?.failure) {
+  if (conn?.failure && !refusedBeforeSignIn(i)) {
     const label: Record<typeof conn.failure.kind, string> = {
       bad_format: 'Key not accepted',
       rejected: conn.signIn?.signedIn ? 'Sign in again' : 'Key not accepted',

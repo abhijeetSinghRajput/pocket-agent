@@ -1,13 +1,13 @@
-import { canSetPolicy } from '@pocket-agent/core';
+import { canSetPolicy, refusedBeforeSignIn } from '@pocket-agent/core';
 import type { IntegrationMirror, IntegrationToolMirror, ToolPolicyValue } from '@pocket-agent/protocol';
-import { Check, ChevronRight, Wrench } from 'lucide-react-native';
+import { Check, ChevronRight, KeyRound, Wrench } from 'lucide-react-native';
 import { useState } from 'react';
 import { View } from 'react-native';
 import { ConnectorIcon } from '@/features/integrations/connector-icon';
 import { Group } from '@/features/integrations/detail-rows';
 import { Chip } from '@/features/integrations/parts';
 import { useTheme } from '@/lib/theme';
-import { Card, Press, T, buzz } from '@/ui/core';
+import { Card, Press, Spinner, T, buzz } from '@/ui/core';
 import { EmptyState } from '@/ui/feedback';
 import { Sheet } from '@/ui/sheet';
 
@@ -138,12 +138,34 @@ export function ToolPermissions({
   };
 
   if (tools.length === 0) {
+    const conn = i.connection;
+    const signedOut =
+      (i.auth === 'google' && !i.google?.signedIn) ||
+      i.status.state === 'needs_auth' ||
+      refusedBeforeSignIn(i) ||
+      (conn?.kind === 'oauth' && !!conn.signIn && !conn.signIn.signedIn && !i.secrets.some((s) => s.set));
+    // Signed in (or nothing to sign in to) and not failed: the PC is fetching its tools now.
+    const loading =
+      !signedOut && !conn?.failure && i.status.state !== 'error' && i.status.state !== 'disabled';
+    if (loading) {
+      return (
+        <Card style={{ padding: 24, alignItems: 'center', gap: 10 }}>
+          <Spinner />
+          <T variant="bodyMedium">Loading tools…</T>
+          <T variant="small" tone="muted" center>
+            {`Connecting to ${i.name}. Its tools appear here in a moment.`}
+          </T>
+        </Card>
+      );
+    }
     return (
       <Card style={{ padding: 16 }}>
         <EmptyState
-          icon={Wrench}
-          title="No tools listed yet"
-          body="Its tools appear here once it connects."
+          icon={signedOut ? KeyRound : Wrench}
+          title={signedOut ? 'Sign in to see its tools' : 'No tools listed yet'}
+          body={
+            signedOut ? 'Once you sign in, its tools appear here.' : 'Its tools appear here once it connects.'
+          }
         />
       </Card>
     );

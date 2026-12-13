@@ -209,6 +209,17 @@ describe('status', () => {
       label: 'Needs a key',
     });
     expect(integrationStatus(gh(conn(), true)).label).toBe('Connected');
+    // Never signed in: the server turning the first check away (401) is not "key not accepted" (live, 2026-12-13).
+    const refused = { failure: { kind: 'rejected' as const, scopes: [] } };
+    expect(integrationStatus(gh(conn(refused))).label).toBe('Needs sign-in');
+    expect(
+      integrationStatus(gh(conn({ ...refused, signIn: { ...conn().signIn, pending: true } }))).label,
+    ).toBe('Waiting for sign-in');
+    // Signed in before, or a key set: the refusal is real.
+    expect(
+      integrationStatus(gh(conn({ ...refused, signIn: { ...conn().signIn, signedIn: true } }))).label,
+    ).toBe('Sign in again');
+    expect(integrationStatus(gh(conn(refused), true)).label).toBe('Key not accepted');
   });
 
   it('while the PC is offline, the last state is never shown as live', () => {

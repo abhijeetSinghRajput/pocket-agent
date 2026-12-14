@@ -385,7 +385,7 @@ export function waitingMessages(items: readonly ChatItem[]): Set<string> {
 const byTime = (a: { at: string }, b: { at: string }) => Date.parse(a.at) - Date.parse(b.at);
 
 /** The PC truncates long texts ("…" at the end); a command matches its echo either way. */
-function sameText(eventText: string, commandText: string): boolean {
+export function sameText(eventText: string, commandText: string): boolean {
   const e = eventText.trim();
   const c = commandText.trim();
   if (e === c) return true;
@@ -704,6 +704,9 @@ export function buildChat(
   return extra.length || turns.length ? [...shaped, ...extra].sort(byTime) : shaped;
 }
 
+/** Statuses an echoed message has outgrown: the PC only echoes it once Claude runs it. */
+const TAKEN_BY_ECHO = new Set<CommandDto['status']>(['Pending', 'Delivered', 'Accepted']);
+
 export function reconcileChatCommands(
   userItems: Extract<ChatItem, { kind: 'user' }>[],
   commands: CommandDto[],
@@ -727,7 +730,9 @@ export function reconcileChatCommands(
     );
     if (echo) {
       claimed.add(echo);
-      echo.command = c;
+      // The PC echoes a message when Claude starts on it: it is running, even if a status report
+      // that says so hasn't reached this list yet (it isn't "Sending…", or waiting at the bottom).
+      echo.command = TAKEN_BY_ECHO.has(c.status) ? { ...c, status: 'Executing' } : c;
       // The same message keeps the same key before and after the PC echoes it (a new key would
       // redraw its bubble: a flicker).
       echo.key = `cmd-${c.id}`;

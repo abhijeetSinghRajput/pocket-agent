@@ -333,8 +333,16 @@ export function ChatScreen({ id, focus }: { id: string; focus?: string }) {
   const [jump, setJump] = useState(0);
   // Height of what floats over the list's foot (the message box), so the last message clears it.
   const [dock, setDock] = useState(0);
+  // While a message is on its way, anything new in the chat also re-reads its status: a status
+  // change missed while the live connection reconnected would otherwise wait for the next one.
+  const inFlight = (commands.state.data ?? []).some(
+    (c) => c.status === 'Pending' || c.status === 'Delivered' || c.status === 'Accepted',
+  );
   useLiveRefresh(
-    () => void feed.refreshHead(),
+    () => {
+      void feed.refreshHead();
+      if (inFlight) void commands.refresh();
+    },
     (e) => e.sessionId === id || e.eventType === 'device.status.changed',
   );
   // Messages sent from here show at once; one that could not be sent stays, to send again.
@@ -388,7 +396,7 @@ export function ChatScreen({ id, focus }: { id: string; focus?: string }) {
       local: w.error ? 'failed' : 'waiting',
     }));
     const history = projected.data ? projectedChatItems(id, projected.data, sent) : buildChat(feed.events, sent, { compact: true });
-    return outbox.rekey([...history, ...held, ...outbox.items(all)]);
+    return outbox.rekey([...history, ...held, ...outbox.items(all, history)]);
     // `outbox.items` reads `outbox.outgoing`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, projected.data, feed.events, feed.hasMore, feed.oldestAt, commands.state.data, outbox.outgoing, waiting, hidden]);

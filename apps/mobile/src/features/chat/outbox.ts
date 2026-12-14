@@ -1,4 +1,4 @@
-import type { ChatItem } from '@pocket-agent/core';
+import { sameText, type ChatItem } from '@pocket-agent/core';
 import { CommandResponse, type AttachmentRef, type CommandDto } from '@pocket-agent/protocol';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiClientError, apiRequest } from '@/lib/api';
@@ -170,10 +170,25 @@ export function useOutbox(on: {
    * The messages still on their way, as chat items. `known` is the commands the chat lists: a
    * message they include has arrived and is drawn from them instead.
    */
-  const items = (known: readonly CommandDto[]): Extract<ChatItem, { kind: 'user' }>[] => {
+  const items = (known: readonly CommandDto[], history: readonly ChatItem[] = []): Extract<ChatItem, { kind: 'user' }>[] => {
     const ids = new Set(known.map((c) => c.id));
+    // The PC's echo of a message (Claude has started on it) that isn't tied to a command yet: the
+    // server's answer is still on its way. The echo already shows it, in its place.
+    const echoes = history.filter(
+      (i): i is Extract<ChatItem, { kind: 'user' }> => i.kind === 'user' && !i.command && !i.local,
+    );
+    const claimed = new Set<ChatItem>();
+    const echoed = (o: Outgoing) => {
+      if (o.state !== 'sending' || o.uploads?.length) return false;
+      const e = echoes.find(
+        (u) => !claimed.has(u) && Date.parse(u.at) >= Date.parse(o.at) - 60_000 && sameText(u.text, o.text),
+      );
+      if (e) claimed.add(e);
+      return !!e;
+    };
     return outgoing
       .filter((o) => !o.commandId || !ids.has(o.commandId))
+      .filter((o) => !echoed(o))
       .map((o) => ({
         kind: 'user',
         key: `out-${o.key}`,

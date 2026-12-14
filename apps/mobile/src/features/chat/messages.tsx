@@ -132,6 +132,9 @@ const TICK: Record<CommandStatus, { Icon: LucideIcon; color: (c: Colors) => stri
   Expired: { Icon: Clock, color: (c) => c.destructive },
 };
 
+/** Longer than this without Claude taking it, a message no longer says "Sending…". */
+const SENDING_FOR_MS = 5 * 60_000;
+
 /** A message kept on this phone until it can go. */
 const WAITING_TICK = { Icon: Clock, color: (c: Colors) => c.mutedForeground };
 
@@ -353,6 +356,14 @@ function UserMessage({ item }: { item: Of<'user'> }) {
   // The tick settles in only when the status changes under you, not for history.
   const [firstStatus] = useState(cmd?.status);
   const Device = cmd || item.local ? Smartphone : Laptop;
+  // On its way until Claude takes it: "Sending…" instead of the time and tick. A status left behind
+  // long ago (the PC restarted meanwhile) shows as a sent message again.
+  const [shownAt] = useState(() => Date.now());
+  const onItsWay =
+    item.local === 'sending' ||
+    (!!cmd &&
+      (cmd.status === 'Pending' || cmd.status === 'Delivered') &&
+      shownAt - Date.parse(cmd.createdAt) < SENDING_FOR_MS);
   return (
     <View
       style={{ alignItems: 'flex-end', gap: 4 }}
@@ -426,10 +437,14 @@ function UserMessage({ item }: { item: Of<'user'> }) {
           strokeWidth={2}
           accessibilityLabel={cmd ? 'Sent from Pocket Agent' : 'Typed on the PC'}
         />
-        <T variant="caption" tone="muted" style={{ fontSize: 11, fontVariant: ['tabular-nums'] }}>
-          {clockTime(item.at)}
-        </T>
-        {tick && (
+        {onItsWay ? (
+          <ShimmerLabel text="Sending…" size={11} />
+        ) : (
+          <T variant="caption" tone="muted" style={{ fontSize: 11, fontVariant: ['tabular-nums'] }}>
+            {clockTime(item.at)}
+          </T>
+        )}
+        {tick && !onItsWay && (
           <Animated.View
             key={cmd?.status ?? item.local}
             entering={
@@ -1211,8 +1226,8 @@ function ShimmerText({ text, cursor }: { text: string; cursor: number | null }) 
 /** Letters shown before a running label is cut off (each shimmering letter is its own view). */
 const SHIMMER_LABEL_MAX = 56;
 
-/** A one-line muted label with the light sweeping across it, for a run that is still going. */
-function ShimmerLabel({ text }: { text: string }) {
+/** A one-line muted label with the light sweeping across it, for something still going. */
+function ShimmerLabel({ text, size = 14 }: { text: string; size?: number }) {
   const { c } = useTheme();
   const reduce = useReducedMotion();
   const progress = useSharedValue(0);
@@ -1224,7 +1239,7 @@ function ShimmerLabel({ text }: { text: string }) {
   const letters = [...(text.length > SHIMMER_LABEL_MAX ? `${text.slice(0, SHIMMER_LABEL_MAX - 1).trimEnd()}…` : text)];
   if (reduce) {
     return (
-      <T variant="small" tone="muted" numberOfLines={1} style={{ flexShrink: 1 }}>
+      <T variant="small" tone="muted" numberOfLines={1} style={{ flexShrink: 1, fontSize: size }}>
         {text}
       </T>
     );
@@ -1240,17 +1255,17 @@ function ShimmerLabel({ text }: { text: string }) {
           progress={progress}
           base={c.mutedForeground}
           light={c.foreground}
-          textStyle={{ fontFamily: fonts.regular, fontSize: 14, lineHeight: 20 }}
+          textStyle={{ fontFamily: fonts.regular, fontSize: size, lineHeight: Math.round(size * 1.43) }}
         />
       ))}
     </View>
   );
 }
 
-export type TypingKind = 'working' | 'starting' | 'sending';
+/** Only while the PC reports the agent starting or working: a message on its way says so itself. */
+export type TypingKind = 'working' | 'starting';
 
 const TYPING_PIP: Record<TypingKind, PipState> = {
-  sending: 'wink',
   starting: 'hatch',
   // At the bottom of the chat, while the agent works, Pip keeps morphing through shapes.
   working: 'working',
@@ -1369,7 +1384,7 @@ export function TypingIndicator({ kind, since }: { kind: TypingKind; since: stri
       testID="typing-indicator"
       style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4 }}
     >
-      {/* Pip winks as a message goes, hatches as a session starts, then morphs through shapes as it works. */}
+      {/* Pip hatches as a session starts, then morphs through shapes as it works. */}
       <View style={{ marginVertical: -6, marginLeft: -4 }}>
         <Pip size={30} state={TYPING_PIP[kind]} after="working" />
       </View>
@@ -1401,8 +1416,8 @@ const isStep = (i: ChatItem) => i.kind === 'tool' || i.kind === 'thought';
 /**
  * The conversation as list rows: a separator whenever the day changes, consecutive steps joined by
  * the hairline, the typing indicator after the last thing said, and queued messages under it all
- * (Claude is still on an earlier one). A message just sent that Claude takes at once ("sending")
- * comes first, with the indicator under it, timed from it.
+ * (Claude is still on an earlier one). While a chat starts, its first messages come first, with the
+ * indicator under them, timed from them.
  */
 function buildRows(items: ChatItem[], typing: TypingKind | null): Row[] {
   const notTaken = waitingMessages(items);
@@ -1442,9 +1457,9 @@ function buildRows(items: ChatItem[], typing: TypingKind | null): Row[] {
     joinAbove: false,
     joinBelow: false,
   }));
-  // Sending, or a new chat starting on the PC: Claude is on none of the messages yet, so they come
-  // first and the indicator under them (not above the first message of a new chat).
-  if (typing === 'sending' || typing === 'starting') {
+  // A new chat starting on the PC: Claude is on none of the messages yet, so they come first and the
+  // indicator under them (not above the first message of a new chat).
+  if (typing === 'starting') {
     rows.push(...waiting, ...typingRow(queued.at(-1)?.at ?? null));
   } else {
     rows.push(...typingRow([...said].reverse().find((i) => i.kind === 'user')?.at ?? null), ...waiting);

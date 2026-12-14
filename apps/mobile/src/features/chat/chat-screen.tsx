@@ -4,7 +4,6 @@ import {
   buildChat,
   projectedChatItems,
   chatMatches,
-  isBusy,
   pendingQuestion,
   quickReplies,
   tokensText,
@@ -328,16 +327,6 @@ export function ChatScreen({ id }: { id: string }) {
   }, [searching]);
   // Bumped on every send: the conversation scrolls back to the newest message.
   const [jump, setJump] = useState(0);
-  // When a message was just sent, until the PC reports Claude working on it (or 20s pass).
-  const [sentAt, setSentAt] = useState<number | null>(null);
-  // The PC says Claude is on it: its own status takes over.
-  if (sentAt !== null && state.data && isBusy(state.data)) setSentAt(null);
-  useEffect(() => {
-    if (sentAt === null) return;
-    const t = setTimeout(() => setSentAt(null), 20_000);
-    return () => clearTimeout(t);
-  }, [sentAt]);
-  const sending = sentAt !== null;
   // Height of what floats over the list's foot (the message box), so the last message clears it.
   const [dock, setDock] = useState(0);
   useLiveRefresh(
@@ -348,19 +337,13 @@ export function ChatScreen({ id }: { id: string }) {
   const outbox = useOutbox({
     chat: { sessionId: id, deviceId: state.data?.deviceId ?? '' },
     accepted: (command) => {
-      if (command.status === 'Failed') {
-        buzz(false);
-        setSentAt(null);
-      }
+      if (command.status === 'Failed') buzz(false);
       void commands.refresh();
       void feed.refreshHead();
       void refresh();
     },
-    held: () => setSentAt(null),
-    failed: () => {
-      buzz(false);
-      setSentAt(null);
-    },
+    held: () => {},
+    failed: () => buzz(false),
   });
   // Messages that couldn't go yet (no connection, or the PC is offline): they go by themselves.
   const waiting = useChatWaiting(id);
@@ -379,7 +362,6 @@ export function ChatScreen({ id }: { id: string }) {
       // Files still uploading: the outbox waits for them (and holds the message if it then can't go).
       if (!waiting.some((w) => !w.error) || !state.data || m.uploads?.length) return send(m);
       holdMessage({ sessionId: id, deviceId: state.data.deviceId, ...m });
-      setSentAt(null);
     },
     [waiting, state.data, id, send],
   );
@@ -406,12 +388,6 @@ export function ChatScreen({ id }: { id: string }) {
     // `outbox.items` reads `outbox.outgoing`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, projected.data, feed.events, feed.hasMore, feed.oldestAt, commands.state.data, outbox.outgoing, waiting, hidden]);
-  // Claude already answered (too fast for its status to be seen here): nothing is on its way.
-  if (
-    sentAt !== null &&
-    items.some((i) => (i.kind === 'assistant' || i.kind === 'tool') && Date.parse(i.at) >= sentAt)
-  )
-    setSentAt(null);
   // One-tap replies that fit what Claude just said and did.
   const replies = useMemo(() => quickReplies(items), [items]);
 
@@ -615,7 +591,7 @@ export function ChatScreen({ id }: { id: string }) {
                             }
                           : undefined
                       }
-                      typing={typingKind(s) ?? (sending ? 'sending' : null)}
+                      typing={typingKind(s)}
                       bottomInset={dock}
                       jumpKey={jump}
                       onOlder={projected.data && feed.hasMore && !feed.loadingMore && !feed.error ? feed.loadMore : undefined}
@@ -695,12 +671,9 @@ export function ChatScreen({ id }: { id: string }) {
               />
               <Composer
                 session={s}
-                onSending={() => {
-                  setJump((j) => j + 1);
-                  // Optimistic: Claude starts on it right away in these sessions, so it shows as on
-                  // its way at once; the PC's own status takes over when it arrives.
-                  if (s.capabilities.instructAnytime) setSentAt(Date.now());
-                }}
+                // The message itself says "Sending…" until Claude takes it; the typing line waits
+                // for the PC to report Claude actually working.
+                onSending={() => setJump((j) => j + 1)}
                 submit={submit}
                 onSent={changed}
                 onInfo={() => setInfoOpen(true)}

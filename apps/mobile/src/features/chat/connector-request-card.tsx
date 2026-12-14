@@ -6,6 +6,7 @@ import { View } from 'react-native';
 import { z } from 'zod';
 import { useChatPlace } from '@/features/chat/chat-place';
 import { ConnectPrompt } from '@/features/integrations/connect-prompt';
+import { ConnectorIcon } from '@/features/integrations/connector-icon';
 import { apiRequest } from '@/lib/api';
 import { clearConnectIntent, connectIntentKey, type ConnectTarget } from '@/lib/connect-intents';
 import { useConnectorDirectory } from '@/lib/connector-directory';
@@ -136,7 +137,13 @@ function ConnectorRequestCard({ item, chatId, deviceId }: { item: Item; chatId: 
     return (
       <Card style={{ padding: 16, gap: 12 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          <Plug size={20} color={c.mutedForeground} />
+          {/* Not in Browse, but most services have a known mark (by name); the plug only when none is found. */}
+          <ConnectorIcon
+            integration={{}}
+            alias={item.need}
+            size={32}
+            fallback={<Plug size={20} color={c.mutedForeground} />}
+          />
           <T variant="smallMedium" style={{ flex: 1 }}>
             The agent asks to connect {item.need}
           </T>

@@ -166,7 +166,7 @@ export class ConnectRequests {
     }
     if (answer.outcome === 'unavailable' || !answer.integrationId) {
       resolved('unavailable');
-      return `${need} can't be connected from the app${answer.message ? `: ${answer.message}` : ''}. Tell the user, and continue without it.`;
+      return `${need} can't be connected from the app${answer.message ? `: ${answer.message.replace(/[.\s]+$/, '')}` : ''}. Tell the user, and continue without it.`;
     }
     const connection = this.deps.usable(agent).find((c) => c.id === answer.integrationId);
     const live = !!connection && LIVE_TOOL_AGENTS.has(agent) && this.add(ref, answer.integrationId);

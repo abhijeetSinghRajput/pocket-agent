@@ -1,6 +1,6 @@
 # Connecting a connector from inside a chat
 
-Status: P1 and P1.1 released and verified on the phone. Live-tools spike done (batch 2026-12-14); per-agent modes decided except Copilot and Antigravity. P2 implemented, not released. P3 not started.
+Status: P1 and P1.1 released and verified on the phone. Live-tools spike done (batch 2026-12-14); per-agent modes decided except Copilot and Antigravity. P2 released (API, app OTA, PC 3.12.0) and smoke-tested on the phone, except PC offline. P3 not started.
 
 ## Decisions (owner, 2026-12-14)
 
@@ -245,7 +245,7 @@ Controls ran once each; live and fallback ran 3 times each.
 
 **Exit.** The matrix is filled in and reviewed by the owner. Only then does P2 code start.
 
-## P2: as built (not released yet)
+## P2: as built (released 2026-12-14)
 
 | Piece | File | What it does |
 | --- | --- | --- |
@@ -259,6 +259,24 @@ Controls ran once each; live and fallback ran 3 times each.
 | App | `features/chat/connector-request-card.tsx` | Finds the service in Browse by the agent's name (exact, or one name containing the other; never a loose hit), then shows P1's ConnectPrompt (`place = connector:<request>`). Connecting or Not now answers the PC. Something PC-only or not in Browse answers "unavailable". Answered: one line saying how it ended. |
 
 Codex, Cursor and Copilot are told the tools come with the next chat. Their reload before the next message is P3.
+
+### Smoke test (2026-12-14, PC 3.12.0, app 2.8.2 OTA, Claude Code in a Pocket Agent chat)
+
+| Check | Result |
+| --- | --- |
+| `suggest_connector` called by the agent | pass |
+| Push and Connect card on the phone | pass |
+| Connect completed (GitHub, `github_cvmq9z17`) | pass |
+| New tool runs in the same chat, without a restart (`pa_connected` … `get_me`) | pass: returned the real profile |
+| Not now: the agent is told; the same service isn't asked again in the chat | pass |
+| Not in Browse: "Tell the agent" answers unavailable | pass (Figma, Asana, Jira) |
+| Timeout: no answer for 10 min, the agent is told | pass (Sentry) |
+| PC offline: the app can't answer, and says so | **not run** (it would cut the chat running the test). The API side is covered by an integration test. |
+| Existing chats, tools and MCP connections | unaffected |
+
+Fixed during the test: the card for a service not in Browse showed a generic plug instead of the service's mark
+(the app OTA uses its identity icon), and the agent's unavailable message had a doubled full stop (in the next PC
+release).
 
 ## P3
 

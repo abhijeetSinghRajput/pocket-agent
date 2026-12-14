@@ -8,7 +8,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { ScrollView, View } from 'react-native';
 import { useChatPlace } from '@/features/chat/chat-place';
 import { Markdown } from '@/features/chat/markdown';
-import { ConnectPrompt } from '@/features/integrations/connect-prompt';
+import { GmailConnect } from '@/features/chat/gmail-connect';
 import { apiRequest } from '@/lib/api';
 import { clearConnectIntent, connectIntentKey, useConnectIntent } from '@/lib/connect-intents';
 import { useTheme } from '@/lib/theme';
@@ -220,16 +220,11 @@ export function EmailCard({ draft, messageId }: { draft: EmailDraft; messageId: 
               <T tone="muted">Loading accounts…</T>
             ) : (!accounts.length || waitingFor || unchecked) && place ? (
               <View style={{ gap: 12 }}>
-                <ConnectPrompt
-                  plain
+                <GmailConnect
                   chatId={place.chatId}
                   deviceId={place.deviceId}
-                  place={`email:${messageId}`}
-                  focusKey={messageId}
-                  target={{ kind: 'template', template: 'gmail' }}
-                  title="Gmail"
-                  description="Connect Gmail on this PC to send this email from your account."
-                  onConnected={(connection) => {
+                  messageId={messageId}
+                  onReady={(connection) => {
                     if (connection.connectionId) setWaitingFor(connection.connectionId);
                     else void load();
                   }}

@@ -1,7 +1,7 @@
 import type { IntegrationMirror } from '@pocket-agent/protocol';
 import { useRouter } from 'expo-router';
 import { CircleCheck } from 'lucide-react-native';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { ConnectorIcon } from '@/features/integrations/connector-icon';
@@ -14,6 +14,7 @@ import {
   type ConnectTarget,
 } from '@/lib/connect-intents';
 import { useDevices } from '@/lib/data';
+import { friendly, useIntegrationActions } from '@/lib/integrations';
 import { enter, exit, layout } from '@/lib/motion';
 import { radius, useTheme } from '@/lib/theme';
 import { Button, Card, T, buzz } from '@/ui/core';
@@ -37,6 +38,8 @@ export function ConnectPrompt({
   onConnected,
   onNotNow,
   onLeave,
+  fresh = false,
+  connectLabel = 'Connect',
   plain = false,
 }: {
   chatId: string;
@@ -51,6 +54,9 @@ export function ConnectPrompt({
   onNotNow?: () => void;
   /** Before its connector's screen opens over the chat (a drawer makes way; it comes back when the chat shows). */
   onLeave?: () => void;
+  /** Always a new connection, never one already on the PC ("Connect another account"). */
+  fresh?: boolean;
+  connectLabel?: string;
   plain?: boolean;
 }) {
   const { c } = useTheme();
@@ -58,6 +64,22 @@ export function ConnectPrompt({
   const key = connectIntentKey(chatId, place);
   const intent = useConnectIntent(key);
   const { connect, view } = useConnect(deviceId);
+  const actions = useIntegrationActions(deviceId);
+  const [turning, setTurning] = useState(false);
+  const turnOnTarget = intent?.turnOn ? view?.integrations.find((i) => i.id === intent.turnOn) : undefined;
+  /** The account signed in is the turned-off one already here (same verified email): turned on, nothing added. */
+  const turnOn = async () => {
+    if (!turnOnTarget) return;
+    setTurning(true);
+    try {
+      await friendly(() => actions.update(turnOnTarget.id, { enabled: true }));
+      updateConnectIntent(key, { stage: 'connected', integrationId: turnOnTarget.id, error: '' });
+    } catch (err) {
+      updateConnectIntent(key, { error: (err as Error).message });
+    } finally {
+      setTurning(false);
+    }
+  };
   const device = useDevices().state.data?.find((d) => d.id === deviceId);
   const offline = device ? device.status !== 'Online' : view?.online === false;
 
@@ -89,7 +111,8 @@ export function ConnectPrompt({
         : 'connecting'
       : (intent?.stage ?? 'idle');
   const busy = stage === 'connecting';
-  const start = () => void connect({ key, chatId, target, focusKey, title, ...(onLeave ? { onLeave } : {}) });
+  const start = () =>
+    void connect({ key, chatId, target, focusKey, title, fresh, ...(onLeave ? { onLeave } : {}) });
 
   const body = (
     <View style={{ gap: 16 }} testID="connect-prompt">
@@ -149,6 +172,18 @@ export function ConnectPrompt({
               </Notice>
             </Animated.View>
           )}
+          {stage === 'failed' && turnOnTarget && !turnOnTarget.enabled && (
+            <Button
+              label={`Turn on ${turnOnTarget.identity?.email ?? title}`}
+              size="lg"
+              full
+              loading={turning}
+              disabled={turning}
+              onPress={() => void turnOn()}
+              style={{ borderRadius: radius.full }}
+              testID="connect-turn-on"
+            />
+          )}
           {stage === 'finishing' && connection && (
             <T variant="small" tone="muted">
               Finish connecting {title} on its screen.
@@ -177,7 +212,7 @@ export function ConnectPrompt({
                   ? 'Continue'
                   : stage === 'interrupted' || stage === 'failed'
                     ? 'Connect again'
-                    : 'Connect'
+                    : connectLabel
             }
             size="lg"
             full

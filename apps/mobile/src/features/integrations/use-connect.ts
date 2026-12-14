@@ -1,6 +1,7 @@
 import {
   capabilitiesFor,
   googleSignInMode,
+  integrationErrorMessage,
   integrationStatus,
   isPendingSetup,
   mcpHost,
@@ -67,7 +68,27 @@ export type ConnectRequest = Pick<ConnectIntent, 'key' | 'chatId' | 'target' | '
   title: string;
   /** Called before the connector's own screen opens (a drawer, a Modal, must make way for it). */
   onLeave?: () => void;
+  /** Sign in again on this existing connection (one that needs it): nothing new is added. */
+  reuse?: string;
+  /** Always a new connection ("Connect another account"), never one already on the PC. */
+  fresh?: boolean;
 };
+
+/** The PC refused the sign-in because that account is already connected there (as another connection). */
+function isDuplicate(err: unknown, mirror: IntegrationMirror | undefined): boolean {
+  const code = typeof err === 'object' && err ? (err as { code?: unknown }).code : undefined;
+  return (
+    code === 'duplicate_account' ||
+    (err instanceof Error && err.message === integrationErrorMessage('duplicate_account')) ||
+    mirror?.accountError === 'duplicate_account'
+  );
+}
+
+/** A verified email, lowercased (Google addresses compare without case). */
+const verifiedEmail = (i: IntegrationMirror | undefined) =>
+  i?.identity?.verified && i.identity.kind === 'email' && i.identity.email
+    ? i.identity.email.toLowerCase()
+    : null;
 
 /**
  * Connecting from a chat, on the chat's PC, with the same calls as the connector screens: added (or the one already
@@ -89,7 +110,12 @@ export function useConnect(deviceId: string) {
       let added: IntegrationMirror | null = null;
       try {
         const current = view ?? (await fetchIntegrations(deviceId));
-        let i = connectionFor(target, current.integrations);
+        let i = req.reuse
+          ? current.integrations.find((x) => x.id === req.reuse)
+          : req.fresh
+            ? undefined
+            : connectionFor(target, current.integrations);
+        if (req.reuse && !i) throw new Error('That connection is no longer on this PC.');
         if (i && signedInNow(i)) {
           updateConnectIntent(key, { stage: 'connected', integrationId: i.id });
           return;
@@ -115,13 +141,11 @@ export function useConnect(deviceId: string) {
             defaultMode: capabilitiesFor(providerOf(i)).authentication?.defaultMode,
           });
           if (mode === 'managed')
-            result = await friendly(() =>
-              browserSignIn({
-                start: (hash) => actions.googleStart(id, 'managed', hash),
-                legacyHosts: ['accounts.google.com'],
-                complete: (handle, secret) => actions.completeSignIn(handle, secret),
-              }),
-            );
+            result = await browserSignIn({
+              start: (hash) => actions.googleStart(id, 'managed', hash),
+              legacyHosts: ['accounts.google.com'],
+              complete: (handle, secret) => actions.completeSignIn(handle, secret),
+            });
         } else {
           const c = i.connection;
           if (
@@ -131,12 +155,10 @@ export function useConnect(deviceId: string) {
             !c.signInUnavailable &&
             c.signIn.method !== 'device'
           )
-            result = await friendly(() =>
-              browserSignIn({
-                start: (hash) => actions.oauthStart(id, hash),
-                complete: (handle, secret) => actions.completeSignIn(handle, secret),
-              }),
-            );
+            result = await browserSignIn({
+              start: (hash) => actions.oauthStart(id, hash),
+              complete: (handle, secret) => actions.completeSignIn(handle, secret),
+            });
         }
 
         if (!result) {
@@ -155,15 +177,71 @@ export function useConnect(deviceId: string) {
           clearConnectIntent(key);
           return;
         }
+        // The PC may refuse the account a moment after the sign-in (it checks who signed in): look once.
+        if (result.kind === 'done' && added) {
+          const after = (await fetchIntegrations(deviceId)).integrations.find((x) => x.id === id);
+          if (isDuplicate(null, after))
+            throw Object.assign(new Error('duplicate'), { code: 'duplicate_account' });
+        }
         // An older server's page: the PC finishes it, and the card follows the connection when it does.
         updateConnectIntent(key, { stage: result.kind === 'done' ? 'connected' : 'finishing' });
         void integrations.refresh();
       } catch (err) {
-        updateConnectIntent(key, { stage: 'failed', error: (err as Error).message });
+        if (added && isDuplicate(err, undefined)) {
+          await duplicateRefused(key, added);
+          return;
+        }
+        let message = (err as Error).message;
+        try {
+          await friendly(() => Promise.reject(err));
+        } catch (shown) {
+          message = (shown as Error).message;
+        }
+        updateConnectIntent(key, { stage: 'failed', error: message });
       }
     },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [actions, deviceId, integrations, router, view],
   );
+
+  /**
+   * The account signed in is already on this PC as another connection. The connection THIS attempt added is
+   * removed (never any other); if that fails, it is said so. "Turn on" is offered only when the account's verified
+   * email matches exactly one turned-off connection of the same kind; otherwise a plain duplicate message.
+   */
+  async function duplicateRefused(key: string, added: IntegrationMirror) {
+    const fresh = await fetchIntegrations(deviceId).catch(() => null);
+    const tried = fresh?.integrations.find((x) => x.id === added.id);
+    const email = verifiedEmail(tried);
+    const matches = email
+      ? (fresh?.integrations ?? []).filter(
+          (x) =>
+            x.id !== added.id && x.template === added.template && !x.enabled && verifiedEmail(x) === email,
+        )
+      : [];
+    let cleanup: string | null = null;
+    try {
+      await friendly(() => actions.remove(added.id));
+    } catch (err) {
+      cleanup = (err as Error).message;
+      console.warn(
+        `connect: couldn't remove the connection added for a duplicate sign-in (${added.id})`,
+        err,
+      );
+    }
+    const match = matches.length === 1 ? matches[0]! : null;
+    updateConnectIntent(key, {
+      stage: 'failed',
+      error:
+        (match
+          ? `${email} is already on this PC, turned off.`
+          : 'This account is already connected on this PC. If it is turned off, turn it on; or connect a different account.') +
+        (cleanup
+          ? ` The new connection made for this sign-in couldn’t be removed (${cleanup}); remove it in MCP.`
+          : ''),
+      ...(match ? { turnOn: match.id } : {}),
+    });
+  }
 
   return { connect, view, refresh: integrations.refresh };
 }

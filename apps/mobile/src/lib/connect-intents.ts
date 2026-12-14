@@ -36,6 +36,8 @@ export interface ConnectIntent {
   /** The connection made for it, once added. */
   integrationId?: string;
   error?: string;
+  /** The sign-in was refused as a duplicate of this turned-off connection (same verified email): offer to turn it on. */
+  turnOn?: string;
   /** The app run it started in: one from an earlier run can't still be signing in. */
   run: string;
   at: number;
@@ -94,7 +96,7 @@ export function getConnectIntent(key: string): ConnectIntent | undefined {
 
 /** Starts (or restarts) one: a new record for that place, in this app run. */
 export function beginConnectIntent(
-  i: Omit<ConnectIntent, 'stage' | 'run' | 'at' | 'integrationId' | 'error'>,
+  i: Omit<ConnectIntent, 'stage' | 'run' | 'at' | 'integrationId' | 'error' | 'turnOn'>,
 ): void {
   save([...intents.filter((x) => x.key !== i.key), { ...i, stage: 'connecting', run: RUN, at: Date.now() }]);
 }

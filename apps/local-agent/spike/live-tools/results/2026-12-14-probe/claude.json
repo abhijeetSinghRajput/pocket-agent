@@ -1,0 +1,28 @@
+{
+  "agent": "claude",
+  "where": "Agent SDK",
+  "status": "RUN",
+  "results": [
+    {
+      "agent": "claude",
+      "case": "positive",
+      "rep": 1,
+      "dir": "C:\\Users\\user\\Desktop\\hobby\\pa-p1\\apps\\local-agent\\spike\\live-tools\\results\\2026-12-14-probe\\claude-positive-1",
+      "reply1": "OK",
+      "reply2": "ECHO-0e5de737-v62b325 CODE-C201",
+      "sessionBefore": "bf8d2041-1a13-4372-aad4-66329d01025f",
+      "sessionAfter": "bf8d2041-1a13-4372-aad4-66329d01025f",
+      "version": "claude-code 2.1.319 (model claude-haiku-5-5)",
+      "R1_listChangedSent": null,
+      "R2_relisted": null,
+      "R3_executed": true,
+      "R4_inReply": true,
+      "R5_sameChat": true,
+      "listsOnlyGrew": true,
+      "permissionAsks": [
+        "mcp__pa_connected__spike_echo_b756b1"
+      ],
+      "serverStarts": 1
+    }
+  ]
+}

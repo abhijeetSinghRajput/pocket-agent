@@ -1,0 +1,21 @@
+{
+  "agent": "copilot",
+  "case": "positive",
+  "rep": 1,
+  "dir": "C:\\Users\\user\\Desktop\\hobby\\pa-p1\\apps\\local-agent\\spike\\live-tools\\results\\2026-12-14\\copilot-positive-1",
+  "reply1": "OK",
+  "reply2": "ECHO-d7b2fa9a-v86d45a CODE-D3D4",
+  "sessionBefore": "607a9ec4-73a7-4498-ae5a-674dba021a20",
+  "sessionAfter": "607a9ec4-73a7-4498-ae5a-674dba021a20",
+  "version": "copilot 1.0.123 (agentInfo)",
+  "R1_listChangedSent": null,
+  "R2_relisted": null,
+  "R3_executed": true,
+  "R4_inReply": true,
+  "R5_sameChat": true,
+  "listsOnlyGrew": true,
+  "permissionAsks": [
+    "session/request_permission {\"toolCallId\":\"call_jD96swZlkYQo9XA07jH7Ufwm\",\"title\":\"spike_echo_96cbe5\",\"kind\":\"other\",\"status\":\"pending\",\"rawInput\":{"
+  ],
+  "serverStarts": 1
+}

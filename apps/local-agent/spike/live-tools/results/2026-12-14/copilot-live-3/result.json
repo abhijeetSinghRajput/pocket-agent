@@ -1,0 +1,19 @@
+{
+  "agent": "copilot",
+  "case": "live",
+  "rep": 3,
+  "dir": "C:\\Users\\user\\Desktop\\hobby\\pa-p1\\apps\\local-agent\\spike\\live-tools\\results\\2026-12-14\\copilot-live-3",
+  "reply1": "OK",
+  "reply2": "NO_TOOL CODE-481E",
+  "sessionBefore": "c0fef3ae-4585-4288-8687-37d4675a6564",
+  "sessionAfter": "c0fef3ae-4585-4288-8687-37d4675a6564",
+  "version": "copilot 1.0.125 (agentInfo)",
+  "R1_listChangedSent": true,
+  "R2_relisted": true,
+  "R3_executed": false,
+  "R4_inReply": false,
+  "R5_sameChat": true,
+  "listsOnlyGrew": true,
+  "permissionAsks": [],
+  "serverStarts": 1
+}

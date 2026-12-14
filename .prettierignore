@@ -18,3 +18,5 @@ apps/mobile/.expo/
 apps/mobile/modules/*/android/build/
 apps/mobile/expo-env.d.ts
 apps/web/src/components/home/kit/
+# Live-tools spike evidence: kept exactly as recorded
+apps/local-agent/spike/live-tools/results/

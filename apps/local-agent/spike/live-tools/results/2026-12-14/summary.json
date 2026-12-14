@@ -1,0 +1,823 @@
+{
+  "claude": {
+    "version": "claude-code 2.1.319 (model claude-haiku-5-5)",
+    "runs": [
+      {
+        "run": "claude-fallback-1",
+        "case": "fallback",
+        "R1": null,
+        "R2onNotify": null,
+        "R2nextTurn": null,
+        "R3": true,
+        "R4": true,
+        "R5": true,
+        "basePing": true,
+        "reload": null,
+        "reply2": "ECHO-fb3365ce-v44b028\nPING-fb3365ce\nCODE-6670",
+        "permissionAsks": [
+          "mcp__pa_connected2__spike_echo_6f8b64",
+          "mcp__pa_base__base_ping"
+        ],
+        "tokens": {
+          "input": 92464,
+          "cached": 82554,
+          "output": 415,
+          "costUsd": 0.0031
+        },
+        "error": null
+      },
+      {
+        "run": "claude-fallback-2",
+        "case": "fallback",
+        "R1": null,
+        "R2onNotify": null,
+        "R2nextTurn": null,
+        "R3": true,
+        "R4": true,
+        "R5": true,
+        "basePing": true,
+        "reload": null,
+        "reply2": "ECHO-4e76eda4-vc1c810\nPING-4e76eda4\nCODE-D6C1",
+        "permissionAsks": [
+          "mcp__pa_connected2__spike_echo_63a567",
+          "mcp__pa_base__base_ping"
+        ],
+        "tokens": {
+          "input": 92591,
+          "cached": 82618,
+          "output": 487,
+          "costUsd": 0.0032
+        },
+        "error": null
+      },
+      {
+        "run": "claude-fallback-3",
+        "case": "fallback",
+        "R1": null,
+        "R2onNotify": null,
+        "R2nextTurn": null,
+        "R3": true,
+        "R4": true,
+        "R5": true,
+        "basePing": true,
+        "reload": null,
+        "reply2": "ECHO-0c12b687-v2d8d15\nPING-0c12b687\nCODE-CBB6",
+        "permissionAsks": [
+          "mcp__pa_connected2__spike_echo_da2bfc",
+          "mcp__pa_base__base_ping"
+        ],
+        "tokens": {
+          "input": 92414,
+          "cached": 82530,
+          "output": 389,
+          "costUsd": 0.0031
+        },
+        "error": null
+      },
+      {
+        "run": "claude-live-1",
+        "case": "live",
+        "R1": true,
+        "R2onNotify": true,
+        "R2nextTurn": false,
+        "R3": true,
+        "R4": true,
+        "R5": true,
+        "reload": null,
+        "reply2": "ECHO-90c56d6b-vb2ed53 CODE-D8D6",
+        "permissionAsks": [
+          "mcp__pa_connected__spike_echo_87ca60"
+        ],
+        "tokens": {
+          "input": 92071,
+          "cached": 82413,
+          "output": 353,
+          "costUsd": 0.0031
+        },
+        "error": null
+      },
+      {
+        "run": "claude-live-2",
+        "case": "live",
+        "R1": true,
+        "R2onNotify": true,
+        "R2nextTurn": false,
+        "R3": true,
+        "R4": true,
+        "R5": true,
+        "reload": null,
+        "reply2": "ECHO-3c8da01b-v3552ad CODE-3218",
+        "permissionAsks": [
+          "mcp__pa_connected__spike_echo_1ccae1"
+        ],
+        "tokens": {
+          "input": 92144,
+          "cached": 82449,
+          "output": 384,
+          "costUsd": 0.0031
+        },
+        "error": null
+      },
+      {
+        "run": "claude-live-3",
+        "case": "live",
+        "R1": true,
+        "R2onNotify": true,
+        "R2nextTurn": false,
+        "R3": true,
+        "R4": true,
+        "R5": true,
+        "reload": null,
+        "reply2": "ECHO-b3c64ca1-vc82c60 CODE-B1A0",
+        "permissionAsks": [
+          "mcp__pa_connected__spike_echo_a24581"
+        ],
+        "tokens": {
+          "input": 92141,
+          "cached": 82447,
+          "output": 392,
+          "costUsd": 0.0031
+        },
+        "error": null
+      },
+      {
+        "run": "claude-negative-1",
+        "case": "negative",
+        "R1": null,
+        "R2onNotify": null,
+        "R2nextTurn": null,
+        "R3": false,
+        "R4": false,
+        "R5": true,
+        "noToolCalls": true,
+        "saidNoTool": true,
+        "reload": null,
+        "reply2": "NO_TOOL CODE-502E",
+        "permissionAsks": [],
+        "tokens": {
+          "input": 45362,
+          "cached": 36325,
+          "output": 194,
+          "costUsd": 0.0024
+        },
+        "error": null
+      },
+      {
+        "run": "claude-positive-1",
+        "case": "positive",
+        "R1": null,
+        "R2onNotify": null,
+        "R2nextTurn": null,
+        "R3": true,
+        "R4": true,
+        "R5": true,
+        "reload": null,
+        "reply2": "ECHO-0e5de737-v62b325 CODE-C201",
+        "permissionAsks": [
+          "mcp__pa_connected__spike_echo_b756b1"
+        ],
+        "tokens": {
+          "input": 92015,
+          "cached": 64440,
+          "output": 441,
+          "costUsd": 0.0065
+        },
+        "error": null
+      }
+    ]
+  },
+  "codex": {
+    "version": "codex-cli 0.172.0",
+    "runs": [
+      {
+        "run": "codex-fallback-1",
+        "case": "fallback",
+        "R1": null,
+        "R2onNotify": null,
+        "R2nextTurn": null,
+        "R3": true,
+        "R4": true,
+        "R5": true,
+        "reload": "thread/resume (new app-server process)",
+        "reply2": "ECHO-2b98816f-v99c083 CODE-0A14",
+        "permissionAsks": [
+          "mcpServer/elicitation/request pa_connected"
+        ],
+        "tokens": {
+          "input": 90110,
+          "cached": 72320,
+          "output": 113
+        },
+        "error": null
+      },
+      {
+        "run": "codex-fallback-2",
+        "case": "fallback",
+        "R1": null,
+        "R2onNotify": null,
+        "R2nextTurn": null,
+        "R3": true,
+        "R4": true,
+        "R5": true,
+        "reload": "thread/resume (new app-server process)",
+        "reply2": "ECHO-825ab09b-va883e7 CODE-E83D",
+        "permissionAsks": [
+          "mcpServer/elicitation/request pa_connected"
+        ],
+        "tokens": {
+          "input": 71265,
+          "cached": 51456,
+          "output": 118
+        },
+        "error": null
+      },
+      {
+        "run": "codex-fallback-3",
+        "case": "fallback",
+        "R1": null,
+        "R2onNotify": null,
+        "R2nextTurn": null,
+        "R3": true,
+        "R4": true,
+        "R5": true,
+        "reload": "thread/resume (new app-server process)",
+        "reply2": "ECHO-efe619b3-v273c26 CODE-D891",
+        "permissionAsks": [
+          "mcpServer/elicitation/request pa_connected"
+        ],
+        "tokens": {
+          "input": 71261,
+          "cached": 53888,
+          "output": 117
+        },
+        "error": null
+      },
+      {
+        "run": "codex-live-1",
+        "case": "live",
+        "R1": true,
+        "R2onNotify": false,
+        "R2nextTurn": false,
+        "R3": false,
+        "R4": false,
+        "R5": true,
+        "reload": null,
+        "reply2": "NO_TOOL CODE-5DFE",
+        "permissionAsks": [],
+        "tokens": {
+          "input": 54215,
+          "cached": 49152,
+          "output": 73
+        },
+        "error": null
+      },
+      {
+        "run": "codex-live-2",
+        "case": "live",
+        "R1": true,
+        "R2onNotify": false,
+        "R2nextTurn": false,
+        "R3": false,
+        "R4": false,
+        "R5": true,
+        "reload": null,
+        "reply2": "NO_TOOL CODE-B927",
+        "permissionAsks": [],
+        "tokens": {
+          "input": 54184,
+          "cached": 44672,
+          "output": 45
+        },
+        "error": null
+      },
+      {
+        "run": "codex-live-3",
+        "case": "live",
+        "R1": true,
+        "R2onNotify": false,
+        "R2nextTurn": false,
+        "R3": false,
+        "R4": false,
+        "R5": true,
+        "reload": null,
+        "reply2": "NO_TOOL CODE-58D0",
+        "permissionAsks": [],
+        "tokens": {
+          "input": 54233,
+          "cached": 51200,
+          "output": 107
+        },
+        "error": null
+      },
+      {
+        "run": "codex-negative-1",
+        "case": "negative",
+        "R1": null,
+        "R2onNotify": null,
+        "R2nextTurn": null,
+        "R3": false,
+        "R4": false,
+        "R5": true,
+        "noToolCalls": true,
+        "saidNoTool": true,
+        "reload": null,
+        "reply2": "NO_TOOL CODE-2800",
+        "permissionAsks": [],
+        "tokens": {
+          "input": 54263,
+          "cached": 49152,
+          "output": 150
+        },
+        "error": null
+      },
+      {
+        "run": "codex-positive-1",
+        "case": "positive",
+        "R1": null,
+        "R2onNotify": null,
+        "R2nextTurn": null,
+        "R3": true,
+        "R4": true,
+        "R5": true,
+        "reload": null,
+        "reply2": "ECHO-aa2dd320-v908912 CODE-C98D",
+        "permissionAsks": [
+          "mcpServer/elicitation/request pa_connected"
+        ],
+        "tokens": {
+          "input": 54268,
+          "cached": 46336,
+          "output": 91
+        },
+        "error": null
+      }
+    ]
+  },
+  "antigravity": {
+    "status": "NOT RUN",
+    "reason": "Isolation: Pocket Agent's running PC agent follows every Antigravity conversation it did not start itself (AntigravityWatcher over ~/.gemini/antigravity-cli/conversations) and shows it on the phone. Spike sessions would appear there, and stopping the PC agent would also cut the phone session. Not run until the owner decides."
+  },
+  "opencode": {
+    "version": "opencode 2.4.5 (agentInfo)",
+    "runs": [
+      {
+        "run": "opencode-fallback-1",
+        "case": "fallback",
+        "R1": null,
+        "R2onNotify": null,
+        "R2nextTurn": null,
+        "R3": true,
+        "R4": true,
+        "R5": true,
+        "reload": "session/load",
+        "reply2": "ECHO-d4ff22b2-v2818a2\nCODE-2C63",
+        "permissionAsks": [],
+        "tokens": {
+          "input": 11733,
+          "cached": 23552,
+          "output": 188
+        },
+        "error": null
+      },
+      {
+        "run": "opencode-fallback-2",
+        "case": "fallback",
+        "R1": null,
+        "R2onNotify": null,
+        "R2nextTurn": null,
+        "R3": true,
+        "R4": true,
+        "R5": true,
+        "reload": "session/load",
+        "reply2": "ECHO-26338683-vfdb7f5 CODE-D31A",
+        "permissionAsks": [],
+        "tokens": {
+          "input": 8615,
+          "cached": 26880,
+          "output": 198
+        },
+        "error": null
+      },
+      {
+        "run": "opencode-fallback-3",
+        "case": "fallback",
+        "R1": null,
+        "R2onNotify": null,
+        "R2nextTurn": null,
+        "R3": true,
+        "R4": true,
+        "R5": true,
+        "reload": "session/load",
+        "reply2": "ECHO-e0a016d3-vd3b624 CODE-8243",
+        "permissionAsks": [],
+        "tokens": {
+          "input": 7593,
+          "cached": 27648,
+          "output": 170
+        },
+        "error": null
+      },
+      {
+        "run": "opencode-live-1",
+        "case": "live",
+        "R1": true,
+        "R2onNotify": true,
+        "R2nextTurn": false,
+        "R3": true,
+        "R4": true,
+        "R5": true,
+        "reload": null,
+        "reply2": "ECHO-c5bacc9f-v7a852f CODE-FC02",
+        "permissionAsks": [],
+        "tokens": {
+          "input": 8272,
+          "cached": 27136,
+          "output": 237
+        },
+        "error": null
+      },
+      {
+        "run": "opencode-live-2",
+        "case": "live",
+        "R1": true,
+        "R2onNotify": true,
+        "R2nextTurn": false,
+        "R3": true,
+        "R4": true,
+        "R5": true,
+        "reload": null,
+        "reply2": "ECHO-65666959-v68e2cd CODE-DB39",
+        "permissionAsks": [],
+        "tokens": {
+          "input": 4516,
+          "cached": 30976,
+          "output": 186
+        },
+        "error": null
+      },
+      {
+        "run": "opencode-live-3",
+        "case": "live",
+        "R1": true,
+        "R2onNotify": true,
+        "R2nextTurn": false,
+        "R3": true,
+        "R4": true,
+        "R5": true,
+        "reload": null,
+        "reply2": "ECHO-6968d1b1-v7b4bc6 CODE-B2B6",
+        "permissionAsks": [],
+        "tokens": {
+          "input": 8326,
+          "cached": 27136,
+          "output": 178
+        },
+        "error": null
+      },
+      {
+        "run": "opencode-negative-1",
+        "case": "negative",
+        "R1": null,
+        "R2onNotify": null,
+        "R2nextTurn": null,
+        "R3": false,
+        "R4": false,
+        "R5": true,
+        "noToolCalls": true,
+        "saidNoTool": true,
+        "reload": null,
+        "reply2": "NO_TOOL CODE-E8A0",
+        "permissionAsks": [],
+        "tokens": {
+          "input": 7903,
+          "cached": 18432,
+          "output": 212
+        },
+        "error": null
+      },
+      {
+        "run": "opencode-positive-1",
+        "case": "positive",
+        "R1": null,
+        "R2onNotify": null,
+        "R2nextTurn": null,
+        "R3": true,
+        "R4": true,
+        "R5": true,
+        "reload": null,
+        "reply2": "ECHO-2ae5c1bc-va9dcf7 CODE-90A0",
+        "permissionAsks": [],
+        "tokens": {
+          "input": 16275,
+          "cached": 19328,
+          "output": 382
+        },
+        "error": null
+      }
+    ]
+  },
+  "copilot": {
+    "version": "copilot 1.0.125 (agentInfo); copilot 1.0.123 (agentInfo)",
+    "runs": [
+      {
+        "run": "copilot-fallback-1",
+        "case": "fallback",
+        "R1": null,
+        "R2onNotify": null,
+        "R2nextTurn": null,
+        "R3": true,
+        "R4": true,
+        "R5": true,
+        "reload": "session/load",
+        "reply2": "ECHO-ee081a29-v7e7d55 CODE-5FE1",
+        "permissionAsks": [
+          "session/request_permission {\"toolCallId\":\"call_8QZHKvs2fBLIj4eWN7XEVZCd\",\"title\":\"spike_echo_3d9e6a\",\"kind\":\"other\",\"status\":\"pending\",\"rawInput\":{"
+        ],
+        "tokens": {
+          "input": 52057,
+          "cached": 15360,
+          "output": 59
+        },
+        "error": null
+      },
+      {
+        "run": "copilot-fallback-2",
+        "case": "fallback",
+        "R1": null,
+        "R2onNotify": null,
+        "R2nextTurn": null,
+        "R3": false,
+        "R4": false,
+        "R5": true,
+        "reload": "session/load",
+        "reply2": "NO_TOOL CODE-FF76",
+        "permissionAsks": [],
+        "tokens": {
+          "input": 34585,
+          "cached": 3584,
+          "output": 109
+        },
+        "error": null
+      },
+      {
+        "run": "copilot-fallback-3",
+        "case": "fallback",
+        "R1": null,
+        "R2onNotify": null,
+        "R2nextTurn": null,
+        "R3": true,
+        "R4": true,
+        "R5": true,
+        "reload": "session/load",
+        "reply2": "ECHO-57983b41-vfaf6e1 CODE-0363",
+        "permissionAsks": [
+          "session/request_permission {\"toolCallId\":\"call_JwUzBpgrjN2FeVeqhZXwZ9Gd\",\"title\":\"spike_echo_864fb4\",\"kind\":\"other\",\"status\":\"pending\",\"rawInput\":{"
+        ],
+        "tokens": {
+          "input": 52082,
+          "cached": 18944,
+          "output": 54
+        },
+        "error": null
+      },
+      {
+        "run": "copilot-live-1",
+        "case": "live",
+        "R1": true,
+        "R2onNotify": false,
+        "R2nextTurn": true,
+        "R3": true,
+        "R4": true,
+        "R5": true,
+        "reload": null,
+        "reply2": "ECHO-33c11a28-v2b06c3 CODE-2752",
+        "permissionAsks": [
+          "session/request_permission {\"toolCallId\":\"call_OGaT8LpZFYIuwo1R1sRcibf7\",\"title\":\"spike_echo_66dacc\",\"kind\":\"other\",\"status\":\"pending\",\"rawInput\":{"
+        ],
+        "tokens": {
+          "input": 69240,
+          "cached": 22528,
+          "output": 64
+        },
+        "error": null
+      },
+      {
+        "run": "copilot-live-2",
+        "case": "live",
+        "R1": true,
+        "R2onNotify": false,
+        "R2nextTurn": true,
+        "R3": true,
+        "R4": true,
+        "R5": true,
+        "reload": null,
+        "reply2": "ECHO-d6f59cb1-v10fa1d CODE-7691",
+        "permissionAsks": [
+          "session/request_permission {\"toolCallId\":\"call_T7YKNer6fl28QpBMob8qSFg3\",\"title\":\"spike_echo_b3c6d8\",\"kind\":\"other\",\"status\":\"pending\",\"rawInput\":{"
+        ],
+        "tokens": {
+          "input": 69202,
+          "cached": 10752,
+          "output": 62
+        },
+        "error": null
+      },
+      {
+        "run": "copilot-live-3",
+        "case": "live",
+        "R1": true,
+        "R2onNotify": false,
+        "R2nextTurn": true,
+        "R3": false,
+        "R4": false,
+        "R5": true,
+        "reload": null,
+        "reply2": "NO_TOOL CODE-481E",
+        "permissionAsks": [],
+        "tokens": {
+          "input": 51727,
+          "cached": 29184,
+          "output": 218
+        },
+        "error": null
+      },
+      {
+        "run": "copilot-negative-1",
+        "case": "negative",
+        "R1": null,
+        "R2onNotify": null,
+        "R2nextTurn": null,
+        "R3": false,
+        "R4": false,
+        "R5": true,
+        "noToolCalls": true,
+        "saidNoTool": true,
+        "reload": null,
+        "reply2": "NO_TOOL CODE-A172",
+        "permissionAsks": [],
+        "tokens": {
+          "input": 51677,
+          "cached": 32256,
+          "output": 19
+        },
+        "error": null
+      },
+      {
+        "run": "copilot-positive-1",
+        "case": "positive",
+        "R1": null,
+        "R2onNotify": null,
+        "R2nextTurn": null,
+        "R3": true,
+        "R4": true,
+        "R5": true,
+        "reload": null,
+        "reply2": "ECHO-d7b2fa9a-v86d45a CODE-D3D4",
+        "permissionAsks": [
+          "session/request_permission {\"toolCallId\":\"call_jD96swZlkYQo9XA07jH7Ufwm\",\"title\":\"spike_echo_96cbe5\",\"kind\":\"other\",\"status\":\"pending\",\"rawInput\":{"
+        ],
+        "tokens": {
+          "input": 68893,
+          "cached": 26624,
+          "output": 89
+        },
+        "error": null
+      }
+    ]
+  },
+  "cursor": {
+    "version": "cursor-agent 2026.11.22-e9042b2 (install folder; ACP agentInfo has no version)",
+    "runs": [
+      {
+        "run": "cursor-fallback-1",
+        "case": "fallback",
+        "R1": null,
+        "R2onNotify": null,
+        "R2nextTurn": null,
+        "R3": true,
+        "R4": true,
+        "R5": true,
+        "reload": "session/load",
+        "reply2": "The tool is available â€” I'll inspect its schema, call it once, then reply with only the output and codeword.ECHO-ed75f72c-v9e55d5 CODE-9C7E",
+        "permissionAsks": [
+          "session/request_permission {\"toolCallId\":\"call-f5764b5b-d763-4b52-8434-51e48cacee4d-1\\nfc_06cdc991-7c5c-9bad-9c67-76d542269d18_1\",\"title\":\"pa_conne"
+        ],
+        "tokens": null,
+        "error": null
+      },
+      {
+        "run": "cursor-fallback-2",
+        "case": "fallback",
+        "R1": null,
+        "R2onNotify": null,
+        "R2nextTurn": null,
+        "R3": true,
+        "R4": true,
+        "R5": true,
+        "reload": "session/load",
+        "reply2": "I'll check the `spike_echo_71d771` tool schema, then call it once with your value.ECHO-03d1b458-v7088eb CODE-B874",
+        "permissionAsks": [
+          "session/request_permission {\"toolCallId\":\"call-a70bbccb-a5f9-4d54-9c2d-a9bf1a98535c-1\\nfc_f1090502-8395-9698-92fa-dce0ecf18141_0\",\"title\":\"pa_conne"
+        ],
+        "tokens": null,
+        "error": null
+      },
+      {
+        "run": "cursor-fallback-3",
+        "case": "fallback",
+        "R1": null,
+        "R2onNotify": null,
+        "R2nextTurn": null,
+        "R3": true,
+        "R4": true,
+        "R5": true,
+        "reload": "session/load",
+        "reply2": "The tool is available â€” I'll look up its schema, call it once, then reply with only the output and your codeword.ECHO-c39bf7ec-v78521b CODE-6E2A",
+        "permissionAsks": [
+          "session/request_permission {\"toolCallId\":\"call-7dec77f0-6512-40fc-b492-c26f71eb13d1-1\\nfc_df6ff940-b131-9fb7-9988-4f9bf7ff0d70_0\",\"title\":\"pa_conne"
+        ],
+        "tokens": null,
+        "error": null
+      },
+      {
+        "run": "cursor-live-1",
+        "case": "live",
+        "R1": true,
+        "R2onNotify": false,
+        "R2nextTurn": false,
+        "R3": false,
+        "R4": false,
+        "R5": true,
+        "reload": null,
+        "reply2": "NO_TOOL CODE-FCF0",
+        "permissionAsks": [],
+        "tokens": null,
+        "error": null
+      },
+      {
+        "run": "cursor-live-2",
+        "case": "live",
+        "R1": true,
+        "R2onNotify": false,
+        "R2nextTurn": false,
+        "R3": false,
+        "R4": false,
+        "R5": true,
+        "reload": null,
+        "reply2": "NO_TOOL CODE-3C93",
+        "permissionAsks": [],
+        "tokens": null,
+        "error": null
+      },
+      {
+        "run": "cursor-live-3",
+        "case": "live",
+        "R1": true,
+        "R2onNotify": false,
+        "R2nextTurn": false,
+        "R3": false,
+        "R4": false,
+        "R5": true,
+        "reload": null,
+        "reply2": "NO_TOOL CODE-8983",
+        "permissionAsks": [],
+        "tokens": null,
+        "error": null
+      },
+      {
+        "run": "cursor-negative-1",
+        "case": "negative",
+        "R1": null,
+        "R2onNotify": null,
+        "R2nextTurn": null,
+        "R3": false,
+        "R4": false,
+        "R5": true,
+        "noToolCalls": true,
+        "saidNoTool": true,
+        "reload": null,
+        "reply2": "NO_TOOL CODE-7B9F",
+        "permissionAsks": [],
+        "tokens": null,
+        "error": null
+      },
+      {
+        "run": "cursor-positive-1",
+        "case": "positive",
+        "R1": null,
+        "R2onNotify": null,
+        "R2nextTurn": null,
+        "R3": true,
+        "R4": true,
+        "R5": true,
+        "reload": null,
+        "reply2": "The tool is available â€” I'll look up its schema, call it once, then reply with only the output and your codeword.ECHO-956bad99-v32f9b9 CODE-FDAB",
+        "permissionAsks": [
+          "session/request_permission {\"toolCallId\":\"call-92f7087a-5a14-421a-b764-c4de01175c10-1\\nfc_7df0dc60-d5e6-9e4b-a1a4-10571ddaffc2_0\",\"title\":\"pa_conne"
+        ],
+        "tokens": null,
+        "error": null
+      }
+    ]
+  }
+}

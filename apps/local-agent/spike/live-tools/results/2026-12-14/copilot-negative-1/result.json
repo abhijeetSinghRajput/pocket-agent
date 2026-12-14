@@ -1,0 +1,21 @@
+{
+  "agent": "copilot",
+  "case": "negative",
+  "rep": 1,
+  "dir": "C:\\Users\\user\\Desktop\\hobby\\pa-p1\\apps\\local-agent\\spike\\live-tools\\results\\2026-12-14\\copilot-negative-1",
+  "reply1": "OK",
+  "reply2": "NO_TOOL CODE-A172",
+  "sessionBefore": "0ff24cf9-5120-438d-b0f3-970093840492",
+  "sessionAfter": "0ff24cf9-5120-438d-b0f3-970093840492",
+  "version": "copilot 1.0.125 (agentInfo)",
+  "R1_listChangedSent": null,
+  "R2_relisted": null,
+  "R3_executed": false,
+  "R4_inReply": false,
+  "R5_sameChat": true,
+  "noToolCalls": true,
+  "saidNoTool": true,
+  "listsOnlyGrew": true,
+  "permissionAsks": [],
+  "serverStarts": 1
+}

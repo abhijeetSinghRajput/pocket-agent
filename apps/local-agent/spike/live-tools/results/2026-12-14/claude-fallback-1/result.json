@@ -1,0 +1,31 @@
+{
+  "agent": "claude",
+  "case": "fallback",
+  "rep": 1,
+  "dir": "C:\\Users\\user\\Desktop\\hobby\\pa-p1\\apps\\local-agent\\spike\\live-tools\\results\\2026-12-14\\claude-fallback-1",
+  "reply1": "OK",
+  "reply2": "ECHO-fb3365ce-v44b028\nPING-fb3365ce\nCODE-6670",
+  "sessionBefore": "8ec8e05b-3dc1-404a-9302-41aef9255c40",
+  "setServers": {
+    "added": [
+      "pa_base",
+      "pa_connected2"
+    ],
+    "removed": [],
+    "errors": {}
+  },
+  "sessionAfter": "8ec8e05b-3dc1-404a-9302-41aef9255c40",
+  "version": "claude-code 2.1.319 (model claude-haiku-5-5)",
+  "R1_listChangedSent": null,
+  "R2_relisted": null,
+  "R3_executed": true,
+  "R4_inReply": true,
+  "R5_sameChat": true,
+  "basePingStillWorks": true,
+  "listsOnlyGrew": true,
+  "permissionAsks": [
+    "mcp__pa_connected2__spike_echo_6f8b64",
+    "mcp__pa_base__base_ping"
+  ],
+  "serverStarts": 3
+}

@@ -1,0 +1,19 @@
+{
+  "agent": "opencode",
+  "case": "live",
+  "rep": 2,
+  "dir": "C:\\Users\\user\\Desktop\\hobby\\pa-p1\\apps\\local-agent\\spike\\live-tools\\results\\2026-12-14\\opencode-live-2",
+  "reply1": "OK",
+  "reply2": "ECHO-65666959-v68e2cd CODE-DB39",
+  "sessionBefore": "ses_d8b3c4a10ffe12RoGH9ojVBOkw",
+  "sessionAfter": "ses_d8b3c4a10ffe12RoGH9ojVBOkw",
+  "version": "opencode 2.4.5 (agentInfo)",
+  "R1_listChangedSent": true,
+  "R2_relisted": true,
+  "R3_executed": true,
+  "R4_inReply": true,
+  "R5_sameChat": true,
+  "listsOnlyGrew": true,
+  "permissionAsks": [],
+  "serverStarts": 1
+}

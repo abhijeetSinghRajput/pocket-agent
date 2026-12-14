@@ -1,0 +1,19 @@
+{
+  "agent": "cursor",
+  "case": "live",
+  "rep": 3,
+  "dir": "C:\\Users\\user\\Desktop\\hobby\\pa-p1\\apps\\local-agent\\spike\\live-tools\\results\\2026-12-14\\cursor-live-3",
+  "reply1": "OK.",
+  "reply2": "NO_TOOL CODE-8983",
+  "sessionBefore": "3fce0e6e-7ff8-436d-8aad-5dd514779b4e",
+  "sessionAfter": "3fce0e6e-7ff8-436d-8aad-5dd514779b4e",
+  "version": "cursor-agent 2026.11.22-e9042b2 (install folder; ACP agentInfo has no version)",
+  "R1_listChangedSent": true,
+  "R2_relisted": false,
+  "R3_executed": false,
+  "R4_inReply": false,
+  "R5_sameChat": true,
+  "listsOnlyGrew": true,
+  "permissionAsks": [],
+  "serverStarts": 1
+}

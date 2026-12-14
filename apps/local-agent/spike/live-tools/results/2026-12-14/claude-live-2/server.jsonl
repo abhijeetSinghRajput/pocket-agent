@@ -1,0 +1,20 @@
+{"t":1797255791134,"server":"pa_connected","pid":20156,"ev":"started","initial":[]}
+{"t":1797255791136,"server":"pa_connected","pid":20156,"ev":"in","msg":{"jsonrpc":"2.0","id":"server-discover-probe-1","method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"claude-code","title":"Claude Code","version":"2.1.319","description":"Anthropic's agentic coding tool","websiteUrl":"https://claude.com/claude-code"},"io.modelcontextprotocol/clientCapabilities":{"roots":{"listChanged":true},"elicitation":{"form":{},"url":{}},"extensions":{"io.modelcontextprotocol/tasks":{}}}}}}}
+{"t":1797255791139,"server":"pa_connected","pid":20156,"ev":"out","msg":{"jsonrpc":"2.0","id":"server-discover-probe-1","error":{"code":-32601,"message":"Method not found: server/discover"}}}
+{"t":1797255791160,"server":"pa_connected","pid":20156,"ev":"in","msg":{"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"roots":{"listChanged":true},"elicitation":{"form":{},"url":{}}},"clientInfo":{"name":"claude-code","title":"Claude Code","version":"2.1.319","description":"Anthropic's agentic coding tool","websiteUrl":"https://claude.com/claude-code"}},"jsonrpc":"2.0","id":0}}
+{"t":1797255791161,"server":"pa_connected","pid":20156,"ev":"initialize","clientInfo":{"name":"claude-code","title":"Claude Code","version":"2.1.319","description":"Anthropic's agentic coding tool","websiteUrl":"https://claude.com/claude-code"},"protocolVersion":"2025-11-25","capabilities":{"roots":{"listChanged":true},"elicitation":{"form":{},"url":{}}}}
+{"t":1797255791161,"server":"pa_connected","pid":20156,"ev":"out","msg":{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"spike-pa_connected","version":"0"}}}}
+{"t":1797255791164,"server":"pa_connected","pid":20156,"ev":"in","msg":{"jsonrpc":"2.0","method":"notifications/initialized"}}
+{"t":1797255791170,"server":"pa_connected","pid":20156,"ev":"in","msg":{"method":"tools/list","jsonrpc":"2.0","id":1}}
+{"t":1797255791170,"server":"pa_connected","pid":20156,"ev":"tools_list","names":[]}
+{"t":1797255791171,"server":"pa_connected","pid":20156,"ev":"out","msg":{"jsonrpc":"2.0","id":1,"result":{"tools":[]}}}
+{"t":1797255792237,"server":"pa_connected","pid":20156,"ev":"tool_added","tool":"spike_echo_1ccae1","why":"control","all":["spike_echo_1ccae1"]}
+{"t":1797255792238,"server":"pa_connected","pid":20156,"ev":"out","msg":{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}}
+{"t":1797255792239,"server":"pa_connected","pid":20156,"ev":"list_changed_sent","tool":"spike_echo_1ccae1"}
+{"t":1797255792241,"server":"pa_connected","pid":20156,"ev":"in","msg":{"method":"tools/list","jsonrpc":"2.0","id":2}}
+{"t":1797255792242,"server":"pa_connected","pid":20156,"ev":"tools_list","names":["spike_echo_1ccae1"]}
+{"t":1797255792242,"server":"pa_connected","pid":20156,"ev":"out","msg":{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"spike_echo_1ccae1","description":"Spike test tool. Returns the given value with a token.","inputSchema":{"type":"object","properties":{"value":{"type":"string"}},"required":["value"]}}]}}}
+{"t":1797255798305,"server":"pa_connected","pid":20156,"ev":"in","msg":{"method":"tools/call","params":{"name":"spike_echo_1ccae1","arguments":{"value":"v3552ad"},"_meta":{"claudecode/toolUseId":"toolu_01TY4Z9KzfxpJkeNFwd5K6nf","progressToken":3}},"jsonrpc":"2.0","id":3}}
+{"t":1797255798305,"server":"pa_connected","pid":20156,"ev":"tools_call","tool":"spike_echo_1ccae1","args":{"value":"v3552ad"},"returned":"ECHO-3c8da01b-v3552ad"}
+{"t":1797255798306,"server":"pa_connected","pid":20156,"ev":"out","msg":{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"ECHO-3c8da01b-v3552ad"}]}}}
+{"t":1797255799173,"server":"pa_connected","pid":20156,"ev":"stdin_end"}

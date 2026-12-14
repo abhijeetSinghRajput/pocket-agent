@@ -1,0 +1,22 @@
+{
+  "agent": "cursor",
+  "case": "fallback",
+  "rep": 1,
+  "dir": "C:\\Users\\user\\Desktop\\hobby\\pa-p1\\apps\\local-agent\\spike\\live-tools\\results\\2026-12-14\\cursor-fallback-1",
+  "reply1": "OK.",
+  "reply2": "The tool is available \u00e2\u20ac\u201d I'll inspect its schema, call it once, then reply with only the output and codeword.ECHO-ed75f72c-v9e55d5 CODE-9C7E",
+  "sessionBefore": "a02d8df5-5262-4799-9936-10cd422234e5",
+  "reload": "session/load",
+  "sessionAfter": "a02d8df5-5262-4799-9936-10cd422234e5",
+  "version": "cursor-agent 2026.11.22-e9042b2 (install folder; ACP agentInfo has no version)",
+  "R1_listChangedSent": null,
+  "R2_relisted": null,
+  "R3_executed": true,
+  "R4_inReply": true,
+  "R5_sameChat": true,
+  "listsOnlyGrew": true,
+  "permissionAsks": [
+    "session/request_permission {\"toolCallId\":\"call-f5764b5b-d763-4b52-8434-51e48cacee4d-1\\nfc_06cdc991-7c5c-9bad-9c67-76d542269d18_1\",\"title\":\"pa_conne"
+  ],
+  "serverStarts": 2
+}

@@ -1,0 +1,20 @@
+{
+  "agent": "copilot",
+  "case": "fallback",
+  "rep": 2,
+  "dir": "C:\\Users\\user\\Desktop\\hobby\\pa-p1\\apps\\local-agent\\spike\\live-tools\\results\\2026-12-14\\copilot-fallback-2",
+  "reply1": "OK",
+  "reply2": "NO_TOOL CODE-FF76",
+  "sessionBefore": "b96a4264-d5c6-477d-a930-5d86a0e4f6d8",
+  "reload": "session/load",
+  "sessionAfter": "b96a4264-d5c6-477d-a930-5d86a0e4f6d8",
+  "version": "copilot 1.0.125 (agentInfo)",
+  "R1_listChangedSent": null,
+  "R2_relisted": null,
+  "R3_executed": false,
+  "R4_inReply": false,
+  "R5_sameChat": true,
+  "listsOnlyGrew": true,
+  "permissionAsks": [],
+  "serverStarts": 2
+}

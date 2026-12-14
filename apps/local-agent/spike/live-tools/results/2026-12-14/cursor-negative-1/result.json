@@ -1,0 +1,21 @@
+{
+  "agent": "cursor",
+  "case": "negative",
+  "rep": 1,
+  "dir": "C:\\Users\\user\\Desktop\\hobby\\pa-p1\\apps\\local-agent\\spike\\live-tools\\results\\2026-12-14\\cursor-negative-1",
+  "reply1": "OK.",
+  "reply2": "NO_TOOL CODE-7B9F",
+  "sessionBefore": "12f51f1f-588c-4ca3-9899-0a69c83492ef",
+  "sessionAfter": "12f51f1f-588c-4ca3-9899-0a69c83492ef",
+  "version": "cursor-agent 2026.11.22-e9042b2 (install folder; ACP agentInfo has no version)",
+  "R1_listChangedSent": null,
+  "R2_relisted": null,
+  "R3_executed": false,
+  "R4_inReply": false,
+  "R5_sameChat": true,
+  "noToolCalls": true,
+  "saidNoTool": true,
+  "listsOnlyGrew": true,
+  "permissionAsks": [],
+  "serverStarts": 1
+}

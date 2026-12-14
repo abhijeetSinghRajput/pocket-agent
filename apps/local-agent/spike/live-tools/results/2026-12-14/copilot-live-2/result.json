@@ -1,0 +1,21 @@
+{
+  "agent": "copilot",
+  "case": "live",
+  "rep": 2,
+  "dir": "C:\\Users\\user\\Desktop\\hobby\\pa-p1\\apps\\local-agent\\spike\\live-tools\\results\\2026-12-14\\copilot-live-2",
+  "reply1": "OK",
+  "reply2": "ECHO-d6f59cb1-v10fa1d CODE-7691",
+  "sessionBefore": "ec8ad8c9-35d2-4501-b160-d8dfe6adf421",
+  "sessionAfter": "ec8ad8c9-35d2-4501-b160-d8dfe6adf421",
+  "version": "copilot 1.0.125 (agentInfo)",
+  "R1_listChangedSent": true,
+  "R2_relisted": true,
+  "R3_executed": true,
+  "R4_inReply": true,
+  "R5_sameChat": true,
+  "listsOnlyGrew": true,
+  "permissionAsks": [
+    "session/request_permission {\"toolCallId\":\"call_T7YKNer6fl28QpBMob8qSFg3\",\"title\":\"spike_echo_b3c6d8\",\"kind\":\"other\",\"status\":\"pending\",\"rawInput\":{"
+  ],
+  "serverStarts": 1
+}

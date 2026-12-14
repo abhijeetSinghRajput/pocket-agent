@@ -1,0 +1,21 @@
+{
+  "agent": "codex",
+  "case": "negative",
+  "rep": 1,
+  "dir": "C:\\Users\\user\\Desktop\\hobby\\pa-p1\\apps\\local-agent\\spike\\live-tools\\results\\2026-12-14\\codex-negative-1",
+  "reply1": "OK",
+  "reply2": "NO_TOOL CODE-2800",
+  "sessionBefore": "01a274bc-e60f-71d2-82a4-07d8a78b8b34",
+  "sessionAfter": "01a274bc-e60f-71d2-82a4-07d8a78b8b34",
+  "version": "codex-cli 0.172.0",
+  "R1_listChangedSent": null,
+  "R2_relisted": null,
+  "R3_executed": false,
+  "R4_inReply": false,
+  "R5_sameChat": true,
+  "noToolCalls": true,
+  "saidNoTool": true,
+  "listsOnlyGrew": true,
+  "permissionAsks": [],
+  "serverStarts": 1
+}

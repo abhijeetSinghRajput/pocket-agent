@@ -1,0 +1,22 @@
+{
+  "agent": "copilot",
+  "case": "fallback",
+  "rep": 3,
+  "dir": "C:\\Users\\user\\Desktop\\hobby\\pa-p1\\apps\\local-agent\\spike\\live-tools\\results\\2026-12-14\\copilot-fallback-3",
+  "reply1": "OK",
+  "reply2": "ECHO-57983b41-vfaf6e1 CODE-0363",
+  "sessionBefore": "2b4a8de9-f4a4-4ffc-ba2d-6ee3b3f0ada4",
+  "reload": "session/load",
+  "sessionAfter": "2b4a8de9-f4a4-4ffc-ba2d-6ee3b3f0ada4",
+  "version": "copilot 1.0.125 (agentInfo)",
+  "R1_listChangedSent": null,
+  "R2_relisted": null,
+  "R3_executed": true,
+  "R4_inReply": true,
+  "R5_sameChat": true,
+  "listsOnlyGrew": true,
+  "permissionAsks": [
+    "session/request_permission {\"toolCallId\":\"call_JwUzBpgrjN2FeVeqhZXwZ9Gd\",\"title\":\"spike_echo_864fb4\",\"kind\":\"other\",\"status\":\"pending\",\"rawInput\":{"
+  ],
+  "serverStarts": 2
+}

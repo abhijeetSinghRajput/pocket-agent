@@ -1,0 +1,14 @@
+{"t":1797255392251,"server":"pa_connected","pid":39444,"ev":"tool_added","tool":"spike_echo_96cbe5","why":"initial","all":["spike_echo_96cbe5"]}
+{"t":1797255392255,"server":"pa_connected","pid":39444,"ev":"started","initial":["spike_echo_96cbe5"]}
+{"t":1797255392258,"server":"pa_connected","pid":39444,"ev":"in","msg":{"jsonrpc":"2.0","id":0,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"copilot-cli","version":"1.0.123"},"io.modelcontextprotocol/clientCapabilities":{"sampling":{}}}}}}
+{"t":1797255392259,"server":"pa_connected","pid":39444,"ev":"out","msg":{"jsonrpc":"2.0","id":0,"error":{"code":-32601,"message":"Method not found: server/discover"}}}
+{"t":1797255392263,"server":"pa_connected","pid":39444,"ev":"in","msg":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"sampling":{}},"clientInfo":{"name":"copilot-cli","version":"1.0.123"}}}}
+{"t":1797255392263,"server":"pa_connected","pid":39444,"ev":"initialize","clientInfo":{"name":"copilot-cli","version":"1.0.123"},"protocolVersion":"2025-11-25","capabilities":{"sampling":{}}}
+{"t":1797255392264,"server":"pa_connected","pid":39444,"ev":"out","msg":{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"spike-pa_connected","version":"0"}}}}
+{"t":1797255392265,"server":"pa_connected","pid":39444,"ev":"in","msg":{"jsonrpc":"2.0","method":"notifications/initialized"}}
+{"t":1797255392269,"server":"pa_connected","pid":39444,"ev":"in","msg":{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"_meta":{"progressToken":0}}}}
+{"t":1797255392269,"server":"pa_connected","pid":39444,"ev":"tools_list","names":["spike_echo_96cbe5"]}
+{"t":1797255392269,"server":"pa_connected","pid":39444,"ev":"out","msg":{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"spike_echo_96cbe5","description":"Spike test tool. Returns the given value with a token.","inputSchema":{"type":"object","properties":{"value":{"type":"string"}},"required":["value"]}}]}}}
+{"t":1797255405419,"server":"pa_connected","pid":39444,"ev":"in","msg":{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"_meta":{"com.github.copilot/toolCallId":"call_jD96swZlkYQo9XA07jH7Ufwm","progressToken":1},"arguments":{"value":"v86d45a"},"name":"spike_echo_96cbe5"}}}
+{"t":1797255405419,"server":"pa_connected","pid":39444,"ev":"tools_call","tool":"spike_echo_96cbe5","args":{"value":"v86d45a"},"returned":"ECHO-d7b2fa9a-v86d45a"}
+{"t":1797255405419,"server":"pa_connected","pid":39444,"ev":"out","msg":{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"ECHO-d7b2fa9a-v86d45a"}]}}}

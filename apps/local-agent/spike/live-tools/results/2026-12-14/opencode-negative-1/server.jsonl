@@ -1,0 +1,10 @@
+{"t":1797255288486,"server":"pa_connected","pid":35116,"ev":"started","initial":[]}
+{"t":1797255288488,"server":"pa_connected","pid":35116,"ev":"in","msg":{"jsonrpc":"2.0","id":"server-discover-probe-1","method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"opencode","version":"2.4.5"},"io.modelcontextprotocol/clientCapabilities":{"elicitation":{"form":{},"url":{}},"roots":{},"extensions":{"io.modelcontextprotocol/events":{}}}}}}}
+{"t":1797255288490,"server":"pa_connected","pid":35116,"ev":"out","msg":{"jsonrpc":"2.0","id":"server-discover-probe-1","error":{"code":-32601,"message":"Method not found: server/discover"}}}
+{"t":1797255288498,"server":"pa_connected","pid":35116,"ev":"in","msg":{"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"elicitation":{"form":{},"url":{}},"roots":{},"extensions":{"io.modelcontextprotocol/events":{}}},"clientInfo":{"name":"opencode","version":"2.4.5"}},"jsonrpc":"2.0","id":0}}
+{"t":1797255288498,"server":"pa_connected","pid":35116,"ev":"initialize","clientInfo":{"name":"opencode","version":"2.4.5"},"protocolVersion":"2025-11-25","capabilities":{"elicitation":{"form":{},"url":{}},"roots":{},"extensions":{"io.modelcontextprotocol/events":{}}}}
+{"t":1797255288499,"server":"pa_connected","pid":35116,"ev":"out","msg":{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"spike-pa_connected","version":"0"}}}}
+{"t":1797255288501,"server":"pa_connected","pid":35116,"ev":"in","msg":{"jsonrpc":"2.0","method":"notifications/initialized"}}
+{"t":1797255288502,"server":"pa_connected","pid":35116,"ev":"in","msg":{"method":"tools/list","jsonrpc":"2.0","id":1}}
+{"t":1797255288502,"server":"pa_connected","pid":35116,"ev":"tools_list","names":[]}
+{"t":1797255288502,"server":"pa_connected","pid":35116,"ev":"out","msg":{"jsonrpc":"2.0","id":1,"result":{"tools":[]}}}

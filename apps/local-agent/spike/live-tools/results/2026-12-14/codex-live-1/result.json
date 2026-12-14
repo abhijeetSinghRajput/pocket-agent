@@ -1,0 +1,19 @@
+{
+  "agent": "codex",
+  "case": "live",
+  "rep": 1,
+  "dir": "C:\\Users\\user\\Desktop\\hobby\\pa-p1\\apps\\local-agent\\spike\\live-tools\\results\\2026-12-14\\codex-live-1",
+  "reply1": "OK",
+  "reply2": "NO_TOOL CODE-5DFE",
+  "sessionBefore": "01a274bd-17eb-7231-a1eb-eb01e7f0d223",
+  "sessionAfter": "01a274bd-17eb-7231-a1eb-eb01e7f0d223",
+  "version": "codex-cli 0.172.0",
+  "R1_listChangedSent": true,
+  "R2_relisted": false,
+  "R3_executed": false,
+  "R4_inReply": false,
+  "R5_sameChat": true,
+  "listsOnlyGrew": true,
+  "permissionAsks": [],
+  "serverStarts": 1
+}

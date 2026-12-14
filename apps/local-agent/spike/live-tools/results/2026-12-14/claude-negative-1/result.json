@@ -1,0 +1,21 @@
+{
+  "agent": "claude",
+  "case": "negative",
+  "rep": 1,
+  "version": "claude-code 2.1.319 (model claude-haiku-5-5)",
+  "sessionBefore": "86a87a32-a30f-4312-98e1-6ff82f57b760",
+  "sessionAfter": "86a87a32-a30f-4312-98e1-6ff82f57b760",
+  "reply1": "OK",
+  "reply2": "NO_TOOL CODE-502E",
+  "R1_listChangedSent": null,
+  "R2_relisted": null,
+  "R3_executed": false,
+  "R4_inReply": false,
+  "R5_sameChat": true,
+  "noToolCalls": true,
+  "saidNoTool": true,
+  "listsOnlyGrew": true,
+  "permissionAsks": [],
+  "serverStarts": 1,
+  "note": "result.json written from the logs: the run finished, the driver then crashed deleting the temp folder (EPERM). Not re-run."
+}

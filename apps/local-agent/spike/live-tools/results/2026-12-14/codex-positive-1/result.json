@@ -1,0 +1,21 @@
+{
+  "agent": "codex",
+  "case": "positive",
+  "rep": 1,
+  "dir": "C:\\Users\\user\\Desktop\\hobby\\pa-p1\\apps\\local-agent\\spike\\live-tools\\results\\2026-12-14\\codex-positive-1",
+  "reply1": "OK",
+  "reply2": "ECHO-aa2dd320-v908912 CODE-C98D",
+  "sessionBefore": "01a274bc-b546-7a82-9819-55c0e63370a8",
+  "sessionAfter": "01a274bc-b546-7a82-9819-55c0e63370a8",
+  "version": "codex-cli 0.172.0",
+  "R1_listChangedSent": null,
+  "R2_relisted": null,
+  "R3_executed": true,
+  "R4_inReply": true,
+  "R5_sameChat": true,
+  "listsOnlyGrew": true,
+  "permissionAsks": [
+    "mcpServer/elicitation/request pa_connected"
+  ],
+  "serverStarts": 1
+}

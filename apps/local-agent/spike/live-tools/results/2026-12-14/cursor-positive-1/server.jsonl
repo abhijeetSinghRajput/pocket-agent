@@ -1,0 +1,12 @@
+{"t":1797255581362,"server":"pa_connected","pid":29480,"ev":"tool_added","tool":"spike_echo_0715d9","why":"initial","all":["spike_echo_0715d9"]}
+{"t":1797255581367,"server":"pa_connected","pid":29480,"ev":"started","initial":["spike_echo_0715d9"]}
+{"t":1797255581369,"server":"pa_connected","pid":29480,"ev":"in","msg":{"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"elicitation":{"form":{}},"extensions":{"io.modelcontextprotocol/ui":{"mimeTypes":["text/html;profile=mcp-app"]}}},"clientInfo":{"name":"Cursor","version":"1.0.0"}},"jsonrpc":"2.0","id":0}}
+{"t":1797255581370,"server":"pa_connected","pid":29480,"ev":"initialize","clientInfo":{"name":"Cursor","version":"1.0.0"},"protocolVersion":"2025-11-25","capabilities":{"elicitation":{"form":{}},"extensions":{"io.modelcontextprotocol/ui":{"mimeTypes":["text/html;profile=mcp-app"]}}}}
+{"t":1797255581373,"server":"pa_connected","pid":29480,"ev":"out","msg":{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"spike-pa_connected","version":"0"}}}}
+{"t":1797255581375,"server":"pa_connected","pid":29480,"ev":"in","msg":{"method":"notifications/initialized","jsonrpc":"2.0"}}
+{"t":1797255582172,"server":"pa_connected","pid":29480,"ev":"in","msg":{"method":"tools/list","params":{},"jsonrpc":"2.0","id":1}}
+{"t":1797255582173,"server":"pa_connected","pid":29480,"ev":"tools_list","names":["spike_echo_0715d9"]}
+{"t":1797255582173,"server":"pa_connected","pid":29480,"ev":"out","msg":{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"spike_echo_0715d9","description":"Spike test tool. Returns the given value with a token.","inputSchema":{"type":"object","properties":{"value":{"type":"string"}},"required":["value"]}}]}}}
+{"t":1797255591916,"server":"pa_connected","pid":29480,"ev":"in","msg":{"method":"tools/call","params":{"name":"spike_echo_0715d9","arguments":{"value":"v32f9b9"}},"jsonrpc":"2.0","id":2}}
+{"t":1797255591916,"server":"pa_connected","pid":29480,"ev":"tools_call","tool":"spike_echo_0715d9","args":{"value":"v32f9b9"},"returned":"ECHO-956bad99-v32f9b9"}
+{"t":1797255591917,"server":"pa_connected","pid":29480,"ev":"out","msg":{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"ECHO-956bad99-v32f9b9"}]}}}

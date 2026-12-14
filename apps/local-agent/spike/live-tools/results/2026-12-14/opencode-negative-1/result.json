@@ -1,0 +1,21 @@
+{
+  "agent": "opencode",
+  "case": "negative",
+  "rep": 1,
+  "dir": "C:\\Users\\user\\Desktop\\hobby\\pa-p1\\apps\\local-agent\\spike\\live-tools\\results\\2026-12-14\\opencode-negative-1",
+  "reply1": "OK",
+  "reply2": "NO_TOOL CODE-E8A0",
+  "sessionBefore": "ses_d8b3caa0effe6OtUfSMrNT6M64",
+  "sessionAfter": "ses_d8b3caa0effe6OtUfSMrNT6M64",
+  "version": "opencode 2.4.5 (agentInfo)",
+  "R1_listChangedSent": null,
+  "R2_relisted": null,
+  "R3_executed": false,
+  "R4_inReply": false,
+  "R5_sameChat": true,
+  "noToolCalls": true,
+  "saidNoTool": true,
+  "listsOnlyGrew": true,
+  "permissionAsks": [],
+  "serverStarts": 1
+}

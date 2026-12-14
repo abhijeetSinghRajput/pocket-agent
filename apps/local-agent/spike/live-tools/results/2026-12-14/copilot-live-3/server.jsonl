@@ -1,0 +1,16 @@
+{"t":1797255469521,"server":"pa_connected","pid":25932,"ev":"started","initial":[]}
+{"t":1797255469524,"server":"pa_connected","pid":25932,"ev":"in","msg":{"jsonrpc":"2.0","id":0,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"copilot-cli","version":"1.0.125"},"io.modelcontextprotocol/clientCapabilities":{"sampling":{}}}}}}
+{"t":1797255469525,"server":"pa_connected","pid":25932,"ev":"out","msg":{"jsonrpc":"2.0","id":0,"error":{"code":-32601,"message":"Method not found: server/discover"}}}
+{"t":1797255469526,"server":"pa_connected","pid":25932,"ev":"in","msg":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"sampling":{}},"clientInfo":{"name":"copilot-cli","version":"1.0.125"}}}}
+{"t":1797255469527,"server":"pa_connected","pid":25932,"ev":"initialize","clientInfo":{"name":"copilot-cli","version":"1.0.125"},"protocolVersion":"2025-11-25","capabilities":{"sampling":{}}}
+{"t":1797255469527,"server":"pa_connected","pid":25932,"ev":"out","msg":{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"spike-pa_connected","version":"0"}}}}
+{"t":1797255469528,"server":"pa_connected","pid":25932,"ev":"in","msg":{"jsonrpc":"2.0","method":"notifications/initialized"}}
+{"t":1797255469529,"server":"pa_connected","pid":25932,"ev":"in","msg":{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"_meta":{"progressToken":0}}}}
+{"t":1797255469529,"server":"pa_connected","pid":25932,"ev":"tools_list","names":[]}
+{"t":1797255469530,"server":"pa_connected","pid":25932,"ev":"out","msg":{"jsonrpc":"2.0","id":2,"result":{"tools":[]}}}
+{"t":1797255480125,"server":"pa_connected","pid":25932,"ev":"tool_added","tool":"spike_echo_d7f567","why":"control","all":["spike_echo_d7f567"]}
+{"t":1797255480125,"server":"pa_connected","pid":25932,"ev":"out","msg":{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}}
+{"t":1797255480126,"server":"pa_connected","pid":25932,"ev":"list_changed_sent","tool":"spike_echo_d7f567"}
+{"t":1797255484361,"server":"pa_connected","pid":25932,"ev":"in","msg":{"jsonrpc":"2.0","id":3,"method":"tools/list","params":{"_meta":{"progressToken":1}}}}
+{"t":1797255484362,"server":"pa_connected","pid":25932,"ev":"tools_list","names":["spike_echo_d7f567"]}
+{"t":1797255484362,"server":"pa_connected","pid":25932,"ev":"out","msg":{"jsonrpc":"2.0","id":3,"result":{"tools":[{"name":"spike_echo_d7f567","description":"Spike test tool. Returns the given value with a token.","inputSchema":{"type":"object","properties":{"value":{"type":"string"}},"required":["value"]}}]}}}

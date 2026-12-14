@@ -1,0 +1,8 @@
+{"t":1797255601242,"server":"pa_connected","pid":23084,"ev":"started","initial":[]}
+{"t":1797255601245,"server":"pa_connected","pid":23084,"ev":"in","msg":{"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"elicitation":{"form":{}},"extensions":{"io.modelcontextprotocol/ui":{"mimeTypes":["text/html;profile=mcp-app"]}}},"clientInfo":{"name":"Cursor","version":"1.0.0"}},"jsonrpc":"2.0","id":0}}
+{"t":1797255601245,"server":"pa_connected","pid":23084,"ev":"initialize","clientInfo":{"name":"Cursor","version":"1.0.0"},"protocolVersion":"2025-11-25","capabilities":{"elicitation":{"form":{}},"extensions":{"io.modelcontextprotocol/ui":{"mimeTypes":["text/html;profile=mcp-app"]}}}}
+{"t":1797255601249,"server":"pa_connected","pid":23084,"ev":"out","msg":{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"spike-pa_connected","version":"0"}}}}
+{"t":1797255601254,"server":"pa_connected","pid":23084,"ev":"in","msg":{"method":"notifications/initialized","jsonrpc":"2.0"}}
+{"t":1797255602049,"server":"pa_connected","pid":23084,"ev":"in","msg":{"method":"tools/list","params":{},"jsonrpc":"2.0","id":1}}
+{"t":1797255602050,"server":"pa_connected","pid":23084,"ev":"tools_list","names":[]}
+{"t":1797255602050,"server":"pa_connected","pid":23084,"ev":"out","msg":{"jsonrpc":"2.0","id":1,"result":{"tools":[]}}}

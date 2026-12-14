@@ -1,0 +1,163 @@
+{
+  "agent": "claude",
+  "where": "Agent SDK",
+  "status": "RUN",
+  "results": [
+    {
+      "agent": "claude",
+      "case": "live",
+      "rep": 1,
+      "dir": "C:\\Users\\user\\Desktop\\hobby\\pa-p1\\apps\\local-agent\\spike\\live-tools\\results\\2026-12-14\\claude-live-1",
+      "reply1": "OK",
+      "reply2": "ECHO-90c56d6b-vb2ed53 CODE-D8D6",
+      "sessionBefore": "a5729648-2e29-4fc6-91e9-5a8f90cb7593",
+      "sessionAfter": "a5729648-2e29-4fc6-91e9-5a8f90cb7593",
+      "version": "claude-code 2.1.319 (model claude-haiku-5-5)",
+      "R1_listChangedSent": true,
+      "R2_relisted": true,
+      "R3_executed": true,
+      "R4_inReply": true,
+      "R5_sameChat": true,
+      "listsOnlyGrew": true,
+      "permissionAsks": [
+        "mcp__pa_connected__spike_echo_87ca60"
+      ],
+      "serverStarts": 1
+    },
+    {
+      "agent": "claude",
+      "case": "live",
+      "rep": 2,
+      "dir": "C:\\Users\\user\\Desktop\\hobby\\pa-p1\\apps\\local-agent\\spike\\live-tools\\results\\2026-12-14\\claude-live-2",
+      "reply1": "OK",
+      "reply2": "ECHO-3c8da01b-v3552ad CODE-3218",
+      "sessionBefore": "27dac786-60da-43d4-ba8d-e7285f6a8e33",
+      "sessionAfter": "27dac786-60da-43d4-ba8d-e7285f6a8e33",
+      "version": "claude-code 2.1.319 (model claude-haiku-5-5)",
+      "R1_listChangedSent": true,
+      "R2_relisted": true,
+      "R3_executed": true,
+      "R4_inReply": true,
+      "R5_sameChat": true,
+      "listsOnlyGrew": true,
+      "permissionAsks": [
+        "mcp__pa_connected__spike_echo_1ccae1"
+      ],
+      "serverStarts": 1
+    },
+    {
+      "agent": "claude",
+      "case": "live",
+      "rep": 3,
+      "dir": "C:\\Users\\user\\Desktop\\hobby\\pa-p1\\apps\\local-agent\\spike\\live-tools\\results\\2026-12-14\\claude-live-3",
+      "reply1": "OK",
+      "reply2": "ECHO-b3c64ca1-vc82c60 CODE-B1A0",
+      "sessionBefore": "e9b8501c-26f3-46b9-913a-422404249f53",
+      "sessionAfter": "e9b8501c-26f3-46b9-913a-422404249f53",
+      "version": "claude-code 2.1.319 (model claude-haiku-5-5)",
+      "R1_listChangedSent": true,
+      "R2_relisted": true,
+      "R3_executed": true,
+      "R4_inReply": true,
+      "R5_sameChat": true,
+      "listsOnlyGrew": true,
+      "permissionAsks": [
+        "mcp__pa_connected__spike_echo_a24581"
+      ],
+      "serverStarts": 1
+    },
+    {
+      "agent": "claude",
+      "case": "fallback",
+      "rep": 1,
+      "dir": "C:\\Users\\user\\Desktop\\hobby\\pa-p1\\apps\\local-agent\\spike\\live-tools\\results\\2026-12-14\\claude-fallback-1",
+      "reply1": "OK",
+      "reply2": "ECHO-fb3365ce-v44b028\nPING-fb3365ce\nCODE-6670",
+      "sessionBefore": "8ec8e05b-3dc1-404a-9302-41aef9255c40",
+      "setServers": {
+        "added": [
+          "pa_base",
+          "pa_connected2"
+        ],
+        "removed": [],
+        "errors": {}
+      },
+      "sessionAfter": "8ec8e05b-3dc1-404a-9302-41aef9255c40",
+      "version": "claude-code 2.1.319 (model claude-haiku-5-5)",
+      "R1_listChangedSent": null,
+      "R2_relisted": null,
+      "R3_executed": true,
+      "R4_inReply": true,
+      "R5_sameChat": true,
+      "basePingStillWorks": true,
+      "listsOnlyGrew": true,
+      "permissionAsks": [
+        "mcp__pa_connected2__spike_echo_6f8b64",
+        "mcp__pa_base__base_ping"
+      ],
+      "serverStarts": 3
+    },
+    {
+      "agent": "claude",
+      "case": "fallback",
+      "rep": 2,
+      "dir": "C:\\Users\\user\\Desktop\\hobby\\pa-p1\\apps\\local-agent\\spike\\live-tools\\results\\2026-12-14\\claude-fallback-2",
+      "reply1": "OK",
+      "reply2": "ECHO-4e76eda4-vc1c810\nPING-4e76eda4\nCODE-D6C1",
+      "sessionBefore": "8ddc8de2-5f00-4a0c-88c3-a8e26d67b3a7",
+      "setServers": {
+        "added": [
+          "pa_base",
+          "pa_connected2"
+        ],
+        "removed": [],
+        "errors": {}
+      },
+      "sessionAfter": "8ddc8de2-5f00-4a0c-88c3-a8e26d67b3a7",
+      "version": "claude-code 2.1.319 (model claude-haiku-5-5)",
+      "R1_listChangedSent": null,
+      "R2_relisted": null,
+      "R3_executed": true,
+      "R4_inReply": true,
+      "R5_sameChat": true,
+      "basePingStillWorks": true,
+      "listsOnlyGrew": true,
+      "permissionAsks": [
+        "mcp__pa_connected2__spike_echo_63a567",
+        "mcp__pa_base__base_ping"
+      ],
+      "serverStarts": 3
+    },
+    {
+      "agent": "claude",
+      "case": "fallback",
+      "rep": 3,
+      "dir": "C:\\Users\\user\\Desktop\\hobby\\pa-p1\\apps\\local-agent\\spike\\live-tools\\results\\2026-12-14\\claude-fallback-3",
+      "reply1": "OK",
+      "reply2": "ECHO-0c12b687-v2d8d15\nPING-0c12b687\nCODE-CBB6",
+      "sessionBefore": "538c9658-fdf4-4162-98d6-49c998d5b6b3",
+      "setServers": {
+        "added": [
+          "pa_base",
+          "pa_connected2"
+        ],
+        "removed": [],
+        "errors": {}
+      },
+      "sessionAfter": "538c9658-fdf4-4162-98d6-49c998d5b6b3",
+      "version": "claude-code 2.1.319 (model claude-haiku-5-5)",
+      "R1_listChangedSent": null,
+      "R2_relisted": null,
+      "R3_executed": true,
+      "R4_inReply": true,
+      "R5_sameChat": true,
+      "basePingStillWorks": true,
+      "listsOnlyGrew": true,
+      "permissionAsks": [
+        "mcp__pa_connected2__spike_echo_da2bfc",
+        "mcp__pa_base__base_ping"
+      ],
+      "serverStarts": 3
+    }
+  ]
+}

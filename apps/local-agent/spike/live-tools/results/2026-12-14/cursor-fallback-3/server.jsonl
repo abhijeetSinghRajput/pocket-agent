@@ -1,0 +1,20 @@
+{"t":1797255747177,"server":"pa_connected","pid":29640,"ev":"started","initial":[]}
+{"t":1797255747179,"server":"pa_connected","pid":29640,"ev":"in","msg":{"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"elicitation":{"form":{}},"extensions":{"io.modelcontextprotocol/ui":{"mimeTypes":["text/html;profile=mcp-app"]}}},"clientInfo":{"name":"Cursor","version":"1.0.0"}},"jsonrpc":"2.0","id":0}}
+{"t":1797255747180,"server":"pa_connected","pid":29640,"ev":"initialize","clientInfo":{"name":"Cursor","version":"1.0.0"},"protocolVersion":"2025-11-25","capabilities":{"elicitation":{"form":{}},"extensions":{"io.modelcontextprotocol/ui":{"mimeTypes":["text/html;profile=mcp-app"]}}}}
+{"t":1797255747183,"server":"pa_connected","pid":29640,"ev":"out","msg":{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"spike-pa_connected","version":"0"}}}}
+{"t":1797255747189,"server":"pa_connected","pid":29640,"ev":"in","msg":{"method":"notifications/initialized","jsonrpc":"2.0"}}
+{"t":1797255747968,"server":"pa_connected","pid":29640,"ev":"in","msg":{"method":"tools/list","params":{},"jsonrpc":"2.0","id":1}}
+{"t":1797255747968,"server":"pa_connected","pid":29640,"ev":"tools_list","names":[]}
+{"t":1797255747969,"server":"pa_connected","pid":29640,"ev":"out","msg":{"jsonrpc":"2.0","id":1,"result":{"tools":[]}}}
+{"t":1797255756776,"server":"pa_connected","pid":840,"ev":"tool_added","tool":"spike_echo_1f21ba","why":"initial","all":["spike_echo_1f21ba"]}
+{"t":1797255756780,"server":"pa_connected","pid":840,"ev":"started","initial":["spike_echo_1f21ba"]}
+{"t":1797255756782,"server":"pa_connected","pid":840,"ev":"in","msg":{"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"elicitation":{"form":{}},"extensions":{"io.modelcontextprotocol/ui":{"mimeTypes":["text/html;profile=mcp-app"]}}},"clientInfo":{"name":"Cursor","version":"1.0.0"}},"jsonrpc":"2.0","id":0}}
+{"t":1797255756782,"server":"pa_connected","pid":840,"ev":"initialize","clientInfo":{"name":"Cursor","version":"1.0.0"},"protocolVersion":"2025-11-25","capabilities":{"elicitation":{"form":{}},"extensions":{"io.modelcontextprotocol/ui":{"mimeTypes":["text/html;profile=mcp-app"]}}}}
+{"t":1797255756784,"server":"pa_connected","pid":840,"ev":"out","msg":{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"spike-pa_connected","version":"0"}}}}
+{"t":1797255756787,"server":"pa_connected","pid":840,"ev":"in","msg":{"method":"notifications/initialized","jsonrpc":"2.0"}}
+{"t":1797255759098,"server":"pa_connected","pid":840,"ev":"in","msg":{"method":"tools/list","params":{},"jsonrpc":"2.0","id":1}}
+{"t":1797255759099,"server":"pa_connected","pid":840,"ev":"tools_list","names":["spike_echo_1f21ba"]}
+{"t":1797255759100,"server":"pa_connected","pid":840,"ev":"out","msg":{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"spike_echo_1f21ba","description":"Spike test tool. Returns the given value with a token.","inputSchema":{"type":"object","properties":{"value":{"type":"string"}},"required":["value"]}}]}}}
+{"t":1797255765871,"server":"pa_connected","pid":840,"ev":"in","msg":{"method":"tools/call","params":{"name":"spike_echo_1f21ba","arguments":{"value":"v78521b"}},"jsonrpc":"2.0","id":2}}
+{"t":1797255765872,"server":"pa_connected","pid":840,"ev":"tools_call","tool":"spike_echo_1f21ba","args":{"value":"v78521b"},"returned":"ECHO-c39bf7ec-v78521b"}
+{"t":1797255765872,"server":"pa_connected","pid":840,"ev":"out","msg":{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"ECHO-c39bf7ec-v78521b"}]}}}

@@ -1,0 +1,7 @@
+{
+  "agent": "antigravity",
+  "status": "NOT RUN",
+  "installed": "C:/Users/user/.gemini/bin/agy.exe",
+  "version": "1.5.12",
+  "reason": "Isolation: Pocket Agent's running PC agent follows every Antigravity conversation it did not start itself (AntigravityWatcher over ~/.gemini/antigravity-cli/conversations) and shows it on the phone. Spike sessions would appear there, and stopping the PC agent would also cut the phone session. Not run until the owner decides."
+}

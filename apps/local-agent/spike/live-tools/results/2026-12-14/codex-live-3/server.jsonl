@@ -1,0 +1,11 @@
+{"t":1797254907926,"server":"pa_connected","pid":2212,"ev":"started","initial":[]}
+{"t":1797254907929,"server":"pa_connected","pid":2212,"ev":"in","msg":{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{"experimental":{"codex/auth-change":{}},"elicitation":{"form":{},"url":{}}},"clientInfo":{"name":"codex-mcp-client","title":"Codex","version":"0.172.0"}}}}
+{"t":1797254907930,"server":"pa_connected","pid":2212,"ev":"initialize","clientInfo":{"name":"codex-mcp-client","title":"Codex","version":"0.172.0"},"protocolVersion":"2025-06-18","capabilities":{"experimental":{"codex/auth-change":{}},"elicitation":{"form":{},"url":{}}}}
+{"t":1797254907932,"server":"pa_connected","pid":2212,"ev":"out","msg":{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"spike-pa_connected","version":"0"}}}}
+{"t":1797254907933,"server":"pa_connected","pid":2212,"ev":"in","msg":{"jsonrpc":"2.0","method":"notifications/initialized"}}
+{"t":1797254907933,"server":"pa_connected","pid":2212,"ev":"in","msg":{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"progressToken":0}}}}
+{"t":1797254907934,"server":"pa_connected","pid":2212,"ev":"tools_list","names":[]}
+{"t":1797254907934,"server":"pa_connected","pid":2212,"ev":"out","msg":{"jsonrpc":"2.0","id":1,"result":{"tools":[]}}}
+{"t":1797254913870,"server":"pa_connected","pid":2212,"ev":"tool_added","tool":"spike_echo_8ce739","why":"control","all":["spike_echo_8ce739"]}
+{"t":1797254913871,"server":"pa_connected","pid":2212,"ev":"out","msg":{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}}
+{"t":1797254913872,"server":"pa_connected","pid":2212,"ev":"list_changed_sent","tool":"spike_echo_8ce739"}

@@ -1,0 +1,22 @@
+{
+  "agent": "codex",
+  "case": "fallback",
+  "rep": 2,
+  "dir": "C:\\Users\\user\\Desktop\\hobby\\pa-p1\\apps\\local-agent\\spike\\live-tools\\results\\2026-12-14\\codex-fallback-2",
+  "reply1": "OK",
+  "reply2": "ECHO-825ab09b-va883e7 CODE-E83D",
+  "sessionBefore": "01a274be-101c-7f82-a49e-7048a8712477",
+  "reload": "thread/resume (new app-server process)",
+  "sessionAfter": "01a274be-101c-7f82-a49e-7048a8712477",
+  "version": "codex-cli 0.172.0",
+  "R1_listChangedSent": null,
+  "R2_relisted": null,
+  "R3_executed": true,
+  "R4_inReply": true,
+  "R5_sameChat": true,
+  "listsOnlyGrew": true,
+  "permissionAsks": [
+    "mcpServer/elicitation/request pa_connected"
+  ],
+  "serverStarts": 2
+}

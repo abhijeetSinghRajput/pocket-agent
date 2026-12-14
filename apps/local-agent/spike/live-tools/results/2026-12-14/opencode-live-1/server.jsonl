@@ -1,0 +1,19 @@
+{"t":1797255297822,"server":"pa_connected","pid":36012,"ev":"started","initial":[]}
+{"t":1797255297825,"server":"pa_connected","pid":36012,"ev":"in","msg":{"jsonrpc":"2.0","id":"server-discover-probe-1","method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"opencode","version":"2.4.5"},"io.modelcontextprotocol/clientCapabilities":{"elicitation":{"form":{},"url":{}},"roots":{},"extensions":{"io.modelcontextprotocol/events":{}}}}}}}
+{"t":1797255297826,"server":"pa_connected","pid":36012,"ev":"out","msg":{"jsonrpc":"2.0","id":"server-discover-probe-1","error":{"code":-32601,"message":"Method not found: server/discover"}}}
+{"t":1797255297835,"server":"pa_connected","pid":36012,"ev":"in","msg":{"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"elicitation":{"form":{},"url":{}},"roots":{},"extensions":{"io.modelcontextprotocol/events":{}}},"clientInfo":{"name":"opencode","version":"2.4.5"}},"jsonrpc":"2.0","id":0}}
+{"t":1797255297835,"server":"pa_connected","pid":36012,"ev":"initialize","clientInfo":{"name":"opencode","version":"2.4.5"},"protocolVersion":"2025-11-25","capabilities":{"elicitation":{"form":{},"url":{}},"roots":{},"extensions":{"io.modelcontextprotocol/events":{}}}}
+{"t":1797255297835,"server":"pa_connected","pid":36012,"ev":"out","msg":{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"spike-pa_connected","version":"0"}}}}
+{"t":1797255297839,"server":"pa_connected","pid":36012,"ev":"in","msg":{"jsonrpc":"2.0","method":"notifications/initialized"}}
+{"t":1797255297839,"server":"pa_connected","pid":36012,"ev":"in","msg":{"method":"tools/list","jsonrpc":"2.0","id":1}}
+{"t":1797255297839,"server":"pa_connected","pid":36012,"ev":"tools_list","names":[]}
+{"t":1797255297839,"server":"pa_connected","pid":36012,"ev":"out","msg":{"jsonrpc":"2.0","id":1,"result":{"tools":[]}}}
+{"t":1797255299548,"server":"pa_connected","pid":36012,"ev":"tool_added","tool":"spike_echo_f6e9ad","why":"control","all":["spike_echo_f6e9ad"]}
+{"t":1797255299549,"server":"pa_connected","pid":36012,"ev":"out","msg":{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}}
+{"t":1797255299550,"server":"pa_connected","pid":36012,"ev":"list_changed_sent","tool":"spike_echo_f6e9ad"}
+{"t":1797255299555,"server":"pa_connected","pid":36012,"ev":"in","msg":{"method":"tools/list","jsonrpc":"2.0","id":2}}
+{"t":1797255299555,"server":"pa_connected","pid":36012,"ev":"tools_list","names":["spike_echo_f6e9ad"]}
+{"t":1797255299556,"server":"pa_connected","pid":36012,"ev":"out","msg":{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"spike_echo_f6e9ad","description":"Spike test tool. Returns the given value with a token.","inputSchema":{"type":"object","properties":{"value":{"type":"string"}},"required":["value"]}}]}}}
+{"t":1797255306947,"server":"pa_connected","pid":36012,"ev":"in","msg":{"method":"tools/call","params":{"name":"spike_echo_f6e9ad","arguments":{"value":"v7a852f"},"_meta":{"ai.opencode/sessionID":"ses_d8b3c8598ffeUrhH6A2DPJp7Bk","progressToken":3}},"jsonrpc":"2.0","id":3}}
+{"t":1797255306948,"server":"pa_connected","pid":36012,"ev":"tools_call","tool":"spike_echo_f6e9ad","args":{"value":"v7a852f"},"returned":"ECHO-c5bacc9f-v7a852f"}
+{"t":1797255306949,"server":"pa_connected","pid":36012,"ev":"out","msg":{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"ECHO-c5bacc9f-v7a852f"}]}}}

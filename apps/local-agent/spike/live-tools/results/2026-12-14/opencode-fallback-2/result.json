@@ -1,0 +1,20 @@
+{
+  "agent": "opencode",
+  "case": "fallback",
+  "rep": 2,
+  "dir": "C:\\Users\\user\\Desktop\\hobby\\pa-p1\\apps\\local-agent\\spike\\live-tools\\results\\2026-12-14\\opencode-fallback-2",
+  "reply1": "OK",
+  "reply2": "ECHO-26338683-vfdb7f5 CODE-D31A",
+  "sessionBefore": "ses_d8b3ba27affeKQwdhw6WOAlAfy",
+  "reload": "session/load",
+  "sessionAfter": "ses_d8b3ba27affeKQwdhw6WOAlAfy",
+  "version": "opencode 2.4.5 (agentInfo)",
+  "R1_listChangedSent": null,
+  "R2_relisted": null,
+  "R3_executed": true,
+  "R4_inReply": true,
+  "R5_sameChat": true,
+  "listsOnlyGrew": true,
+  "permissionAsks": [],
+  "serverStarts": 2
+}

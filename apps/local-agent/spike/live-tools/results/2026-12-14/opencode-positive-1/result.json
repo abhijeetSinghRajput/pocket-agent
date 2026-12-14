@@ -1,0 +1,19 @@
+{
+  "agent": "opencode",
+  "case": "positive",
+  "rep": 1,
+  "dir": "C:\\Users\\user\\Desktop\\hobby\\pa-p1\\apps\\local-agent\\spike\\live-tools\\results\\2026-12-14\\opencode-positive-1",
+  "reply1": "OK.",
+  "reply2": "ECHO-2ae5c1bc-va9dcf7 CODE-90A0",
+  "sessionBefore": "ses_d8b3cd7fcffeygEnSEb6BNjZ2U",
+  "sessionAfter": "ses_d8b3cd7fcffeygEnSEb6BNjZ2U",
+  "version": "opencode 2.4.5 (agentInfo)",
+  "R1_listChangedSent": null,
+  "R2_relisted": null,
+  "R3_executed": true,
+  "R4_inReply": true,
+  "R5_sameChat": true,
+  "listsOnlyGrew": true,
+  "permissionAsks": [],
+  "serverStarts": 1
+}

@@ -1,0 +1,21 @@
+{
+  "agent": "claude",
+  "case": "live",
+  "rep": 2,
+  "dir": "C:\\Users\\user\\Desktop\\hobby\\pa-p1\\apps\\local-agent\\spike\\live-tools\\results\\2026-12-14\\claude-live-2",
+  "reply1": "OK",
+  "reply2": "ECHO-3c8da01b-v3552ad CODE-3218",
+  "sessionBefore": "27dac786-60da-43d4-ba8d-e7285f6a8e33",
+  "sessionAfter": "27dac786-60da-43d4-ba8d-e7285f6a8e33",
+  "version": "claude-code 2.1.319 (model claude-haiku-5-5)",
+  "R1_listChangedSent": true,
+  "R2_relisted": true,
+  "R3_executed": true,
+  "R4_inReply": true,
+  "R5_sameChat": true,
+  "listsOnlyGrew": true,
+  "permissionAsks": [
+    "mcp__pa_connected__spike_echo_1ccae1"
+  ],
+  "serverStarts": 1
+}

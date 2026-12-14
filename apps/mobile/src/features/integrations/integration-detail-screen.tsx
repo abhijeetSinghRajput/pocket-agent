@@ -27,7 +27,7 @@ import type { IntegrationMirror, ProviderId } from '@pocket-agent/protocol';
 import type { ReactNode } from 'react';
 import { useRouter } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -55,6 +55,7 @@ import { ConnectorInfoButton } from '@/features/integrations/connector-info-butt
 import { useToast } from '@/ui/toast';
 import { ChevronRight } from 'lucide-react-native';
 import { ToolPermissions } from '@/features/integrations/tool-permissions';
+import { signedInNow } from '@/features/integrations/use-connect';
 
 /** The secret slots the phone may set: declared ones, or a bearer token for a phone-added remote server. */
 function tokenSlots(i: IntegrationMirror): { name: string; set: boolean }[] {
@@ -204,12 +205,15 @@ export function IntegrationDetailScreen({
   deviceId,
   integrationId,
   connect = false,
+  back = false,
   view = 'tools',
 }: {
   deviceId: string;
   integrationId: string;
   /** Start connecting at once (just added from the catalog). */
   connect?: boolean;
+  /** Opened from a chat to finish connecting: goes back to it once connected (or cancelled). */
+  back?: boolean;
   /** `tools` (Claude-like: permissions first) or `details` (status, account, sign-out, tokens, agents, remove). */
   view?: 'tools' | 'details';
 }) {
@@ -240,6 +244,14 @@ export function IntegrationDetailScreen({
   const blocked = data ? changesBlocked(data) : null;
   // `connect`: opened right after adding from the catalog; its connection starts once (see AutoStart below).
   const [autoConnect, setAutoConnect] = useState(connect);
+  // Opened from a chat: once connected, the chat it came from is shown again (it is still there, as it was).
+  const doneHere = back && !!i && signedInNow(i);
+  const returned = useRef(false);
+  useEffect(() => {
+    if (!doneHere || returned.current) return;
+    returned.current = true;
+    if (router.canGoBack()) router.back();
+  }, [doneHere, router]);
 
   // Success shows in the screen itself (no toast); only failures are toasted.
   const act = async (what: string, fn: () => Promise<unknown>) => {
@@ -316,7 +328,8 @@ export function IntegrationDetailScreen({
       return false; // left as it is: it shows as not set up, and can be signed in or removed later
     }
     toast({ title: `${service} wasn't added: sign-in was cancelled`, key: 'integration-signin' });
-    if (!siblings.some((account) => !setupExpired(account)))
+    if (back && router.canGoBack()) router.back();
+    else if (!siblings.some((account) => !setupExpired(account)))
       router.dismissTo({ pathname: '/devices/[id]/integrations', params: { id: deviceId } });
     else router.back();
     return true;

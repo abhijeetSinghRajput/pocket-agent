@@ -1,0 +1,169 @@
+import {
+  capabilitiesFor,
+  googleSignInMode,
+  integrationStatus,
+  isPendingSetup,
+  mcpHost,
+  neverConnected,
+  providerOf,
+  setupExpired,
+} from '@pocket-agent/core';
+import type { IntegrationMirror } from '@pocket-agent/protocol';
+import { useRouter } from 'expo-router';
+import { useCallback } from 'react';
+import {
+  beginConnectIntent,
+  clearConnectIntent,
+  updateConnectIntent,
+  type ConnectIntent,
+  type ConnectTarget,
+} from '@/lib/connect-intents';
+import {
+  fetchIntegrations,
+  friendly,
+  useIntegrationActions,
+  useIntegrations,
+  type AddTemplate,
+} from '@/lib/integrations';
+import { browserSignIn, type BrowserSignInResult } from '@/lib/oauth-session';
+
+/**
+ * The PC's connection for a target: a usable one first, else one waiting for its (first) sign-in, else one that
+ * needs signing in again (reconnected rather than added twice). Unfinished "add account" setups are left to their
+ * own screen.
+ */
+export function connectionFor(
+  target: ConnectTarget,
+  integrations: readonly IntegrationMirror[] | undefined,
+): IntegrationMirror | undefined {
+  const host = target.kind === 'listing' ? mcpHost(target.url) : null;
+  const matches = (integrations ?? []).filter(
+    (i) =>
+      !isPendingSetup(i) &&
+      !setupExpired(i) &&
+      (target.kind === 'template' ? i.template === target.template : !!host && mcpHost(i.url) === host),
+  );
+  return (
+    matches.find((i) => signedInNow(i)) ??
+    matches.find((i) => neverConnected(i)) ??
+    matches.find((i) => i.enabled)
+  );
+}
+
+/**
+ * Signed in and usable as far as the PC has said: Google or the server's own sign-in done (and not asking again),
+ * or, for a connection without a sign-in, reported connected. A new account still finishing its setup is not.
+ */
+export function signedInNow(i: IntegrationMirror): boolean {
+  if (isPendingSetup(i) || !i.enabled || i.status.state === 'needs_auth') return false;
+  if (i.auth === 'google') return !!i.google?.signedIn;
+  const signIn = i.connection?.kind === 'oauth' ? i.connection.signIn : undefined;
+  if (signIn) return signIn.signedIn;
+  return integrationStatus(i).tone === 'success';
+}
+
+export type ConnectRequest = Pick<ConnectIntent, 'key' | 'chatId' | 'target' | 'focusKey'> & {
+  /** A listed server's name (what it is added as). */
+  title: string;
+  /** Called before the connector's own screen opens (a drawer, a Modal, must make way for it). */
+  onLeave?: () => void;
+};
+
+/**
+ * Connecting from a chat, on the chat's PC, with the same calls as the connector screens: added (or the one already
+ * there reused), then its sign-in in a browser tab over the chat, so nothing navigates and the chat stays as it was.
+ * What a tab can't do (a key to paste, a device code, a developer's own Google client, a new account's setup) opens
+ * that connector's own screen, which comes straight back to the chat once connected. The record in
+ * `connect-intents` says how far it got, even across an app restart.
+ */
+export function useConnect(deviceId: string) {
+  const router = useRouter();
+  const actions = useIntegrationActions(deviceId);
+  const integrations = useIntegrations(deviceId);
+  const view = integrations.state.data;
+
+  const connect = useCallback(
+    async (req: ConnectRequest) => {
+      const { key, target } = req;
+      beginConnectIntent({ key, chatId: req.chatId, deviceId, target, focusKey: req.focusKey });
+      let added: IntegrationMirror | null = null;
+      try {
+        const current = view ?? (await fetchIntegrations(deviceId));
+        let i = connectionFor(target, current.integrations);
+        if (i && signedInNow(i)) {
+          updateConnectIntent(key, { stage: 'connected', integrationId: i.id });
+          return;
+        }
+        if (!i) {
+          added =
+            (await friendly(() =>
+              target.kind === 'template'
+                ? actions.add(target.template as AddTemplate)
+                : actions.addRemote({ name: req.title, url: target.url, listing: target.id }),
+            )) ?? null;
+          i = added ?? undefined;
+        }
+        if (!i) throw new Error('Your PC didn’t add it. Try again.');
+        const id = i.id;
+        updateConnectIntent(key, { integrationId: id });
+
+        let result: BrowserSignInResult<unknown> | null = null;
+        if (i.auth === 'google') {
+          const mode = googleSignInMode({
+            saved: i.google?.mode ?? null,
+            managedAvailable: current.managedGoogle,
+            defaultMode: capabilitiesFor(providerOf(i)).authentication?.defaultMode,
+          });
+          if (mode === 'managed')
+            result = await friendly(() =>
+              browserSignIn({
+                start: (hash) => actions.googleStart(id, 'managed', hash),
+                legacyHosts: ['accounts.google.com'],
+                complete: (handle, secret) => actions.completeSignIn(handle, secret),
+              }),
+            );
+        } else {
+          const c = i.connection;
+          if (
+            c?.kind === 'oauth' &&
+            c.signIn &&
+            !c.signIn.signedIn &&
+            !c.signInUnavailable &&
+            c.signIn.method !== 'device'
+          )
+            result = await friendly(() =>
+              browserSignIn({
+                start: (hash) => actions.oauthStart(id, hash),
+                complete: (handle, secret) => actions.completeSignIn(handle, secret),
+              }),
+            );
+        }
+
+        if (!result) {
+          // Its own screen asks for what a browser tab can't; it comes back here once connected.
+          updateConnectIntent(key, { stage: 'finishing' });
+          req.onLeave?.();
+          router.push({
+            pathname: '/devices/[id]/integrations/[iid]',
+            params: { id: deviceId, iid: id, connect: '1', back: '1' },
+          });
+          return;
+        }
+        if (result.kind === 'cancelled') {
+          // Nothing half-made is left behind: one added just now that never signed in goes again.
+          if (added && neverConnected(added)) await friendly(() => actions.remove(id)).catch(() => undefined);
+          clearConnectIntent(key);
+          return;
+        }
+        // An older server's page: the PC finishes it, and the card follows the connection when it does.
+        updateConnectIntent(key, { stage: result.kind === 'done' ? 'connected' : 'finishing' });
+        void integrations.refresh();
+      } catch (err) {
+        updateConnectIntent(key, { stage: 'failed', error: (err as Error).message });
+      }
+    },
+    [actions, deviceId, integrations, router, view],
+  );
+
+  return { connect, view, refresh: integrations.refresh };
+}

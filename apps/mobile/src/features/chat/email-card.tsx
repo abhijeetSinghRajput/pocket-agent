@@ -2,15 +2,22 @@ import { emailBodyText, emailFailure, emailSends } from '@pocket-agent/core';
 import { EmailReceipt, GmailSenders, type EmailDraft, type GmailSender } from '@pocket-agent/protocol';
 import * as Clipboard from 'expo-clipboard';
 import * as Crypto from 'expo-crypto';
-import { useRouter } from 'expo-router';
+import { useIsFocused, useRouter } from 'expo-router';
 import { Check, Copy, Mail, Send } from 'lucide-react-native';
-import { useState, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { ScrollView, View } from 'react-native';
+import { useChatPlace } from '@/features/chat/chat-place';
 import { Markdown } from '@/features/chat/markdown';
+import { ConnectPrompt } from '@/features/integrations/connect-prompt';
 import { apiRequest } from '@/lib/api';
+import { clearConnectIntent, connectIntentKey, useConnectIntent } from '@/lib/connect-intents';
 import { useTheme } from '@/lib/theme';
 import { Avatar, Button, Card, Divider, Press, T } from '@/ui/core';
 import { Sheet } from '@/ui/sheet';
+
+/** The same sender (lists are loaded again, so not the same object). */
+const same = (a: GmailSender | null, b: GmailSender) =>
+  !!a && a.deviceId === b.deviceId && a.connectionId === b.connectionId;
 
 export function EmailCard({ draft, messageId }: { draft: EmailDraft; messageId: string }) {
   const { c } = useTheme();
@@ -21,24 +28,83 @@ export function EmailCard({ draft, messageId }: { draft: EmailDraft; messageId: 
   const [loadError, setLoadError] = useState('');
   const [selected, setSelected] = useState<GmailSender | null>(null);
   const [copied, setCopied] = useState(false);
+  // Inside a chat, Gmail can be connected right here (on the chat's PC) and the drawer comes back as it was.
+  const place = useChatPlace();
+  const intentKey = place ? connectIntentKey(place.chatId, `email:${messageId}`) : '';
+  const intent = useConnectIntent(intentKey);
+  // A Gmail account just connected: picked once its sender shows up, never sent by itself.
+  const [waitingFor, setWaitingFor] = useState<string | null>(null);
+  // Connected, but the PC hadn't confirmed the account's address in time: checked again on a tap.
+  const [unchecked, setUnchecked] = useState<string | null>(null);
+
+  async function load() {
+    try {
+      const list = await apiRequest('/integrations/gmail/senders', GmailSenders);
+      setAccounts(list);
+      return list;
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Could not load Gmail accounts.');
+      return null;
+    }
+  }
 
   async function choose() {
     setSelected(null);
     setLoadError('');
     setAccounts(null);
     setOpen(true);
-    try {
-      setAccounts(await apiRequest('/integrations/gmail/senders', GmailSenders));
-    } catch (err) {
-      setLoadError(err instanceof Error ? err.message : 'Could not load Gmail accounts.');
-    }
+    await load();
   }
+
+  // Back in the chat with a Gmail connection under way for this email: from the connector's own screen (the
+  // drawer made way for it), or after the app was closed. The drawer opens again where it was.
+  const focused = useIsFocused();
+  const under = !!intent;
+  useEffect(() => {
+    if (!under || !focused || open) return;
+    // Once the chat is laid out again (a Modal opened during a screen change can come up behind it).
+    const t = setTimeout(() => void choose(), 250);
+    return () => clearTimeout(t);
+    // Only when the chat is shown again or a record is found, not on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [under, focused]);
+
+  // The PC checks the new account (its address) a moment after the sign-in: wait for it, then select it.
+  useEffect(() => {
+    if (!waitingFor) return;
+    let live = true;
+    let tries = 0;
+    const tick = async () => {
+      const list = await load();
+      if (!live) return;
+      const found = list?.find((a) => a.connectionId === waitingFor && a.available);
+      if (found) {
+        setSelected(found);
+        setWaitingFor(null);
+      } else if (++tries < 12) setTimeout(() => void tick(), 1500);
+      else {
+        setUnchecked(waitingFor);
+        setWaitingFor(null);
+      }
+    };
+    void tick();
+    return () => {
+      live = false;
+    };
+  }, [waitingFor]);
+
+  const close = () => {
+    setOpen(false);
+    setWaitingFor(null);
+    setUnchecked(null);
+    if (intentKey) clearConnectIntent(intentKey);
+  };
 
   async function send(sender: GmailSender, requestId: string) {
     const current = emailSends.get(messageId);
     if (current.status === 'sending' || current.status === 'sent') return;
     emailSends.set(messageId, { status: 'sending', sender, requestId });
-    setOpen(false);
+    close();
     try {
       const result = await apiRequest(
         `/devices/${sender.deviceId}/integrations/${sender.connectionId}/gmail/send`,
@@ -143,7 +209,7 @@ export function EmailCard({ draft, messageId }: { draft: EmailDraft; messageId: 
             />
           )}
         </View>
-        <Sheet open={open} onClose={() => setOpen(false)} title="Send from Gmail">
+        <Sheet open={open} onClose={close} title="Send from Gmail">
           <ScrollView style={{ maxHeight: 360 }} keyboardShouldPersistTaps="handled">
             {loadError ? (
               <>
@@ -152,6 +218,45 @@ export function EmailCard({ draft, messageId }: { draft: EmailDraft; messageId: 
               </>
             ) : !accounts ? (
               <T tone="muted">Loading accounts…</T>
+            ) : (!accounts.length || waitingFor || unchecked) && place ? (
+              <View style={{ gap: 12 }}>
+                <ConnectPrompt
+                  plain
+                  chatId={place.chatId}
+                  deviceId={place.deviceId}
+                  place={`email:${messageId}`}
+                  focusKey={messageId}
+                  target={{ kind: 'template', template: 'gmail' }}
+                  title="Gmail"
+                  description="Connect Gmail on this PC to send this email from your account."
+                  onConnected={(connection) => {
+                    if (connection.connectionId) setWaitingFor(connection.connectionId);
+                    else void load();
+                  }}
+                  onNotNow={close}
+                  onLeave={() => setOpen(false)}
+                />
+                {waitingFor && (
+                  <T variant="small" tone="muted" accessibilityLiveRegion="polite">
+                    Checking your Gmail account…
+                  </T>
+                )}
+                {unchecked && !waitingFor && (
+                  <View style={{ gap: 8 }}>
+                    <T variant="small" tone="muted">
+                      Gmail is connected, but your PC hasn’t confirmed the account yet.
+                    </T>
+                    <Button
+                      label="Check again"
+                      variant="secondary"
+                      onPress={() => {
+                        setWaitingFor(unchecked);
+                        setUnchecked(null);
+                      }}
+                    />
+                  </View>
+                )}
+              </View>
             ) : !accounts.length ? (
               <Button
                 label="Connect Gmail"
@@ -165,7 +270,7 @@ export function EmailCard({ draft, messageId }: { draft: EmailDraft; messageId: 
                 <Press
                   key={`${account.deviceId}/${account.connectionId}`}
                   accessibilityRole="radio"
-                  accessibilityState={{ checked: selected === account, disabled: !account.available }}
+                  accessibilityState={{ checked: same(selected, account), disabled: !account.available }}
                   disabled={!account.available}
                   onPress={() => setSelected(account)}
                   style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 12, gap: 12 }}
@@ -180,7 +285,7 @@ export function EmailCard({ draft, messageId }: { draft: EmailDraft; messageId: 
                       {account.unavailableReason ?? account.deviceName}
                     </T>
                   </View>
-                  {selected === account && <Check size={20} color={c.primary} />}
+                  {same(selected, account) && <Check size={20} color={c.primary} />}
                 </Press>
               ))
             )}

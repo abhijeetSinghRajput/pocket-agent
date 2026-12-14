@@ -1963,6 +1963,7 @@ export function ChatMessages({
   footer,
   bottomInset = 0,
   jumpKey = 0,
+  focusKey,
   search,
   onOlder,
 }: {
@@ -1974,6 +1975,8 @@ export function ChatMessages({
   bottomInset?: number;
   /** Changes when the user sends a message: the list goes back to the newest message. */
   jumpKey?: number;
+  /** A row to bring into view once it is there (back in the chat at a card after leaving the app). */
+  focusKey?: string;
   /** Searching in the chat: the matching items' keys, and the one to show (scrolled to). */
   search?: { query: string; matches: ReadonlySet<string>; current: string | null };
   onOlder?: () => void;
@@ -2147,6 +2150,16 @@ export function ChatMessages({
     // Only when the match changes, not as rows arrive.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [current]);
+  // Coming back to a card (a sign-in closed the app): shown in the middle once its row has arrived, once.
+  const focused = useRef(false);
+  const focusIndex = focusKey ? rows.findIndex((r) => r.key === focusKey) : -1;
+  useEffect(() => {
+    if (focusIndex < 0 || focused.current) return;
+    focused.current = true;
+    stick.current = false;
+    // Not cleared when rows move on: it runs once, after the first layout (a list gone by then ignores it).
+    setTimeout(() => list.current?.scrollToIndex({ index: focusIndex, viewPosition: 0.5, animated: true }), 300);
+  }, [focusIndex]);
   const onScrollToIndexFailed = useCallback((info: { index: number; averageItemLength: number }) => {
     // Not laid out yet: go near it, then try again once it is.
     list.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: false });

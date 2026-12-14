@@ -39,6 +39,7 @@ import {
   useHiddenCommands,
 } from '@/features/chat/waiting';
 import { ChatConnectorsProvider } from '@/features/chat/chat-connectors';
+import { ChatPlace } from '@/features/chat/chat-place';
 import { AgentName, ChatMessages, EditContext, RetryContext, WaitingReason } from '@/features/chat/messages';
 import { SessionInfo } from '@/features/chat/session-info';
 import { thumbUrl } from '@/features/chat/sent-attachments';
@@ -279,13 +280,16 @@ function FeedSkeleton() {
   );
 }
 
-export function ChatScreen({ id }: { id: string }) {
+export function ChatScreen({ id, focus }: { id: string; focus?: string }) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const navigation = useNavigation();
   useMarkChatRead(id);
   const { state, refresh } = useSession(id);
+  // What cards in the chat act on (connecting on its PC) and come back to: one value per chat and PC.
+  const placeDevice = state.data?.deviceId;
+  const place = useMemo(() => (placeDevice ? { chatId: id, deviceId: placeDevice } : null), [id, placeDevice]);
   const projected = useProjectedHistory(id);
   const legacy = useEventFeed(`/sessions/${id}/events`, projected.useLegacy);
   const feed = projected.useLegacy ? legacy : {
@@ -577,6 +581,7 @@ export function ChatScreen({ id }: { id: string }) {
           ) : (
             <AgentName.Provider value={agentName(state.data?.provider)}>
               <ChatConnectorsProvider deviceId={s.deviceId}>
+              <ChatPlace.Provider value={place}>
               <WaitingReason.Provider value={waitingReason}>
                 <RetryContext.Provider value={retry}>
                   <EditContext.Provider value={editWaiting}>
@@ -594,6 +599,7 @@ export function ChatScreen({ id }: { id: string }) {
                       typing={typingKind(s)}
                       bottomInset={dock}
                       jumpKey={jump}
+                      focusKey={focus}
                       onOlder={projected.data && feed.hasMore && !feed.loadingMore && !feed.error ? feed.loadMore : undefined}
                       header={
                         feed.hasMore && (!projected.data || feed.loadingMore || feed.error) ? (
@@ -611,6 +617,7 @@ export function ChatScreen({ id }: { id: string }) {
                   </EditContext.Provider>
                 </RetryContext.Provider>
               </WaitingReason.Provider>
+              </ChatPlace.Provider>
               </ChatConnectorsProvider>
             </AgentName.Provider>
           )}

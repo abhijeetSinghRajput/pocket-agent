@@ -1,6 +1,7 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect } from 'react';
 import { View } from 'react-native';
+import { latestConnectIntent, loadConnectIntents, updateConnectIntent } from '@/lib/connect-intents';
 import { offerReturnUrl, RETURN_URL } from '@/lib/oauth-session';
 import { useTheme } from '@/lib/theme';
 import { useToast } from '@/ui/toast';
@@ -19,15 +20,28 @@ export default function OAuthReturnRoute() {
 
   useEffect(() => {
     const r = offerReturnUrl(`${RETURN_URL}?${new URLSearchParams({ handle: handle ?? '' }).toString()}`);
-    if (r === 'stale') {
+    if (r !== 'stale') {
+      if (router.canGoBack()) router.back();
+      else router.replace('/integrations');
+      return;
+    }
+    // The app was closed while signing in. Started from a chat: back to that chat, at its card, which offers to
+    // connect again (the sign-in itself can't be finished without the secret that went with the app).
+    void loadConnectIntents().then(() => {
+      const from = latestConnectIntent();
+      if (from) {
+        updateConnectIntent(from.key, { stage: 'interrupted' });
+        router.replace({ pathname: '/chat/[id]', params: { id: from.chatId, focus: from.focusKey } });
+        return;
+      }
       toast({
         title: 'This sign-in can’t be finished anymore. Start it again from the app.',
         tone: 'warning',
         key: 'integration-signin',
       });
-    }
-    if (router.canGoBack()) router.back();
-    else router.replace('/integrations');
+      if (router.canGoBack()) router.back();
+      else router.replace('/integrations');
+    });
     // Once, for the link that opened this screen.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

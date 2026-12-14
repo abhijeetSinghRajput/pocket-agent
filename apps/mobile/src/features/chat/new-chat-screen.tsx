@@ -22,7 +22,7 @@ import {
   type TurnMode,
 } from '@pocket-agent/protocol';
 import { useRouter } from 'expo-router';
-import { ArrowLeft, Folder, Monitor } from 'lucide-react-native';
+import { ArrowLeft, ChevronDown, Folder, Monitor } from 'lucide-react-native';
 import { useEffect, useEffectEvent, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { findNodeHandle, Keyboard, Pressable, ScrollView, TextInput, View } from 'react-native';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
@@ -41,13 +41,14 @@ import { ChatMessages } from '@/features/chat/messages';
 import { AttachMenu, ModelPicker, ModePicker } from '@/features/chat/pickers';
 import { newId } from '@/features/chat/upload';
 import { useDraftFiles } from '@/features/chat/use-draft-files';
+import { NewChatSheet, type Place } from '@/features/sessions/new-chat-sheet';
 import { enableImagePaste, ensureImagePaste, type PastedImage } from '../../../modules/image-paste';
 import { apiRequest } from '@/lib/api';
 import { getDraft, newChatDraftKey, saveDraft, useDraft } from '@/lib/drafts';
 import { useDevices } from '@/lib/data';
 import { dur, ease, enter, exit, layout } from '@/lib/motion';
 import { alpha, fonts, radius, useTheme } from '@/lib/theme';
-import { buzz, IconButton, T, thud } from '@/ui/core';
+import { buzz, IconButton, Press, T, thud } from '@/ui/core';
 import { Notice, Roll } from '@/ui/feedback';
 import { Pip } from '@/ui/pip';
 
@@ -130,6 +131,25 @@ export function NewChatScreen({ deviceId, path, name }: { deviceId: string; path
       : other && !other.signedIn
         ? `Sign in to ${agentProduct(agent)} on your PC first (run \`${signIn}\` there).`
         : null;
+  // The folder can still be changed before the first message: the same New chat drawer opens,
+  // and what is typed (and attached) comes along to the folder picked.
+  const [picking, setPicking] = useState(false);
+  function changeFolder(place: Place) {
+    if (place.deviceId === deviceId && place.path === path) return;
+    const to = newChatDraftKey(place.deviceId, place.path);
+    const there = getDraft(to);
+    const keep = text.trim() ? text : there.text;
+    saveDraft(to, { ...there, text: keep, provider });
+    saveDraft(draftKey, { text: '', files: [] });
+    if (keep !== text) setTyped(keep);
+    if (place.deviceId !== deviceId) {
+      // Another PC has its own agents and models.
+      setModel(null);
+      setEffort('');
+    }
+    setError(null);
+    router.setParams({ deviceId: place.deviceId, path: place.path, name: place.name });
+  }
   const items = useMemo(() => (command ? buildChat([], [command]) : []), [command]);
 
   // Photos and files go with the first message (PC agents from 0.1.6 take them).
@@ -236,10 +256,22 @@ export function NewChatScreen({ deviceId, path, name }: { deviceId: string; path
           disabled={starting}
           onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
         />
-        <View style={{ flex: 1, minWidth: 0, marginLeft: 4 }}>
-          <T variant="subheading" numberOfLines={1} accessibilityRole="header">
-            {name}
-          </T>
+        <Press
+          accessibilityRole="button"
+          accessibilityLabel={`Folder ${name}. Change folder`}
+          disabled={starting}
+          dim={false}
+          scale={0.98}
+          onPress={() => setPicking(true)}
+          testID="change-folder"
+          style={{ flex: 1, minWidth: 0, marginLeft: 4, paddingVertical: 2 }}
+        >
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+            <T variant="subheading" numberOfLines={1} accessibilityRole="header" style={{ flexShrink: 1 }}>
+              {name}
+            </T>
+            {!starting && <ChevronDown size={16} color={c.mutedForeground} strokeWidth={2.2} />}
+          </View>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 1 }}>
             <View style={{ flexShrink: 1 }}>
               <Roll
@@ -259,7 +291,7 @@ export function NewChatScreen({ deviceId, path, name }: { deviceId: string; path
               </>
             )}
           </View>
-        </View>
+        </Press>
       </View>
 
       <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={-insets.bottom} style={{ flex: 1 }}>
@@ -309,18 +341,27 @@ export function NewChatScreen({ deviceId, path, name }: { deviceId: string; path
                   <Roll text={`What should ${agentName(agent)} do?`} variant="title" />
                 </View>
                 <View style={{ gap: 6, marginTop: 2 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                  <Press
+                    accessibilityRole="button"
+                    accessibilityLabel={`Folder ${path}. Change folder`}
+                    onPress={() => setPicking(true)}
+                    scale={0.985}
+                    testID="change-folder-path"
+                    style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 2 }}
+                  >
                     <Folder size={16} color={c.mutedForeground} />
                     <T
                       variant="caption"
                       numberOfLines={1}
                       ellipsizeMode="head"
                       style={{ flex: 1, fontFamily: fonts.mono }}
-                      accessibilityLabel={`Folder ${path}`}
                     >
                       {path}
                     </T>
-                  </View>
+                    <T variant="captionMedium" tone="primary">
+                      Change
+                    </T>
+                  </Press>
                   {device && (
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                       <Monitor size={16} color={c.mutedForeground} />
@@ -451,6 +492,7 @@ export function NewChatScreen({ deviceId, path, name }: { deviceId: string; path
           </View>
         </View>
       </KeyboardAvoidingView>
+      <NewChatSheet open={picking} onClose={() => setPicking(false)} onPick={changeFolder} />
       <AttachMenu
         open={attachOpen}
         onClose={() => setAttachOpen(false)}

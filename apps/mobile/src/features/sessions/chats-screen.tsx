@@ -357,12 +357,6 @@ function SessionsPage({
     // Nothing running: the PCs and their workspaces, to start a chat in one.
     body = (
       <Animated.View entering={arriving('workspaces', 0)} style={{ paddingHorizontal: 12, gap: 16 }}>
-        <View style={{ gap: 2 }}>
-          <T variant="subheading">No active chats</T>
-          <T variant="small" tone="muted">
-            Pick a workspace to start one. Claude Code starts there on your PC.
-          </T>
-        </View>
         <Workspaces />
       </Animated.View>
     );

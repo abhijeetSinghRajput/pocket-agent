@@ -70,9 +70,12 @@ export function NewChatSheet({
   open,
   onClose,
   start,
+  onPick,
 }: {
   open: boolean;
   onClose: () => void;
+  /** Picking a folder hands it here instead of opening a new chat (changing a chat's folder). */
+  onPick?: (place: Place) => void;
   /** Open inside this folder (a workspace picked elsewhere); back still goes up to the PCs. */
   start?: Place;
 }) {
@@ -133,6 +136,7 @@ export function NewChatSheet({
 
   function openInChat(place: Place) {
     onClose();
+    if (onPick) return onPick(place);
     router.push({
       pathname: '/new-chat',
       params: { deviceId: place.deviceId, path: place.path, name: place.name },

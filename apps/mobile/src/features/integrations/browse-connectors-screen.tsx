@@ -18,6 +18,7 @@ import { useIntegrations } from '@/lib/integrations';
 import { fonts, radius, useTheme } from '@/lib/theme';
 import { Badge, IconButton, Press, T } from '@/ui/core';
 import { EmptyState, Notice, Skeleton } from '@/ui/feedback';
+import { FilterChip as Chip } from '@/ui/chip';
 import { SearchField } from '@/ui/search';
 import { GROUP_GAP, GroupTile } from '@/ui/group-tile';
 import { Sheet } from '@/ui/sheet';
@@ -327,43 +328,6 @@ export function BrowseConnectorsScreen({ deviceId }: { deviceId: string }) {
 }
 
 /** The connection on this PC an entry stands for: a verified connector's template, or a server at the same host. */
-function Chip({
-  label,
-  selected,
-  outlined,
-  onPress,
-}: {
-  label: string;
-  selected: boolean;
-  /** With a border when not selected (the filter sheet's wrapped chips). */
-  outlined?: boolean;
-  onPress: () => void;
-}) {
-  const { c } = useTheme();
-  return (
-    <Press
-      accessibilityRole="button"
-      accessibilityState={{ selected }}
-      accessibilityLabel={label}
-      onPress={onPress}
-      scale={0.96}
-      style={{
-        paddingHorizontal: 14,
-        height: 32,
-        justifyContent: 'center',
-        borderRadius: radius.full,
-        backgroundColor: selected ? c.muted : 'transparent',
-        borderWidth: outlined && !selected ? 1 : 0,
-        borderColor: c.border,
-      }}
-    >
-      <T variant="smallMedium" tone={selected ? 'default' : 'muted'} numberOfLines={1}>
-        {label}
-      </T>
-    </Press>
-  );
-}
-
 function EntryCard({
   entry,
   first,

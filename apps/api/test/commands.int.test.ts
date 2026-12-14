@@ -609,6 +609,24 @@ describe('continuing an ended session', () => {
     s.agent.ws.close();
   });
 
+  it('the same message sent again after it resumed the chat gets its command, not session_running', async () => {
+    const s = await ended('0.1.5');
+    const body = { text: 'More work', idempotencyKey: randomUUID() };
+    const first = await post(`/sessions/${s.session.id}/resume`, s.cookie, body);
+    expect(first.statusCode).toBe(201);
+    // The PC resumed it: the chat runs again. The app, which got no answer, sends it again.
+    await t.ctx.prisma.agentSession.update({ where: { id: s.session.id }, data: { endedAt: null } });
+    const again = await post(`/sessions/${s.session.id}/resume`, s.cookie, body);
+    expect(again.statusCode).toBe(200);
+    expect(again.json().command.id).toBe(first.json().command.id);
+    // Sent again to the running chat, it is the same command too.
+    const asInstruction = await post(`/sessions/${s.session.id}/instructions`, s.cookie, body);
+    expect(asInstruction.json().command.id).toBe(first.json().command.id);
+    // A new message is still checked: the chat is running, so it can't be resumed.
+    expect((await resume(s)).json().error).toBe('session_running');
+    s.agent.ws.close();
+  });
+
   it('an older agent still needs the folder on the list', async () => {
     const s = await ended('0.1.4');
     const res = await resume(s);

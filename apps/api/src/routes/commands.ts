@@ -203,6 +203,29 @@ export async function commandRoutes(app: FastifyInstance, ctx: Services): Promis
     return reply.code(created ? 201 : 200).send({ command: toCommandDto(command) });
   }
 
+  /**
+   * A message sent again with a key the server already has (the app got no answer the first
+   * time) gets the command made of it, before anything is checked: the chat may have changed since
+   * (an ended chat is running now that its message resumed it), and refusing it would show the
+   * message as not sent next to the copy that was.
+   */
+  async function alreadySent(
+    req: FastifyRequest,
+    reply: FastifyReply,
+    idempotencyKey: string,
+    owner: { sessionId: string } | { deviceId: string },
+  ): Promise<boolean> {
+    const prior = await ctx.prisma.command.findUnique({
+      where: { userId_idempotencyKey: { userId: req.user!.id, idempotencyKey } },
+    });
+    if (!prior) return false;
+    const same =
+      'sessionId' in owner ? prior.sessionId === owner.sessionId : prior.deviceId === owner.deviceId;
+    if (!same) return false;
+    await reply.code(200).send({ command: toCommandDto(prior) });
+    return true;
+  }
+
   /** A command to a running session: what it can take was reported by its PC. */
   async function sessionCommand(
     req: FastifyRequest,
@@ -214,6 +237,7 @@ export async function commandRoutes(app: FastifyInstance, ctx: Services): Promis
     if (!s) return;
     const body = parseBody(req, reply, schema);
     if (!body) return;
+    if (await alreadySent(req, reply, body.idempotencyKey, { sessionId: s.id })) return;
     if (s.endedAt) return bad(reply, 'session_ended', 'This session has ended.');
     if (s.device.revokedAt) return bad(reply, 'device_revoked', 'This device was revoked.');
     const caps = SessionCapabilities.safeParse(s.capabilities);
@@ -305,6 +329,7 @@ export async function commandRoutes(app: FastifyInstance, ctx: Services): Promis
     if (device.revokedAt) return bad(reply, 'device_revoked', 'This device was revoked.');
     const body = parseBody(req, reply, StartSessionRequest);
     if (!body) return;
+    if (await alreadySent(req, reply, body.idempotencyKey, { deviceId: device.id })) return;
     if (!allowedFolder(device.projects, body.projectPath)) {
       return bad(
         reply,
@@ -388,6 +413,7 @@ export async function commandRoutes(app: FastifyInstance, ctx: Services): Promis
     if (!s) return;
     const body = parseBody(req, reply, ResumeSessionRequest);
     if (!body) return;
+    if (await alreadySent(req, reply, body.idempotencyKey, { sessionId: s.id })) return;
     if (!s.endedAt) return bad(reply, 'session_running', 'This session is still running. Send it a message.');
     if (s.device.revokedAt) return bad(reply, 'device_revoked', 'This device was revoked.');
     // Another agent's chat continues on PCs that know how, with that agent still signed in.

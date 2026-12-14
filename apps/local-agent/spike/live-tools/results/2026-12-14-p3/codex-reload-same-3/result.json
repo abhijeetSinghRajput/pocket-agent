@@ -1,0 +1,20 @@
+{
+  "agent": "codex",
+  "case": "reload-same",
+  "rep": 3,
+  "dir": "C:\\Users\\user\\Desktop\\hobby\\pa-p2\\apps\\local-agent\\spike\\live-tools\\results\\2026-12-14-p3\\codex-reload-same-3",
+  "reply1": "OK",
+  "reply2": "NO_TOOL CODE-0D33",
+  "sessionBefore": "01a27574-8fdc-7b00-a265-ac0dd4ebd1b2",
+  "reload": "thread/resume (same app-server process)",
+  "sessionAfter": "01a27574-8fdc-7b00-a265-ac0dd4ebd1b2",
+  "version": "codex-cli 0.172.0",
+  "R1_listChangedSent": null,
+  "R2_relisted": null,
+  "R3_executed": false,
+  "R4_inReply": false,
+  "R5_sameChat": true,
+  "listsOnlyGrew": true,
+  "permissionAsks": [],
+  "serverStarts": 1
+}

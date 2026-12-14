@@ -107,9 +107,13 @@ function ConnectorRequestCard({ item, chatId, deviceId }: { item: Item; chatId: 
         ? [
             CircleCheck,
             c.success,
-            item.outcome === 'connected' && item.live === false
-              ? `${item.need} connected. Its tools come with the next chat.`
-              : `${item.need} connected.`,
+            item.outcome !== 'connected'
+              ? `${item.need} connected.`
+              : item.when === 'next-message'
+                ? `${item.need} connected. Its tools come with your next message.`
+                : item.when === 'next-chat' || (!item.when && item.live === false)
+                  ? `${item.need} connected. Its tools come with the next chat.`
+                  : `${item.need} connected.`,
           ]
         : outcome === 'declined'
           ? [CircleSlash, c.mutedForeground, `Not connected: ${item.need}.`]

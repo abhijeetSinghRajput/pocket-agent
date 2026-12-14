@@ -1,0 +1,22 @@
+{
+  "agent": "cursor",
+  "case": "reload-same",
+  "rep": 1,
+  "dir": "C:\\Users\\user\\Desktop\\hobby\\pa-p2\\apps\\local-agent\\spike\\live-tools\\results\\2026-12-14-p3\\cursor-reload-same-1",
+  "reply1": "OK.",
+  "reply2": "I'll check the spike echo tool schema, then call it with your value.ECHO-0f8e4a1d-v5e6332 CODE-1A05",
+  "sessionBefore": "da4682a4-f035-4a0f-ad72-f3bff951a980",
+  "reload": "session/load (same ACP process)",
+  "sessionAfter": "da4682a4-f035-4a0f-ad72-f3bff951a980",
+  "version": "cursor ? (agentInfo)",
+  "R1_listChangedSent": null,
+  "R2_relisted": null,
+  "R3_executed": true,
+  "R4_inReply": true,
+  "R5_sameChat": true,
+  "listsOnlyGrew": true,
+  "permissionAsks": [
+    "session/request_permission {\"toolCallId\":\"call-ae051ea5-d0e8-4662-88b3-1d57aa2168fc-1\\nfc_e34a188b-9d4a-9e98-9279-d4ed9d97b2c0_0\",\"title\":\"pa_conne"
+  ],
+  "serverStarts": 2
+}

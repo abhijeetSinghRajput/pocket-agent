@@ -99,6 +99,12 @@ interface Chat {
   mcp?: ChatServers;
   /** Every title each tool call was given (Copilot names the server only in the first). */
   titles: Map<string, Set<string>>;
+  /** The chat's folder (a reload names it again). */
+  cwd: string;
+  /** A connection was made during the chat: reloaded with it before the next message. */
+  reloadMcp?: boolean;
+  /** Being reloaded: the history the agent replays is not news (the phone has it). */
+  loading?: boolean;
 }
 
 /** What differs between the coding agents spoken to over ACP (Antigravity, OpenCode). */
@@ -113,6 +119,12 @@ export interface AcpProfile {
    * the default 'resume' doesn't.
    */
   resume?: 'load';
+  /**
+   * How a running chat takes a connection made during it, before its next message, in the same process
+   * (connect-in-chat P3; spike evidence): 'load' = session/load with the new servers, 'close-load' = session/close
+   * first. None: its tools come with a new chat.
+   */
+  reload?: 'load' | 'close-load';
   /** The app's model id → the agent's own, and back (ids the protocol can't carry are encoded). */
   toAgentModel?: (id: string, available?: string[]) => string;
   toAppModel?: (id: string) => string;
@@ -149,6 +161,55 @@ export class AcpSessions implements ManagedRuntime {
   ) {}
 
   /** Remote approval only when the PC owner turned it on. */
+  /** A connection was made in this chat (connect-in-chat P3): reloaded with it before the next message. */
+  reloadServers(id: string): boolean {
+    const c = this.chats.get(id);
+    if (!c || c.closed || !this.profile.reload || !this.integrations) return false;
+    c.reloadMcp = true;
+    return true;
+  }
+
+  /**
+   * Reloads a chat with its current servers in this same process (session/load; Copilot closes it first). The
+   * history the agent replays is ignored. On failure it is loaded again as it was, never left closed.
+   */
+  private async reloadMcp(c: Chat): Promise<void> {
+    c.reloadMcp = false;
+    const next = this.integrations?.refresh(this.profile.provider, c.mcp);
+    if (!next) return;
+    const client = await this.ensureClient();
+    const load = (servers: ChatServers) =>
+      client.request(
+        'session/load',
+        { sessionId: c.id, cwd: c.cwd, mcpServers: acpServers(servers.servers) },
+        120_000,
+      );
+    const before = { model: c.model, mode: c.mode };
+    c.loading = true;
+    try {
+      if (this.profile.reload === 'close-load')
+        await client.request('session/close', { sessionId: c.id }, 60_000);
+      await load(next);
+      c.mcp = next;
+    } catch (err) {
+      this.log(
+        'warn',
+        `${this.profile.name}: reloading ${c.id} with its new connection failed: ${(err as Error).message}`,
+      );
+      if (c.mcp) await load(c.mcp).catch(() => undefined);
+      this.registry.event(c.id, 'agent.output', {
+        role: 'system',
+        text: 'The new connection’s tools couldn’t be loaded into this chat. They come with a new chat.',
+      });
+    } finally {
+      c.loading = false;
+    }
+    // A reloaded session may start on its defaults: the chat's model and mode go again.
+    c.model = undefined;
+    c.mode = undefined;
+    await this.apply(c, before.model, before.mode).catch(() => undefined);
+  }
+
   capabilities(): SessionCapabilities {
     return { ...ANTIGRAVITY_CAPABILITIES, remoteApproval: this.approvals?.enabled() ?? false };
   }
@@ -214,6 +275,7 @@ export class AcpSessions implements ManagedRuntime {
     const modelOption = modelConfigOption(created.configOptions);
     const c: Chat = {
       id,
+      cwd: projectPath,
       ...(mcp ? { mcp } : {}),
       titles: new Map(),
       inbox: [],
@@ -410,6 +472,7 @@ export class AcpSessions implements ManagedRuntime {
       let error: string | undefined;
       let tokens: TurnTokens | null = null;
       try {
+        if (c.reloadMcp) await this.reloadMcp(c);
         await this.apply(c, item.model, item.permissionMode);
         const client = await this.ensureClient();
         const { prompt, broken } = await acpPrompt(item.text, item.files);
@@ -502,7 +565,7 @@ export class AcpSessions implements ManagedRuntime {
   private onNotification(method: string, params: Json): void {
     if (method !== 'session/update') return;
     const c = this.chats.get(String(params['sessionId'] ?? ''));
-    if (!c) return;
+    if (!c || c.loading) return;
     const u = (params['update'] ?? {}) as Json;
     switch (u['sessionUpdate']) {
       case 'agent_message_chunk': {

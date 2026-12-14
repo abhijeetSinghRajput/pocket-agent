@@ -119,7 +119,26 @@ export class AgentIntegrations {
     const configs = this.gateway.forAgent(provider);
     const connect = this.connect();
     if (!configs.length && !terminal && !connect) return null;
-    const ref = this.refs.create(provider, sessionId);
+    return this.build(provider, this.refs.create(provider, sessionId), terminal);
+  }
+
+  /**
+   * The same chat's servers as they are now (a connection made during the chat is in them), under the same
+   * reference, so its chat approvals stay. Null when the chat had none or there is no launcher.
+   */
+  refresh(provider: ProviderId, chat: ChatServers | null | undefined): ChatServers | null {
+    if (!this.launcher || !chat) return null;
+    return this.build(
+      provider,
+      chat.ref,
+      chat.servers.some((s) => s.name === TERMINAL_SERVER),
+    );
+  }
+
+  private build(provider: ProviderId, ref: string, terminal: boolean): ChatServers {
+    const launcher = this.launcher!;
+    const configs = this.gateway.forAgent(provider);
+    const connect = this.connect();
     const base = [...launcher.args, launcher.script, '--home', this.home];
     const identity = ['--agent', provider, '--session', ref];
     const servers = configs.map((c) => ({

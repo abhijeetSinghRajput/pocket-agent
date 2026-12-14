@@ -119,6 +119,8 @@ interface Thread {
   tokens?: TurnTokens | null;
   /** The thread's running total as last reported (input without cached, output). */
   usageTotal?: TurnTokens;
+  /** A connection was made during the chat: the thread is reloaded with it before its next turn. */
+  reloadMcp?: boolean;
 }
 
 export class CodexSessions implements ManagedRuntime {
@@ -138,6 +140,48 @@ export class CodexSessions implements ManagedRuntime {
   ) {}
 
   /** Remote approval only when the PC owner turned it on. */
+  /**
+   * A connection was made in this chat (connect-in-chat P3): its tools are loaded before the next message, in this
+   * same app-server (thread/unsubscribe, then thread/resume with the new servers; spike 2026-12-14, 3/3).
+   */
+  reloadServers(id: string): boolean {
+    const t = this.threads.get(id);
+    if (!t || t.closed || !this.integrations) return false;
+    t.reloadMcp = true;
+    return true;
+  }
+
+  /** Reloads a thread with its chat's current servers. On failure it is opened again as it was. */
+  private async reloadMcp(t: Thread, client: AppServerClient): Promise<void> {
+    t.reloadMcp = false;
+    const next = this.integrations?.refresh('codex', t.mcp);
+    if (!next) return;
+    const { approvalPolicy, sandbox } = codexPolicy(t.mode);
+    const resume = (servers: ChatServers) =>
+      client.request('thread/resume', {
+        threadId: t.id,
+        approvalPolicy,
+        sandbox,
+        config: codexConfig(servers.servers),
+        ...(t.model ? { model: t.model } : {}),
+        developerInstructions: CODEX_APP_CONTEXT,
+        excludeTurns: true,
+      });
+    try {
+      await client.request('thread/unsubscribe', { threadId: t.id });
+      await resume(next);
+      t.mcp = next;
+    } catch (err) {
+      this.log('warn', `codex: reloading ${t.id} with its new connection failed: ${(err as Error).message}`);
+      // Never left unloaded: opened again with the servers it had.
+      if (t.mcp) await resume(t.mcp).catch(() => undefined);
+      this.registry.event(t.id, 'agent.output', {
+        role: 'system',
+        text: 'The new connection’s tools couldn’t be loaded into this chat. They come with a new chat.',
+      });
+    }
+  }
+
   capabilities(): SessionCapabilities {
     return { ...CODEX_CAPABILITIES, remoteApproval: this.approvals?.enabled() ?? false };
   }
@@ -346,6 +390,7 @@ export class CodexSessions implements ManagedRuntime {
       this.registry.setStatus(t.id, 'Running', truncate(item.text.trim().split(/\r?\n/)[0] ?? '', 200));
       try {
         const client = await this.ensureClient();
+        if (t.reloadMcp) await this.reloadMcp(t, client);
         const res = await client.request<{ turn: { id: string } }>('turn/start', {
           threadId: t.id,
           input: codexInput(item.text, item.files),

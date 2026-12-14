@@ -551,3 +551,93 @@ describe('Codex turn tokens', () => {
     ]);
   });
 });
+
+describe('Codex: a connection made during the chat (connect-in-chat P3)', () => {
+  const spec = (name: string) => ({ name, integration: name, command: 'node', args: ['bridge.js', name] });
+  function withServers(h: ReturnType<typeof harness>, fail = false) {
+    const first = { ref: 'ref-1', servers: [spec('pa_gmail_a')] };
+    const after = { ref: 'ref-1', servers: [spec('pa_gmail_a'), spec('pa_cal_b')] };
+    h.codex.integrations = {
+      forChat: () => first,
+      refresh: () => after,
+      bind: () => undefined,
+      release: () => undefined,
+    } as never;
+    if (fail) {
+      const write = h.server.transport.write;
+      let refused = false;
+      h.server.transport.write = (line) => {
+        const msg = JSON.parse(line) as Json;
+        // The first resume with the new servers is refused; the one with the old servers works.
+        if (msg['method'] === 'thread/resume' && !refused) {
+          refused = true;
+          queueMicrotask(() => h.server.emit({ id: msg['id'], error: { code: -1, message: 'no' } }));
+          return void h.server.sent.push(msg);
+        }
+        write(line);
+      };
+    }
+    return { first, after };
+  }
+  const finishTurn = (h: ReturnType<typeof harness>, n: number) =>
+    h.server.emit({
+      method: 'turn/completed',
+      params: { threadId: 'th-1', turn: { id: `tu-${n}`, status: 'completed' } },
+    });
+
+  it('before the next message: unsubscribe, resume with the new servers, then the turn (same app-server)', async () => {
+    const h = harness();
+    withServers(h);
+    await h.codex.start({ projectPath: h.project, prompt: 'first', commandId: 'c1' });
+    await h.tick();
+    finishTurn(h, 1);
+    await h.tick();
+    expect(h.codex.reloadServers('th-1')).toBe(true);
+    h.codex.send('th-1', 'now use the calendar', { commandId: 'c2', expiresAt: Infinity });
+    await h.tick();
+    await h.tick();
+    const order = h.server.sent
+      .filter((m) => m['id'] !== undefined && typeof m['method'] === 'string')
+      .map((m) => m['method'])
+      .filter((m) => ['thread/unsubscribe', 'thread/resume', 'turn/start'].includes(String(m)));
+    expect(order).toEqual(['turn/start', 'thread/unsubscribe', 'thread/resume', 'turn/start']);
+    const [resume] = h.server.requests('thread/resume');
+    expect(resume!['params']).toMatchObject({
+      threadId: 'th-1',
+      excludeTurns: true,
+      config: { mcp_servers: { pa_gmail_a: expect.anything(), pa_cal_b: expect.anything() } },
+    });
+    // Only once: the turn after that runs without another reload.
+    finishTurn(h, 2);
+    h.codex.send('th-1', 'thanks', { commandId: 'c3', expiresAt: Infinity });
+    await h.tick();
+    await h.tick();
+    expect(h.server.requests('thread/unsubscribe')).toHaveLength(1);
+  });
+
+  it('a failed reload opens the thread again as it was, says so, and the message still runs', async () => {
+    const h = harness();
+    const { first } = withServers(h, true);
+    await h.codex.start({ projectPath: h.project, prompt: 'first', commandId: 'c1' });
+    await h.tick();
+    finishTurn(h, 1);
+    await h.tick();
+    h.codex.reloadServers('th-1');
+    h.codex.send('th-1', 'go on', { commandId: 'c2', expiresAt: Infinity });
+    for (let i = 0; i < 4; i++) await h.tick();
+    const resumes = h.server.requests('thread/resume');
+    expect(resumes).toHaveLength(2);
+    expect(
+      Object.keys((resumes[1]!['params'] as { config: { mcp_servers: Json } }).config.mcp_servers),
+    ).toEqual(first.servers.map((s) => s.name));
+    expect(h.of('agent.output').some((p) => /couldn’t be loaded/.test(String(p['text'])))).toBe(true);
+    expect(h.server.requests('turn/start')).toHaveLength(2);
+  });
+
+  it('nothing to reload without integrations', async () => {
+    const h = harness();
+    await h.codex.start({ projectPath: h.project, prompt: 'first', commandId: 'c1' });
+    expect(h.codex.reloadServers('th-1')).toBe(false);
+    expect(h.codex.reloadServers('nope')).toBe(false);
+  });
+});

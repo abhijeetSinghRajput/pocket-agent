@@ -143,6 +143,13 @@ for (const agent of AGENTS) {
   };
 }
 md +=
+  '\n## Reload in the same process (P3)\n\n| Agent | Method | R3 executed | R5 same chat |\n|---|---|---|---|\n';
+for (const agent of AGENTS) {
+  const rs = runs.filter((r) => r.agent === agent && (r.case === 'reload-same' || r.case === 'reload-close'));
+  if (rs.length)
+    md += `| ${agent} | ${[...new Set(rs.map((r) => r.reload ?? r.error ?? ''))].join('; ')} | **${n(rs, (r) => r.R3_executed)}** | ${n(rs, (r) => r.R5_sameChat)} |\n`;
+}
+md +=
   '\n## Tokens (as each agent reported them; all runs of the agent)\n\n| Agent | Runs | Tokens |\n|---|---|---|\n';
 for (const agent of AGENTS) {
   const rs = runs.filter((r) => r.agent === agent);

@@ -20,6 +20,12 @@ export const CONNECTED_SERVER = 'pa_connected';
 export const SUGGEST_TOOL = 'suggest_connector';
 /** Agents whose running chat uses tools added through `pa_connected` (spike evidence; others: from the next chat). */
 export const LIVE_TOOL_AGENTS: ReadonlySet<string> = new Set(['claude-code', 'opencode']);
+/**
+ * Agents whose chat is reloaded with the new connection before its next message, in the same process (P3 spike,
+ * 2026-12-14: Codex thread/unsubscribe + thread/resume, Cursor session/load, Copilot session/close + session/load,
+ * each 3/3). The runtime does it (`reload` below).
+ */
+export const RELOAD_TOOL_AGENTS: ReadonlySet<string> = new Set(['codex', 'cursor', 'copilot']);
 const SEP = '__';
 const VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
@@ -47,6 +53,8 @@ export interface ConnectRequestsDeps {
   ) => Promise<object | null>;
   /** Connections the agent may use now (enabled, allowed for it, set up). */
   usable: (agent: string) => Array<{ id: string; name: string }>;
+  /** Marks a chat to be reloaded with its current connections before its next message; false when it can't be. */
+  reload?: (agent: string, sessionId: string) => boolean;
   waitMs?: number;
   log?: (level: 'info' | 'warn', msg: string) => void;
 }
@@ -170,9 +178,20 @@ export class ConnectRequests {
     }
     const connection = this.deps.usable(agent).find((c) => c.id === answer.integrationId);
     const live = !!connection && LIVE_TOOL_AGENTS.has(agent) && this.add(ref, answer.integrationId);
-    resolved('connected', { integrationId: answer.integrationId, live });
+    const nextMessage =
+      !!connection &&
+      !live &&
+      RELOAD_TOOL_AGENTS.has(agent) &&
+      (this.deps.reload?.(agent, sessionId) ?? false);
+    resolved('connected', {
+      integrationId: answer.integrationId,
+      live,
+      when: live ? 'now' : nextMessage ? 'next-message' : 'next-chat',
+    });
     if (!connection)
       return `The user connected ${need}, but it isn't available to you on this PC (turned off, or not allowed for this agent). Tell the user.`;
+    if (nextMessage)
+      return `The user connected ${need} (${connection.name}). Its tools are loaded into this chat before the user's next message; you can't use them in this turn. Finish what you can now, and tell the user to send their next message to continue with ${need}.`;
     if (!live)
       return `The user connected ${need} (${connection.name}). Its tools come with the next chat; this chat can't load them while it runs. Tell the user, and continue without them for now.`;
     const names = await this.toolNames(agent, ref, answer.integrationId, signal);

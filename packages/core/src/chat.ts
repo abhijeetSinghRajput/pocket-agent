@@ -236,6 +236,8 @@ export type ChatItem =
       outcome: 'connected' | 'declined' | 'unavailable' | 'timeout' | 'cancelled' | null;
       integrationId?: string;
       live?: boolean;
+      /** Connected: when the chat gets its tools (older PCs: from `live` only). */
+      when?: 'now' | 'next-message' | 'next-chat';
     }
   | { kind: 'control'; key: string; at: string; command: CommandDto }
   /** "Thought for 2s": how long Claude thought before its next step (never the thinking itself). */
@@ -542,6 +544,8 @@ export function buildChat(
         const integrationId = str(p['integrationId']);
         if (integrationId) item.integrationId = integrationId;
         if (typeof p['live'] === 'boolean') item.live = p['live'];
+        if (p['when'] === 'now' || p['when'] === 'next-message' || p['when'] === 'next-chat')
+          item.when = p['when'];
         break;
       }
       case 'agent.permission.requested': {

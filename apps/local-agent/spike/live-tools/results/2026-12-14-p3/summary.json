@@ -1,0 +1,320 @@
+{
+  "claude": {
+    "status": "NOT RUN",
+    "reason": "no runs"
+  },
+  "codex": {
+    "version": "codex-cli 0.172.0",
+    "runs": [
+      {
+        "run": "codex-reload-close-1",
+        "case": "reload-close",
+        "R1": null,
+        "R2onNotify": null,
+        "R2nextTurn": null,
+        "R3": true,
+        "R4": true,
+        "R5": true,
+        "reload": "thread/unsubscribe: unsubscribed, then thread/resume (same app-server process)",
+        "reply2": "ECHO-59285c56-vf32be0 CODE-A3B2",
+        "permissionAsks": [
+          "mcpServer/elicitation/request pa_connected"
+        ],
+        "tokens": {
+          "input": 90132,
+          "cached": 84608,
+          "output": 124
+        },
+        "error": null
+      },
+      {
+        "run": "codex-reload-close-2",
+        "case": "reload-close",
+        "R1": null,
+        "R2onNotify": null,
+        "R2nextTurn": null,
+        "R3": true,
+        "R4": true,
+        "R5": true,
+        "reload": "thread/unsubscribe: unsubscribed, then thread/resume (same app-server process)",
+        "reply2": "ECHO-b58a388a-v466fcd CODE-4343",
+        "permissionAsks": [
+          "mcpServer/elicitation/request pa_connected"
+        ],
+        "tokens": {
+          "input": 90136,
+          "cached": 72576,
+          "output": 113
+        },
+        "error": null
+      },
+      {
+        "run": "codex-reload-close-3",
+        "case": "reload-close",
+        "R1": null,
+        "R2onNotify": null,
+        "R2nextTurn": null,
+        "R3": true,
+        "R4": true,
+        "R5": true,
+        "reload": "thread/unsubscribe: unsubscribed, then thread/resume (same app-server process)",
+        "reply2": "ECHO-279fdfd8-v35e11d CODE-524A",
+        "permissionAsks": [
+          "mcpServer/elicitation/request pa_connected"
+        ],
+        "tokens": {
+          "input": 71249,
+          "cached": 60288,
+          "output": 100
+        },
+        "error": null
+      },
+      {
+        "run": "codex-reload-same-1",
+        "case": "reload-same",
+        "R1": null,
+        "R2onNotify": null,
+        "R2nextTurn": null,
+        "R3": false,
+        "R4": false,
+        "R5": true,
+        "reload": "thread/resume (same app-server process)",
+        "reply2": "NO_TOOL CODE-09A0",
+        "permissionAsks": [],
+        "tokens": {
+          "input": 54231,
+          "cached": 49152,
+          "output": 83
+        },
+        "error": null
+      },
+      {
+        "run": "codex-reload-same-2",
+        "case": "reload-same",
+        "R1": null,
+        "R2onNotify": null,
+        "R2nextTurn": null,
+        "R3": false,
+        "R4": false,
+        "R5": true,
+        "reload": "thread/resume (same app-server process)",
+        "reply2": "NO_TOOL CODE-8D41",
+        "permissionAsks": [],
+        "tokens": {
+          "input": 54222,
+          "cached": 30720,
+          "output": 82
+        },
+        "error": null
+      },
+      {
+        "run": "codex-reload-same-3",
+        "case": "reload-same",
+        "R1": null,
+        "R2onNotify": null,
+        "R2nextTurn": null,
+        "R3": false,
+        "R4": false,
+        "R5": true,
+        "reload": "thread/resume (same app-server process)",
+        "reply2": "NO_TOOL CODE-0D33",
+        "permissionAsks": [],
+        "tokens": {
+          "input": 35547,
+          "cached": 27904,
+          "output": 98
+        },
+        "error": null
+      }
+    ]
+  },
+  "antigravity": {
+    "status": "NOT RUN",
+    "reason": "no runs"
+  },
+  "opencode": {
+    "status": "NOT RUN",
+    "reason": "no runs"
+  },
+  "copilot": {
+    "version": "copilot 1.0.125 (agentInfo)",
+    "runs": [
+      {
+        "run": "copilot-reload-close-1",
+        "case": "reload-close",
+        "R1": null,
+        "R2onNotify": null,
+        "R2nextTurn": null,
+        "R3": true,
+        "R4": true,
+        "R5": true,
+        "reload": "session/close, then session/load (same ACP process)",
+        "reply2": "ECHO-a3a6db01-v1e8de8 CODE-380C",
+        "permissionAsks": [
+          "session/request_permission {\"toolCallId\":\"call_wg34KyHebnr4DnjZVoroGIjF\",\"title\":\"spike_echo_37c6d8\",\"kind\":\"other\",\"status\":\"pending\",\"rawInput\":{"
+        ],
+        "tokens": {
+          "input": 52012,
+          "cached": 20992,
+          "output": 59
+        },
+        "error": null
+      },
+      {
+        "run": "copilot-reload-close-2",
+        "case": "reload-close",
+        "R1": null,
+        "R2onNotify": null,
+        "R2nextTurn": null,
+        "R3": true,
+        "R4": true,
+        "R5": true,
+        "reload": "session/close, then session/load (same ACP process)",
+        "reply2": "ECHO-33110d4c-v93f803\nCODE-AC4E",
+        "permissionAsks": [
+          "session/request_permission {\"toolCallId\":\"call_Y2BvupaWpXewHRZBgrzIUL6U\",\"title\":\"spike_echo_058f39\",\"kind\":\"other\",\"status\":\"pending\",\"rawInput\":{"
+        ],
+        "tokens": {
+          "input": 51991,
+          "cached": 24064,
+          "output": 55
+        },
+        "error": null
+      },
+      {
+        "run": "copilot-reload-close-3",
+        "case": "reload-close",
+        "R1": null,
+        "R2onNotify": null,
+        "R2nextTurn": null,
+        "R3": true,
+        "R4": true,
+        "R5": true,
+        "reload": "session/close, then session/load (same ACP process)",
+        "reply2": "ECHO-64d76638-v8995fb CODE-0D26",
+        "permissionAsks": [
+          "session/request_permission {\"toolCallId\":\"call_tcl8HhsrP2qYVaYWCDzZzvgu\",\"title\":\"spike_echo_56ddbb\",\"kind\":\"other\",\"status\":\"pending\",\"rawInput\":{"
+        ],
+        "tokens": {
+          "input": 52098,
+          "cached": 26112,
+          "output": 221
+        },
+        "error": null
+      },
+      {
+        "run": "copilot-reload-same-1",
+        "case": "reload-same",
+        "R1": null,
+        "R2onNotify": null,
+        "R2nextTurn": null,
+        "R3": false,
+        "R4": false,
+        "R5": false,
+        "reload": null,
+        "reply2": "",
+        "permissionAsks": [],
+        "tokens": {
+          "input": 17172,
+          "cached": 6656,
+          "output": 5
+        },
+        "error": "Session f42a217a-74b3-4536-ae2f-b346c9aa22b9 is already loaded"
+      },
+      {
+        "run": "copilot-reload-same-2",
+        "case": "reload-same",
+        "R1": null,
+        "R2onNotify": null,
+        "R2nextTurn": null,
+        "R3": false,
+        "R4": false,
+        "R5": false,
+        "reload": null,
+        "reply2": "",
+        "permissionAsks": [],
+        "tokens": {
+          "input": 17175,
+          "cached": 1536,
+          "output": 5
+        },
+        "error": "Session 82fd850f-8fb6-411a-98a7-5d11858b4bd9 is already loaded"
+      },
+      {
+        "run": "copilot-reload-same-3",
+        "case": "reload-same",
+        "R1": null,
+        "R2onNotify": null,
+        "R2nextTurn": null,
+        "R3": false,
+        "R4": false,
+        "R5": false,
+        "reload": null,
+        "reply2": "",
+        "permissionAsks": [],
+        "tokens": {
+          "input": 17165,
+          "cached": 0,
+          "output": 5
+        },
+        "error": "Session 14813a41-58d3-4560-ab5d-f7429d704f28 is already loaded"
+      }
+    ]
+  },
+  "cursor": {
+    "version": "cursor ? (agentInfo)",
+    "runs": [
+      {
+        "run": "cursor-reload-same-1",
+        "case": "reload-same",
+        "R1": null,
+        "R2onNotify": null,
+        "R2nextTurn": null,
+        "R3": true,
+        "R4": true,
+        "R5": true,
+        "reload": "session/load (same ACP process)",
+        "reply2": "I'll check the spike echo tool schema, then call it with your value.ECHO-0f8e4a1d-v5e6332 CODE-1A05",
+        "permissionAsks": [
+          "session/request_permission {\"toolCallId\":\"call-ae051ea5-d0e8-4662-88b3-1d57aa2168fc-1\\nfc_e34a188b-9d4a-9e98-9279-d4ed9d97b2c0_0\",\"title\":\"pa_conne"
+        ],
+        "tokens": null,
+        "error": null
+      },
+      {
+        "run": "cursor-reload-same-2",
+        "case": "reload-same",
+        "R1": null,
+        "R2onNotify": null,
+        "R2nextTurn": null,
+        "R3": true,
+        "R4": true,
+        "R5": true,
+        "reload": "session/load (same ACP process)",
+        "reply2": "The tool is listed under `pa_connected`. I'll inspect its schema, then call it once with the given value.ECHO-efea6861-v84ad42 CODE-DC70",
+        "permissionAsks": [
+          "session/request_permission {\"toolCallId\":\"call-5f3090f7-df79-4037-b3a2-07dde034296b-1\\nfc_b6937eb4-8f52-977a-a060-1fd7acc87c90_0\",\"title\":\"pa_conne"
+        ],
+        "tokens": null,
+        "error": null
+      },
+      {
+        "run": "cursor-reload-same-3",
+        "case": "reload-same",
+        "R1": null,
+        "R2onNotify": null,
+        "R2nextTurn": null,
+        "R3": true,
+        "R4": true,
+        "R5": true,
+        "reload": "session/load (same ACP process)",
+        "reply2": "I'll check the `spike_echo_6cec8f` schema, then call it once with that value.ECHO-bae925fb-ve8ce97 CODE-8964",
+        "permissionAsks": [
+          "session/request_permission {\"toolCallId\":\"call-05be5aa0-5c8d-4ad7-98e7-3d532078a4da-1\\nfc_4c2b4b6f-72ff-92a1-bfe4-762c0a25dc37_0\",\"title\":\"pa_conne"
+        ],
+        "tokens": null,
+        "error": null
+      }
+    ]
+  }
+}

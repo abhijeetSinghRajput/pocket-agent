@@ -1,0 +1,73 @@
+{
+  "agent": "codex",
+  "where": "codex-cli 0.172.0",
+  "status": "RUN",
+  "results": [
+    {
+      "agent": "codex",
+      "case": "reload-close",
+      "rep": 1,
+      "dir": "C:\\Users\\user\\Desktop\\hobby\\pa-p2\\apps\\local-agent\\spike\\live-tools\\results\\2026-12-14-p3\\codex-reload-close-1",
+      "reply1": "OK",
+      "reply2": "ECHO-59285c56-vf32be0 CODE-A3B2",
+      "sessionBefore": "01a2757c-3853-7173-9697-e201cd70edee",
+      "reload": "thread/unsubscribe: unsubscribed, then thread/resume (same app-server process)",
+      "sessionAfter": "01a2757c-3853-7173-9697-e201cd70edee",
+      "version": "codex-cli 0.172.0",
+      "R1_listChangedSent": null,
+      "R2_relisted": null,
+      "R3_executed": true,
+      "R4_inReply": true,
+      "R5_sameChat": true,
+      "listsOnlyGrew": true,
+      "permissionAsks": [
+        "mcpServer/elicitation/request pa_connected"
+      ],
+      "serverStarts": 2
+    },
+    {
+      "agent": "codex",
+      "case": "reload-close",
+      "rep": 2,
+      "dir": "C:\\Users\\user\\Desktop\\hobby\\pa-p2\\apps\\local-agent\\spike\\live-tools\\results\\2026-12-14-p3\\codex-reload-close-2",
+      "reply1": "OK",
+      "reply2": "ECHO-b58a388a-v466fcd CODE-4343",
+      "sessionBefore": "01a2757c-77ce-7610-89d4-5f2b37850941",
+      "reload": "thread/unsubscribe: unsubscribed, then thread/resume (same app-server process)",
+      "sessionAfter": "01a2757c-77ce-7610-89d4-5f2b37850941",
+      "version": "codex-cli 0.172.0",
+      "R1_listChangedSent": null,
+      "R2_relisted": null,
+      "R3_executed": true,
+      "R4_inReply": true,
+      "R5_sameChat": true,
+      "listsOnlyGrew": true,
+      "permissionAsks": [
+        "mcpServer/elicitation/request pa_connected"
+      ],
+      "serverStarts": 2
+    },
+    {
+      "agent": "codex",
+      "case": "reload-close",
+      "rep": 3,
+      "dir": "C:\\Users\\user\\Desktop\\hobby\\pa-p2\\apps\\local-agent\\spike\\live-tools\\results\\2026-12-14-p3\\codex-reload-close-3",
+      "reply1": "OK",
+      "reply2": "ECHO-279fdfd8-v35e11d CODE-524A",
+      "sessionBefore": "01a2757c-c7c4-7b90-bc95-ba45ca005777",
+      "reload": "thread/unsubscribe: unsubscribed, then thread/resume (same app-server process)",
+      "sessionAfter": "01a2757c-c7c4-7b90-bc95-ba45ca005777",
+      "version": "codex-cli 0.172.0",
+      "R1_listChangedSent": null,
+      "R2_relisted": null,
+      "R3_executed": true,
+      "R4_inReply": true,
+      "R5_sameChat": true,
+      "listsOnlyGrew": true,
+      "permissionAsks": [
+        "mcpServer/elicitation/request pa_connected"
+      ],
+      "serverStarts": 2
+    }
+  ]
+}

@@ -16,7 +16,12 @@ import { SessionRefs } from '../src/integrations/phone-approver.js';
 type Ev = { sessionId: string; type: string; payload: Record<string, unknown> };
 
 function setup(
-  opts: { supported?: boolean; usable?: Array<{ id: string; name: string }>; waitMs?: number } = {},
+  opts: {
+    supported?: boolean;
+    usable?: Array<{ id: string; name: string }>;
+    waitMs?: number;
+    reload?: (agent: string, sessionId: string) => boolean;
+  } = {},
 ) {
   const refs = new SessionRefs();
   const events: Ev[] = [];
@@ -49,6 +54,7 @@ function setup(
         { id: 'cal_b', name: 'Google Calendar' },
       ],
     waitMs: opts.waitMs ?? 60_000,
+    ...(opts.reload ? { reload: opts.reload } : {}),
   });
   return { c, refs, events, bridgeCalls };
 }
@@ -148,6 +154,27 @@ describe('pocket_agent: suggest_connector', () => {
     s.c.answer({ requestId, outcome: 'connected', integrationId: 'cal_b' });
     expect(textOf(await reply)).toMatch(/next chat/);
     expect(s.events.at(-1)?.payload).toMatchObject({ outcome: 'connected', live: false });
+    expect(s.c.version(ref)).toBe(0);
+  });
+
+  it('a reloading agent (Codex) gets the tools before the next message; the chat is marked for it', async () => {
+    const marked: string[] = [];
+    const s = setup({
+      reload: (agent, id) => {
+        marked.push(`${agent}:${id}`);
+        return true;
+      },
+    });
+    const ref = s.refs.create('codex', 'chat-7');
+    const { reply, requestId } = await asking(s, 'codex', ref, 'Google Calendar');
+    s.c.answer({ requestId, outcome: 'connected', integrationId: 'cal_b' });
+    expect(textOf(await reply)).toMatch(/before the user's next message/);
+    expect(marked).toEqual(['codex:chat-7']);
+    expect(s.events.at(-1)?.payload).toMatchObject({
+      outcome: 'connected',
+      live: false,
+      when: 'next-message',
+    });
     expect(s.c.version(ref)).toBe(0);
   });
 

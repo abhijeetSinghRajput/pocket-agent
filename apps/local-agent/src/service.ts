@@ -474,6 +474,15 @@ export class AgentService {
       supported: () => this.connectOnServer,
       bridge: (id, agent, msg, signal, ref) => this.integrations.handleBridge(id, agent, msg, signal, ref),
       usable: (agent) => this.integrations.forAgent(agent).map((c) => ({ id: c.id, name: c.name })),
+      // Agents that take a new connection by reloading the chat before its next message (P3).
+      reload: (agent, sessionId) =>
+        agent === 'codex'
+          ? this.codex.reloadServers(sessionId)
+          : agent === 'cursor'
+            ? this.cursor.reloadServers(sessionId)
+            : agent === 'copilot'
+              ? this.copilot.reloadServers(sessionId)
+              : false,
       log: opts.log,
     });
     const chatServers = new AgentIntegrations(

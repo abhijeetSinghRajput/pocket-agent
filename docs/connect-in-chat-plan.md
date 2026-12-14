@@ -280,5 +280,34 @@ release).
 
 ## P3
 
-- Agents whose mode is `next-turn-reload` or `none`: the reload before the next message, and how the chat says so.
-- The same card on the web.
+### Reload before the next message (Codex, Cursor, Copilot): evidence first
+
+Pocket Agent runs one Codex app-server for all Codex chats, and one ACP process per ACP agent, so a reload must
+happen in that same process. The first spike only reloaded in a new process. Batch `2026-12-14-p3` (3 runs each):
+
+| Agent | Same process, as is | R3 | Same process, unloaded first | R3 | R5 |
+| --- | --- | --- | --- | --- | --- |
+| Codex 0.172.0 | `thread/resume` (accepted, new config ignored) | 0/3 | `thread/unsubscribe` → `thread/resume` | **3/3** | 3/3 |
+| Cursor 2026.11.22 | `session/load` | **3/3** | – | – | 3/3 |
+| Copilot 1.0.125 | `session/load` ("already loaded") | 0/3 | `session/close` → `session/load` | **3/3** | 3/3 |
+
+### As built (PC 3.13.0, not released yet)
+
+- `suggest_connector` tells reload agents their tools arrive with the user's next message
+  (`agent.connector.resolved.when = next-message`). The card says so; it says `now` / `next-chat` for the others.
+- The runtime marks the chat (`reloadServers`). Before the next turn it rebuilds the chat's servers under the same
+  reference (`AgentIntegrations.refresh`, so its chat approvals stay) and reloads:
+  - Codex: `thread/unsubscribe`, then `thread/resume` with the new config.
+  - Cursor: `session/load`.
+  - Copilot: `session/close`, then `session/load`. Per profile: `reload: 'load' | 'close-load'`.
+- During an ACP reload, the history the agent replays is ignored. The chat's model and mode are sent again
+  afterwards.
+- A failed reload opens the chat again with the servers it had (never left unloaded), says so in the chat, and the
+  message still runs.
+- Antigravity has no reload (pending its isolated test); OpenCode and Claude Code stay live.
+
+### Still to do
+
+- PC offline check of P2 (pending, manual).
+- Antigravity: an isolated test mode, with phone routing off.
+- The web connector card, once Android is stable.

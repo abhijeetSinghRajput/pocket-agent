@@ -35,7 +35,7 @@ import { spawnOpencodeAcp } from '../../src/providers/opencode/sessions.js';
 
 type Json = Record<string, unknown>;
 type Agent = 'claude' | 'codex' | 'opencode' | 'copilot' | 'cursor' | 'antigravity';
-type Case = 'positive' | 'negative' | 'live' | 'fallback';
+type Case = 'positive' | 'negative' | 'live' | 'fallback' | 'reload-same' | 'reload-close';
 
 const HERE = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'));
 const SERVER = path.join(HERE, 'server.mjs');
@@ -43,6 +43,8 @@ const RESULTS = path.join(HERE, 'results');
 const TURN_MS = 5 * 60_000;
 const hex = (n: number) => randomBytes(n).toString('hex');
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** One line as each step starts, so a long run shows where it is. */
+const progress = (msg: string) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${msg}`);
 
 // ─── one run's files ──────────────────────────────────────────────────────────
 
@@ -124,7 +126,8 @@ interface Driver {
   start(servers: McpServerSpec[]): Promise<string>;
   prompt(text: string): Promise<string>;
   /** Fallback: the same conversation reopened with these servers (ACP session/load, Codex resume). */
-  reload?(servers: McpServerSpec[]): Promise<{ sessionId: string; method: string }>;
+  /** `same`: in the process already running (as Pocket Agent's one app-server / ACP process serves every chat). */
+  reload?(servers: McpServerSpec[], same?: boolean | 'close'): Promise<{ sessionId: string; method: string }>;
   /** Fallback (Claude): replace the dynamic server set in the running session. */
   setServers?(servers: McpServerSpec[]): Promise<unknown>;
   close(): Promise<void>;
@@ -266,11 +269,19 @@ function codexDriver(run: Run): Driver {
       });
       return reply;
     },
-    async reload(servers) {
-      client?.close();
-      await sleep(500);
-      client = await connect();
-      const r = await client.request<{ thread: { id: string } }>('thread/resume', {
+    async reload(servers, same = false) {
+      if (!same) {
+        client?.close();
+        await sleep(500);
+        client = await connect();
+      }
+      let unsub = '';
+      if (same === 'close') {
+        const u = await client!.request<{ status?: string }>('thread/unsubscribe', { threadId });
+        unsub = `thread/unsubscribe: ${String(u?.status)}, then `;
+        run.log('unsubscribe', u);
+      }
+      const r = await client!.request<{ thread: { id: string } }>('thread/resume', {
         threadId,
         cwd: run.cwd,
         approvalPolicy: 'on-request',
@@ -279,7 +290,10 @@ function codexDriver(run: Run): Driver {
         excludeTurns: true,
       });
       threadId = r.thread.id;
-      return { sessionId: threadId, method: 'thread/resume (new app-server process)' };
+      return {
+        sessionId: threadId,
+        method: `${unsub}${same ? 'thread/resume (same app-server process)' : 'thread/resume (new app-server process)'}`,
+      };
     },
     async close() {
       client?.close();
@@ -360,7 +374,26 @@ function acpDriver(run: Run, agent: keyof typeof ACP): Driver {
       run.log('stopReason', r?.stopReason);
       return chunks.join('');
     },
-    async reload(servers) {
+    async reload(servers, same = false) {
+      if (same) {
+        // The running ACP process, the session still loaded in it: no session/resume fallback here.
+        let closed = '';
+        if (same === 'close') {
+          await client!.request('session/close', { sessionId }, 60_000);
+          closed = 'session/close, then ';
+        }
+        loading = true;
+        try {
+          await client!.request(
+            'session/load',
+            { sessionId, cwd: run.cwd, mcpServers: acpServers(servers) },
+            120_000,
+          );
+          return { sessionId, method: `${closed}session/load (same ACP process)` };
+        } finally {
+          loading = false;
+        }
+      }
       client?.close();
       await sleep(800);
       client = await connect();
@@ -528,6 +561,7 @@ async function runCase(batch: string, agent: Agent, kase: Case, rep: number): Pr
   run.log('plan', { agent, kase, rep, tool, value, word, secret: run.secret, t1, t2 });
 
   const d = driver(agent, run);
+  progress(`${agent} ${kase} ${rep}: starting (turn 1)`);
   const r: Partial<Result> = { agent, case: kase, rep, dir: run.dir, reply1: '', reply2: '' };
   let t2At = 0;
   try {
@@ -546,6 +580,13 @@ async function runCase(batch: string, agent: Agent, kase: Case, rep: number): Pr
       addTool(run, tool);
       await sleep(3000); // the server reads its control file every 150 ms; time for the agent to re-list
     }
+    if (kase === 'reload-same' || kase === 'reload-close') {
+      progress(`${agent} ${kase} ${rep}: reloading with the new server`);
+      r.reload = (
+        await d.reload!([spec(run, 'pa_connected', [tool])], kase === 'reload-close' ? 'close' : true)
+      ).method;
+      await sleep(1500);
+    }
     if (kase === 'fallback') {
       if (agent === 'claude') {
         // Claude's own fallback: replace the dynamic set, keeping pa_base, adding a server that has the tool.
@@ -559,6 +600,7 @@ async function runCase(batch: string, agent: Agent, kase: Case, rep: number): Pr
       }
       await sleep(1500);
     }
+    progress(`${agent} ${kase} ${rep}: turn 2 (ask for the tool)`);
     t2At = Date.now();
     r.reply2 = await d.prompt(t2);
     r.sessionAfter = (d as unknown as { sessionId: string }).sessionId;

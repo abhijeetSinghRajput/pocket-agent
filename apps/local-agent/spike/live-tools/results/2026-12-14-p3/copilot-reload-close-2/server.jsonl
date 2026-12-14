@@ -1,0 +1,24 @@
+{"t":1797267790594,"server":"pa_connected","pid":35232,"ev":"started","initial":[]}
+{"t":1797267790598,"server":"pa_connected","pid":35232,"ev":"in","msg":{"jsonrpc":"2.0","id":0,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"copilot-cli","version":"1.0.125"},"io.modelcontextprotocol/clientCapabilities":{"sampling":{}}}}}}
+{"t":1797267790600,"server":"pa_connected","pid":35232,"ev":"out","msg":{"jsonrpc":"2.0","id":0,"error":{"code":-32601,"message":"Method not found: server/discover"}}}
+{"t":1797267790611,"server":"pa_connected","pid":35232,"ev":"in","msg":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"sampling":{}},"clientInfo":{"name":"copilot-cli","version":"1.0.125"}}}}
+{"t":1797267790612,"server":"pa_connected","pid":35232,"ev":"initialize","clientInfo":{"name":"copilot-cli","version":"1.0.125"},"protocolVersion":"2025-11-25","capabilities":{"sampling":{}}}
+{"t":1797267790613,"server":"pa_connected","pid":35232,"ev":"out","msg":{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"spike-pa_connected","version":"0"}}}}
+{"t":1797267790614,"server":"pa_connected","pid":35232,"ev":"in","msg":{"jsonrpc":"2.0","method":"notifications/initialized"}}
+{"t":1797267790615,"server":"pa_connected","pid":35232,"ev":"in","msg":{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"_meta":{"progressToken":0}}}}
+{"t":1797267790615,"server":"pa_connected","pid":35232,"ev":"tools_list","names":[]}
+{"t":1797267790616,"server":"pa_connected","pid":35232,"ev":"out","msg":{"jsonrpc":"2.0","id":2,"result":{"tools":[]}}}
+{"t":1797267803291,"server":"pa_connected","pid":22632,"ev":"tool_added","tool":"spike_echo_058f39","why":"initial","all":["spike_echo_058f39"]}
+{"t":1797267803296,"server":"pa_connected","pid":22632,"ev":"started","initial":["spike_echo_058f39"]}
+{"t":1797267803300,"server":"pa_connected","pid":22632,"ev":"in","msg":{"jsonrpc":"2.0","id":0,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"copilot-cli","version":"1.0.125"},"io.modelcontextprotocol/clientCapabilities":{"sampling":{}}}}}}
+{"t":1797267803301,"server":"pa_connected","pid":22632,"ev":"out","msg":{"jsonrpc":"2.0","id":0,"error":{"code":-32601,"message":"Method not found: server/discover"}}}
+{"t":1797267803307,"server":"pa_connected","pid":22632,"ev":"in","msg":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"sampling":{}},"clientInfo":{"name":"copilot-cli","version":"1.0.125"}}}}
+{"t":1797267803308,"server":"pa_connected","pid":22632,"ev":"initialize","clientInfo":{"name":"copilot-cli","version":"1.0.125"},"protocolVersion":"2025-11-25","capabilities":{"sampling":{}}}
+{"t":1797267803311,"server":"pa_connected","pid":22632,"ev":"out","msg":{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"spike-pa_connected","version":"0"}}}}
+{"t":1797267803313,"server":"pa_connected","pid":22632,"ev":"in","msg":{"jsonrpc":"2.0","method":"notifications/initialized"}}
+{"t":1797267803314,"server":"pa_connected","pid":22632,"ev":"in","msg":{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"_meta":{"progressToken":0}}}}
+{"t":1797267803315,"server":"pa_connected","pid":22632,"ev":"tools_list","names":["spike_echo_058f39"]}
+{"t":1797267803315,"server":"pa_connected","pid":22632,"ev":"out","msg":{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"spike_echo_058f39","description":"Spike test tool. Returns the given value with a token.","inputSchema":{"type":"object","properties":{"value":{"type":"string"}},"required":["value"]}}]}}}
+{"t":1797267812083,"server":"pa_connected","pid":22632,"ev":"in","msg":{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"_meta":{"com.github.copilot/toolCallId":"call_Y2BvupaWpXewHRZBgrzIUL6U","com.github.copilot/turnId":"acp-6f56451a8b27485b8b90e3707b877df5-1","progressToken":1},"arguments":{"value":"v93f803"},"name":"spike_echo_058f39"}}}
+{"t":1797267812084,"server":"pa_connected","pid":22632,"ev":"tools_call","tool":"spike_echo_058f39","args":{"value":"v93f803"},"returned":"ECHO-33110d4c-v93f803"}
+{"t":1797267812084,"server":"pa_connected","pid":22632,"ev":"out","msg":{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"ECHO-33110d4c-v93f803"}]}}}

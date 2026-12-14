@@ -1,0 +1,73 @@
+{
+  "agent": "copilot",
+  "where": "GitHub Copilot CLI 1.0.125.",
+  "status": "RUN",
+  "results": [
+    {
+      "agent": "copilot",
+      "case": "reload-close",
+      "rep": 1,
+      "dir": "C:\\Users\\user\\Desktop\\hobby\\pa-p2\\apps\\local-agent\\spike\\live-tools\\results\\2026-12-14-p3\\copilot-reload-close-1",
+      "reply1": "OK",
+      "reply2": "ECHO-a3a6db01-v1e8de8 CODE-380C",
+      "sessionBefore": "867db27e-609d-473c-af84-57fff91e6a20",
+      "reload": "session/close, then session/load (same ACP process)",
+      "sessionAfter": "867db27e-609d-473c-af84-57fff91e6a20",
+      "version": "copilot 1.0.125 (agentInfo)",
+      "R1_listChangedSent": null,
+      "R2_relisted": null,
+      "R3_executed": true,
+      "R4_inReply": true,
+      "R5_sameChat": true,
+      "listsOnlyGrew": true,
+      "permissionAsks": [
+        "session/request_permission {\"toolCallId\":\"call_wg34KyHebnr4DnjZVoroGIjF\",\"title\":\"spike_echo_37c6d8\",\"kind\":\"other\",\"status\":\"pending\",\"rawInput\":{"
+      ],
+      "serverStarts": 2
+    },
+    {
+      "agent": "copilot",
+      "case": "reload-close",
+      "rep": 2,
+      "dir": "C:\\Users\\user\\Desktop\\hobby\\pa-p2\\apps\\local-agent\\spike\\live-tools\\results\\2026-12-14-p3\\copilot-reload-close-2",
+      "reply1": "OK",
+      "reply2": "ECHO-33110d4c-v93f803\nCODE-AC4E",
+      "sessionBefore": "b79db645-60e2-4208-b72c-eebc8efd522f",
+      "reload": "session/close, then session/load (same ACP process)",
+      "sessionAfter": "b79db645-60e2-4208-b72c-eebc8efd522f",
+      "version": "copilot 1.0.125 (agentInfo)",
+      "R1_listChangedSent": null,
+      "R2_relisted": null,
+      "R3_executed": true,
+      "R4_inReply": true,
+      "R5_sameChat": true,
+      "listsOnlyGrew": true,
+      "permissionAsks": [
+        "session/request_permission {\"toolCallId\":\"call_Y2BvupaWpXewHRZBgrzIUL6U\",\"title\":\"spike_echo_058f39\",\"kind\":\"other\",\"status\":\"pending\",\"rawInput\":{"
+      ],
+      "serverStarts": 2
+    },
+    {
+      "agent": "copilot",
+      "case": "reload-close",
+      "rep": 3,
+      "dir": "C:\\Users\\user\\Desktop\\hobby\\pa-p2\\apps\\local-agent\\spike\\live-tools\\results\\2026-12-14-p3\\copilot-reload-close-3",
+      "reply1": "OK",
+      "reply2": "ECHO-64d76638-v8995fb CODE-0D26",
+      "sessionBefore": "a2c24caa-f201-4012-81e5-b6b79a94e371",
+      "reload": "session/close, then session/load (same ACP process)",
+      "sessionAfter": "a2c24caa-f201-4012-81e5-b6b79a94e371",
+      "version": "copilot 1.0.125 (agentInfo)",
+      "R1_listChangedSent": null,
+      "R2_relisted": null,
+      "R3_executed": true,
+      "R4_inReply": true,
+      "R5_sameChat": true,
+      "listsOnlyGrew": true,
+      "permissionAsks": [
+        "session/request_permission {\"toolCallId\":\"call_tcl8HhsrP2qYVaYWCDzZzvgu\",\"title\":\"spike_echo_56ddbb\",\"kind\":\"other\",\"status\":\"pending\",\"rawInput\":{"
+      ],
+      "serverStarts": 2
+    }
+  ]
+}

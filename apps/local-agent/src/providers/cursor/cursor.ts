@@ -54,6 +54,8 @@ export const CURSOR_PROFILE: AcpProfile = {
   name: 'Cursor',
   // Cursor reopens a chat by loading it (the history it replays is dropped: the phone has it).
   resume: 'load',
+  // session/load on its loaded session takes the new servers (P3 spike 2026-12-14, 3/3).
+  reload: 'load',
   mode: (sessionId, mode) => [
     { method: 'session/set_mode', params: { sessionId, modeId: mode === 'plan' ? 'plan' : 'agent' } },
   ],

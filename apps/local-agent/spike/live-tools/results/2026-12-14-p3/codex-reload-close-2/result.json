@@ -1,0 +1,22 @@
+{
+  "agent": "codex",
+  "case": "reload-close",
+  "rep": 2,
+  "dir": "C:\\Users\\user\\Desktop\\hobby\\pa-p2\\apps\\local-agent\\spike\\live-tools\\results\\2026-12-14-p3\\codex-reload-close-2",
+  "reply1": "OK",
+  "reply2": "ECHO-b58a388a-v466fcd CODE-4343",
+  "sessionBefore": "01a2757c-77ce-7610-89d4-5f2b37850941",
+  "reload": "thread/unsubscribe: unsubscribed, then thread/resume (same app-server process)",
+  "sessionAfter": "01a2757c-77ce-7610-89d4-5f2b37850941",
+  "version": "codex-cli 0.172.0",
+  "R1_listChangedSent": null,
+  "R2_relisted": null,
+  "R3_executed": true,
+  "R4_inReply": true,
+  "R5_sameChat": true,
+  "listsOnlyGrew": true,
+  "permissionAsks": [
+    "mcpServer/elicitation/request pa_connected"
+  ],
+  "serverStarts": 2
+}

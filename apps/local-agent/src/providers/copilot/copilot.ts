@@ -41,6 +41,8 @@ export const COPILOT_PROFILE: AcpProfile = {
   name: 'Copilot',
   // Copilot reopens a chat by loading it (it has no resume without replay).
   resume: 'load',
+  // Its loaded session refuses session/load: it is closed first (P3 spike 2026-12-14, 3/3).
+  reload: 'close-load',
   mode: (sessionId, mode) =>
     mode === 'plan'
       ? [{ method: 'session/set_mode', params: { sessionId, modeId: `${MODE}plan` } }]

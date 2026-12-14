@@ -45,6 +45,11 @@ export const AgentConnectorResolved = defineEvent(
     integrationId: z.string().min(1).max(64).optional(),
     /** Connected: its tools could be added to this chat now (false: from the next chat). */
     live: z.boolean().optional(),
+    /**
+     * Connected: when this chat gets its tools. `now` (live), `next-message` (the chat is reloaded before the next
+     * message: Codex, Cursor, Copilot), `next-chat`. Older PCs send only `live`.
+     */
+    when: z.enum(['now', 'next-message', 'next-chat']).optional(),
   }),
 );
 

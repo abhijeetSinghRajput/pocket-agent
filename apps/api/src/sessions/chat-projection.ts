@@ -53,6 +53,9 @@ function canonicalTimeline(
     'agent.tool.completed',
     'agent.tool.failed',
     'agent.error',
+    // A Connect card, and its answer (the app folds the answer into the card).
+    'agent.connector.requested',
+    'agent.connector.resolved',
   ]);
   // What the chat draws as a row of its own (mirrors buildChat). Anything else must not split a run
   // of tool calls: a status change between two commands would show them as two "Ran 1 command" rows.

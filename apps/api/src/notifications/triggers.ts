@@ -173,10 +173,25 @@ export async function notifyFromEvents(ctx: NotifyServices, events: BackendToWeb
         if (held) continue;
         // Asked on the PC only: the phone hears about it too, and is told where to answer.
         const asked = await ctx.prisma.agentEvent.findFirst({
-          where: { sessionId: s.id, eventType: 'agent.permission.requested' },
+          where: {
+            sessionId: s.id,
+            eventType: { in: ['agent.permission.requested', 'agent.connector.requested'] },
+          },
           orderBy: { createdAt: 'desc' },
-          select: { payload: true },
+          select: { payload: true, eventType: true },
         });
+        // The agent asks to connect a service: answered in the app (the card in the chat), not on the PC.
+        if (asked?.eventType === 'agent.connector.requested') {
+          const need = (asked.payload as { need?: unknown } | null)?.need;
+          await notify(ctx, {
+            ...base,
+            category: 'permission_required',
+            title: `${agent} wants to connect ${typeof need === 'string' ? need.slice(0, 60) : 'a service'}`,
+            body: 'Tap to connect it.',
+            dedupeKey: `connect:${s.id}:${e.eventId}`,
+          });
+          continue;
+        }
         const tool = (asked?.payload as { toolName?: unknown } | undefined)?.toolName;
         await notify(ctx, {
           ...base,

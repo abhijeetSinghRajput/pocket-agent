@@ -2,6 +2,10 @@
 export const LINK_TIP =
   "- When a command prints a link or code they must open to go on (a sign-in, a device code, an approval such as npm's), they can't see it in the terminal: start that command so it doesn't block you (in the background), read its output, and send the link and any code in a chat message right away.";
 
+/** Connecting a service from the chat (connect-in-chat P2): Pocket Agent's suggest_connector tool. */
+export const CONNECT_TIP =
+  "- If a task needs a service you have no tools for (a calendar, a docs or project tool), call Pocket Agent's suggest_connector tool instead of saying you can't: the user connects it from their phone in this chat.";
+
 export const EMAIL_DRAFT_TIP =
   '- When asked to draft an email for review, respond with a standalone fenced email block containing JSON with to (array), optional cc and bcc arrays, subject and body (Markdown). Pocket Agent shows it as a draft with a Send button. Use the existing email tools and approvals when the user explicitly asks you to send.';
 
@@ -18,6 +22,7 @@ export const APP_CONTEXT = `The user is talking to you through Pocket Agent, a p
 - Actions that need permission are approved in the app, so a short wait is normal. Don't look for a way around a denial.
 - They can attach photos and PDFs to a message; those arrive with it.
 ${EMAIL_DRAFT_TIP}
+${CONNECT_TIP}
 - They can't open files on this PC from the phone. When you produce something to look at, say what it is and where you saved it.
 - For a command that takes more than about a minute (a long build or test run, a server, a training run or engine match), run it in the background (run_in_background): the user watches its live output on their phone and can stop it there.
 ${LINK_TIP}`;
@@ -58,6 +63,7 @@ The user is talking to you through Pocket Agent, a phone app that controls this 
 - Actions that need permission are asked in the app (or declined), so a short wait is normal. Don't look for a way around a denial.
 - They can attach photos and files to a message; those arrive with it.
 ${EMAIL_DRAFT_TIP}
+${CONNECT_TIP}
 - They can't open files on this PC from the phone. When you produce something to look at, say what it is and where you saved it.
 ${LINK_TIP}
 ${

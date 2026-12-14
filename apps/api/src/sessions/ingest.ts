@@ -51,8 +51,12 @@ function impliedStatus(msg: SessionEvent): AgentStatus | null {
     case 'agent.tool.failed':
     case 'agent.permission.resolved':
       return 'Running';
+    // The agent waits for a permission, or for the user to connect something (a card in the chat).
     case 'agent.permission.requested':
+    case 'agent.connector.requested':
       return 'WaitingForPermission';
+    case 'agent.connector.resolved':
+      return 'Running';
     case 'agent.session.ended':
       return 'Stopped';
     default:

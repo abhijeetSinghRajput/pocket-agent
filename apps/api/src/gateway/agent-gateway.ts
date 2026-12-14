@@ -8,6 +8,8 @@ import {
   INTEGRATIONS_V4_AGENT_VERSION,
   INTEGRATIONS_V4_FEATURE,
   CHAT_GRANTS_FEATURE,
+  CONNECT_REQUESTS_AGENT_VERSION,
+  CONNECT_REQUESTS_FEATURE,
   DRAFTS_AGENT_VERSION,
   REPLY_DRAFTS_FEATURE,
   GRANTS_AGENT_VERSION,
@@ -262,6 +264,10 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
                     // 3.9.0+ stream replies as they are written (agent.output.draft, relayed only).
                     ...(!versionBelow(msg.payload.agentVersion, DRAFTS_AGENT_VERSION)
                       ? [REPLY_DRAFTS_FEATURE]
+                      : []),
+                    // 3.12.0+ ask to connect a service from a chat (agent.connector.*, connector.answer).
+                    ...(!versionBelow(msg.payload.agentVersion, CONNECT_REQUESTS_AGENT_VERSION)
+                      ? [CONNECT_REQUESTS_FEATURE]
                       : []),
                   ],
                 }),

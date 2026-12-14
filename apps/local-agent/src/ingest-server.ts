@@ -33,6 +33,22 @@ export interface IngestHandlers {
     sessionRef?: string,
   ): Promise<object | null>;
   terminalBridge?(agent: string, message: Record<string, unknown>, sessionRef?: string): object | null;
+  /** Pocket Agent's own server (`pocket_agent`: suggest_connector) and the chat's `pa_connected`. */
+  connect?: {
+    message(
+      agent: string,
+      ref: string,
+      msg: Record<string, unknown>,
+      signal: AbortSignal,
+    ): Promise<object | null>;
+    connected(
+      agent: string,
+      ref: string,
+      msg: Record<string, unknown>,
+      signal: AbortSignal,
+    ): Promise<object | null>;
+    version(agent: string, ref: string): number;
+  };
   reloadIntegrations?(): Promise<void>;
   listIntegrations?(): Promise<unknown>;
   /** Chat approvals for `pocket-agent mcp grants` (memory of the running agent only). */
@@ -167,6 +183,26 @@ export class IngestServer {
         if (!/^[a-z][a-z0-9-]{1,31}$/.test(agent) || !/^[A-Za-z0-9_-]{8,64}$/.test(ref))
           return send(400, { error: 'valid agent and session reference required' });
         const out = this.handlers.terminalBridge(agent, await readJson(req), ref);
+        return out ? send(200, out) : send(204);
+      }
+      const own = /^\/(connect\/bridge|connected\/bridge|connected\/version)$/.exec(url.pathname);
+      if (own && this.handlers.connect) {
+        const agent = String(req.headers['x-pocket-agent-agent'] ?? '');
+        const ref = String(req.headers['x-pocket-agent-session'] ?? '');
+        if (!/^[a-z][a-z0-9-]{1,31}$/.test(agent) || !/^[A-Za-z0-9_-]{8,64}$/.test(ref))
+          return send(400, { error: 'valid agent and session reference required' });
+        if (own[1] === 'connected/version' && req.method === 'GET')
+          return send(200, { version: this.handlers.connect.version(agent, ref) });
+        if (req.method !== 'POST') return send(405, { error: 'method_not_allowed' });
+        const body = await readJson(req);
+        const abort = new AbortController();
+        res.on('close', () => {
+          if (!res.writableFinished) abort.abort();
+        });
+        const out =
+          own[1] === 'connect/bridge'
+            ? await this.handlers.connect.message(agent, ref, body, abort.signal)
+            : await this.handlers.connect.connected(agent, ref, body, abort.signal);
         return out ? send(200, out) : send(204);
       }
       if (req.method === 'POST' && mcp && this.handlers.mcp) {

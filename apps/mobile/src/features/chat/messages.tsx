@@ -101,6 +101,7 @@ import { MatchAnchor, SearchQuery, useMark } from '@/features/chat/search-mark';
 import { Markdown } from '@/features/chat/markdown';
 import { StreamingReply } from '@/features/chat/streaming-reply';
 import { useSentAnswers } from '@/features/approvals/answered';
+import { ConnectorRequestRow } from '@/features/chat/connector-request-card';
 import { EmailCard } from '@/features/chat/email-card';
 import { SelectTextSheet } from '@/features/chat/select-text-sheet';
 import { SentAttachments } from '@/features/chat/sent-attachments';
@@ -1499,6 +1500,8 @@ function RowContent({ row }: { row: Row }) {
       return <QuestionCard item={item} />;
     case 'permission':
       return <PermissionRow item={item} />;
+    case 'connector':
+      return <ConnectorRequestRow item={item} />;
     case 'control':
       return <Pill>{controlText(item.command, agent)}</Pill>;
     case 'notice':

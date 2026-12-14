@@ -1,5 +1,8 @@
 import { agentProduct } from '@pocket-agent/core';
 import {
+  BackendToAgent,
+  ConnectorAnswerRequest,
+  createEvent,
   attachmentLimit,
   CONFIGURE_AGENT_VERSION,
   GRANTS_AGENT_VERSION,
@@ -38,6 +41,8 @@ import {
 } from '../commands/service.js';
 import { requireTrustedOrigin, requireUser } from '../auth/session.js';
 import { limit } from '../context.js';
+import { pcOnline } from '../devices/ask-pc.js';
+import { CHANNELS } from '../realtime/bus.js';
 
 const IdParam = z.object({ id: z.uuid() });
 const Projects = z.array(z.object({ path: z.string() }));
@@ -313,6 +318,51 @@ export async function commandRoutes(app: FastifyInstance, ctx: Services): Promis
     sessionCommand(req, reply, 'session.stop', SessionControlRequest),
   );
   /** Ends the chat's MCP chat approvals: one (`grantId`) or all (docs/mcp-chat-grants-plan.md, G2). */
+  /**
+   * The user's answer to the agent's "Connect X?" card (connect-in-chat P2): relayed to the PC, which finishes the
+   * agent's suggest_connector call. Nothing is stored here; the PC reports the outcome in the chat
+   * (`agent.connector.resolved`).
+   */
+  app.post('/sessions/:id/connector-requests/:requestId', opts, async (req, reply) => {
+    const s = await ownedSession(req, reply);
+    if (!s) return;
+    const rid = z
+      .string()
+      .min(1)
+      .max(200)
+      .safeParse((req.params as { requestId?: unknown }).requestId);
+    if (!rid.success) return reply.code(404).send({ error: 'not_found' });
+    const body = parseBody(req, reply, ConnectorAnswerRequest.omit({ requestId: true }));
+    if (!body) return;
+    if (body.outcome === 'connected' && !body.integrationId)
+      return bad(reply, 'invalid_request', 'Say which connection was made.', 400);
+    const byRequest = { path: ['requestId'], equals: rid.data };
+    const asked = await ctx.prisma.agentEvent.findFirst({
+      where: { sessionId: s.id, eventType: 'agent.connector.requested', payload: byRequest },
+      select: { payload: true },
+    });
+    if (!asked) return reply.code(404).send({ error: 'not_found' });
+    const answered = await ctx.prisma.agentEvent.findFirst({
+      where: { sessionId: s.id, eventType: 'agent.connector.resolved', payload: byRequest },
+      select: { id: true },
+    });
+    if (answered) return bad(reply, 'already_answered', 'This request was already answered.');
+    const expiresAt = (asked.payload as { expiresAt?: unknown } | null)?.expiresAt;
+    if (typeof expiresAt === 'string' && Date.parse(expiresAt) < ctx.now().getTime())
+      return bad(reply, 'expired', 'The agent stopped waiting for this.');
+    if (!(await pcOnline(ctx, s.device)))
+      return bad(reply, 'device_offline', 'Your PC is offline, so the agent can’t be told right now.');
+    const frame = BackendToAgent.parse(
+      createEvent(
+        'connector.answer',
+        { requestId: rid.data, ...body },
+        { deviceId: s.deviceId, sessionId: s.externalSessionId },
+      ),
+    );
+    await ctx.bus.publish(CHANNELS.agentCommands, JSON.stringify({ deviceId: s.deviceId, frame }));
+    return reply.code(202).send({ ok: true });
+  });
+
   app.post('/sessions/:id/grants/revoke', opts, (req, reply) =>
     sessionCommand(req, reply, 'grants.revoke', RevokeGrantsRequest),
   );

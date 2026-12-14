@@ -7,6 +7,7 @@ import {
 } from './integrations.js';
 import { AttachmentRefs } from './attachments.js';
 import { SessionCapabilities } from './capabilities.js';
+import { AgentConnectorRequested, AgentConnectorResolved, ConnectorAnswer } from './connector-requests.js';
 import { defineEvent } from './envelope.js';
 import { ShellChunk, ShellInfo, ShellReadRequest, ShellReadResultPayload } from './shells.js';
 import { SUBAGENT_EVENTS_MAX, SUBAGENTS_MAX, SubagentEvent, SubagentInfo } from './subagents.js';
@@ -425,6 +426,8 @@ export const AgentToBackend = z.discriminatedUnion('eventType', [
   AgentTurnUsage,
   AgentWorkerUpdated,
   AgentGrantsUpdated,
+  AgentConnectorRequested,
+  AgentConnectorResolved,
   AgentSessionsSnapshot,
   CommandAck,
   DeviceSettings,
@@ -457,6 +460,8 @@ export const SESSION_SCOPED_EVENTS = new Set<AgentToBackend['eventType']>([
   'agent.turn.usage',
   'agent.worker.updated',
   'agent.grants.updated',
+  'agent.connector.requested',
+  'agent.connector.resolved',
 ]);
 
 // ───────────────────────────── Backend → Local Agent ─────────────────────────────
@@ -608,6 +613,7 @@ export const BackendToAgent = z.discriminatedUnion('eventType', [
   IntegrationRequest,
   ShellRead,
   ShellStop,
+  ConnectorAnswer,
 ]);
 export type BackendToAgent = z.infer<typeof BackendToAgent>;
 

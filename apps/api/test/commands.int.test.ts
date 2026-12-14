@@ -838,3 +838,86 @@ describe('MCP chat approvals (G2)', () => {
     s.agent.ws.close();
   });
 });
+
+describe('connector requests (connect-in-chat P2)', () => {
+  const ask = (
+    s: Awaited<ReturnType<typeof setup>>,
+    requestId: string,
+    expiresAt = new Date(Date.now() + 600_000),
+  ) =>
+    s.agent.send(
+      createEvent(
+        'agent.connector.requested',
+        {
+          requestId,
+          need: 'Google Calendar',
+          reason: 'To read your meetings',
+          expiresAt: expiresAt.toISOString(),
+        },
+        { sessionId: s.ext },
+      ),
+    );
+  const answer = (s: { session: { id: string }; cookie: string }, requestId: string, body: object) =>
+    post(`/sessions/${s.session.id}/connector-requests/${requestId}`, s.cookie, body);
+
+  it('relays the answer to the PC, once; the chat waits for the user meanwhile', async () => {
+    const s = await setup();
+    await ask(s, 'req-1');
+    await waitFor(
+      async () =>
+        (await t.ctx.prisma.agentSession.findUniqueOrThrow({ where: { id: s.session.id } })).status ===
+        'WaitingForPermission',
+    );
+
+    const bad = await answer(s, 'req-1', { outcome: 'connected' });
+    expect(bad.statusCode).toBe(400);
+
+    const res = await answer(s, 'req-1', { outcome: 'connected', integrationId: 'cal_b' });
+    expect(res.statusCode).toBe(202);
+    const frame = await s.agent.next((m) => m['eventType'] === 'connector.answer');
+    expect(frame).toMatchObject({
+      sessionId: s.ext,
+      payload: { requestId: 'req-1', outcome: 'connected', integrationId: 'cal_b' },
+    });
+
+    await s.agent.send(
+      createEvent(
+        'agent.connector.resolved',
+        { requestId: 'req-1', outcome: 'connected', integrationId: 'cal_b', live: true },
+        { sessionId: s.ext },
+      ),
+    );
+    await waitFor(
+      async () =>
+        (await t.ctx.prisma.agentSession.findUniqueOrThrow({ where: { id: s.session.id } })).status ===
+        'Running',
+    );
+    const again = await answer(s, 'req-1', { outcome: 'declined' });
+    expect(again.statusCode).toBe(409);
+    expect(again.json()).toMatchObject({ error: 'already_answered' });
+    s.agent.ws.close();
+  });
+
+  it('refuses unknown, expired and other users’ requests', async () => {
+    const s = await setup();
+    expect((await answer(s, 'nope', { outcome: 'declined' })).statusCode).toBe(404);
+    await ask(s, 'req-old', new Date(Date.now() - 1000));
+    await waitFor(
+      async () =>
+        !!(await t.ctx.prisma.agentEvent.findFirst({
+          where: { sessionId: s.session.id, eventType: 'agent.connector.requested' },
+        })),
+    );
+    const old = await answer(s, 'req-old', { outcome: 'declined' });
+    expect(old.json()).toMatchObject({ error: 'expired' });
+
+    await ask(s, 'req-2');
+    const other = await setup();
+    const res = await post(`/sessions/${s.session.id}/connector-requests/req-2`, other.cookie, {
+      outcome: 'declined',
+    });
+    expect(res.statusCode).toBe(404);
+    s.agent.ws.close();
+    other.agent.ws.close();
+  });
+});

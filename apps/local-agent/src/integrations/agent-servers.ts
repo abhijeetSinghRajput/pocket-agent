@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type { ProviderId } from '@pocket-agent/protocol';
+import { CONNECT_SERVER, CONNECTED_SERVER, LIVE_TOOL_AGENTS, SUGGEST_TOOL } from './connect-requests.js';
 import type { McpGateway } from './gateway.js';
 import type { SessionRefs } from './phone-approver.js';
 
@@ -48,6 +49,37 @@ export interface ChatServers {
 
 export const BRIDGE_PREFIX = 'pa_';
 export const TERMINAL_SERVER = 'pocket_agent_terminal';
+
+/** A prompt title naming `pocket_agent`'s suggest_connector or a `pa_connected` tool, for a chat that has them. */
+export function isOwnServerCall(servers: McpServerSpec[], titles: Iterable<string>): boolean {
+  const names = new Set(servers.map((s) => s.name));
+  for (const raw of titles) {
+    const t = raw
+      .trim()
+      .replace(/^Run\s+/i, '')
+      .split(':')[0]!
+      .trim();
+    if (names.has(CONNECT_SERVER))
+      for (const p of [
+        `mcp__${CONNECT_SERVER}__`,
+        `mcp_${CONNECT_SERVER}_`,
+        `${CONNECT_SERVER}-`,
+        `${CONNECT_SERVER}__`,
+        `${CONNECT_SERVER}_`,
+      ])
+        if (t === `${p}${SUGGEST_TOOL}`) return true;
+    if (names.has(CONNECTED_SERVER))
+      for (const p of [
+        `mcp__${CONNECTED_SERVER}__`,
+        `mcp_${CONNECTED_SERVER}_`,
+        `${CONNECTED_SERVER}-`,
+        `${CONNECTED_SERVER}__`,
+        `${CONNECTED_SERVER}_`,
+      ])
+        if (t.startsWith(p) && t.length > p.length) return true;
+  }
+  return false;
+}
 export const TERMINAL_PREPARE_TOOL = 'prepare_launch';
 
 /** Preparing a reference has no execution side effects. Match the installed server and exact tool. */
@@ -76,6 +108,8 @@ export class AgentIntegrations {
     readonly refs: SessionRefs,
     private readonly launcher: BridgeLauncher | null,
     private readonly home: string,
+    /** Connecting from a chat is on (the server supports it): every chat gets `pocket_agent`. */
+    private readonly connect: () => boolean = () => false,
   ) {}
 
   /** Servers for a chat starting now; null when the agent gets none (nothing enabled for it). */
@@ -83,7 +117,8 @@ export class AgentIntegrations {
     const launcher = this.launcher;
     if (!launcher) return null;
     const configs = this.gateway.forAgent(provider);
-    if (!configs.length && !terminal) return null;
+    const connect = this.connect();
+    if (!configs.length && !terminal && !connect) return null;
     const ref = this.refs.create(provider, sessionId);
     const base = [...launcher.args, launcher.script, '--home', this.home];
     const identity = ['--agent', provider, '--session', ref];
@@ -100,6 +135,22 @@ export class AgentIntegrations {
         command: launcher.command,
         args: [...base, '--terminal', ...identity],
       });
+    if (connect) {
+      servers.push({
+        name: CONNECT_SERVER,
+        integration: '',
+        command: launcher.command,
+        args: [...base, '--connect', ...identity],
+      });
+      // Only for agents that use tools added while they run (spike evidence); the others get them next chat.
+      if (LIVE_TOOL_AGENTS.has(provider))
+        servers.push({
+          name: CONNECTED_SERVER,
+          integration: '',
+          command: launcher.command,
+          args: [...base, '--connected', ...identity],
+        });
+    }
     return { ref, servers };
   }
 
@@ -107,8 +158,12 @@ export class AgentIntegrations {
     this.refs.bind(ref, sessionId);
   }
 
+  /** Told when a chat's reference goes (its connector requests and `pa_connected` list go with it). */
+  onRelease?: (ref: string) => void;
+
   /** The chat ended: its reference and its chat approvals go. */
   release(ref: string): void {
+    this.onRelease?.(ref);
     this.refs.release(ref);
     this.gateway.grants?.releaseRef(ref);
   }
@@ -119,6 +174,9 @@ export class AgentIntegrations {
    * server, unknown tool, ambiguous) is not a bridge tool and goes through the normal flow.
    */
   isBridgeCall(servers: McpServerSpec[], titles: Iterable<string>): boolean {
+    // Pocket Agent's own servers: suggest_connector only asks the user; pa_connected's calls go through the gateway,
+    // which applies each connection's policies and asks the user itself.
+    if (isOwnServerCall(servers, titles)) return true;
     for (const title of titles) {
       const hit = bridgeToolFromTitle(
         title,
@@ -164,7 +222,13 @@ export function canonicalBridgeTool(names: Iterable<string>, servers: McpServerS
   const serverNames = servers.map((s) => s.name);
   for (const name of names) {
     const hit = bridgeToolFromTitle(name, serverNames);
-    if (hit) return `mcp__${hit.server}__${hit.tool}`;
+    if (!hit) continue;
+    // pa_connected's tools are another connection's (`<id>__<tool>`): named as that connection's own bridge would.
+    if (hit.server === CONNECTED_SERVER) {
+      const at = hit.tool.indexOf('__');
+      if (at > 0) return `mcp__${BRIDGE_PREFIX}${hit.tool.slice(0, at)}__${hit.tool.slice(at + 2)}`;
+    }
+    return `mcp__${hit.server}__${hit.tool}`;
   }
   return null;
 }

@@ -221,6 +221,22 @@ export type ChatItem =
       /** Asked on the PC only (not held for Pocket Agent): it is answered there. */
       onPc?: boolean;
     }
+  /**
+   * The agent asked the user to connect a service (`suggest_connector`): a Connect card in the chat until it is
+   * answered (`outcome` set; connected: the connection and whether its tools came to this chat).
+   */
+  | {
+      kind: 'connector';
+      key: string;
+      at: string;
+      requestId: string;
+      need: string;
+      reason?: string;
+      expiresAt: string;
+      outcome: 'connected' | 'declined' | 'unavailable' | 'timeout' | 'cancelled' | null;
+      integrationId?: string;
+      live?: boolean;
+    }
   | { kind: 'control'; key: string; at: string; command: CommandDto }
   /** "Thought for 2s": how long Claude thought before its next step (never the thinking itself). */
   | { kind: 'thought'; key: string; at: string; text: string }
@@ -397,6 +413,7 @@ export function buildChat(
   const tools = new Map<string, Extract<ChatItem, { kind: 'tool' }>>();
   const toolIds = new Map<Extract<ChatItem, { kind: 'tool' }>, string>();
   const permissions = new Map<string, Extract<ChatItem, { kind: 'permission' }>>();
+  const connectors = new Map<string, Extract<ChatItem, { kind: 'connector' }>>();
   const userItems: Extract<ChatItem, { kind: 'user' }>[] = [];
   let started = false;
   let ended = false;
@@ -495,6 +512,36 @@ export function buildChat(
           turnStart ??= at;
           turnTools.push(item);
         }
+        break;
+      }
+      case 'agent.connector.requested': {
+        const requestId = str(p['requestId']);
+        const need = str(p['need']).trim();
+        if (!requestId || !need || connectors.has(requestId)) break;
+        const reason = str(p['reason']).trim();
+        const item: Extract<ChatItem, { kind: 'connector' }> = {
+          kind: 'connector',
+          key: e.id,
+          at,
+          requestId,
+          need,
+          ...(reason ? { reason } : {}),
+          expiresAt: str(p['expiresAt']) || at,
+          outcome: null,
+        };
+        connectors.set(requestId, item);
+        items.push(item);
+        break;
+      }
+      case 'agent.connector.resolved': {
+        const item = connectors.get(str(p['requestId']));
+        const outcome = str(p['outcome']);
+        if (!item || !['connected', 'declined', 'unavailable', 'timeout', 'cancelled'].includes(outcome))
+          break;
+        item.outcome = outcome as NonNullable<typeof item.outcome>;
+        const integrationId = str(p['integrationId']);
+        if (integrationId) item.integrationId = integrationId;
+        if (typeof p['live'] === 'boolean') item.live = p['live'];
         break;
       }
       case 'agent.permission.requested': {
@@ -1021,6 +1068,8 @@ function searchableText(i: ChatItem): string {
       return `${i.toolName} ${i.target} ${i.output}`;
     case 'permission':
       return `${i.toolName} ${i.target}`;
+    case 'connector':
+      return `${i.need} ${i.reason ?? ''}`;
     case 'question':
       return [
         ...i.questions.flatMap((q) => [q.question, ...q.options.map((o) => o.label)]),

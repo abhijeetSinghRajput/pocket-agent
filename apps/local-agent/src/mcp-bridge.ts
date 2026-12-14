@@ -4,8 +4,12 @@
 // (127.0.0.1 + the per-run token in the agent's state directory) and writes the answers back.
 //
 //   node mcp-bridge.js --home <agent state dir> --integration <id> --agent <provider id> [--session <ref>]
+//   node mcp-bridge.js --home <dir> --terminal|--connect|--connected --agent <provider id> --session <ref>
 //
 // --session: the chat's random reference, so an approval this call needs shows in that chat.
+// --connect: Pocket Agent's own server (suggest_connector). --connected: the chat's `pa_connected` server, whose
+// tools grow when a connection is made during the chat; it asks the gateway every second whether they did, and
+// then tells the agent (notifications/tools/list_changed).
 //
 // Rules:
 // - Node built-ins only, so it starts fast.
@@ -25,6 +29,10 @@ function arg(name: string): string | undefined {
 const home = arg('home');
 const integration = arg('integration');
 const terminal = process.argv.includes('--terminal');
+const connect = process.argv.includes('--connect');
+const connected = process.argv.includes('--connected');
+/** Servers of Pocket Agent itself (no integration): they need the chat's reference. */
+const own = terminal || connect || connected;
 const agent = arg('agent');
 const session = arg('session');
 /** A tool call may wait for the user's decision on their phone. */
@@ -34,7 +42,7 @@ const MAX_LINE = 8 * 1024 * 1024;
 if (
   !home ||
   !agent ||
-  (terminal ? !session : !integration || !/^[a-z][a-z0-9_]{1,31}$/.test(integration)) ||
+  (own ? !session : !integration || !/^[a-z][a-z0-9_]{1,31}$/.test(integration)) ||
   (session !== undefined && !/^[A-Za-z0-9_-]{8,64}$/.test(session))
 ) {
   process.stderr.write('usage: mcp-bridge --home <dir> --integration <id> --agent <provider>\n');
@@ -96,7 +104,13 @@ function relay(msg: Message, raw: string): void {
       host: '127.0.0.1',
       port: ep.port,
       method: 'POST',
-      path: terminal ? '/terminal/bridge' : `/mcp/${integration}`,
+      path: terminal
+        ? '/terminal/bridge'
+        : connect
+          ? '/connect/bridge'
+          : connected
+            ? '/connected/bridge'
+            : `/mcp/${integration}`,
       headers: {
         'content-type': 'application/json',
         'content-length': body.length,
@@ -140,6 +154,56 @@ function relay(msg: Message, raw: string): void {
   req.end(body);
 }
 
+/**
+ * `pa_connected`: the tool list's version, asked every second once the agent is ready. When it grows, the agent is
+ * told to list the tools again. The first answer only sets where it starts (the agent just listed them).
+ */
+let watching = false;
+function watchTools(): void {
+  if (watching) return;
+  watching = true;
+  let seen: number | null = null;
+  const ask = () => {
+    const ep = endpoint();
+    if (!ep) return;
+    const req = request(
+      {
+        host: '127.0.0.1',
+        port: ep.port,
+        method: 'GET',
+        path: '/connected/version',
+        headers: {
+          'x-pocket-agent-token': ep.token,
+          'x-pocket-agent-agent': agent,
+          'x-pocket-agent-session': session,
+        },
+        timeout: 5000,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c: Buffer) => chunks.push(c));
+        res.on('end', () => {
+          if (res.statusCode !== 200) return;
+          try {
+            const v = (JSON.parse(Buffer.concat(chunks).toString('utf8')) as { version?: unknown }).version;
+            if (typeof v !== 'number') return;
+            if (seen !== null && v > seen)
+              write({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' });
+            seen = seen === null ? v : Math.max(seen, v);
+          } catch {
+            // the next one
+          }
+        });
+      },
+    );
+    req.on('timeout', () => req.destroy());
+    req.on('error', () => undefined);
+    req.end();
+  };
+  ask();
+  setInterval(ask, 1000).unref();
+}
+
 createInterface({ input: process.stdin, crlfDelay: Infinity })
   .on('line', (line) => {
     if (!line.trim()) return;
@@ -156,6 +220,7 @@ createInterface({ input: process.stdin, crlfDelay: Infinity })
       for (const m of msg as Message[]) relay(m, JSON.stringify(m));
       return;
     }
+    if (connected && msg.method === 'notifications/initialized') watchTools();
     relay(msg, line);
   })
   .on('close', () => {

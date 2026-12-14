@@ -1,6 +1,6 @@
 # Connecting a connector from inside a chat
 
-Status: P1 implemented (app only, not released). Live-tools spike done (batch 2026-12-14); per-agent modes decided except Copilot and Antigravity. P2 starts after P1 is released.
+Status: P1 and P1.1 released and verified on the phone. Live-tools spike done (batch 2026-12-14); per-agent modes decided except Copilot and Antigravity. P2 implemented, not released. P3 not started.
 
 ## Decisions (owner, 2026-12-14)
 
@@ -244,6 +244,21 @@ Controls ran once each; live and fallback ran 3 times each.
 - Otherwise `none`.
 
 **Exit.** The matrix is filled in and reviewed by the owner. Only then does P2 code start.
+
+## P2: as built (not released yet)
+
+| Piece | File | What it does |
+| --- | --- | --- |
+| Protocol | `packages/protocol/src/connector-requests.ts` | Defines `agent.connector.requested` / `agent.connector.resolved` (session events) and `connector.answer` (server to PC). Gated by the `connector-requests` server feature, sent to PCs from 3.12.0. |
+| PC: `pocket_agent` | `apps/local-agent/src/integrations/connect-requests.ts` | `suggest_connector({ need, reason })`. Puts the request in the chat and waits up to 10 min for the phone. A declined service isn't asked again in that chat; one open request per chat. |
+| PC: `pa_connected` | same file, and `mcp-bridge.ts --connected` | For Claude Code and OpenCode only. Starts empty and grows (append-only) with the connections made in the chat. Tools are named `<connection>__<tool>`; calls go through the gateway like `pa_<id>`. The bridge polls `/connected/version` every second and sends `list_changed`. |
+| PC: servers per chat | `agent-servers.ts` | Every chat gets `pocket_agent` when the server supports it; live agents also get `pa_connected`. Prompts for these servers are pre-approved (the gateway still asks for each connection's tools). `pa_connected` tools are reported as their connection's (`mcp__pa_<id>__<tool>`), for the app's icons. |
+| PC: wording | `app-context.ts`, Codex context | Agents are told to call `suggest_connector` instead of saying they can't. |
+| API | `routes/commands.ts` | `POST /sessions/:id/connector-requests/:requestId`. Checks the owner, that the request exists, isn't answered or expired, and that the PC is online, then relays `connector.answer`. The chat shows as waiting while a request is open. The push says "<agent> wants to connect <service> · Tap to connect it". Both events are in the chat timeline. |
+| Core | `chat.ts` | One `connector` item per request; its answer updates the same item. |
+| App | `features/chat/connector-request-card.tsx` | Finds the service in Browse by the agent's name (exact, or one name containing the other; never a loose hit), then shows P1's ConnectPrompt (`place = connector:<request>`). Connecting or Not now answers the PC. Something PC-only or not in Browse answers "unavailable". Answered: one line saying how it ended. |
+
+Codex, Cursor and Copilot are told the tools come with the next chat. Their reload before the next message is P3.
 
 ## P3
 

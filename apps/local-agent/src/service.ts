@@ -4,6 +4,7 @@ import {
   INTEGRATIONS_FEATURE,
   INTEGRATIONS_V2_FEATURE,
   CHAT_GRANTS_FEATURE,
+  CONNECT_REQUESTS_FEATURE,
   REPLY_DRAFTS_FEATURE,
   managedGoogleSupported,
   type Platform,
@@ -24,6 +25,7 @@ import { githubAccount, oidcAccount } from './integrations/account-verify.js';
 import { providerFor, type Accounts } from './integrations/accounts.js';
 import { openIntegrations } from './integrations/open.js';
 import { createGoogleBroker } from './integrations/google-broker.js';
+import { ConnectRequests } from './integrations/connect-requests.js';
 import { AgentIntegrations, type BridgeLauncher } from './integrations/agent-servers.js';
 import { PhoneApprover, SessionRefs } from './integrations/phone-approver.js';
 import { ChatGrants } from './integrations/chat-grants.js';
@@ -148,6 +150,9 @@ export class AgentService {
   private integrationsV2 = false;
   /** The server stores a chat's chat approvals (agent.grants.updated). */
   private chatGrantsOnServer = false;
+  /** The server relays connector requests (connecting from a chat): chats get `pocket_agent`. */
+  private connectOnServer = false;
+  private connectRequests!: ConnectRequests;
   /** The server relays reply drafts (an older one would reject them as unknown frames). */
   private draftsOnServer = false;
   /** Chats' bridge references (their chat approvals are keyed by them). */
@@ -463,7 +468,22 @@ export class AgentService {
       remoteEnabled: () => this.policy.remoteApproval,
       log: opts.log,
     });
-    const chatServers = new AgentIntegrations(this.integrations, refs, opts.mcpBridge ?? null, opts.home);
+    this.connectRequests = new ConnectRequests({
+      refs,
+      event: (id, type, payload) => this.registry.event(id, type, payload),
+      supported: () => this.connectOnServer,
+      bridge: (id, agent, msg, signal, ref) => this.integrations.handleBridge(id, agent, msg, signal, ref),
+      usable: (agent) => this.integrations.forAgent(agent).map((c) => ({ id: c.id, name: c.name })),
+      log: opts.log,
+    });
+    const chatServers = new AgentIntegrations(
+      this.integrations,
+      refs,
+      opts.mcpBridge ?? null,
+      opts.home,
+      () => this.connectOnServer,
+    );
+    chatServers.onRelease = (ref) => this.connectRequests.release(ref);
     for (const runtime of [
       this.managed,
       this.wake,
@@ -503,6 +523,11 @@ export class AgentService {
       mcp: (id, agent, message, signal, sessionRef) =>
         this.integrations.handleBridge(id, agent, message, signal, sessionRef),
       terminalBridge: (agent, message, ref) => terminals.message(agent, ref, message),
+      connect: {
+        message: (agent, ref, msg, signal) => this.connectRequests.message(agent, ref, msg, signal),
+        connected: (agent, ref, msg, signal) => this.connectRequests.connected(agent, ref, msg, signal),
+        version: (_agent, ref) => this.connectRequests.version(ref),
+      },
       reloadIntegrations: async () => {
         await this.integrations.reload();
         this.scheduleSnapshot();
@@ -541,6 +566,7 @@ export class AgentService {
       this.integrationsOnServer = false;
       this.integrationsV2 = false;
       this.chatGrantsOnServer = false;
+      this.connectOnServer = false;
       this.draftsOnServer = false;
       this.lastSnapshot = '';
     });
@@ -549,6 +575,7 @@ export class AgentService {
         this.integrationsOnServer = msg.payload.features.includes(INTEGRATIONS_FEATURE);
         this.integrationsV2 = msg.payload.features.includes(INTEGRATIONS_V2_FEATURE);
         this.chatGrantsOnServer = msg.payload.features.includes(CHAT_GRANTS_FEATURE);
+        this.connectOnServer = msg.payload.features.includes(CONNECT_REQUESTS_FEATURE);
         this.draftsOnServer = msg.payload.features.includes(REPLY_DRAFTS_FEATURE);
         this.iconTracker.resetUploads();
         if (this.integrationsOnServer) {
@@ -634,6 +661,10 @@ export class AgentService {
           'info',
           `Away mode ${this.awayMode ? 'ON' : 'off'}${this.awayMode && !this.policy.remoteApproval ? ' (has no effect: remote approval is off on this PC)' : ''}`,
         );
+      }
+      if (msg.eventType === 'connector.answer') {
+        // Nothing waiting any more (answered, timed out, the chat ended): the answer is dropped.
+        if (!this.connectRequests.answer(msg.payload)) opts.log('info', 'connector answer: nothing waiting');
       }
       if (msg.eventType === 'approval.decision') {
         const p = msg.payload;

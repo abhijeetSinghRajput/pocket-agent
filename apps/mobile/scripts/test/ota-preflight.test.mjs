@@ -2,7 +2,7 @@
 // wrong versions, uncommitted code, and what --force may and may not skip. Git cases run against real throwaway
 // repositories (a bare "origin" and clones of it), nothing touches the network or the releases.
 //
-//   npm run test:release
+//   node --test "scripts/test/*.test.mjs"   (not an npm script: those change the native fingerprint)
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';

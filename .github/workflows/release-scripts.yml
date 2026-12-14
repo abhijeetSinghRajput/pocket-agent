@@ -22,4 +22,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: npm run test:release
+      # Not an npm script: package.json's scripts are part of the native fingerprint, so adding one
+      # would block over-the-air updates for the installed APK.
+      - run: node --test "scripts/test/*.test.mjs"

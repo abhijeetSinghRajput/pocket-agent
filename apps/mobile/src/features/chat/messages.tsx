@@ -95,6 +95,7 @@ import Animated, {
   withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
+import { GestureDetector, useLongPressGesture } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ConnectorMarks } from '@/features/chat/chat-connectors';
 import { MatchAnchor, SearchQuery, useMark } from '@/features/chat/search-mark';
@@ -308,6 +309,55 @@ function BubbleMenu({
       </Animated.View>
     </Modal>
   );
+}
+
+/**
+ * Long-press anywhere on what it wraps for the same menu as your own messages (Copy, Select text).
+ * A gesture-handler long press, not a Pressable: a finger that moves (scrolling a table or the chat)
+ * cancels it, so the content inside keeps scrolling.
+ */
+function HoldForMenu({ text, children }: { text: string; children: ReactNode }) {
+  const box = useRef<ComponentRef<typeof View>>(null);
+  const [menu, setMenu] = useState<Anchor | null>(null);
+  const [selecting, setSelecting] = useState(false);
+  const openMenu = () => {
+    if (!text.trim()) return;
+    box.current?.measureInWindow((x, y, width, height) => {
+      thud();
+      setMenu({ x, y, width, height });
+    });
+  };
+  const hold = useLongPressGesture({ minDuration: 350, runOnJS: true, onActivate: () => openMenu() });
+  return (
+    <>
+      <GestureDetector gesture={hold}>
+        <View
+          ref={box}
+          collapsable={false}
+          accessibilityActions={[{ name: 'longpress', label: 'Show options' }]}
+          onAccessibilityAction={openMenu}
+        >
+          {children}
+        </View>
+      </GestureDetector>
+      <BubbleMenu
+        anchor={menu}
+        text={text}
+        onClose={() => setMenu(null)}
+        onSelect={() => setSelecting(true)}
+      />
+      <SelectTextSheet text={text} open={selecting} onClose={() => setSelecting(false)} />
+    </>
+  );
+}
+
+/** A question card as text, to copy: each question, then its options. */
+function questionsText(questions: AskedQuestion[]): string {
+  return questions
+    .map((q) =>
+      [q.question, ...q.options.map((o) => `- ${o.label}${o.description ? `: ${o.description}` : ''}`)].join('\n'),
+    )
+    .join('\n\n');
 }
 
 /**
@@ -591,11 +641,12 @@ function AssistantMessage({ item, ...join }: { item: Of<'assistant'> } & Join) {
     // A reply is plain text at full width: no dot, no indent, no line to the steps around it.
     <View>
       <View>
-        {/* No long-press on a reply: a press held on a table must stay free to scroll it. Copying
-            is the button under the reply; your own messages keep their long-press menu. */}
-        <View accessibilityLabel={`${agent}:`}>
-          <ReplyText text={item.text} live={!!item.live} />
-        </View>
+        {/* Long-press for Copy / Select text; moving the finger (a table scrolling) cancels it. */}
+        <HoldForMenu text={item.text}>
+          <View accessibilityLabel={`${agent}:`}>
+            <ReplyText text={item.text} live={!!item.live} />
+          </View>
+        </HoldForMenu>
         {/* Under the reply: Copy (on the reply that ends a turn, as in the editor) and the time. */}
         <View
           style={{
@@ -795,6 +846,7 @@ function QuestionCard({ item }: { item: Of<'question'> }) {
   const answers = reported ? item.answers : (mine ?? item.answers);
   const st = QUESTION_STATE[!reported && mine && item.state === 'running' ? 'done' : item.state];
   return (
+    <HoldForMenu text={questionsText(item.questions)}>
     <View
       testID="question-card"
       style={{
@@ -824,6 +876,7 @@ function QuestionCard({ item }: { item: Of<'question'> }) {
       )}
       <AskedQuestions questions={item.questions} answers={answers} />
     </View>
+    </HoldForMenu>
   );
 }
 
@@ -1442,9 +1495,14 @@ function buildRows(items: ChatItem[], typing: TypingKind | null): Row[] {
       item,
       joinAbove: isStep(item) && !newDay && !!prev && prev.type === 'item' && isStep(prev.item),
       // On a reply, `joinBelow` means the turn goes on after it (Copy is only on the last reply).
+      // A question or permission card after it doesn't count: the reply keeps its Copy.
       joinBelow:
         item.kind === 'assistant'
-          ? !!next && inTurn(next) && daysAgo(next.at) === day
+          ? !!next &&
+            inTurn(next) &&
+            next.kind !== 'question' &&
+            next.kind !== 'permission' &&
+            daysAgo(next.at) === day
           : isStep(item) && !!next && isStep(next) && daysAgo(next.at) === day,
     });
   }
@@ -1491,9 +1549,11 @@ function RowContent({ row }: { row: Row }) {
     case 'thought':
       return (
         <Step dot={alpha(c.mutedForeground, 0.3)} {...join} testID="thought">
-          <T variant="small" tone="muted" style={{ fontSize: 13.5, lineHeight: 22 }}>
-            <Mark text={item.text} />
-          </T>
+          <HoldForMenu text={item.text}>
+            <T variant="small" tone="muted" style={{ fontSize: 13.5, lineHeight: 22 }}>
+              <Mark text={item.text} />
+            </T>
+          </HoldForMenu>
         </Step>
       );
     case 'question':

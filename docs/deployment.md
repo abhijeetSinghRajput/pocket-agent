@@ -90,6 +90,11 @@ npm login                                             # once
 npm publish --access public
 ```
 
+Away from the PC (the account's two-factor approval is a web link, and npm 11+ masks that link and won't wait
+without a terminal): after `pack:npm`, run `pnpm --filter @pocket-agent/local-agent publish:npm`. It publishes with
+npm's own libraries, prints the approval link (and writes it to `--link-file <path>` if given), waits up to
+10 minutes for it to be approved on the phone, then publishes. npm can take a few minutes to list the new version.
+
 The package is built by `scripts/pack-npm.mjs`: the protocol, `ws`, `commander` and `zod` are bundled, and only the
 Claude Agent SDK is a dependency. Use `--name <npm-name>` (or `POCKET_AGENT_NPM_NAME`) to publish under another name,
 and set `NEXT_PUBLIC_AGENT_NPM_PACKAGE` in Vercel to match. Bump `version` in `apps/local-agent/package.json` for

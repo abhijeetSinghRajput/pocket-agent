@@ -1139,12 +1139,7 @@ function mix(a: string, b: string, t: number): string {
   return `rgb(${ch(16)}, ${ch(8)}, ${ch(0)})`;
 }
 
-/** One pass of the colour wave through a letter. */
-const WAVE_MS = 2000;
-/** How far behind its left neighbour each letter lights up. */
-const WAVE_STEP_MS = 90;
-const WAVE_FONT = 14;
-const WORD_TEXT = { fontFamily: fonts.medium, fontSize: WAVE_FONT, lineHeight: 20 } as const;
+const WORD_TEXT = { fontFamily: fonts.semibold, fontSize: 14, lineHeight: 20 } as const;
 
 /** A new verb is swept in by the cursor: this long, in steps of this long (a terminal's choppy look). */
 const SWEEP_MS = 600;
@@ -1153,37 +1148,6 @@ const SWEEP_TICK_MS = 55;
 const GLITCH = ['.', '_'];
 const GLITCH_REACH = 3;
 const GLITCH_CHANCE = 0.28;
-
-/**
- * A letter of the working verb at rest. A colour wave runs through the word from left to right:
- * each letter brightens a quarter of the way through its 2s cycle and settles back by halfway, 90ms
- * after the letter before it.
- */
-function WaveLetter({
-  char,
-  index,
-  clock,
-  dim,
-  bright,
-}: {
-  char: string;
-  index: number;
-  clock: SharedValue<number>;
-  dim: string;
-  bright: string;
-}) {
-  const reduce = useReducedMotion();
-  const style = useAnimatedStyle(() => {
-    if (reduce) return { color: dim };
-    const ms = clock.get() * WAVE_MS - index * WAVE_STEP_MS;
-    const phase = (((ms % WAVE_MS) + WAVE_MS) % WAVE_MS) / WAVE_MS;
-    // dim at 0%, bright at 25%, dim again at 50%, resting until the next pass.
-    const up = phase < 0.25 ? phase / 0.25 : phase < 0.5 ? (0.5 - phase) / 0.25 : 0;
-    const t = up * up * (3 - 2 * up); // ease-in-out on each half
-    return { color: interpolateColor(t, [0, 1], [dim, bright]) };
-  });
-  return <Animated.Text style={[WORD_TEXT, style]}>{char}</Animated.Text>;
-}
 
 /**
  * One frame of the sweep: the cursor stands at `step`; left of it the new word (its last few
@@ -1200,20 +1164,14 @@ export function sweepFrame(from: string, to: string, step: number, random = Math
 }
 
 /**
- * The working verb. At rest it carries the colour wave; when it changes, a block cursor sweeps
- * across it left to right in small steps, writing the new word over the old one. The steps follow
- * the clock (requestAnimationFrame, the step is worked out from the time gone), so a busy moment
- * skips a step instead of slowing the sweep down.
+ * The working verb, in soft grey. When it changes, a block cursor sweeps across it left to right in
+ * small steps, writing the new word over the old one. The steps follow the clock
+ * (requestAnimationFrame, the step is worked out from the time gone), so a busy moment skips a step
+ * instead of slowing the sweep down.
  */
 function ShimmerText({ text }: { text: string }) {
   const { c } = useTheme();
   const reduce = useReducedMotion();
-  const clock = useSharedValue(0);
-  useEffect(() => {
-    if (reduce) return;
-    clock.set(withRepeat(withTiming(1, { duration: WAVE_MS, easing: Easing.linear }), -1, false));
-    return () => cancelAnimation(clock);
-  }, [reduce, clock]);
   // The word before this one: a change starts a sweep from it.
   const [prev, setPrev] = useState(text);
   const [sweep, setSweep] = useState<{ from: string; to: string } | null>(null);
@@ -1246,23 +1204,19 @@ function ShimmerText({ text }: { text: string }) {
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
   }, [sweep]);
-  // Resting letters are the primary orange itself; the wave lights them up to a bright, light orange.
-  const dim = c.primary;
-  const bright = mix(c.primary, '#ffffff', 0.45);
-  if (frame) {
-    return (
-      <View aria-hidden style={{ flexDirection: 'row', alignItems: 'center' }}>
-        <Text style={[WORD_TEXT, { color: dim }]}>{frame.left}</Text>
-        <View style={{ width: CURSOR_W, height: 13, marginHorizontal: 0.5, backgroundColor: dim }} />
-        <Text style={[WORD_TEXT, { color: dim }]}>{frame.right}</Text>
-      </View>
-    );
-  }
+  // A light grey between the text and the background (the word and its cursor alike).
+  const ink = mix(c.foreground, c.chatBackground, 0.8);
   return (
     <View aria-hidden style={{ flexDirection: 'row', alignItems: 'center' }}>
-      {[...text].map((ch, i) => (
-        <WaveLetter key={i} char={ch} index={i} clock={clock} dim={dim} bright={bright} />
-      ))}
+      {frame ? (
+        <>
+          <Text style={[WORD_TEXT, { color: ink }]}>{frame.left}</Text>
+          <View style={{ width: CURSOR_W, height: 13, marginHorizontal: 0.5, backgroundColor: ink }} />
+          <Text style={[WORD_TEXT, { color: ink }]}>{frame.right}</Text>
+        </>
+      ) : (
+        <Text style={[WORD_TEXT, { color: ink }]}>{text}</Text>
+      )}
     </View>
   );
 }

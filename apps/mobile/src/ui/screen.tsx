@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { enter } from '@/lib/motion';
+import { enter, exit } from '@/lib/motion';
 import { useTheme } from '@/lib/theme';
 import { IconButton, T } from '@/ui/core';
 import { ConnectionStrip } from '@/ui/connection-strip';
@@ -38,6 +38,7 @@ export function Screen({
   overlay,
   brand = false,
   back = false,
+  cover,
 }: {
   title: string;
   /** A pushed page that looks like a tab's (large title): a back arrow before the title. */
@@ -63,6 +64,11 @@ export function Screen({
   onScroll?: (e: NativeSyntheticEvent<NativeScrollEvent>) => void;
   /** Floats over the content, above the tab bar (e.g. a button that jumps down the page). */
   overlay?: ReactNode;
+  /**
+   * Laid over the title row while it is given (the chats' selection bar): it fades in on top of the
+   * title, which stays put underneath, so the page below does not move.
+   */
+  cover?: ReactNode;
 }) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
@@ -91,7 +97,11 @@ export function Screen({
           />
         </View>
       )}
-      <View style={{ flex: 1, gap: 2 }}>
+      <View
+        style={{ flex: 1, gap: 2 }}
+        importantForAccessibility={cover ? 'no-hide-descendants' : 'auto'}
+        accessibilityElementsHidden={!!cover}
+      >
         {brand ? (
           <View
             accessible
@@ -116,7 +126,30 @@ export function Screen({
           </T>
         )}
       </View>
-      {actions}
+      <View
+        importantForAccessibility={cover ? 'no-hide-descendants' : 'auto'}
+        accessibilityElementsHidden={!!cover}
+      >
+        {actions}
+      </View>
+      {cover && (
+        <Animated.View
+          entering={enter.fade}
+          exiting={exit.fade}
+          style={{
+            position: 'absolute',
+            inset: 0,
+            paddingHorizontal: 20,
+            paddingTop: 10,
+            paddingBottom: 14,
+            flexDirection: 'row',
+            alignItems: 'flex-end',
+            backgroundColor: c.background,
+          }}
+        >
+          {cover}
+        </Animated.View>
+      )}
     </Animated.View>
   );
   return (

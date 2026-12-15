@@ -1,25 +1,35 @@
-import type { AskedQuestion } from '@pocket-agent/core';
+import { agentName, type AskedQuestion } from '@pocket-agent/core';
 import type { ApprovalDto } from '@pocket-agent/protocol';
-import { ChevronLeft, ChevronRight, Send } from 'lucide-react-native';
+import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  MessageCircleQuestionMark,
+  Send,
+} from 'lucide-react-native';
 import { useEffect, useRef, useState, type ComponentRef, type ReactElement, type ReactNode } from 'react';
-import { ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
+import { Keyboard, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import Animated, {
+  interpolate,
+  interpolateColor,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
   withTiming,
+  type SharedValue,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { dur, ease, enter, exit, layout } from '@/lib/motion';
 import { alpha, fonts, radius, useTheme } from '@/lib/theme';
-import { buzz, Divider, Press, T, tap } from '@/ui/core';
+import { buzz, CountBubble, Divider, Press, T, tap } from '@/ui/core';
 import { Notice } from '@/ui/feedback';
 import { Linked } from '@/ui/linked-text';
 import { Pip } from '@/ui/pip';
 import { rememberAnswers } from './answered';
-import { AnswerButtons, BigButton, CountdownInline, OptionMark, SentNote, SheetFrame } from './parts';
+import { AnswerButtons, BigButton, CountdownInline, OptionMark, SentNote, sheetIn } from './parts';
 import {
   answerText,
   NO_PICK,
@@ -271,6 +281,7 @@ export function QuestionSheet({
   onDone,
   bare,
   footer,
+  onCollapse,
 }: {
   approval: ApprovalDto;
   questions: AskedQuestion[];
@@ -282,6 +293,8 @@ export function QuestionSheet({
   bare?: boolean;
   /** Under the buttons (the pop-up's Later / Open chat). */
   footer?: ReactNode;
+  /** In the chat: the sheet was folded down into its bar (true) or opened again (false). */
+  onCollapse?: (collapsed: boolean) => void;
 }) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
@@ -409,9 +422,21 @@ export function QuestionSheet({
   );
   const autoNext = page < last ? () => setQueued(page + 1) : undefined;
 
-  const Frame = bare ? BareFrame : SheetFrame;
-  return (
-    <Frame testID="question-sheet">
+  // In the chat the sheet folds down into a bar where the message box sits, so the reply above
+  // the question can be read before answering. Picks, the page and typed words all stay.
+  const [collapsed, setCollapsed] = useState(false);
+  // Only called for a real change (a drag that settles back calls nothing), so it needs no check
+  // against `collapsed`, which a drag's callback may hold from an earlier render.
+  const fold = (to: boolean) => {
+    // The keyboard of "Other" would otherwise stay up over the chat being read.
+    if (to) Keyboard.dismiss();
+    tap();
+    setCollapsed(to);
+    onCollapse?.(to);
+  };
+
+  const content = (
+    <>
       {paged && (
         <View
           accessibilityLabel={`Question ${page + 1} of ${questions.length}`}
@@ -420,7 +445,8 @@ export function QuestionSheet({
             alignItems: 'center',
             gap: 6,
             paddingHorizontal: 16,
-            paddingTop: 14,
+            // Under the handle the sheet already has some room at the top.
+            paddingTop: bare ? 14 : 2,
           }}
         >
           {questions.map((q, i) => (
@@ -459,7 +485,7 @@ export function QuestionSheet({
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{
             paddingHorizontal: paged ? 0 : 16,
-            paddingTop: paged ? 8 : 16,
+            paddingTop: paged ? 8 : bare ? 16 : 4,
             paddingBottom: 8,
             gap: 24,
           }}
@@ -565,7 +591,35 @@ export function QuestionSheet({
         )}
         {footer}
       </Animated.View>
-    </Frame>
+    </>
+  );
+
+  if (bare) return <BareFrame testID="question-sheet">{content}</BareFrame>;
+  const name = agentName(approval.provider);
+  // The question in view (the first, unless you have paged on), on one line.
+  const asked = questions[page] ?? questions[0];
+  return (
+    <FoldingFrame
+      testID="question-sheet"
+      collapsed={collapsed}
+      onFold={fold}
+      barLabel={`${name} is asking: ${asked?.question ?? ''}. Show the question`}
+      bar={
+        <>
+          <MessageCircleQuestionMark size={20} color={c.primary} strokeWidth={2.2} />
+          <T variant="small" numberOfLines={1} style={{ flex: 1, minWidth: 0 }}>
+            <T variant="smallMedium" tone="primary">
+              {name} is asking:{' '}
+            </T>
+            {asked?.question}
+          </T>
+          {paged && <CountBubble count={questions.length} />}
+          <ChevronUp size={20} color={c.mutedForeground} strokeWidth={2.2} />
+        </>
+      }
+    >
+      {content}
+    </FoldingFrame>
   );
 }
 
@@ -575,5 +629,203 @@ function BareFrame({ children, testID }: { children: ReactNode; testID?: string 
     <View testID={testID} style={{ marginHorizontal: -20 }}>
       {children}
     </View>
+  );
+}
+
+/** The folded bar's height: the message box's, so it sits exactly where the box was. */
+const BAR = 56;
+/** The bar's border, as the message box has. */
+const EDGE = 1.5;
+
+/**
+ * Following the finger up or down between open (0) and folded (1), then settling on the nearer
+ * one (or the one flicked towards). Two of these: the sheet's handle and the bar each need one.
+ */
+function useFoldDrag(
+  p: SharedValue<number>,
+  shut: SharedValue<number>,
+  full: SharedValue<number>,
+  reduce: boolean,
+  onFold: (to: boolean) => void,
+) {
+  const from = useSharedValue(0);
+  return usePanGesture({
+    activeOffsetY: [-10, 10],
+    failOffsetX: [-16, 16],
+    onBegin: () => {
+      'worklet';
+      from.set(p.get());
+    },
+    onUpdate: (e) => {
+      'worklet';
+      const travel = Math.max(full.get() - BAR, 1);
+      p.set(Math.min(1, Math.max(0, from.get() + e.translationY / travel)));
+    },
+    onDeactivate: (e) => {
+      'worklet';
+      const now = p.get();
+      const to = e.velocityY > 500 ? 1 : e.velocityY < -500 ? 0 : now > 0.5 ? 1 : 0;
+      if (to !== shut.get()) scheduleOnRN(onFold, to === 1);
+      else p.set(withTiming(to, { duration: reduce ? 0 : dur.sheet, easing: ease.touch }));
+    },
+  });
+}
+
+/**
+ * The chat's question sheet, which folds down into a one-line bar in the message box's place and
+ * opens again. One frame does both: its height, corners, margins and colour travel between the
+ * sheet and the bar (the sheet becomes the bar, it is not swapped for it), while what is inside
+ * cross-fades halfway. Tap or pull the handle down to fold; tap or push the bar up to open.
+ */
+function FoldingFrame({
+  collapsed,
+  onFold,
+  bar,
+  barLabel,
+  children,
+  testID,
+}: {
+  collapsed: boolean;
+  onFold: (to: boolean) => void;
+  bar: ReactNode;
+  barLabel: string;
+  children: ReactNode;
+  testID?: string;
+}) {
+  const { c } = useTheme();
+  const insets = useSafeAreaInsets();
+  const reduce = useReducedMotion();
+  // 0: the open sheet, 1: the bar.
+  const p = useSharedValue(collapsed ? 1 : 0);
+  // Where it is headed, for the drags to know whether letting go changes anything.
+  const shut = useSharedValue(collapsed ? 1 : 0);
+  // The open sheet's own height (0 until measured: until then it simply sizes to its content).
+  const full = useSharedValue(0);
+  useEffect(() => {
+    const to = collapsed ? 1 : 0;
+    shut.set(to);
+    p.set(reduce ? to : withTiming(to, { duration: dur.sheet, easing: ease.touch }));
+  }, [collapsed, reduce, p, shut]);
+  const pull = useFoldDrag(p, shut, full, reduce, onFold);
+  const push = useFoldDrag(p, shut, full, reduce, onFold);
+
+  // The bar takes the message box's place: its side margins, its gap above the phone's edge, its
+  // corners, card colour and border.
+  const bottom = 12 + insets.bottom;
+  const from = { bg: c.popover, edge: alpha(c.primary, 0) };
+  const to = { bg: c.chatCard, edge: alpha(c.primary, 0.6) };
+  const frame = useAnimatedStyle(() => {
+    const t = p.get();
+    const h = full.get();
+    const round = interpolate(t, [0, 1], [radius.xxl, radius.xl]);
+    return {
+      ...(h > 0 ? { height: interpolate(t, [0, 1], [h, BAR]) } : {}),
+      marginHorizontal: 12 * t,
+      marginTop: 4 * t,
+      marginBottom: bottom * t,
+      borderTopLeftRadius: round,
+      borderTopRightRadius: round,
+      borderBottomLeftRadius: radius.xl * t,
+      borderBottomRightRadius: radius.xl * t,
+      backgroundColor: interpolateColor(t, [0, 1], [from.bg, to.bg]),
+      borderColor: interpolateColor(t, [0, 1], [from.edge, to.edge]),
+    };
+  });
+  // The sheet's content leaves in the first half, the bar's arrives in the second.
+  const sheetFade = useAnimatedStyle(() => ({ opacity: interpolate(p.get(), [0, 0.5], [1, 0], 'clamp') }));
+  const barFade = useAnimatedStyle(() => ({ opacity: interpolate(p.get(), [0.5, 1], [0, 1], 'clamp') }));
+
+  return (
+    <Animated.View
+      entering={sheetIn}
+      testID={testID}
+      style={[
+        {
+          borderWidth: EDGE,
+          overflow: 'hidden',
+          // Anchored at the foot: the sheet grows and folds from the top, as a sheet does.
+          justifyContent: 'flex-end',
+          shadowColor: '#000',
+          shadowOpacity: 0.12,
+          shadowRadius: 18,
+          shadowOffset: { width: 0, height: -6 },
+          elevation: 8,
+        },
+        frame,
+      ]}
+    >
+      <Animated.View
+        style={sheetFade}
+        pointerEvents={collapsed ? 'none' : 'auto'}
+        accessibilityElementsHidden={collapsed}
+        importantForAccessibility={collapsed ? 'no-hide-descendants' : 'auto'}
+        onLayout={(e) => {
+          // A change in the open sheet (a page, "Other", the sent note) eases the frame along.
+          const h = Math.round(e.nativeEvent.layout.height);
+          const first = full.get() === 0;
+          full.set(first || reduce ? h : withTiming(h, { duration: dur.enter, easing: ease.move }));
+        }}
+      >
+        {/* A plain view takes the drag; the press inside takes the tap. */}
+        <GestureDetector gesture={pull}>
+          <View>
+            <Press
+              accessibilityRole="button"
+              accessibilityLabel="Hide the question"
+              accessibilityHint="Folds it down so you can read the chat; it stays waiting"
+              testID="question-collapse"
+              onPress={() => onFold(true)}
+              haptic={false}
+              scale={1}
+              dim={false}
+              ripple={false}
+              style={{ height: 24, alignItems: 'center', justifyContent: 'center' }}
+            >
+              <View
+                style={{
+                  width: 36,
+                  height: 4,
+                  borderRadius: radius.full,
+                  backgroundColor: alpha(c.mutedForeground, 0.35),
+                }}
+              />
+              <View style={{ position: 'absolute', right: 16, top: 4 }}>
+                <ChevronDown size={18} color={c.mutedForeground} strokeWidth={2.2} />
+              </View>
+            </Press>
+          </View>
+        </GestureDetector>
+        {children}
+      </Animated.View>
+      <Animated.View
+        style={[{ position: 'absolute', top: 0, left: 0, right: 0, height: BAR - EDGE * 2 }, barFade]}
+        pointerEvents={collapsed ? 'auto' : 'none'}
+        accessibilityElementsHidden={!collapsed}
+        importantForAccessibility={collapsed ? 'auto' : 'no-hide-descendants'}
+      >
+        <GestureDetector gesture={push}>
+          <View style={{ flex: 1 }}>
+            <Press
+              accessibilityRole="button"
+              accessibilityLabel={barLabel}
+              testID="question-expand"
+              onPress={() => onFold(false)}
+              haptic={false}
+              scale={0.99}
+              dim={false}
+              style={{
+                flex: 1,
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 10,
+                paddingHorizontal: 14,
+              }}
+            >
+              {bar}
+            </Press>
+          </View>
+        </GestureDetector>
+      </Animated.View>
+    </Animated.View>
   );
 }

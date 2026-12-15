@@ -8,6 +8,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { dur, ease } from '@/lib/motion';
 import { radius, useTheme } from '@/lib/theme';
 import { T, tap } from '@/ui/core';
+import { Gloss, glossBorder } from '@/ui/gloss';
 
 /**
  * A panel that rises from the bottom edge over a dimmed screen. It follows the finger when dragged
@@ -35,7 +36,7 @@ export function Sheet({
    */
   onBack?: () => boolean;
 }) {
-  const { c } = useTheme();
+  const { c, dark } = useTheme();
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   // Stays mounted through the exit animation.
@@ -118,10 +119,14 @@ export function Sheet({
                 borderTopRightRadius: radius.xxl,
                 paddingBottom: insets.bottom + 16,
                 maxHeight: height - insets.top - 24,
+                ...glossBorder(dark),
+                borderBottomWidth: 0,
+                overflow: 'hidden',
               },
               panel,
             ]}
           >
+            <Gloss glow edge />
             {/* Drag down from the handle or the title; the content below scrolls on its own. */}
             <GestureDetector gesture={pan}>
               <View collapsable={false}>

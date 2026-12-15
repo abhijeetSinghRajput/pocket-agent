@@ -24,6 +24,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { dur, ease, pressSpring } from '@/lib/motion';
 import { alpha, fonts, radius, useTheme, type Colors } from '@/lib/theme';
+import { Gloss, glossBorder } from '@/ui/gloss';
 
 // ── Text ─────────────────────────────────────────────────────────────────────
 
@@ -227,10 +228,12 @@ export function Button({
           justifyContent: 'center',
           gap: 8,
           alignSelf: full ? 'stretch' : 'flex-start',
+          overflow: 'hidden',
         },
         style,
       ]}
     >
+      {filled && <Gloss strength={2.5} />}
       {loading ? (
         <ActivityIndicator size="small" color={v.fg} />
       ) : (
@@ -297,12 +300,13 @@ export function Card({ children, style }: { children: ReactNode; style?: StylePr
         {
           backgroundColor: c.card,
           borderRadius: radius.xl,
-          borderWidth: dark ? 0 : StyleSheet.hairlineWidth,
-          borderColor: c.border,
+          ...glossBorder(dark),
+          overflow: 'hidden',
         },
         style,
       ]}
     >
+      <Gloss glow edge />
       {children}
     </View>
   );
@@ -337,10 +341,14 @@ export function IconTile({
         height: size,
         borderRadius: Math.round(size * 0.3),
         backgroundColor: tone === 'muted' ? c.muted : alpha(color, 0.13),
+        borderWidth: StyleSheet.hairlineWidth * 2,
+        borderColor: tone === 'muted' ? c.border : alpha(color, 0.22),
         alignItems: 'center',
         justifyContent: 'center',
+        overflow: 'hidden',
       }}
     >
+      <Gloss strength={1.4} />
       <Icon size={Math.round(size * 0.46)} color={color} strokeWidth={2} />
     </View>
   );
@@ -373,9 +381,13 @@ export function Badge({
         height: 24,
         borderRadius: radius.full,
         backgroundColor: tone === 'muted' ? c.muted : alpha(color, 0.14),
+        borderWidth: StyleSheet.hairlineWidth * 2,
+        borderColor: tone === 'muted' ? c.border : alpha(color, 0.24),
         alignSelf: 'flex-start',
+        overflow: 'hidden',
       }}
     >
+      <Gloss strength={1.2} />
       {dot && <Dot color={color} pulse={pulse} />}
       <T variant="captionMedium" style={{ color }}>
         {label}
@@ -412,8 +424,10 @@ export function CountBubble({ count }: { count: number }) {
         backgroundColor: c.primary,
         alignItems: 'center',
         justifyContent: 'center',
+        overflow: 'hidden',
       }}
     >
+      <Gloss strength={3} />
       <RNText
         style={{ fontFamily: fonts.semibold, fontSize: 11, lineHeight: 14, color: c.primaryForeground }}
       >
@@ -445,6 +459,7 @@ export function Avatar({ name, url, size = 40 }: { name: string; url?: string | 
         overflow: 'hidden',
       }}
     >
+      {!url && <Gloss strength={3} />}
       {url ? (
         <Image source={{ uri: url }} style={{ width: size, height: size }} accessibilityIgnoresInvertColors />
       ) : (

@@ -20,11 +20,17 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { useNavigation, useRouter } from 'expo-router';
 import { ArrowLeft, Search } from 'lucide-react-native';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, BackHandler, View } from 'react-native';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { LinearGradient } from 'expo-linear-gradient';
-import Animated, { FadeInDown } from 'react-native-reanimated';
+import Animated, {
+  FadeInDown,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PermissionSheet } from '@/features/approvals/permission-sheet';
 import { QuestionSheet } from '@/features/approvals/question-sheet';
@@ -49,7 +55,7 @@ import { useProjectedHistory } from '@/lib/projected-history';
 import { chatLink } from '@/lib/links';
 import { foreground, useLiveConnection, useLiveEvents, useLiveRefresh } from '@/lib/live';
 import { useReplyDraft } from '@/features/chat/reply-draft';
-import { ease, enter } from '@/lib/motion';
+import { dur, ease, enter } from '@/lib/motion';
 import { dismissChatNotifications } from '@/lib/push';
 import { alpha, radius, useTheme } from '@/lib/theme';
 import { apiRequest } from '@/lib/api';
@@ -333,6 +339,14 @@ export function ChatScreen({ id, focus }: { id: string; focus?: string }) {
   const [jump, setJump] = useState(0);
   // Height of what floats over the list's foot (the message box), so the last message clears it.
   const [dock, setDock] = useState(0);
+  // While the question sheet folds or opens, its height changes every frame: the list's padding
+  // follows only once it settles, so the whole chat isn't laid out again on each frame.
+  const dockTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const measureDock = (h: number) => {
+    clearTimeout(dockTimer.current);
+    dockTimer.current = setTimeout(() => setDock(h), 60);
+  };
+  useEffect(() => () => clearTimeout(dockTimer.current), []);
   // While a message is on its way, anything new in the chat also re-reads its status: a status
   // change missed while the live connection reconnected would otherwise wait for the next one.
   const inFlight = (commands.state.data ?? []).some(
@@ -450,6 +464,22 @@ export function ChatScreen({ id, focus }: { id: string; focus?: string }) {
 
   // The question being asked is shown below, not also in the conversation.
   const asking = !!question;
+  // Claude is asking, or needs permission: that takes the message box's place until decided.
+  const panel = asking || permissions.length > 0;
+  // The question folded down into its bar (by its id: a new question opens unfolded).
+  const [folded, setFolded] = useState<string | null>(null);
+  const barUp = !!question && folded === question.approval.id;
+  // Once the question or request is decided, the message box rises back into its place.
+  const reduce = useReducedMotion();
+  const boxIn = useSharedValue(panel ? 0 : 1);
+  useEffect(() => {
+    if (panel) boxIn.set(0);
+    else boxIn.set(reduce ? 1 : withTiming(1, { duration: dur.enter, easing: ease.out }));
+  }, [panel, reduce, boxIn]);
+  const boxStyle = useAnimatedStyle(() => ({
+    opacity: boxIn.get(),
+    transform: [{ translateY: (1 - boxIn.get()) * 12 }],
+  }));
   // The reply being written (M10): the last row until its final form arrives (never stored).
   const working = !!state.data && typingKind(state.data) !== null;
   const { drafting, visible } = useReplyDraft(id, items, working);
@@ -534,7 +564,6 @@ export function ChatScreen({ id, focus }: { id: string; focus?: string }) {
     // and Claude's next steps arrive below).
     setJump((j) => j + 1);
   };
-  const panel = question || permissions.length > 0;
 
   return (
     <View
@@ -636,16 +665,22 @@ export function ChatScreen({ id, focus }: { id: string; focus?: string }) {
         */}
           <View
             pointerEvents="box-none"
-            onLayout={(e) => setDock(Math.round(e.nativeEvent.layout.height))}
+            onLayout={(e) => measureDock(Math.round(e.nativeEvent.layout.height))}
             style={{ position: 'absolute', left: 0, right: 0, bottom: 0 }}
           >
-            {!panel && (
-              <LinearGradient
+            {/* Behind the message box, or the question folded into its bar. */}
+            {(!panel || barUp) && (
+              <Animated.View
+                entering={enter.fade}
                 pointerEvents="none"
-                colors={[alpha(c.chatBackground, 0), alpha(c.chatBackground, 0.88), c.chatBackground]}
-                locations={[0, 0.4, 1]}
                 style={{ position: 'absolute', left: 0, right: 0, top: -FADE, bottom: 0 }}
-              />
+              >
+                <LinearGradient
+                  colors={[alpha(c.chatBackground, 0), alpha(c.chatBackground, 0.88), c.chatBackground]}
+                  locations={[0, 0.4, 1]}
+                  style={{ flex: 1 }}
+                />
+              </Animated.View>
             )}
             {panel && (
               // Claude is asking, or needs permission: that takes the message box's place until decided.
@@ -660,6 +695,8 @@ export function ChatScreen({ id, focus }: { id: string; focus?: string }) {
                     approval={question.approval}
                     questions={question.questions}
                     onDone={decided}
+                    // Folded, it is a bar where the message box was; the list pads for whichever is up.
+                    onCollapse={(down) => setFolded(down ? question.approval.id : null)}
                   />
                 ) : (
                   <PermissionSheet
@@ -680,21 +717,23 @@ export function ChatScreen({ id, focus }: { id: string; focus?: string }) {
                 paddingBottom: 12 + insets.bottom,
               }}
             >
-              <ShellsChip
-                deviceId={s.deviceId}
-                owner={{ providerId: s.provider, sessionId: s.externalSessionId }}
-              />
-              <Composer
-                session={s}
-                // The message itself says "Sending…" until Claude takes it; the typing line waits
-                // for the PC to report Claude actually working.
-                onSending={() => setJump((j) => j + 1)}
-                submit={submit}
-                onSent={changed}
-                onInfo={() => setInfoOpen(true)}
-                replies={replies}
-                drafting={drafting}
-              />
+              <Animated.View style={boxStyle}>
+                <ShellsChip
+                  deviceId={s.deviceId}
+                  owner={{ providerId: s.provider, sessionId: s.externalSessionId }}
+                />
+                <Composer
+                  session={s}
+                  // The message itself says "Sending…" until Claude takes it; the typing line waits
+                  // for the PC to report Claude actually working.
+                  onSending={() => setJump((j) => j + 1)}
+                  submit={submit}
+                  onSent={changed}
+                  onInfo={() => setInfoOpen(true)}
+                  replies={replies}
+                  drafting={drafting}
+                />
+              </Animated.View>
             </Animated.View>
           </View>
         </View>

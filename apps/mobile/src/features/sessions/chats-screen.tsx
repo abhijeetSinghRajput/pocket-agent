@@ -1,15 +1,16 @@
 import { chatList, chatListTime, type ChatScope } from '@pocket-agent/core';
 import { sameShellOwner, type AgentSessionDto, type ShellOwner } from '@pocket-agent/protocol';
-import { useRouter } from 'expo-router';
+import { useIsFocused, useRouter } from 'expo-router';
 import { ArchiveArt } from '@/features/sessions/archive-art';
 import { Bell, Pin, Plus } from 'lucide-react-native';
-import { useMemo, useState } from 'react';
-import { RefreshControl, View } from 'react-native';
+import { useEffect, useMemo, useState } from 'react';
+import { BackHandler, RefreshControl, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AgentLogo, agentBackdrop, SessionAvatar } from '@/features/sessions/badges';
-import { ChatActions } from '@/features/sessions/chat-actions';
+import { plan } from '@/features/sessions/chat-actions';
 import { NewChatSheet } from '@/features/sessions/new-chat-sheet';
+import { EndSheet, SelectedTint, SelectionBar, SelectMark } from '@/features/sessions/selection';
 import { Workspaces } from '@/features/sessions/workspaces';
 import { useApprovals, useDevices, useNotifications, useSessions } from '@/lib/data';
 import { parseNewChatDraftKey, useDrafts, type Draft } from '@/lib/drafts';
@@ -54,6 +55,8 @@ function SessionRow({
   waiting,
   terminalRunning,
   draft,
+  selecting,
+  selected,
   onPress,
   onLongPress,
 }: {
@@ -61,8 +64,11 @@ function SessionRow({
   waiting: number;
   terminalRunning: boolean;
   draft?: Draft;
+  /** Chats are being selected: a tap selects instead of opening. */
+  selecting: boolean;
+  selected: boolean;
   onPress: () => void;
-  /** The chat's menu: pin, archive. */
+  /** Starts selecting with this chat (or, while selecting, toggles it like a tap). */
   onLongPress: () => void;
 }) {
   const { c } = useTheme();
@@ -71,12 +77,13 @@ function SessionRow({
     <Press
       accessibilityRole="button"
       accessibilityLabel={`${s.projectName}, ${preview(s)}${terminalRunning ? ', terminal running' : ''}`}
+      accessibilityState={selecting ? { selected } : undefined}
       testID="session-card"
       onPress={onPress}
       onLongPress={onLongPress}
       delayLongPress={350}
-      accessibilityHint="Long-press to pin or archive"
-      accessibilityActions={[{ name: 'longpress', label: 'Pin or archive' }]}
+      accessibilityHint={selecting ? 'Selects or unselects this chat' : 'Long-press to select chats'}
+      accessibilityActions={selecting ? undefined : [{ name: 'longpress', label: 'Select' }]}
       onAccessibilityAction={onLongPress}
       scale={0.99}
       style={{
@@ -87,7 +94,10 @@ function SessionRow({
         paddingVertical: 12,
       }}
     >
-      <SessionAvatar session={s} terminalRunning={terminalRunning} />
+      <SelectedTint selected={selected} />
+      <SelectMark selected={selected}>
+        <SessionAvatar session={s} terminalRunning={terminalRunning} />
+      </SelectMark>
       <View style={{ flex: 1, minWidth: 0 }}>
         <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
           <T variant="subheading" style={{ flex: 1, fontSize: 15, lineHeight: 21 }} numberOfLines={1}>
@@ -240,25 +250,55 @@ const SCOPES: { value: Scope; label: string }[] = [
 ];
 const SCOPE_VALUES = SCOPES.map((o) => o.value);
 
+/**
+ * A scope's chats, as its page lists them: pinned first, then by latest activity, archived ones only
+ * under Archived, filtered by the search. The page and the selection bar both read it (one fetch:
+ * they share the query).
+ */
+function useScopeChats(scope: Scope, query: string) {
+  // Archived chats come from the full list.
+  const { state, refresh } = useSessions(scope === 'archived' ? 'all' : scope);
+  const sessions = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return chatList(state.data ?? [], scope).filter(
+      (s) =>
+        !q ||
+        [s.projectName, s.currentTask ?? '', s.deviceName, s.projectPath].some((f) =>
+          f.toLowerCase().includes(q),
+        ),
+    );
+  }, [state.data, query, scope]);
+  return { state, refresh, sessions };
+}
+
+const NONE: ReadonlySet<string> = new Set();
+
 /** One page of the list: the sessions of one scope, filtered by the search. */
 function SessionsPage({
   scope,
   query,
   width,
   runningShellSessions,
+  selected,
+  onSelect,
+  onToggle,
 }: {
   scope: Scope;
   query: string;
   width: number;
   runningShellSessions: ReadonlyMap<string, readonly ShellOwner[]>;
+  /** The chats selected on this page (none on the pages beside it). */
+  selected: ReadonlySet<string>;
+  /** A long-press: start selecting with this chat. */
+  onSelect: (id: string) => void;
+  onToggle: (id: string) => void;
 }) {
   const router = useRouter();
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const [pulling, setPulling] = useState(false);
-  // Archived chats come from the full list.
-  const { state, refresh } = useSessions(scope === 'archived' ? 'all' : scope);
-  const [menu, setMenu] = useState<AgentSessionDto | null>(null);
+  const { state, refresh, sessions } = useScopeChats(scope, query);
+  const selecting = selected.size > 0;
   const approvals = useApprovals('pending').state.data;
   const drafts = useDrafts();
   const devices = useDevices().state.data;
@@ -287,17 +327,6 @@ function SessionsPage({
     return m;
   }, [approvals]);
 
-  const sessions = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    // Pinned first, then by latest activity; archived ones only under Archived.
-    return chatList(state.data ?? [], scope).filter(
-      (s) =>
-        !q ||
-        [s.projectName, s.currentTask ?? '', s.deviceName, s.projectPath].some((f) =>
-          f.toLowerCase().includes(q),
-        ),
-    );
-  }, [state.data, query, scope]);
   const shown = useMemo(() => (state.data ? chatList(state.data, scope) : []), [state.data, scope]);
 
   const ids = useMemo(() => (state.data ? sessions.map((s) => s.id) : null), [state.data, sessions]);
@@ -419,10 +448,13 @@ function SessionsPage({
                     ) ?? false
                 }
                 draft={drafts.get(item.id)}
-                onPress={() => open(item.id)}
+                selecting={selecting}
+                selected={selected.has(item.id)}
+                onPress={() => (selecting ? onToggle(item.id) : open(item.id))}
                 onLongPress={() => {
+                  if (selecting) return onToggle(item.id);
                   thud();
-                  setMenu(item);
+                  onSelect(item.id);
                 }}
               />
             </GroupTile>
@@ -450,6 +482,8 @@ function SessionsPage({
             </View>
           ) : undefined
         }
+        // A row's tick and tint follow the selection; FlatList only redraws rows when this changes.
+        extraData={selected}
         ListEmptyComponent={body}
         accessibilityLabel={`${SCOPES.find((o) => o.value === scope)!.label} sessions`}
         testID={`sessions-${scope}`}
@@ -473,7 +507,6 @@ function SessionsPage({
           />
         }
       />
-      <ChatActions chat={menu} onClose={() => setMenu(null)} />
     </>
   );
 }
@@ -487,6 +520,44 @@ export function ChatsScreen() {
   const [creating, setCreating] = useState(false);
   const [query, setQuery] = useState('');
   const runningShellSessions = useRunningShellSessions(useDevices().state.data);
+  // Selected chats (long-press one, as in Gmail), on the page in view only.
+  const [selected, setSelected] = useState<ReadonlySet<string>>(NONE);
+  const [ending, setEnding] = useState(false);
+  const { sessions } = useScopeChats(scope, query);
+  const chosen = useMemo(() => sessions.filter((s) => selected.has(s.id)), [sessions, selected]);
+  const endable = useMemo(() => plan(chosen).end, [chosen]);
+  const selecting = selected.size > 0;
+  const clear = () => setSelected(NONE);
+
+  // A selected chat left the list (ended elsewhere, archived on another device, searched away): let
+  // go of the selection rather than act on chats no longer shown. Not while ending is being asked.
+  if (selecting && !ending && chosen.length !== selected.size) setSelected(NONE);
+
+  // Another page is other chats: turning to it lets go of the selection.
+  const turn = (to: Scope) => {
+    setScope(to);
+    clear();
+  };
+
+  // Back lets go of the selection first (only while this tab is the one in view).
+  const focused = useIsFocused();
+  useEffect(() => {
+    if (!selecting || !focused) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      setSelected(NONE);
+      return true;
+    });
+    return () => sub.remove();
+  }, [selecting, focused]);
+
+  const toggle = (id: string) =>
+    setSelected((was) => {
+      const next = new Set(was);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  // What an action failed for stays selected (to try again); the rest let go.
+  const settle = (failed: readonly string[]) => setSelected(failed.length ? new Set(failed) : NONE);
 
   return (
     <Screen
@@ -494,23 +565,45 @@ export function ChatsScreen() {
       brand
       scroll={false}
       actions={<AlertsBell />}
+      cover={
+        selecting ? (
+          <SelectionBar
+            chats={chosen}
+            all={chosen.length === sessions.length}
+            onSelectAll={() => setSelected(new Set(sessions.map((s) => s.id)))}
+            onClear={clear}
+            onSettled={settle}
+            onEnd={() => setEnding(true)}
+          />
+        ) : undefined
+      }
       overlay={<NewChatFab onPress={() => setCreating(true)} />}
     >
       <View style={{ paddingHorizontal: 20, paddingBottom: 12, gap: 12 }}>
-        <Segmented options={SCOPES} value={scope} onChange={setScope} label="Which chats" />
+        <Segmented options={SCOPES} value={scope} onChange={turn} label="Which chats" />
         <SearchField value={query} onChangeText={setQuery} label="Search sessions" testID="session-search" />
       </View>
-      <SwipePages pages={SCOPE_VALUES} value={scope} onChange={setScope}>
+      <SwipePages pages={SCOPE_VALUES} value={scope} onChange={turn}>
         {(page, width) => (
           <SessionsPage
             scope={page}
             query={query}
             width={width}
             runningShellSessions={runningShellSessions}
+            selected={page === scope ? selected : NONE}
+            onSelect={(id) => setSelected(new Set([id]))}
+            onToggle={toggle}
           />
         )}
       </SwipePages>
       <NewChatSheet open={creating} onClose={() => setCreating(false)} />
+      <EndSheet
+        open={ending}
+        chats={endable}
+        selected={chosen.length}
+        onClose={() => setEnding(false)}
+        onSettled={settle}
+      />
     </Screen>
   );
 }

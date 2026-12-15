@@ -22,10 +22,16 @@ export const SUGGEST_TOOL = 'suggest_connector';
 export const LIVE_TOOL_AGENTS: ReadonlySet<string> = new Set(['claude-code', 'opencode']);
 /**
  * Agents whose chat is reloaded with the new connection before its next message, in the same process (P3 spike,
- * 2026-12-14: Codex thread/unsubscribe + thread/resume, Cursor session/load, Copilot session/close + session/load,
- * each 3/3). The runtime does it (`reload` below).
+ * 2026-12-14: Codex thread/unsubscribe + thread/resume, Cursor session/load, each 3/3; phone tests 2026-12-15 passed).
+ * Copilot is not: after its reload (session/close + session/load) it called a tool needing approval ~2,500 times in
+ * a loop (phone test 2026-12-15); its tools come with a new chat until that is understood.
  */
-export const RELOAD_TOOL_AGENTS: ReadonlySet<string> = new Set(['codex', 'cursor', 'copilot']);
+export const RELOAD_TOOL_AGENTS: ReadonlySet<string> = new Set(['codex', 'cursor']);
+/**
+ * Agents not kept waiting on the card: some end a long tool call by themselves (Copilot after ~3-4 min, phone test
+ * 2026-12-15), which would close the card while the user is still signing in.
+ */
+export const NO_WAIT_AGENTS: ReadonlySet<string> = new Set(['codex', 'cursor', 'copilot']);
 const SEP = '__';
 const VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
@@ -150,10 +156,9 @@ export class ConnectRequests {
       ...(reason ? { reason } : {}),
       expiresAt: new Date(Date.now() + waitMs).toISOString(),
     });
-    // Agents that get the tools with the next message anyway (Codex, Cursor, Copilot) are not kept waiting: some
-    // end a long tool call by themselves (Copilot after ~3-4 min, phone test 2026-12-15), which would close the card
-    // while the user is still signing in. The card stays open; its answer reloads the chat.
-    const deferred = RELOAD_TOOL_AGENTS.has(agent) && !!this.deps.reload;
+    // Not kept waiting (NO_WAIT_AGENTS): the card stays open; its answer reloads the chat (Codex, Cursor) or the
+    // tools come with a new chat (Copilot).
+    const deferred = NO_WAIT_AGENTS.has(agent) && !!this.deps.reload;
     const answered = new Promise<Answer | 'timeout' | 'cancelled'>((resolve) => {
       const timer = setTimeout(() => finish('timeout'), waitMs);
       const onAbort = () => finish('cancelled');
@@ -171,7 +176,10 @@ export class ConnectRequests {
       void answered
         .then((a) => this.conclude(agent, ref, sessionId, requestId, need, a))
         .catch((err: Error) => this.deps.log?.('warn', `connect request ${requestId}: ${err.message}`));
-      return `A Connect card for ${need} is now shown to the user in this chat. Don't wait for it, and don't ask for ${need} again: tell the user to tap Connect on the card (or Not now) and to send their next message once it is connected. Its tools are loaded into this chat before that message. Until then, continue without ${need}.`;
+      const when = RELOAD_TOOL_AGENTS.has(agent)
+        ? `to send their next message once it is connected. Its tools are loaded into this chat before that message`
+        : `that its tools come with a new chat once it is connected`;
+      return `A Connect card for ${need} is now shown to the user in this chat. Don't wait for it, and don't ask for ${need} again: tell the user to tap Connect on the card (or Not now), and ${when}. Until then, continue without ${need}.`;
     }
     return this.conclude(agent, ref, sessionId, requestId, need, await answered, signal);
   }

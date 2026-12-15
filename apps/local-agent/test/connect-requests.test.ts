@@ -157,7 +157,7 @@ describe('pocket_agent: suggest_connector', () => {
     expect(s.c.version(ref)).toBe(0);
   });
 
-  it('Codex, Cursor, Copilot: not kept waiting; the card stays open and its answer reloads the chat', async () => {
+  it('Codex, Cursor, Copilot: not kept waiting; the card stays open; its answer reloads Codex and Cursor, Copilot gets the tools in the next chat', async () => {
     const marked: string[] = [];
     const s = setup({
       reload: (agent, id) => {
@@ -175,6 +175,7 @@ describe('pocket_agent: suggest_connector', () => {
       // Answered at once (the agent isn't kept waiting), and the card is in the chat.
       const text = await s.c.ask(agent, ref, 'Google Calendar', 'To book the meeting', abort.signal);
       expect(text).toMatch(/Connect card for Google Calendar is now shown/);
+      expect(text).toMatch(agent === 'copilot' ? /come with a new chat/ : /loaded into this chat/);
       const requested = s.events
         .filter((e) => e.type === 'agent.connector.requested' && e.sessionId === chat)
         .at(-1)!;
@@ -190,12 +191,17 @@ describe('pocket_agent: suggest_connector', () => {
       await vi.waitFor(() =>
         expect(s.events.filter((e) => e.sessionId === chat).at(-1)).toMatchObject({
           type: 'agent.connector.resolved',
-          payload: { outcome: 'connected', live: false, when: 'next-message' },
+          payload: {
+            outcome: 'connected',
+            live: false,
+            when: agent === 'copilot' ? 'next-chat' : 'next-message',
+          },
         }),
       );
       expect(s.c.version(ref)).toBe(0);
     }
-    expect(marked).toEqual(['codex:chat-7', 'cursor:chat-8', 'copilot:chat-9']);
+    // Copilot is not reloaded: after a reload it looped on a tool needing approval (phone test 2026-12-15).
+    expect(marked).toEqual(['codex:chat-7', 'cursor:chat-8']);
   });
 
   it('a later Not now is remembered for a non-waiting agent; one open card per chat', async () => {

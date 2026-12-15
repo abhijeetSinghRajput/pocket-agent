@@ -172,8 +172,9 @@ export function useConnect(deviceId: string) {
           return;
         }
         if (result.kind === 'cancelled') {
-          // Nothing half-made is left behind: one added just now that never signed in goes again.
-          if (added && neverConnected(added)) await friendly(() => actions.remove(id)).catch(() => undefined);
+          // Nothing half-made is left behind: one added just now that never signed in goes again. A provider's
+          // refusal (Supabase's oauth_failed, phone test 2026-12-15) comes back as no sign-in, like a cancel.
+          if (added) await failedRemoved(added);
           clearConnectIntent(key);
           return;
         }
@@ -197,12 +198,29 @@ export function useConnect(deviceId: string) {
         } catch (shown) {
           message = (shown as Error).message;
         }
+        if (added) await failedRemoved(added);
         updateConnectIntent(key, { stage: 'failed', error: message });
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [actions, deviceId, integrations, router, view],
   );
+
+  /**
+   * The sign-in failed or was cancelled: the connection THIS attempt added goes again if it is still not signed in (as the PC says
+   * now), so a retry starts clean and no half-made connection is left in MCP. Never any other connection; when the
+   * PC can't be asked, it is left as it is.
+   */
+  async function failedRemoved(added: IntegrationMirror) {
+    const fresh = await fetchIntegrations(deviceId).catch(() => null);
+    const now = fresh?.integrations.find((x) => x.id === added.id);
+    // Never worked: not signed in, no tools listed, never reached (a remote server's sign-in may only be known
+    // after it was added, so the answer at add time isn't enough).
+    if (!now || isPendingSetup(now) || signedInNow(now) || now.tools.length > 0 || now.lastOkAt) return;
+    await friendly(() => actions.remove(added.id)).catch((err) =>
+      console.warn(`connect: couldn't remove the connection added for a failed sign-in (${added.id})`, err),
+    );
+  }
 
   /**
    * The account signed in is already on this PC as another connection. The connection THIS attempt added is

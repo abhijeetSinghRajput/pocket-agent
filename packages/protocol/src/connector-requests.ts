@@ -47,7 +47,7 @@ export const AgentConnectorResolved = defineEvent(
     live: z.boolean().optional(),
     /**
      * Connected: when this chat gets its tools. `now` (live), `next-message` (the chat is reloaded before the next
-     * message: Codex, Cursor, Copilot), `next-chat`. Older PCs send only `live`.
+     * message: Codex, Cursor), `next-chat`. Older PCs send only `live`.
      */
     when: z.enum(['now', 'next-message', 'next-chat']).optional(),
   }),

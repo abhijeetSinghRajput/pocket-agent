@@ -136,6 +136,12 @@ const REQUEST_ACCESS_TOOL: Tool = {
   },
 };
 
+/**
+ * Approvals one chat may have waiting for the same tool at once. More are refused at once, without asking: an agent
+ * once called a tool needing approval ~2,500 times in a loop, each one a notification (Copilot, phone test 2026-12-15).
+ */
+export const MAX_WAITING_APPROVALS = 5;
+
 const TOOL_CHOICES: ApprovalChoice[] = [
   { value: ALLOW_ONCE, label: 'Allow once' },
   { value: DENY, label: "Don't allow" },
@@ -239,6 +245,8 @@ export class McpGateway {
     | null = null;
   /** Chat approvals ("Allow for this chat"), in memory only. */
   readonly grants: ChatGrants;
+  /** Approvals waiting on the user, by chat (or agent), connection and tool (MAX_WAITING_APPROVALS). */
+  private readonly waiting = new Map<string, number>();
 
   private loaded = false;
   private readonly toolCache: ToolCache | null;
@@ -703,6 +711,15 @@ export class McpGateway {
       if (covered) {
         via = ` under chat approval "${covered.group}"${covered.remaining !== undefined ? ` (${covered.remaining} left)` : ''}`;
       } else {
+        const waitKey = `${sessionRef ?? agent}|${id}|${name}`;
+        const waiting = this.waiting.get(waitKey) ?? 0;
+        if (waiting >= MAX_WAITING_APPROVALS) {
+          this.audit(id, name, agent, 'refused (too many approvals waiting)');
+          return toolError(
+            `Not run: ${waiting} calls of "${name}" are already waiting for the user's approval in this chat. Don't call it again; wait for the user's answer.`,
+          );
+        }
+        this.waiting.set(waitKey, waiting + 1);
         const choice = await this.ask({
           kind: 'tool',
           integrationId: id,
@@ -717,6 +734,10 @@ export class McpGateway {
           ...(sessionRef ? { sessionRef } : {}),
           ...(signal ? { signal } : {}),
           ...(key ? { grant: this.grantOffer(key, id, displayName) } : {}),
+        }).finally(() => {
+          const left = (this.waiting.get(waitKey) ?? 1) - 1;
+          if (left > 0) this.waiting.set(waitKey, left);
+          else this.waiting.delete(waitKey);
         });
         if (choice !== ALLOW_ONCE) {
           this.audit(id, name, agent, 'denied by the user');

@@ -105,8 +105,13 @@ const loads = (sent: Json[]) =>
   sent.filter((m) => m['method'] === 'session/load').map((m) => m['params'] as Json);
 
 describe('ACP: a connection made during the chat (connect-in-chat P3)', () => {
-  it('Copilot: closed, then loaded with the new servers in the same process, before the next prompt; the replay is not news', async () => {
-    const h = await running(COPILOT_PROFILE, { replay: true });
+  it('Copilot is not reloaded (it looped on a tool needing approval after one, phone test 2026-12-15)', async () => {
+    const h = await running(COPILOT_PROFILE);
+    expect(h.acp.reloadServers('s-1')).toBe(false);
+  });
+
+  it('close-then-load: closed, then loaded with the new servers in the same process, before the next prompt; the replay is not news', async () => {
+    const h = await running({ ...COPILOT_PROFILE, reload: 'close-load' }, { replay: true });
     expect(h.acp.reloadServers('s-1')).toBe(true);
     h.acp.send('s-1', 'now the calendar', { commandId: 'c-next', expiresAt: Infinity });
     for (let i = 0; i < 4; i++) await h.tick();

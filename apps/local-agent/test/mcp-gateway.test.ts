@@ -1,11 +1,12 @@
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { IntegrationInput } from '../src/integrations/config.js';
 import {
   ALLOW_ONCE,
   DENY,
+  MAX_WAITING_APPROVALS,
   McpGateway,
   type ApprovalRequest,
   type Approver,
@@ -196,6 +197,37 @@ describe('MCP gateway: policy and approvals', () => {
       sensitive: true,
     });
     expect(approver.asked[0]!.choices.map((c) => c.value)).toEqual([ALLOW_ONCE, DENY]);
+  });
+
+  it('refuses at once, without asking, a call past MAX_WAITING_APPROVALS waiting for the same tool in one chat', async () => {
+    const pending: Array<(v: string | null) => void> = [];
+    const asked: ApprovalRequest[] = [];
+    const approver: Approver = {
+      decide: (req) => {
+        asked.push(req);
+        return new Promise((r) => pending.push(r));
+      },
+    };
+    const { gateway } = await setup([stdio()], { approver });
+    const call = (chat: string) =>
+      gateway.callTool('fx', 'copilot', 'send_note', { to: 'a@b.c' }, undefined, chat);
+    const waiting = Array.from({ length: MAX_WAITING_APPROVALS }, () => call('chat-1'));
+    await vi.waitFor(() => expect(asked).toHaveLength(MAX_WAITING_APPROVALS));
+    // The sixth: refused at once, no notification.
+    const extra = await call('chat-1');
+    expect(extra.isError).toBe(true);
+    expect(text(extra)).toMatch(/already waiting for the user's approval/);
+    expect(asked).toHaveLength(MAX_WAITING_APPROVALS);
+    // Another chat is not held back.
+    const other = call('chat-2');
+    await vi.waitFor(() => expect(asked).toHaveLength(MAX_WAITING_APPROVALS + 1));
+    // Answered: the chat may ask again.
+    pending.forEach((r) => r(null));
+    await Promise.all([...waiting, other]);
+    const again = call('chat-1');
+    await vi.waitFor(() => expect(asked).toHaveLength(MAX_WAITING_APPROVALS + 2));
+    pending.at(-1)!(ALLOW_ONCE);
+    expect(text(await again)).toBe('send_note:done');
   });
 
   it('ignores an answer that was not one of the choices', async () => {

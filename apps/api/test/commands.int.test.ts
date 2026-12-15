@@ -898,6 +898,44 @@ describe('connector requests (connect-in-chat P2)', () => {
     s.agent.ws.close();
   });
 
+  it('a card answered after the turn ended leaves the chat idle (not working again)', async () => {
+    const s = await setup();
+    const status = async () =>
+      (await t.ctx.prisma.agentSession.findUniqueOrThrow({ where: { id: s.session.id } })).status;
+    await ask(s, 'req-late');
+    await waitFor(async () => (await status()) === 'WaitingForPermission');
+    // Not kept waiting (Codex, Cursor, Copilot): the agent finished its turn.
+    await s.agent.send(
+      createEvent(
+        'agent.session.updated',
+        { externalSessionId: s.ext, status: 'WaitingForInput' },
+        { sessionId: s.ext },
+      ),
+    );
+    await waitFor(async () => (await status()) === 'WaitingForInput');
+    await s.agent.send(
+      createEvent(
+        'agent.connector.resolved',
+        {
+          requestId: 'req-late',
+          outcome: 'connected',
+          integrationId: 'cal_b',
+          live: false,
+          when: 'next-message',
+        },
+        { sessionId: s.ext },
+      ),
+    );
+    await waitFor(
+      async () =>
+        (await t.ctx.prisma.agentEvent.count({
+          where: { sessionId: s.session.id, eventType: 'agent.connector.resolved' },
+        })) === 1,
+    );
+    expect(await status()).toBe('WaitingForInput');
+    s.agent.ws.close();
+  });
+
   it('refuses unknown, expired and other users’ requests', async () => {
     const s = await setup();
     expect((await answer(s, 'nope', { outcome: 'declined' })).statusCode).toBe(404);

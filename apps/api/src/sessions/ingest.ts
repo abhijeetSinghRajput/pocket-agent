@@ -41,7 +41,7 @@ export function isSessionEvent(msg: AgentToBackend): msg is SessionEvent {
 }
 
 /** Status implied by an event, or null if it doesn't change status. */
-function impliedStatus(msg: SessionEvent): AgentStatus | null {
+function impliedStatus(msg: SessionEvent, current: AgentStatus): AgentStatus | null {
   switch (msg.eventType) {
     case 'agent.session.started':
     case 'agent.session.updated':
@@ -55,8 +55,10 @@ function impliedStatus(msg: SessionEvent): AgentStatus | null {
     case 'agent.permission.requested':
     case 'agent.connector.requested':
       return 'WaitingForPermission';
+    // Back to work only if the chat was waiting on the card: agents not kept waiting (Codex, Cursor, Copilot) may have
+    // ended their turn by then, and a late answer must not show an idle chat as working.
     case 'agent.connector.resolved':
-      return 'Running';
+      return current === 'WaitingForPermission' ? 'Running' : null;
     case 'agent.session.ended':
       return 'Stopped';
     default:
@@ -125,7 +127,7 @@ export async function ingestSessionEvent(
       session = await tx.agentSession.findUnique({ where: key });
       if (!session) return []; // unknown session: the agent always announces sessions first; drop
       before = session.status;
-      const next = impliedStatus(msg);
+      const next = impliedStatus(msg, session.status);
       // An ended session stays ended until it is announced again (resume).
       const status = session.status === 'Stopped' ? session.status : (next ?? session.status);
       const data: Prisma.AgentSessionUpdateInput = { lastActivityAt: now, status };

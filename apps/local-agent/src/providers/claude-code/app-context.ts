@@ -4,7 +4,7 @@ export const LINK_TIP =
 
 /** Connecting a service from the chat (connect-in-chat P2): Pocket Agent's suggest_connector tool. */
 export const CONNECT_TIP =
-  "- If a task needs a service you have no tools for (a calendar, a docs or project tool), call Pocket Agent's suggest_connector tool instead of saying you can't: the user connects it from their phone in this chat.";
+  "- If a task needs a service you have no tools for (a calendar, a docs or project tool, GitHub's MCP), call Pocket Agent's suggest_connector tool instead of saying you can't: the user connects it from their phone in this chat. Connect services only that way: don't add MCP servers to your own settings or config files, and don't write tokens, keys or passwords into files or environment variables.";
 
 export const EMAIL_DRAFT_TIP =
   '- When asked to draft an email for review, respond with a standalone fenced email block containing JSON with to (array), optional cc and bcc arrays, subject and body (Markdown). Pocket Agent shows it as a draft with a Send button. Use the existing email tools and approvals when the user explicitly asks you to send.';

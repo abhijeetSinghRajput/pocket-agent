@@ -38,6 +38,16 @@ export function matchEntry(need: string, entries: readonly DirectoryEntry[]): Di
   return close.find((e) => e.source === 'verified') ?? close[0] ?? null;
 }
 
+/** Words that aren't part of a service's name ("another GitHub account" → "GitHub"). */
+const FILLER =
+  /\b(?:another|other|second|new|my|the|a|an|account|accounts|connect|connection|connector|mcp|server|service|app|integration|login)\b/gi;
+
+/** The service's name in what the agent asked for; the whole text when nothing is left. */
+export function serviceName(need: string): string {
+  const s = need.replace(FILLER, ' ').replace(/\s+/g, ' ').trim();
+  return s || need;
+}
+
 /** How the phone connects an entry; null when it can't (on the PC only). */
 function targetOf(e: DirectoryEntry): ConnectTarget | null {
   if (e.access === 'pc_only') return null;
@@ -63,9 +73,12 @@ function ConnectorRequestCard({ item, chatId, deviceId }: { item: Item; chatId: 
   const [now] = useState(() => Date.now());
   const expired = item.outcome === null && Date.parse(item.expiresAt) < now;
   const open = item.outcome === null && !expired;
-  const directory = useConnectorDirectory(deviceId, open ? item.need : '', null);
+  // Searched by the service's name: agents sometimes send a phrase ("another GitHub account").
+  const name = serviceName(item.need);
+  const directory = useConnectorDirectory(deviceId, open ? name : '', null);
   const entries = directory.data?.pages.flatMap((p) => p.items) ?? [];
-  const entry = open ? matchEntry(item.need, entries) : null;
+  // The full name first ("App Store Connect" is a name), then without the filler words.
+  const entry = open ? (matchEntry(item.need, entries) ?? matchEntry(name, entries)) : null;
   const target = entry ? targetOf(entry) : null;
   const [sent, setSent] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);

@@ -74,7 +74,11 @@ const SUGGEST_DEFINITION = {
   inputSchema: {
     type: 'object',
     properties: {
-      need: { type: 'string', description: 'The service to connect, by name (e.g. "Google Calendar").' },
+      need: {
+        type: 'string',
+        description:
+          'Only the name of the service to connect, e.g. "GitHub" or "Google Calendar" (not a sentence such as "another GitHub account").',
+      },
       reason: { type: 'string', description: 'Why, in one short sentence the user will read.' },
     },
     required: ['need'],
@@ -146,7 +150,11 @@ export class ConnectRequests {
       ...(reason ? { reason } : {}),
       expiresAt: new Date(Date.now() + waitMs).toISOString(),
     });
-    const answer = await new Promise<Answer | 'timeout' | 'cancelled'>((resolve) => {
+    // Agents that get the tools with the next message anyway (Codex, Cursor, Copilot) are not kept waiting: some
+    // end a long tool call by themselves (Copilot after ~3-4 min, phone test 2026-12-15), which would close the card
+    // while the user is still signing in. The card stays open; its answer reloads the chat.
+    const deferred = RELOAD_TOOL_AGENTS.has(agent) && !!this.deps.reload;
+    const answered = new Promise<Answer | 'timeout' | 'cancelled'>((resolve) => {
       const timer = setTimeout(() => finish('timeout'), waitMs);
       const onAbort = () => finish('cancelled');
       const finish = (a: Answer | 'timeout' | 'cancelled') => {
@@ -155,26 +163,47 @@ export class ConnectRequests {
         this.pending.delete(requestId);
         resolve(a);
       };
-      signal?.addEventListener('abort', onAbort, { once: true });
+      // Only a waiting agent cancels the card by giving up on its call.
+      if (!deferred) signal?.addEventListener('abort', onAbort, { once: true });
       this.pending.set(requestId, { sessionId, ref, agent, settle: finish });
     });
+    if (deferred) {
+      void answered
+        .then((a) => this.conclude(agent, ref, sessionId, requestId, need, a))
+        .catch((err: Error) => this.deps.log?.('warn', `connect request ${requestId}: ${err.message}`));
+      return `A Connect card for ${need} is now shown to the user in this chat. Don't wait for it, and don't ask for ${need} again: tell the user to tap Connect on the card (or Not now) and to send their next message once it is connected. Its tools are loaded into this chat before that message. Until then, continue without ${need}.`;
+    }
+    return this.conclude(agent, ref, sessionId, requestId, need, await answered, signal);
+  }
 
+  /** How a request ended: told in the chat (`agent.connector.resolved`), and what the agent is told. */
+  private async conclude(
+    agent: string,
+    ref: string,
+    sessionId: string,
+    requestId: string,
+    need: string,
+    answer: Answer | 'timeout' | 'cancelled',
+    signal?: AbortSignal,
+  ): Promise<string> {
+    const where = 'the Pocket Agent app (MCP tab)';
     const resolved = (outcome: ConnectorOutcome, extra: Record<string, unknown> = {}) =>
       this.deps.event(sessionId, 'agent.connector.resolved', { requestId, outcome, ...extra });
     if (answer === 'timeout' || answer === 'cancelled') {
       resolved(answer);
       return answer === 'timeout'
-        ? `The user didn't answer in time. Continue without ${need}, or tell them what is blocked.`
-        : 'The request was cancelled.';
+        ? `The user didn't answer in time. Continue without ${need}; they can connect it later in ${where}.`
+        : `The request was cancelled. The user can connect ${need} in ${where}.`;
     }
     if (answer.outcome === 'declined') {
+      const key = need.toLowerCase();
       this.declined.set(sessionId, new Set([...(this.declined.get(sessionId) ?? []), key]));
       resolved('declined');
       return `The user chose not to connect ${need} now. Don't ask again in this chat; continue without it or explain what is blocked.`;
     }
     if (answer.outcome === 'unavailable' || !answer.integrationId) {
       resolved('unavailable');
-      return `${need} can't be connected from the app${answer.message ? `: ${answer.message.replace(/[.\s]+$/, '')}` : ''}. Tell the user, and continue without it.`;
+      return `${need} can't be connected from the app${answer.message ? `: ${answer.message.replace(/[.\s]+$/, '')}` : ''}. Tell the user (they can look for it in ${where}), and continue without it.`;
     }
     const connection = this.deps.usable(agent).find((c) => c.id === answer.integrationId);
     const live = !!connection && LIVE_TOOL_AGENTS.has(agent) && this.add(ref, answer.integrationId);

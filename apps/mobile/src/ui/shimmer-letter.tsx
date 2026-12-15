@@ -1,7 +1,7 @@
 import Animated, { interpolateColor, useAnimatedStyle, type DerivedValue } from 'react-native-reanimated';
 import { fonts } from '@/lib/theme';
 
-export const SHIMMER_WIDTH = 2.5;
+export const SHIMMER_WIDTH = 3.5;
 
 export function ShimmerLetter({
   char,

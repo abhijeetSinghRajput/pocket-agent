@@ -1106,7 +1106,7 @@ const TYPE_STEP_MS = 90;
 const TYPE_RETURN_MS = 200;
 
 const SHIMMER_MS = 2200;
-const SHIMMER_WIDTH = 2.5;
+const SHIMMER_WIDTH = 3.5;
 
 function ShimmerLetter({
   char,
@@ -1126,8 +1126,8 @@ function ShimmerLetter({
   textStyle?: TextStyle;
 }) {
   const style = useAnimatedStyle(() => {
-    // The highlight travels from past the right edge to past the left, like the web's gradient.
-    const pos = (1 - progress.get()) * (count + 2 * SHIMMER_WIDTH) - SHIMMER_WIDTH;
+    // The highlight travels left to right, from before the first letter to past the last.
+    const pos = progress.get() * (count + 2 * SHIMMER_WIDTH) - SHIMMER_WIDTH;
     const t = Math.max(0, 1 - Math.abs(index - pos) / SHIMMER_WIDTH);
     return { color: interpolateColor(t, [0, 1], [base, light]) };
   });
@@ -1224,7 +1224,7 @@ function WaveLetter({
     hop.set(withSequence(withTiming(1, half), withTiming(0, half)));
   }, [char, reduce, hop]);
   const style = useAnimatedStyle(() => {
-    if (reduce) return { color: bright };
+    if (reduce) return { color: dim };
     const ms = clock.get() * WAVE_MS - index * WAVE_STEP_MS;
     const phase = (((ms % WAVE_MS) + WAVE_MS) % WAVE_MS) / WAVE_MS;
     // dim at 0%, bright at 25%, dim again at 50%, resting until the next pass.
@@ -1252,14 +1252,15 @@ function ShimmerText({ text, cursor }: { text: string; cursor: number | null }) 
     clock.set(withRepeat(withTiming(1, { duration: WAVE_MS, easing: Easing.linear }), -1, false));
     return () => cancelAnimation(clock);
   }, [reduce, clock]);
-  // Resting letters are the orange 45% of the way from the chat background, as in the design.
-  const dim = mix(c.primary, c.chatBackground, 0.45);
+  // Resting letters are the primary orange itself; the wave lights them up to a bright, light orange.
+  const dim = c.primary;
+  const bright = mix(c.primary, '#ffffff', 0.45);
   const letters = [...text];
   const at = cursor === null ? letters.length : Math.min(cursor, letters.length);
   // One keyed list with the cursor in it: a letter keeps its view as the cursor passes it (two lists
   // remounted every letter the cursor crossed, so only the first letter ever hopped).
   const row: ReactNode[] = letters.map((ch, i) => (
-    <WaveLetter key={`l${i}`} char={ch} index={i} clock={clock} dim={dim} bright={c.primary} />
+    <WaveLetter key={`l${i}`} char={ch} index={i} clock={clock} dim={dim} bright={bright} />
   ));
   // The cursor sits over the next letter instead of pushing it aside (no width of its own), so the
   // word never shifts as it moves; room is kept at the end for it to rest after the word.
@@ -1282,7 +1283,7 @@ const SHIMMER_LABEL_MAX = 56;
 
 /** A one-line muted label with the light sweeping across it, for something still going. */
 function ShimmerLabel({ text, size = 14 }: { text: string; size?: number }) {
-  const { c } = useTheme();
+  const { c, dark } = useTheme();
   const reduce = useReducedMotion();
   const progress = useSharedValue(0);
   useEffect(() => {
@@ -1308,7 +1309,7 @@ function ShimmerLabel({ text, size = 14 }: { text: string; size?: number }) {
           count={letters.length}
           progress={progress}
           base={c.mutedForeground}
-          light={c.foreground}
+          light={dark ? '#ffffff' : c.foreground}
           textStyle={{ fontFamily: fonts.regular, fontSize: size, lineHeight: Math.round(size * 1.43) }}
         />
       ))}

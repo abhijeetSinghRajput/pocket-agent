@@ -55,7 +55,7 @@ function Pulse({ color }: { color: string }) {
 
 /** "2 shells running" with a soft highlight sweeping through it; plain text with reduced motion. */
 function ShellRunningLabel({ text }: { text: string }) {
-  const { c } = useTheme();
+  const { c, dark } = useTheme();
   const reduce = useReducedMotion();
   const progress = useSharedValue(0);
   const letters = [...text];
@@ -90,7 +90,7 @@ function ShellRunningLabel({ text }: { text: string }) {
           index={index}
           position={position}
           base={c.mutedForeground}
-          light={c.foreground}
+          light={dark ? '#ffffff' : c.foreground}
         />
       ))}
     </View>

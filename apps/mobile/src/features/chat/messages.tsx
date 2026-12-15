@@ -84,17 +84,13 @@ import {
 import Animated, {
   cancelAnimation,
   Easing,
-  FadeInDown,
   FadeInUp,
-  FadeOutUp,
   interpolateColor,
-  LinearTransition,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
   withDelay,
   withRepeat,
-  withSequence,
   withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
@@ -1135,42 +1131,6 @@ function ShimmerLetter({
 /** The block cursor's width. */
 const CURSOR_W = 7.5;
 
-/**
- * A terminal's block cursor: a solid rounded rectangle in the accent. Solid while typing; resting,
- * it blinks softly (still when motion is reduced).
- */
-function BlockCursor({ blink }: { blink: boolean }) {
-  const { c } = useTheme();
-  const reduce = useReducedMotion();
-  const on = useSharedValue(1);
-  useEffect(() => {
-    if (!blink || reduce) {
-      cancelAnimation(on);
-      on.set(1);
-      return;
-    }
-    on.set(
-      withRepeat(
-        withSequence(
-          withDelay(450, withTiming(0.15, { duration: 160, easing: Easing.out(Easing.quad) })),
-          withDelay(300, withTiming(1, { duration: 160, easing: Easing.out(Easing.quad) })),
-        ),
-        -1,
-      ),
-    );
-    return () => cancelAnimation(on);
-  }, [blink, reduce, on]);
-  const style = useAnimatedStyle(() => ({ opacity: on.value }));
-  return (
-    <Animated.View
-      style={[
-        { width: CURSOR_W, height: 15, borderRadius: 1.5, backgroundColor: c.primary },
-        style,
-      ]}
-    />
-  );
-}
-
 /** `a` mixed with `b`: `t` of `a`, the rest `b` (both `#rrggbb`), like CSS color-mix. */
 function mix(a: string, b: string, t: number): string {
   const x = Number.parseInt(a.slice(1), 16);
@@ -1184,19 +1144,20 @@ const WAVE_MS = 2000;
 /** How far behind its left neighbour each letter lights up. */
 const WAVE_STEP_MS = 90;
 const WAVE_FONT = 14;
-/** How far below its line a new letter starts. */
-const WAVE_HOP_PX = 6;
-/** A new letter rolling in, and the next one starting this much later (left to right). */
-const LETTER_IN_MS = 260;
-const LETTER_STEP_MS = 45;
-const LETTER_OUT_MS = 140;
-/** Width changes (a longer or shorter word) glide instead of jumping. */
-const GLIDE = LinearTransition.duration(260).easing(Easing.bezier(0.45, 0, 0.1, 1));
+const WORD_TEXT = { fontFamily: fonts.medium, fontSize: WAVE_FONT, lineHeight: 20 } as const;
+
+/** A new verb is swept in by the cursor: this long, in steps of this long (a terminal's choppy look). */
+const SWEEP_MS = 600;
+const SWEEP_TICK_MS = 55;
+/** Letters just behind the cursor sometimes show as these, as if still being written. */
+const GLITCH = ['.', '_'];
+const GLITCH_REACH = 3;
+const GLITCH_CHANCE = 0.28;
 
 /**
- * A letter of the working verb. A colour wave runs through the word from left to right: each
- * letter brightens to full orange a quarter of the way through its 2s cycle and settles back to
- * dim by halfway, 90ms after the letter before it. A newly typed letter hops once, up and down.
+ * A letter of the working verb at rest. A colour wave runs through the word from left to right:
+ * each letter brightens a quarter of the way through its 2s cycle and settles back by halfway, 90ms
+ * after the letter before it.
  */
 function WaveLetter({
   char,
@@ -1204,15 +1165,12 @@ function WaveLetter({
   clock,
   dim,
   bright,
-  arrive,
 }: {
   char: string;
   index: number;
   clock: SharedValue<number>;
   dim: string;
   bright: string;
-  /** Delay before this letter rolls in (it is new in the word); undefined: it was already there. */
-  arrive?: number;
 }) {
   const reduce = useReducedMotion();
   const style = useAnimatedStyle(() => {
@@ -1224,40 +1182,28 @@ function WaveLetter({
     const t = up * up * (3 - 2 * up); // ease-in-out on each half
     return { color: interpolateColor(t, [0, 1], [dim, bright]) };
   });
-  return (
-    <Animated.Text
-      // A new letter rolls up into place and the old one rolls out above, both on the UI thread, so
-      // a busy JS thread (a reply streaming in) can't make the typing stutter.
-      entering={
-        reduce || arrive === undefined
-          ? undefined
-          : FadeInDown.duration(LETTER_IN_MS)
-              .delay(arrive)
-              .easing(Easing.out(Easing.cubic))
-              .withInitialValues({ opacity: 0, transform: [{ translateY: WAVE_HOP_PX }] })
-      }
-      exiting={reduce ? undefined : FadeOutUp.duration(LETTER_OUT_MS).easing(Easing.in(Easing.quad))}
-      style={[{ fontFamily: fonts.medium, fontSize: WAVE_FONT, lineHeight: 20 }, style]}
-    >
-      {char}
-    </Animated.Text>
-  );
-}
-
-/** Where `b` first differs from `a`. */
-function firstDiff(a: string, b: string): number {
-  const x = [...a];
-  const y = [...b];
-  let i = 0;
-  while (i < x.length && i < y.length && x[i] === y[i]) i++;
-  return i;
+  return <Animated.Text style={[WORD_TEXT, style]}>{char}</Animated.Text>;
 }
 
 /**
- * The working verb with its colour wave and the resting block cursor after it. A new verb is typed
- * left to right: each changed letter rolls in a step after the one before it, the old one rolls out,
- * and the cursor and everything after the word glide to the new width. It is all layout animation
- * on the UI thread, started by one render, so it stays smooth while the JS thread is busy.
+ * One frame of the sweep: the cursor stands at `step`; left of it the new word (its last few
+ * letters now and then a `.` or `_`), right of it what is left of the old one.
+ */
+export function sweepFrame(from: string, to: string, step: number, random = Math.random) {
+  const next = [...to];
+  let left = '';
+  for (let j = 0; j < step && j < next.length; j++) {
+    const glitch = step - j <= GLITCH_REACH && random() < GLITCH_CHANCE;
+    left += glitch ? GLITCH[Math.floor(random() * GLITCH.length)] : next[j];
+  }
+  return { left, right: [...from].slice(step + 1).join('') };
+}
+
+/**
+ * The working verb. At rest it carries the colour wave; when it changes, a block cursor sweeps
+ * across it left to right in small steps, writing the new word over the old one. The steps follow
+ * the clock (requestAnimationFrame, the step is worked out from the time gone), so a busy moment
+ * skips a step instead of slowing the sweep down.
  */
 function ShimmerText({ text }: { text: string }) {
   const { c } = useTheme();
@@ -1268,39 +1214,56 @@ function ShimmerText({ text }: { text: string }) {
     clock.set(withRepeat(withTiming(1, { duration: WAVE_MS, easing: Easing.linear }), -1, false));
     return () => cancelAnimation(clock);
   }, [reduce, clock]);
-  // The word before this one, and where the two part: letters before that stay as they are.
+  // The word before this one: a change starts a sweep from it.
   const [prev, setPrev] = useState(text);
-  const [from, setFrom] = useState<number | null>(null);
+  const [sweep, setSweep] = useState<{ from: string; to: string } | null>(null);
+  const [frame, setFrame] = useState<{ left: string; right: string } | null>(null);
   if (prev !== text) {
     setPrev(text);
-    setFrom(firstDiff(prev, text));
+    if (!reduce) setSweep({ from: prev, to: text });
   }
+  useEffect(() => {
+    if (!sweep) return;
+    const { from, to } = sweep;
+    const total = Math.max([...from].length, [...to].length) + 1;
+    const ticks = Math.max(1, Math.round(SWEEP_MS / SWEEP_TICK_MS));
+    const start = performance.now();
+    let last = -1;
+    let raf = 0;
+    const step = (now: number) => {
+      const k = Math.min(ticks, Math.floor((now - start) / SWEEP_TICK_MS));
+      if (k !== last) {
+        last = k;
+        if (k >= ticks) {
+          setFrame(null);
+          setSweep(null);
+          return;
+        }
+        setFrame(sweepFrame(from, to, Math.round((k / ticks) * total)));
+      }
+      raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [sweep]);
   // Resting letters are the primary orange itself; the wave lights them up to a bright, light orange.
   const dim = c.primary;
   const bright = mix(c.primary, '#ffffff', 0.45);
-  const letters = [...text];
+  if (frame) {
+    return (
+      <View aria-hidden style={{ flexDirection: 'row', alignItems: 'center' }}>
+        <Text style={[WORD_TEXT, { color: dim }]}>{frame.left}</Text>
+        <View style={{ width: CURSOR_W, height: 13, marginHorizontal: 0.5, backgroundColor: dim }} />
+        <Text style={[WORD_TEXT, { color: dim }]}>{frame.right}</Text>
+      </View>
+    );
+  }
   return (
-    <Animated.View
-      aria-hidden
-      layout={reduce ? undefined : GLIDE}
-      style={{ flexDirection: 'row', alignItems: 'center' }}
-    >
-      {letters.map((ch, i) => (
-        // Keyed by letter: an unchanged letter keeps its view, a changed one is a new view rolling in.
-        <WaveLetter
-          key={`${i}${ch}`}
-          char={ch}
-          index={i}
-          clock={clock}
-          dim={dim}
-          bright={bright}
-          {...(from !== null && i >= from ? { arrive: (i - from) * LETTER_STEP_MS } : {})}
-        />
+    <View aria-hidden style={{ flexDirection: 'row', alignItems: 'center' }}>
+      {[...text].map((ch, i) => (
+        <WaveLetter key={i} char={ch} index={i} clock={clock} dim={dim} bright={bright} />
       ))}
-      <Animated.View layout={reduce ? undefined : GLIDE} style={{ marginLeft: 1 }}>
-        <BlockCursor blink />
-      </Animated.View>
-    </Animated.View>
+    </View>
   );
 }
 
@@ -1412,7 +1375,6 @@ function RunPip({ state }: { state: PipState | null }) {
  */
 export function TypingIndicator({ kind, since }: { kind: TypingKind; since: string | null }) {
   const agent = useContext(AgentName);
-  const reduce = useReducedMotion();
   const [mounted] = useState(() => Date.now());
   const [now, setNow] = useState(mounted);
   const start = Math.min(Date.parse(since ?? '') || mounted, now);
@@ -1427,7 +1389,7 @@ export function TypingIndicator({ kind, since }: { kind: TypingKind; since: stri
         while (to === from) to = VERBS[Math.floor(Math.random() * VERBS.length)]!;
         return to;
       });
-    }, 3500);
+    }, 3600);
     return () => {
       clearInterval(clock);
       clearInterval(words);
@@ -1447,11 +1409,9 @@ export function TypingIndicator({ kind, since }: { kind: TypingKind; since: stri
         <Pip size={30} state={TYPING_PIP[kind]} after="working" />
       </View>
       <ShimmerText text={word} />
-      <Animated.View layout={reduce ? undefined : GLIDE}>
-        <T variant="caption" tone="muted" style={{ fontVariant: ['tabular-nums'] }}>
-          ({elapsed(now - start)})
-        </T>
-      </Animated.View>
+      <T variant="caption" tone="muted" style={{ fontVariant: ['tabular-nums'] }}>
+        ({elapsed(now - start)})
+      </T>
     </View>
   );
 }

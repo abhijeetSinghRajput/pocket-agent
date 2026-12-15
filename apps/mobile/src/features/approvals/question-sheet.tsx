@@ -677,13 +677,14 @@ function useFoldDrag(
  * sheet and the bar (the sheet becomes the bar, it is not swapped for it), while what is inside
  * cross-fades halfway. Tap or pull the handle down to fold; tap or push the bar up to open.
  */
-function FoldingFrame({
+export function FoldingFrame({
   collapsed,
   onFold,
   bar,
   barLabel,
   children,
   testID,
+  kind = 'question',
 }: {
   collapsed: boolean;
   onFold: (to: boolean) => void;
@@ -691,6 +692,8 @@ function FoldingFrame({
   barLabel: string;
   children: ReactNode;
   testID?: string;
+  /** What waits in it (a question or a permission request): names its fold and open buttons. */
+  kind?: 'question' | 'permission';
 }) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
@@ -771,9 +774,9 @@ function FoldingFrame({
           <View>
             <Press
               accessibilityRole="button"
-              accessibilityLabel="Hide the question"
+              accessibilityLabel={kind === 'question' ? 'Hide the question' : 'Hide the request'}
               accessibilityHint="Folds it down so you can read the chat; it stays waiting"
-              testID="question-collapse"
+              testID={`${kind}-collapse`}
               onPress={() => onFold(true)}
               haptic={false}
               scale={1}
@@ -808,7 +811,7 @@ function FoldingFrame({
             <Press
               accessibilityRole="button"
               accessibilityLabel={barLabel}
-              testID="question-expand"
+              testID={`${kind}-expand`}
               onPress={() => onFold(false)}
               haptic={false}
               scale={0.99}

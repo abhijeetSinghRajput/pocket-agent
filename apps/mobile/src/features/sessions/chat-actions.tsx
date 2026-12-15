@@ -56,7 +56,7 @@ export async function organize(
 export async function end(chats: readonly AgentSessionDto[]): Promise<Failed[]> {
   const results = await Promise.allSettled(
     chats.map(async (s) => {
-      const failed = await stop(s.id);
+      const failed = await stopSession(s.id);
       if (failed) throw new Error(failed);
     }),
   );
@@ -67,10 +67,10 @@ export async function end(chats: readonly AgentSessionDto[]): Promise<Failed[]> 
 }
 
 /**
- * The stop half of the chat screen's `control` (features/chat/composer.tsx, which keeps it to
- * itself): the server makes a stop command, and the PC confirms when it has run.
+ * Ends one chat: the server makes a stop command, and the PC confirms when it has run. The chat's
+ * own End session (features/chat/composer.tsx) uses this too. Returns why it failed, or null.
  */
-async function stop(id: string): Promise<string | null> {
+export async function stopSession(id: string): Promise<string | null> {
   let { command } = await apiRequest(`/sessions/${id}/stop`, CommandResponse, {
     method: 'POST',
     body: { idempotencyKey: newId() },

@@ -466,9 +466,10 @@ export function ChatScreen({ id, focus }: { id: string; focus?: string }) {
   const asking = !!question;
   // Claude is asking, or needs permission: that takes the message box's place until decided.
   const panel = asking || permissions.length > 0;
-  // The question folded down into its bar (by its id: a new question opens unfolded).
+  // The question or request folded down into its bar (by its id: a new one opens unfolded).
   const [folded, setFolded] = useState<string | null>(null);
-  const barUp = !!question && folded === question.approval.id;
+  const waitingId = question ? question.approval.id : permissions[0]?.id;
+  const barUp = !!waitingId && folded === waitingId;
   // Once the question or request is decided, the message box rises back into its place.
   const reduce = useReducedMotion();
   const boxIn = useSharedValue(panel ? 0 : 1);
@@ -703,6 +704,7 @@ export function ChatScreen({ id, focus }: { id: string; focus?: string }) {
                     approval={permissions[0]!}
                     more={permissions.length - 1}
                     onDone={decided}
+                    onCollapse={(down) => setFolded(down ? permissions[0]!.id : null)}
                   />
                 )}
               </Animated.View>

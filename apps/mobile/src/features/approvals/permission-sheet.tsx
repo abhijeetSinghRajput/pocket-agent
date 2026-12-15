@@ -1,15 +1,19 @@
 import { agentName, requestTarget } from '@pocket-agent/core';
 import type { ApprovalDto } from '@pocket-agent/protocol';
+import { ChevronUp, ShieldAlert } from 'lucide-react-native';
+import { useState } from 'react';
 import { useWindowDimensions, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { layout } from '@/lib/motion';
-import { T } from '@/ui/core';
+import { useTheme } from '@/lib/theme';
+import { CountBubble, T, tap } from '@/ui/core';
 import { Notice } from '@/ui/feedback';
 import { CodeBlock } from '@/ui/code-block';
 import { Pip } from '@/ui/pip';
 import { IntegrationDetails, IntegrationMark, IntegrationTitle } from './integration-details';
-import { CountdownInline, PermissionDecision, SheetFrame } from './parts';
+import { CountdownInline, PermissionDecision } from './parts';
+import { FoldingFrame } from './question-sheet';
 import {
   describeRequest,
   readableInput,
@@ -27,13 +31,25 @@ export function PermissionSheet({
   approval,
   more,
   onDone,
+  onCollapse,
 }: {
   approval: ApprovalDto;
   /** How many other requests wait after this one. */
   more: number;
   onDone: () => void;
+  /** Folded down into its bar (true) or opened again (false), so the chat can pad for it. */
+  onCollapse?: (collapsed: boolean) => void;
 }) {
+  const { c } = useTheme();
   const insets = useSafeAreaInsets();
+  // Like a question, the request folds down into a bar where the message box sits, so what the
+  // agent said before asking can be read first. It keeps waiting (and counting down) meanwhile.
+  const [collapsed, setCollapsed] = useState(false);
+  const fold = (to: boolean) => {
+    tap();
+    setCollapsed(to);
+    onCollapse?.(to);
+  };
   const { height } = useWindowDimensions();
   const left = useCountdown(approval.expiresAt);
   const expired = left <= 0;
@@ -42,9 +58,32 @@ export function PermissionSheet({
   const shown = requestTarget(approval.toolName, approval.input) || readableInput(approval.input);
   const purpose = requestPurpose(approval.input);
 
+  const name = agentName(approval.provider);
+  const asks = approval.preview ? `${name} wants to use ${approval.toolName}` : `${name} wants to ${what.verb}`;
   return (
-    <SheetFrame testID="permission-sheet">
-      <View style={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: 8, gap: 2 }}>
+    <FoldingFrame
+      testID="permission-sheet"
+      kind="permission"
+      collapsed={collapsed}
+      onFold={fold}
+      barLabel={`${asks}. Show the request`}
+      bar={
+        <>
+          <ShieldAlert size={20} color={c.warning} strokeWidth={2.2} />
+          <T variant="small" numberOfLines={1} style={{ flex: 1, minWidth: 0 }}>
+            <T variant="smallMedium" tone="warning">
+              Permission:{' '}
+            </T>
+            {asks}
+          </T>
+          {more > 0 && <CountBubble count={more + 1} />}
+          <CountdownInline left={left} accent="warning" />
+          <ChevronUp size={20} color={c.mutedForeground} strokeWidth={2.2} />
+        </>
+      }
+    >
+      {/* The fold handle above gives the top its room. */}
+      <View style={{ paddingHorizontal: 16, paddingTop: 2, paddingBottom: 8, gap: 2 }}>
         <View
           style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}
         >
@@ -73,7 +112,7 @@ export function PermissionSheet({
         ) : (
           <>
             <T variant="heading" style={{ marginTop: 6 }}>
-              {agentName(approval.provider)} wants to {what.verb}
+              {name} wants to {what.verb}
             </T>
             <T variant="small" tone="muted">
               {what.label} · {approval.toolName}
@@ -113,6 +152,6 @@ export function PermissionSheet({
         {decision.error && <Notice>{decision.error}</Notice>}
         <PermissionDecision approval={approval} decision={decision} expired={expired} />
       </Animated.View>
-    </SheetFrame>
+    </FoldingFrame>
   );
 }

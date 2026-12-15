@@ -8,7 +8,6 @@ import {
   deliveryHint,
   END_TEXT,
   isBusy,
-  isOpen,
   modelLock,
   QUICK_REPLIES,
   type QuickReply,
@@ -43,6 +42,7 @@ import { AttachMenu, ModelPicker, ModePicker } from '@/features/chat/pickers';
 import { newId } from '@/features/chat/upload';
 import type { OutgoingMessage } from '@/features/chat/outbox';
 import { useDraftFiles } from '@/features/chat/use-draft-files';
+import { stopSession } from '@/features/sessions/chat-actions';
 import { apiRequest } from '@/lib/api';
 import { useDevices } from '@/lib/data';
 import { dur, ease, enter, exit, layout } from '@/lib/motion';
@@ -55,21 +55,13 @@ import { Notice } from '@/ui/feedback';
 import { Sheet } from '@/ui/sheet';
 
 async function control(session: AgentSessionDto, action: 'interrupt' | 'stop'): Promise<string | null> {
-  const { command } = await apiRequest(`/sessions/${session.id}/${action}`, CommandResponse, {
+  // Ending waits for the PC to confirm (shared with ending chats from the chats list).
+  if (action === 'stop') return stopSession(session.id);
+  const { command } = await apiRequest(`/sessions/${session.id}/interrupt`, CommandResponse, {
     method: 'POST',
     body: { idempotencyKey: newId() },
   });
-  if (action === 'interrupt') return command.status === 'Failed' ? commandError(command) : null;
-
-  // The stop response creates a command. The PC confirms when it has run.
-  let stop = command;
-  const deadline = Date.parse(stop.expiresAt);
-  while (isOpen(stop.status) && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-    ({ command: stop } = await apiRequest(`/commands/${stop.id}`, CommandResponse));
-  }
-  if (stop.status === 'Completed') return null;
-  return commandError(stop) ?? 'Your PC did not confirm the session ended in time.';
+  return command.status === 'Failed' ? commandError(command) : null;
 }
 
 /** The model picked for this chat. A model the PC no longer offers is never sent. */

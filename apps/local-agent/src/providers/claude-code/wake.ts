@@ -1,5 +1,5 @@
 import type { Query, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
-import { truncate, type SessionRegistry } from '../../sessions/registry.js';
+import { truncate, truncateMessage, type SessionRegistry } from '../../sessions/registry.js';
 import { filesDir, messageContent, type LocalFile } from '../../attachments.js';
 import { APP_CONTEXT } from './app-context.js';
 import { LIVE_SETTINGS_METADATA, type TurnEffort, type TurnMode } from '@pocket-agent/protocol';
@@ -305,7 +305,7 @@ export class IdleWake {
       w.current = item;
       w.reply = '';
       this.ack(item.commandId, 'Executing');
-      this.registry.event(sessionId, 'agent.output', { role: 'user', text: truncate(item.text) });
+      this.registry.event(sessionId, 'agent.output', { role: 'user', text: truncateMessage(item.text) });
       this.registry.setStatus(sessionId, 'Running', truncate(item.text.trim().split(/\r?\n/)[0] ?? '', 200));
       // A later message may ask for another mode or model (the process started with the first's).
       if (item.permissionMode && item.permissionMode !== w.mode) {

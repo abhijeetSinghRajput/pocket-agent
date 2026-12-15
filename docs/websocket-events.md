@@ -12,7 +12,7 @@ gateway that carries them is built in M2 (`/ws/agent`) and M3 (`/ws/client`).
 
 - The envelope is strict: unknown top-level fields are rejected.
 - `eventId` is the dedupe key. Delivery is at-least-once, with an `ack` for each event.
-- Frames over 256 KB are dropped. Text fields inside payloads are capped at 8 KB and truncated on the PC.
+- Frames over 256 KB are dropped. Text fields inside payloads are capped at 8 KB and truncated on the PC; chat messages (`agent.output` text) at 60,000 characters.
 - Invalid frames are dropped and counted. The connection is not crashed.
 
 ## Catalogue

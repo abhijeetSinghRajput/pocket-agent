@@ -8,7 +8,7 @@ import {
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { filesNote, type LocalFile } from '../../attachments.js';
-import { truncate, type SessionRegistry } from '../../sessions/registry.js';
+import { truncate, truncateMessage, type SessionRegistry } from '../../sessions/registry.js';
 import { summarizeToolInput, summarizeToolOutput } from '../claude-code/summarize.js';
 import type { CommandAck } from '../claude-code/instructions.js';
 import type { ManagedApprovalOptions } from '../claude-code/managed.js';
@@ -386,7 +386,7 @@ export class CodexSessions implements ManagedRuntime {
       if (item.permissionMode) t.mode = item.permissionMode;
       // session.start was already reported Executing; plain instructions are reported now.
       if (item.commandId && item.expiresAt !== undefined) this.ack(item.commandId, 'Executing');
-      this.registry.event(t.id, 'agent.output', { role: 'user', text: truncate(item.text) });
+      this.registry.event(t.id, 'agent.output', { role: 'user', text: truncateMessage(item.text) });
       this.registry.setStatus(t.id, 'Running', truncate(item.text.trim().split(/\r?\n/)[0] ?? '', 200));
       try {
         const client = await this.ensureClient();
@@ -640,7 +640,7 @@ export function reportItem(
     case 'agentMessage': {
       const text = String(item['text'] ?? '');
       if (phase === 'completed' && text.trim())
-        registry.event(id, 'agent.output', { role: 'assistant', text: truncate(text) });
+        registry.event(id, 'agent.output', { role: 'assistant', text: truncateMessage(text) });
       return;
     }
     case 'commandExecution': {

@@ -8,7 +8,7 @@ import type { CanUseTool, Options, Query, SDKMessage, SDKUserMessage } from '@an
 import { randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
-import { truncate, type SessionRegistry } from '../../sessions/registry.js';
+import { truncate, truncateMessage, type SessionRegistry } from '../../sessions/registry.js';
 import type { CommandAck } from './instructions.js';
 import { summarizeToolInput, summarizeToolOutput } from './summarize.js';
 import { describeRules, sessionRules } from './session-rules.js';
@@ -149,13 +149,14 @@ export function reportSdkMessage(
     const e = msg.event;
     if (e.type === 'message_start' || (e.type === 'content_block_start' && e.content_block.type === 'text'))
       registry.resetDraft(id);
-    else if (e.type === 'content_block_delta' && e.delta.type === 'text_delta') registry.appendDraft(id, e.delta.text);
+    else if (e.type === 'content_block_delta' && e.delta.type === 'text_delta')
+      registry.appendDraft(id, e.delta.text);
     return;
   }
   if (msg.type === 'assistant') {
     for (const block of msg.message.content) {
       if (block.type === 'text' && block.text.trim()) {
-        registry.event(id, 'agent.output', { role: 'assistant', text: truncate(block.text) });
+        registry.event(id, 'agent.output', { role: 'assistant', text: truncateMessage(block.text) });
       } else if (block.type === 'tool_use') {
         toolNames.set(block.id, block.name);
         registry.event(id, 'agent.tool.started', {
@@ -428,7 +429,7 @@ export class ManagedSessions {
       m.interrupted = false;
       // session.start was already reported Executing; plain instructions are reported now.
       if (item.commandId && item.expiresAt !== undefined) this.ack(item.commandId, 'Executing');
-      this.registry.event(id, 'agent.output', { role: 'user', text: truncate(item.text) });
+      this.registry.event(id, 'agent.output', { role: 'user', text: truncateMessage(item.text) });
       this.registry.setStatus(id, 'Running', truncate(item.text.trim().split(/\r?\n/)[0] ?? '', 200));
       if (item.permissionMode) {
         await m.query?.setPermissionMode(item.permissionMode).catch((err: Error) => {

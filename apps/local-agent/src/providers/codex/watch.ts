@@ -2,7 +2,7 @@ import type { AgentStatus, SessionCapabilities } from '@pocket-agent/protocol';
 import { open, readdir, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { truncate, type SessionRegistry } from '../../sessions/registry.js';
+import { truncate, truncateMessage, type SessionRegistry } from '../../sessions/registry.js';
 import { summarizeToolInput, summarizeToolOutput } from '../claude-code/summarize.js';
 
 /**
@@ -306,10 +306,10 @@ export class CodexWatcher {
     const text = words(item['content']);
     if (!text) return;
     if (type === 'usermessage') {
-      this.registry.event(f.id, 'agent.output', { role: 'user', text: truncate(text) });
+      this.registry.event(f.id, 'agent.output', { role: 'user', text: truncateMessage(text) });
       this.registry.setStatus(f.id, 'Running', truncate(text.split(/\r?\n/)[0] ?? '', 200));
     } else if (type === 'agentmessage') {
-      this.registry.event(f.id, 'agent.output', { role: 'assistant', text: truncate(text) });
+      this.registry.event(f.id, 'agent.output', { role: 'assistant', text: truncateMessage(text) });
     }
   }
 

@@ -6,7 +6,7 @@ import {
   type SessionCapabilities,
 } from '@pocket-agent/protocol';
 import { createHash } from 'node:crypto';
-import { truncate, type SessionRegistry } from '../../sessions/registry.js';
+import { truncate, truncateMessage, type SessionRegistry } from '../../sessions/registry.js';
 import type { AttachmentRef } from '@pocket-agent/protocol';
 import { answeredQuestionInput, type ApprovalBroker } from '../../approvals.js';
 import type { PastedFile } from '../../attachments.js';
@@ -197,7 +197,7 @@ export class ClaudeHookHandler {
         // A new turn: what was read before it isn't counted in it.
         this.transcripts.takeTokens(sessionId);
         this.resolvePending(sessionId);
-        this.registry.event(sessionId, 'agent.output', { role: 'user', text: truncate(prompt) });
+        this.registry.event(sessionId, 'agent.output', { role: 'user', text: truncateMessage(prompt) });
         this.registry.setStatus(sessionId, 'Running', firstLine(prompt));
         // Tell Claude (in the editor) what was done through Pocket Agent while it was idle.
         const catchUp = this.opts.wake?.catchUp(sessionId);
@@ -307,7 +307,7 @@ export class ClaudeHookHandler {
         // Usually already read from the transcript; reported here only if it wasn't.
         const last = s(p['last_assistant_message']);
         if (last && this.transcripts.claim(sessionId, last)) {
-          this.registry.event(sessionId, 'agent.output', { role: 'assistant', text: truncate(last) });
+          this.registry.event(sessionId, 'agent.output', { role: 'assistant', text: truncateMessage(last) });
         }
         reportTurnUsage(this.registry, sessionId, this.transcripts.takeTokens(sessionId));
         this.registry.setStatus(sessionId, 'WaitingForInput');
@@ -370,7 +370,7 @@ export class ClaudeHookHandler {
       this.registry.event(sessionId, 'agent.output', {
         // "Thought for 2s" is a note about the turn (the thinking itself never leaves the PC).
         role: entry.kind === 'thought' ? 'system' : 'assistant',
-        text: truncate(entry.text),
+        text: truncateMessage(entry.text),
       });
     }
   }

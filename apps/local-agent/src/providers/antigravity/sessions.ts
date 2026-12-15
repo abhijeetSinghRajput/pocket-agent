@@ -11,7 +11,7 @@ import type { ManagedApprovalOptions } from '../claude-code/managed.js';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { filesNote, type LocalFile } from '../../attachments.js';
-import { truncate, type SessionRegistry } from '../../sessions/registry.js';
+import { truncate, truncateMessage, type SessionRegistry } from '../../sessions/registry.js';
 import { summarizeToolInput, summarizeToolOutput } from '../claude-code/summarize.js';
 import type { CommandAck } from '../claude-code/instructions.js';
 import { ACP_SHELL_REMINDER, acpAppContext } from '../claude-code/app-context.js';
@@ -466,7 +466,7 @@ export class AcpSessions implements ManagedRuntime {
       c.text = '';
       // session.start was already reported Executing; plain instructions are reported now.
       if (item.commandId && item.expiresAt !== undefined) this.ack(item.commandId, 'Executing');
-      this.registry.event(c.id, 'agent.output', { role: 'user', text: truncate(item.text) });
+      this.registry.event(c.id, 'agent.output', { role: 'user', text: truncateMessage(item.text) });
       this.registry.setStatus(c.id, 'Running', truncate(item.text.trim().split(/\r?\n/)[0] ?? '', 200));
       let stopReason = '';
       let error: string | undefined;
@@ -559,7 +559,7 @@ export class AcpSessions implements ManagedRuntime {
   private flushText(c: Chat): void {
     const text = c.text.trim();
     c.text = '';
-    if (text) this.registry.event(c.id, 'agent.output', { role: 'assistant', text: truncate(text) });
+    if (text) this.registry.event(c.id, 'agent.output', { role: 'assistant', text: truncateMessage(text) });
   }
 
   private onNotification(method: string, params: Json): void {

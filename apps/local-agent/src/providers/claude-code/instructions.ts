@@ -1,4 +1,4 @@
-import { truncate, type SessionRegistry } from '../../sessions/registry.js';
+import { truncate, truncateMessage, type SessionRegistry } from '../../sessions/registry.js';
 import { APP_NOTE } from './app-context.js';
 
 export type CommandAck = (
@@ -124,7 +124,7 @@ export class ObservedInstructions {
     for (const item of q) {
       flying.push(item.commandId);
       this.ack(item.commandId, 'Executing');
-      this.registry.event(sessionId, 'agent.output', { role: 'user', text: truncate(item.text) });
+      this.registry.event(sessionId, 'agent.output', { role: 'user', text: truncateMessage(item.text) });
     }
     this.inFlight.set(sessionId, flying);
     return midTurnContext(q.map((i) => i.deliver ?? i.text));
@@ -143,7 +143,7 @@ export class ObservedInstructions {
     if (!next) return undefined;
     this.inFlight.set(sessionId, [next.commandId]);
     this.ack(next.commandId, 'Executing');
-    this.registry.event(sessionId, 'agent.output', { role: 'user', text: truncate(next.text) });
+    this.registry.event(sessionId, 'agent.output', { role: 'user', text: truncateMessage(next.text) });
     this.registry.setStatus(sessionId, 'Running', truncate(next.text.trim().split(/\r?\n/)[0] ?? '', 200));
     return { decision: 'block', reason: stopHookReason(next.deliver ?? next.text) };
   }

@@ -1,6 +1,7 @@
 import {
   createEvent,
   DRAFT_TEXT_MAX,
+  MAX_MESSAGE_TEXT,
   MAX_TEXT_FIELD,
   type AgentStatus,
   type ProviderId,
@@ -35,6 +36,9 @@ export function truncate(text: string, max = MAX_TEXT_FIELD): string {
   const marker = `… [${text.length - max + 20} more characters truncated]`;
   return text.slice(0, max - marker.length) + marker;
 }
+
+/** A chat message (the user's or a reply): cut only when far longer than any real one. */
+export const truncateMessage = (text: string): string => truncate(text, MAX_MESSAGE_TEXT);
 
 /** A reply being written: its text so far, what the app was last sent, and when. */
 interface Draft {

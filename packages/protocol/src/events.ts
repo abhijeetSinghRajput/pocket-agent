@@ -27,6 +27,11 @@ export const FOLDER_LIST_MAX = 500;
 /** Long tool inputs/outputs are truncated on the PC before they are sent (see architecture §7). */
 export const MAX_TEXT_FIELD = 8 * 1024;
 const text = z.string().max(MAX_TEXT_FIELD);
+/**
+ * A chat message (the user's or the agent's reply) is cut only past this: a long reply is read whole
+ * on the phone. Even at 3 bytes a character it stays well inside one 256 KB frame.
+ */
+export const MAX_MESSAGE_TEXT = 60_000;
 const id = z.string().min(1).max(200);
 
 const SessionRef = z.object({
@@ -113,7 +118,7 @@ export const AgentOutput = defineEvent(
   'agent.output',
   z.object({
     role: z.enum(['assistant', 'user', 'system']),
-    text,
+    text: z.string().max(MAX_MESSAGE_TEXT),
     /** Photos/PDFs the user attached to this message on the PC (uploaded by the PC, opt-in). */
     attachments: AttachmentRefs.optional(),
   }),

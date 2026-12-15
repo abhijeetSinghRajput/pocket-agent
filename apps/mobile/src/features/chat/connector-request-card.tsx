@@ -138,10 +138,17 @@ function ConnectorRequestCard({ item, chatId, deviceId }: { item: Item; chatId: 
         style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4 }}
         testID="connector-request-done"
       >
-        <Icon size={16} color={tone} />
+        {/* The service's own mark first (the plug when it has none), how it ended last. */}
+        <ConnectorIcon
+          integration={{}}
+          alias={name}
+          size={20}
+          fallback={<Plug size={16} color={c.mutedForeground} />}
+        />
         <T variant="small" tone="muted" style={{ flex: 1 }}>
           {text}
         </T>
+        <Icon size={16} color={tone} />
       </View>
     );
   }

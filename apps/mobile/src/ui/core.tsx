@@ -233,7 +233,7 @@ export function Button({
         style,
       ]}
     >
-      {filled && <Gloss strength={2.5} />}
+      {filled && <Gloss strength={1.6} />}
       {loading ? (
         <ActivityIndicator size="small" color={v.fg} />
       ) : (
@@ -348,7 +348,7 @@ export function IconTile({
         overflow: 'hidden',
       }}
     >
-      <Gloss strength={1.4} />
+      <Gloss strength={1} />
       <Icon size={Math.round(size * 0.46)} color={color} strokeWidth={2} />
     </View>
   );
@@ -387,7 +387,7 @@ export function Badge({
         overflow: 'hidden',
       }}
     >
-      <Gloss strength={1.2} />
+      <Gloss strength={0.8} />
       {dot && <Dot color={color} pulse={pulse} />}
       <T variant="captionMedium" style={{ color }}>
         {label}
@@ -427,7 +427,7 @@ export function CountBubble({ count }: { count: number }) {
         overflow: 'hidden',
       }}
     >
-      <Gloss strength={3} />
+      <Gloss strength={2} />
       <RNText
         style={{ fontFamily: fonts.semibold, fontSize: 11, lineHeight: 14, color: c.primaryForeground }}
       >
@@ -459,7 +459,7 @@ export function Avatar({ name, url, size = 40 }: { name: string; url?: string | 
         overflow: 'hidden',
       }}
     >
-      {!url && <Gloss strength={3} />}
+      {!url && <Gloss strength={2} />}
       {url ? (
         <Image source={{ uri: url }} style={{ width: size, height: size }} accessibilityIgnoresInvertColors />
       ) : (

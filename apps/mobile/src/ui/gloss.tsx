@@ -31,15 +31,15 @@ export function Gloss({
   const id = useId().replace(/[^a-zA-Z0-9]/g, '');
   const warm = tint ?? c.primary;
   // On a light surface white barely shows, so light mode leans on the warm glow and a softer sheen.
-  const sheenTop = dark ? 0.09 * strength : 0.55 * strength;
+  const sheenTop = dark ? 0.05 * strength : 0.35 * strength;
   return (
     <View pointerEvents="none" style={StyleSheet.absoluteFill}>
       {glow && (
         <Svg style={StyleSheet.absoluteFill} width="100%" height="100%">
           <Defs>
             <RadialGradient id={`g${id}`} cx="50%" cy="0%" rx="70%" ry="95%" fx="50%" fy="0%">
-              <Stop offset="0" stopColor={warm} stopOpacity={(dark ? 0.26 : 0.12) * strength} />
-              <Stop offset="0.55" stopColor={warm} stopOpacity={(dark ? 0.07 : 0.03) * strength} />
+              <Stop offset="0" stopColor={warm} stopOpacity={(dark ? 0.14 : 0.07) * strength} />
+              <Stop offset="0.55" stopColor={warm} stopOpacity={(dark ? 0.035 : 0.015) * strength} />
               <Stop offset="1" stopColor={warm} stopOpacity={0} />
             </RadialGradient>
           </Defs>
@@ -54,7 +54,7 @@ export function Gloss({
       />
       {edge && (
         <LinearGradient
-          colors={[alpha(warm, 0), alpha(warm, dark ? 0.85 : 0.6), alpha(warm, 0)]}
+          colors={[alpha(warm, 0), alpha(warm, dark ? 0.5 : 0.35), alpha(warm, 0)]}
           start={{ x: 0.12, y: 0 }}
           end={{ x: 0.88, y: 0 }}
           style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 1.25 }}
@@ -68,6 +68,6 @@ export function Gloss({
 export function glossBorder(dark: boolean): { borderWidth: number; borderColor: string } {
   return {
     borderWidth: StyleSheet.hairlineWidth * 2,
-    borderColor: dark ? 'rgba(255,255,255,0.10)' : 'rgba(0,0,0,0.07)',
+    borderColor: dark ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.06)',
   };
 }

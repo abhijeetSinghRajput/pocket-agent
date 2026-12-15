@@ -541,6 +541,125 @@ describe('code flow with dynamic registration (plan §2.3)', () => {
   });
 });
 
+describe('a registration that comes with a secret (Supabase, 2026-12-15)', () => {
+  /** Like Supabase: a secret is issued even for a public client, and the token endpoint refuses without it. */
+  async function setup(opts: { basic?: boolean; noneAllowed?: boolean } = {}) {
+    const vault = Vault.inHome(await home(), testProtector);
+    let registrations = 0;
+    const net = fakeNet({
+      'https://auth.example.com/.well-known/oauth-authorization-server': () =>
+        Response.json({
+          issuer: 'https://auth.example.com',
+          token_endpoint_auth_methods_supported: opts.noneAllowed
+            ? ['none', 'client_secret_post']
+            : ['client_secret_basic', 'client_secret_post'],
+        }),
+      'https://auth.example.com/register': () => {
+        registrations++;
+        return Response.json(
+          {
+            client_id: `client-${registrations}`,
+            client_secret: `secret-${registrations}`,
+            client_secret_expires_at: 0,
+            ...(opts.basic ? { token_endpoint_auth_method: 'client_secret_basic' } : {}),
+          },
+          { status: 201 },
+        );
+      },
+      'https://auth.example.com/token': ({ body, headers }) => {
+        const b = new URLSearchParams(body);
+        const basic = headers.get('authorization');
+        const secret = basic
+          ? Buffer.from(basic.replace(/^Basic /, ''), 'base64')
+              .toString()
+              .split(':')[1]
+          : b.get('client_secret');
+        if (!secret?.startsWith('secret-'))
+          return Response.json({ message: 'Required parameter: client_secret' }, { status: 422 });
+        return Response.json({
+          access_token: `at-${b.get('grant_type')}`,
+          refresh_token: 'rt',
+          expires_in: 60,
+        });
+      },
+    });
+    return { vault, net, codes: new CodeSignIns(vault, net.fetch), regs: () => registrations };
+  }
+  const signIn = async (s: Awaited<ReturnType<typeof setup>>) => {
+    const pid = randomUUID();
+    await s.codes.start('supabase', CODE, { state, pendingRequestId: pid, redirectUri: CB });
+    return s.codes.finish('supabase', CODE, { state, pendingRequestId: pid, code: 'good' });
+  };
+
+  it('keeps the secret in the vault and sends it to the token endpoint only (in the body by default)', async () => {
+    const s = await setup();
+    expect(await signIn(s)).toMatchObject({ accessToken: 'at-authorization_code', clientId: 'client-1' });
+    expect(await s.vault.getRegistration('https://auth.example.com')).toMatchObject({
+      clientId: 'client-1',
+      clientSecret: 'secret-1',
+      tokenAuth: 'client_secret_post',
+    });
+    // Registered as the kind of client the token endpoint takes.
+    const reg = s.net.calls.find((c) => c.url === CODE.registrationEndpoint)!;
+    expect(JSON.parse(reg.body)).toMatchObject({ token_endpoint_auth_method: 'client_secret_post' });
+    const authorize = s.net.calls.filter((c) => !c.url.startsWith(CODE.tokenEndpoint));
+    expect(authorize.some((c) => c.url.includes('secret-1') || c.body.includes('secret-1'))).toBe(false);
+  });
+
+  it('client_secret_basic when the registration says so', async () => {
+    const s = await setup({ basic: true });
+    await signIn(s);
+    const token = s.net.calls.find((c) => c.url === CODE.tokenEndpoint)!;
+    expect(token.auth).toMatch(/^Basic /);
+    expect(new URLSearchParams(token.body).has('client_secret')).toBe(false);
+  });
+
+  it('a refresh sends the secret too', async () => {
+    const s = await setup();
+    const tokens = await signIn(s);
+    await s.vault.setOAuthTokens('supabase', { ...tokens, expiresAt: 1 });
+    const src = new OAuthTokenSource(s.vault, 'supabase', CODE, s.net.fetch);
+    expect(await src.accessToken()).toBe('at-refresh_token');
+  });
+
+  it('a registration kept from before (no secret) is made again where the token endpoint needs one', async () => {
+    const s = await setup();
+    await s.vault.setRegistration('https://auth.example.com', {
+      clientId: 'old-public',
+      redirectUri: CB,
+      registeredAt: 'x',
+    });
+    expect(await signIn(s)).toMatchObject({ clientId: 'client-1' });
+    expect(s.regs()).toBe(1);
+    // ...but not where a public client is fine.
+    const t = await setup({ noneAllowed: true });
+    await t.vault.setRegistration('https://auth.example.com', {
+      clientId: 'old-public',
+      redirectUri: CB,
+      registeredAt: 'x',
+    });
+    const pid = randomUUID();
+    const url = new URL(await t.codes.start('x', CODE, { state, pendingRequestId: pid, redirectUri: CB }));
+    expect(url.searchParams.get('client_id')).toBe('old-public');
+    expect(t.regs()).toBe(0);
+  });
+
+  it("the server's own reason when it gives no token", async () => {
+    const vault = Vault.inHome(await home(), testProtector);
+    const net = fakeNet({
+      'https://auth.example.com/register': () => Response.json({ client_id: 'c' }, { status: 201 }),
+      'https://auth.example.com/token': () =>
+        Response.json({ message: 'Required parameter: client_secret' }, { status: 422 }),
+    });
+    const codes = new CodeSignIns(vault, net.fetch);
+    const pid = randomUUID();
+    await codes.start('x', CODE, { state, pendingRequestId: pid, redirectUri: CB });
+    await expect(codes.finish('x', CODE, { state, pendingRequestId: pid, code: 'good' })).rejects.toThrow(
+      /Required parameter: client_secret/,
+    );
+  });
+});
+
 describe('Client ID Metadata Document when registration is refused (Vercel, 2026-12-12)', () => {
   const METADATA = 'https://pocket-agent-api.onrender.com/oauth/client-metadata.json';
   const net = (cimd: boolean) =>

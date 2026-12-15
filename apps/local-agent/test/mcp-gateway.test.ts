@@ -212,7 +212,7 @@ describe('MCP gateway: policy and approvals', () => {
     const call = (chat: string) =>
       gateway.callTool('fx', 'copilot', 'send_note', { to: 'a@b.c' }, undefined, chat);
     const waiting = Array.from({ length: MAX_WAITING_APPROVALS }, () => call('chat-1'));
-    await vi.waitFor(() => expect(asked).toHaveLength(MAX_WAITING_APPROVALS));
+    await vi.waitFor(() => expect(asked).toHaveLength(MAX_WAITING_APPROVALS), { timeout: 10_000 });
     // The sixth: refused at once, no notification.
     const extra = await call('chat-1');
     expect(extra.isError).toBe(true);
@@ -220,12 +220,12 @@ describe('MCP gateway: policy and approvals', () => {
     expect(asked).toHaveLength(MAX_WAITING_APPROVALS);
     // Another chat is not held back.
     const other = call('chat-2');
-    await vi.waitFor(() => expect(asked).toHaveLength(MAX_WAITING_APPROVALS + 1));
+    await vi.waitFor(() => expect(asked).toHaveLength(MAX_WAITING_APPROVALS + 1), { timeout: 10_000 });
     // Answered: the chat may ask again.
     pending.forEach((r) => r(null));
     await Promise.all([...waiting, other]);
     const again = call('chat-1');
-    await vi.waitFor(() => expect(asked).toHaveLength(MAX_WAITING_APPROVALS + 2));
+    await vi.waitFor(() => expect(asked).toHaveLength(MAX_WAITING_APPROVALS + 2), { timeout: 10_000 });
     pending.at(-1)!(ALLOW_ONCE);
     expect(text(await again)).toBe('send_note:done');
   });

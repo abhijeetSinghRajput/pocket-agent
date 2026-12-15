@@ -66,6 +66,13 @@ const ClientRegistration = z.object({
   clientId: z.string(),
   redirectUri: z.string().url(),
   registeredAt: z.string(),
+  /**
+   * The secret the server issued with the registration, when it did (Supabase does even for a public client, and
+   * its token endpoint requires it). Sent only to that server's token endpoint.
+   */
+  clientSecret: z.string().min(1).max(500).optional(),
+  /** How the token endpoint takes the secret. */
+  tokenAuth: z.enum(['client_secret_post', 'client_secret_basic']).optional(),
 });
 export type ClientRegistration = z.infer<typeof ClientRegistration>;
 

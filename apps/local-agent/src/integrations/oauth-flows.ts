@@ -3,7 +3,7 @@ import { clientMetadataUrl, deviceVerificationAllowed, sharedSignInFor } from '@
 import { discoverAuthorizationServer } from './auth-probe.js';
 import type { OAuthSettings } from './config.js';
 import { NeedsAuthError } from './google-oauth.js';
-import type { OAuthTokens, Vault } from './vault.js';
+import type { ClientRegistration, OAuthTokens, Vault } from './vault.js';
 
 /**
  * Generic MCP sign-in on this PC (docs/mcp-integrations-m6-plan.md §2.3, §2.6.1, §11). Tokens, device codes
@@ -25,10 +25,32 @@ export class OAuthFlowError extends Error {
 const REFRESH_MARGIN_MS = 120_000;
 const b64url = (b: Buffer) => b.toString('base64url');
 
-async function postForm(fetchFn: FetchFn, url: string, body: Record<string, string>) {
+/**
+ * The client's credentials for the token endpoint: the secret its registration came with, when it came with one
+ * (client_secret_post in the body, or client_secret_basic in a header); nothing for a public client.
+ */
+export function clientAuth(
+  reg: ClientRegistration | undefined,
+  clientId: string,
+): { body: Record<string, string>; headers: Record<string, string> } {
+  if (!reg?.clientSecret || reg.clientId !== clientId) return { body: {}, headers: {} };
+  if (reg.tokenAuth === 'client_secret_basic') {
+    const enc = (s: string) => encodeURIComponent(s);
+    const basic = Buffer.from(`${enc(clientId)}:${enc(reg.clientSecret)}`).toString('base64');
+    return { body: {}, headers: { authorization: `Basic ${basic}` } };
+  }
+  return { body: { client_secret: reg.clientSecret }, headers: {} };
+}
+
+async function postForm(
+  fetchFn: FetchFn,
+  url: string,
+  body: Record<string, string>,
+  headers: Record<string, string> = {},
+) {
   const res = await fetchFn(url, {
     method: 'POST',
-    headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded' },
+    headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded', ...headers },
     body: new URLSearchParams(body),
     redirect: 'manual',
   });
@@ -54,7 +76,7 @@ export function tokensFrom(
   if (typeof j['access_token'] !== 'string' || !j['access_token']) {
     throw new OAuthFlowError(
       'oauth_failed',
-      String(j['error_description'] ?? j['error'] ?? 'no access token'),
+      String(j['error_description'] ?? j['error'] ?? j['message'] ?? 'no access token'),
     );
   }
   const num = (v: unknown) =>
@@ -301,7 +323,14 @@ export class CodeSignIns {
    */
   async clientFor(settings: OAuthSettings, redirectUri: string): Promise<string> {
     const known = await this.vault.getRegistration(settings.issuer);
-    if (known && known.redirectUri === redirectUri) return known.clientId;
+    // A registration from before secrets were kept is registered again where the token endpoint needs one (a
+    // metadata document client, an https URL, never has a secret).
+    if (
+      known &&
+      known.redirectUri === redirectUri &&
+      (known.clientSecret || known.clientId.startsWith('https://') || !(await this.needsSecret(settings)))
+    )
+      return known.clientId;
     if (!settings.registrationEndpoint) {
       const cimd = await this.cimdClient(settings, redirectUri);
       if (cimd) return cimd;
@@ -328,8 +357,30 @@ export class CodeSignIns {
     return clientId;
   }
 
+  /**
+   * The auth method to register with: "none" (a public client), unless the server's metadata lists methods without
+   * it; then the secret method it takes (client_secret_post first). Null: the server's metadata says nothing.
+   */
+  private async authMethodFor(settings: OAuthSettings): Promise<string | null> {
+    if (!settings.registrationEndpoint) return null;
+    const meta = await discoverAuthorizationServer(this.fetchFn, settings.issuer).catch(() => null);
+    const methods = meta?.['token_endpoint_auth_methods_supported'];
+    if (!Array.isArray(methods) || methods.length === 0 || methods.includes('none')) return 'none';
+    return methods.includes('client_secret_post')
+      ? 'client_secret_post'
+      : methods.includes('client_secret_basic')
+        ? 'client_secret_basic'
+        : 'none';
+  }
+
+  private async needsSecret(settings: OAuthSettings): Promise<boolean> {
+    const m = await this.authMethodFor(settings);
+    return m !== null && m !== 'none';
+  }
+
   /** Dynamic Client Registration; null when the server refuses it. */
   private async register(settings: OAuthSettings, redirectUri: string): Promise<string | null> {
+    const asked = (await this.authMethodFor(settings)) ?? 'none';
     const res = await this.fetchFn(settings.registrationEndpoint!, {
       method: 'POST',
       headers: { 'content-type': 'application/json', accept: 'application/json' },
@@ -338,16 +389,27 @@ export class CodeSignIns {
         redirect_uris: [redirectUri],
         grant_types: ['authorization_code', 'refresh_token'],
         response_types: ['code'],
-        token_endpoint_auth_method: 'none',
+        token_endpoint_auth_method: asked,
       }),
       redirect: 'manual',
     });
     const j = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     if (!res.ok || typeof j['client_id'] !== 'string' || !j['client_id']) return null;
+    // Even asked for a public client, some servers issue a secret and require it (Supabase, 2026-12-15).
+    const secret = typeof j['client_secret'] === 'string' && j['client_secret'] ? j['client_secret'] : null;
     await this.vault.setRegistration(settings.issuer, {
       clientId: j['client_id'],
       redirectUri,
       registeredAt: new Date(this.now()).toISOString(),
+      ...(secret
+        ? {
+            clientSecret: secret,
+            tokenAuth:
+              (j['token_endpoint_auth_method'] ?? asked) === 'client_secret_basic'
+                ? ('client_secret_basic' as const)
+                : ('client_secret_post' as const),
+          }
+        : {}),
     });
     return j['client_id'];
   }
@@ -404,14 +466,21 @@ export class CodeSignIns {
     if (given.iss !== undefined && given.iss.replace(/\/+$/, '') !== settings.issuer) {
       throw new OAuthFlowError('oauth_failed', 'The sign-in came back from a different service');
     }
-    const { json } = await postForm(this.fetchFn, settings.tokenEndpoint, {
-      grant_type: 'authorization_code',
-      code: given.code,
-      redirect_uri: p.redirectUri,
-      client_id: p.clientId,
-      code_verifier: p.verifier,
-      ...(settings.resource ? { resource: settings.resource } : {}),
-    });
+    const auth = clientAuth(await this.vault.getRegistration(settings.issuer), p.clientId);
+    const { json } = await postForm(
+      this.fetchFn,
+      settings.tokenEndpoint,
+      {
+        grant_type: 'authorization_code',
+        code: given.code,
+        redirect_uri: p.redirectUri,
+        client_id: p.clientId,
+        code_verifier: p.verifier,
+        ...(settings.resource ? { resource: settings.resource } : {}),
+        ...auth.body,
+      },
+      auth.headers,
+    );
     return {
       tokens: tokensFrom(json, p.clientId, this.now()),
       ...(typeof json['id_token'] === 'string' ? { idToken: json['id_token'] } : {}),
@@ -464,12 +533,19 @@ export class OAuthTokenSource {
       this.lostSignIn = true;
       throw new NeedsAuthError('the sign-in expired');
     }
-    const { status, json } = await postForm(this.fetchFn, this.settings.tokenEndpoint, {
-      grant_type: 'refresh_token',
-      refresh_token: t.refreshToken,
-      client_id: t.clientId,
-      ...(this.settings.resource ? { resource: this.settings.resource } : {}),
-    });
+    const auth = clientAuth(await this.vault.getRegistration(this.settings.issuer), t.clientId);
+    const { status, json } = await postForm(
+      this.fetchFn,
+      this.settings.tokenEndpoint,
+      {
+        grant_type: 'refresh_token',
+        refresh_token: t.refreshToken,
+        client_id: t.clientId,
+        ...(this.settings.resource ? { resource: this.settings.resource } : {}),
+        ...auth.body,
+      },
+      auth.headers,
+    );
     if (
       json['error'] === 'invalid_grant' ||
       json['error'] === 'bad_refresh_token' ||

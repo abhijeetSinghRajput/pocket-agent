@@ -82,6 +82,11 @@ import { watch as watch_, type FSWatcher } from 'node:fs';
 import { SessionRegistry, type SessionEventOut } from './sessions/registry.js';
 import { claudeBackgroundFile, claudeBackgroundTask, findClaudeTaskFile, Shells } from './shells.js';
 import { TerminalLauncher } from './terminal-launcher.js';
+import { WORKFLOWS_FEATURE } from '@pocket-agent/protocol';
+import { allowedFolder } from './folder-access.js';
+import type { WorkflowsFeature } from './scheduler/feature.js';
+import { createWorkflows } from './scheduler/wiring.js';
+import { claudeWorkflowAdapter } from './scheduler/adapters/claude.js';
 
 export interface ServiceOptions {
   home: string;
@@ -127,6 +132,8 @@ const SIGN_IN_SETTLE_MS = 3_000;
 
 export class AgentService {
   readonly outbox = new Outbox<SessionEventOut>();
+  /** Scheduled workflows (docs/workflow-scheduler-plan.md). */
+  readonly workflows: WorkflowsFeature;
   readonly registry: SessionRegistry;
   readonly managed: ManagedSessions;
   /** Chats with Codex run from the app. */
@@ -508,6 +515,24 @@ export class AgentService {
       runtime.terminalPreview = (providerId, sessionId, command) =>
         terminals.preview({ providerId, sessionId }, command);
     }
+    this.workflows = createWorkflows({
+      home: opts.home,
+      log: opts.log,
+      send: (frame) => this.link.send(frame),
+      sendReliable: (frame) => {
+        this.outbox.push(frame as unknown as SessionEventOut);
+        this.link.send(frame);
+      },
+      pcPolicy: async () => {
+        const p = await loadPolicy(opts.home);
+        return { workflowsEnabled: p.workflows === true, remoteApproval: p.remoteApproval };
+      },
+      allowedPath: async (p) => !!(await allowedFolder(await loadPolicy(opts.home), p)),
+      gateway: this.integrations,
+      bridge: opts.mcpBridge ?? null,
+      agentVersion: opts.agentVersion,
+      claude: claudeWorkflowAdapter({ query: opts.query, log: opts.log }),
+    });
     this.shells = new Shells({
       // Live data: sent straight away, never queued (a lost chunk is asked for again).
       send: (type, payload) => {
@@ -542,6 +567,8 @@ export class AgentService {
         this.scheduleSnapshot();
       },
       listIntegrations: () => this.integrations.list(),
+      runBridge: (server, token, msg, signal) =>
+        this.integrations.runBridge(server, token, msg as Parameters<McpGateway['runBridge']>[2], signal),
       listGrants: () => this.integrations.grants.list(),
       revokeGrants: (id) => this.integrations.grants.revoke(id),
       shells: {
@@ -577,6 +604,7 @@ export class AgentService {
       this.chatGrantsOnServer = false;
       this.connectOnServer = false;
       this.draftsOnServer = false;
+      this.workflows.setOnServer(false);
       this.lastSnapshot = '';
     });
     this.link.on('message', (msg) => {
@@ -586,6 +614,7 @@ export class AgentService {
         this.chatGrantsOnServer = msg.payload.features.includes(CHAT_GRANTS_FEATURE);
         this.connectOnServer = msg.payload.features.includes(CONNECT_REQUESTS_FEATURE);
         this.draftsOnServer = msg.payload.features.includes(REPLY_DRAFTS_FEATURE);
+        this.workflows.setOnServer(msg.payload.features.includes(WORKFLOWS_FEATURE));
         this.iconTracker.resetUploads();
         if (this.integrationsOnServer) {
           void ensurePcKey(this.integrationSnapshot.vault)
@@ -597,6 +626,10 @@ export class AgentService {
         void this.integrationRemote
           .handle(msg.payload)
           .then((answer) => this.link.send(createEvent('integration.result', answer)));
+      }
+      if (msg.eventType.startsWith('workflow.')) {
+        void this.workflows.handle(msg).catch((err: Error) => opts.log('warn', `workflows: ${err.message}`));
+        return;
       }
       if (msg.eventType === 'ack') this.outbox.ack(msg.payload.ackEventId);
       if (msg.eventType === 'command.execute') void this.router.handle(msg);
@@ -959,6 +992,9 @@ export class AgentService {
     this.discovery.start();
     this.codexWatch.start();
     if (this.opts.antigravity !== false) this.antigravityWatch.start();
+    await this.workflows
+      .start()
+      .catch((err: Error) => this.opts.log('warn', `workflows not started: ${err.message}`));
     this.expiryTimer = setInterval(() => this.observed.expire(), 5_000);
     // The PC's live sessions, now and then: a chat the server still shows open but the PC no
     // longer knows (an end that never arrived) closes within minutes, not at the next reconnect.
@@ -1052,6 +1088,7 @@ export class AgentService {
     if (this.agentsTimer) clearInterval(this.agentsTimer);
     for (const w of this.signInWatchers) w.close();
     for (const t of this.signInTimers.values()) clearTimeout(t);
+    await this.workflows.stop().catch(() => undefined);
     this.approvals.cancelAll();
     this.wake.stopAll();
     await this.managed.stopAll();

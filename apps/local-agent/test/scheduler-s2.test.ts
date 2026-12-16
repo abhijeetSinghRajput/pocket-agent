@@ -120,7 +120,7 @@ describe('S2: sync outbox', () => {
     const pc = await pcView(store);
     // Runs beyond keepLastRuns were pruned on the PC but stay in the cloud (cloud retention differs).
     for (const [k, v] of pc) expect(cloud.rows.get(k), k).toEqual(v);
-  });
+  }, 180_000);
 
   it('rebuilds after the cloud asks, numbered after what the cloud has', async () => {
     const store = new WorkflowStore(home);

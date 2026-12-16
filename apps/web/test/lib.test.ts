@@ -14,8 +14,8 @@ describe('isActive', () => {
     expect(isActive('/devices/abc', '/devices')).toBe(true);
     expect(isActive('/agentsx', '/agents')).toBe(false);
   });
-  it('keeps the bottom bar to 3 sections plus the profile button; settings live in the profile', () => {
-    expect(NAV_ITEMS.map((i) => i.label)).toEqual(['Chats', 'Agents', 'Devices']);
+  it('keeps the bottom bar to 4 sections plus the profile button; settings live in the profile', () => {
+    expect(NAV_ITEMS.map((i) => i.label)).toEqual(['Chats', 'Agents', 'Devices', 'Workflows']);
   });
 });
 

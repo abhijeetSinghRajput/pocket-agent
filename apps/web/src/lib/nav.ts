@@ -1,4 +1,4 @@
-import { MessageCircle, MonitorSmartphone, type LucideProps } from 'lucide-react';
+import { MessageCircle, MonitorSmartphone, Workflow, type LucideProps } from 'lucide-react';
 import type { ComponentType } from 'react';
 import { AgentsIcon } from '@/components/agents-icon';
 
@@ -13,6 +13,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { href: '/chat', label: 'Chats', icon: MessageCircle },
   { href: '/agents', label: 'Agents', icon: AgentsIcon },
   { href: '/devices', label: 'Devices', icon: MonitorSmartphone },
+  { href: '/workflows', label: 'Workflows', icon: Workflow },
 ];
 
 /**
@@ -23,6 +24,12 @@ export const NAV_ITEMS: readonly NavItem[] = [
  *   /chat/<id>/agents/<toolUseId>               one of its sub-agents
  *   /chat/<id>/agents/<toolUseId>/transcript    that sub-agent's whole transcript
  *   /agents                                     the Agents page (Connected, Sub-agents, Finished)
+ *   /workflows                                  scheduled workflows, grouped by PC
+ *   /workflows/new                              a new workflow (saved as a draft)
+ *   /workflows/<id>                             one workflow: revisions, drafts, runs
+ *   /workflows/<id>/edit                        edit it (saved as a draft)
+ *   /workflows/<id>/runs/<runId>                one run: steps, outputs, logs
+ *   /workflows/asks[/<askId>]                   run approvals waiting for you
  * Old `/agents/<id>` links redirect to `/chat/<id>` (next.config.ts).
  */
 export const routes = {
@@ -35,6 +42,13 @@ export const routes = {
   transcript: (id: string, toolUseId: string) =>
     `/chat/${id}/agents/${encodeURIComponent(toolUseId)}/transcript`,
   agents: '/agents',
+  workflows: '/workflows',
+  newWorkflow: '/workflows/new',
+  workflow: (id: string) => `/workflows/${id}`,
+  editWorkflow: (id: string, draftId?: string) =>
+    `/workflows/${id}/edit${draftId ? `?draft=${encodeURIComponent(draftId)}` : ''}`,
+  workflowRun: (id: string, runId: string) => `/workflows/${id}/runs/${runId}`,
+  workflowAsks: '/workflows/asks',
 };
 
 /**

@@ -6,6 +6,8 @@ export class ApiClientError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    /** The error response's whole body (e.g. a draft's `current` copy on 409), when there was one. */
+    readonly body: unknown = null,
   ) {
     super(message);
     this.name = 'ApiClientError';
@@ -28,7 +30,12 @@ const FRIENDLY: Record<string, string> = {
 export async function apiRequest<S extends z.ZodType>(
   path: string,
   schema: S | null,
-  init: { method?: 'GET' | 'POST' | 'PUT' | 'DELETE'; body?: unknown; signal?: AbortSignal } = {},
+  init: {
+    method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
+    body?: unknown;
+    signal?: AbortSignal;
+    headers?: Record<string, string>;
+  } = {},
 ): Promise<z.infer<S>> {
   let res: Response;
   try {
@@ -37,7 +44,10 @@ export async function apiRequest<S extends z.ZodType>(
       credentials: 'include',
       cache: 'no-store',
       signal: init.signal,
-      headers: init.body === undefined ? undefined : { 'content-type': 'application/json' },
+      headers:
+        init.body === undefined && !init.headers
+          ? undefined
+          : { ...(init.body === undefined ? {} : { 'content-type': 'application/json' }), ...init.headers },
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
     });
   } catch (err) {
@@ -53,6 +63,7 @@ export async function apiRequest<S extends z.ZodType>(
       res.status,
       code,
       (e.success && e.data.message) || FRIENDLY[code] || 'Request failed',
+      body,
     );
   }
   if (!schema) return body as z.infer<S>;

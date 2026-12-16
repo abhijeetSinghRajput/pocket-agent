@@ -103,6 +103,7 @@ export interface RunDetailResponse {
     finalText: string | null;
     failureCode: string | null;
     failureDetail: string | null;
+    usage: { inputTokens?: number; outputTokens?: number; costUsd?: number } | null;
   }>;
   logs: Array<{ seq: number; at: string | null; kind: string; data: Record<string, unknown> }>;
 }
@@ -261,7 +262,7 @@ export function rejectedLineageWarning(revisions: RevisionView[], workflow: Work
     .sort((a, b) => a - b);
   if (!between.length) return null;
   const list = between.map((n) => `revision ${n}`).join(', ');
-  return `May include changes from ${list}, which you ${between.length > 1 ? 'rejected or discarded' : 'rejected or discarded'}. Check the changes against the active revision.`;
+  return `May include changes from ${list}, which you rejected or discarded. Check the changes against the active revision.`;
 }
 
 /** Top-level differences between two definitions (for the approval screen's diff). */

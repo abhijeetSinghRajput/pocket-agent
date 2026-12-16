@@ -29,7 +29,7 @@ export interface WorkflowsDeps {
   sendReliable: (frame: { eventId: string }) => void;
   pcPolicy(): Promise<{ workflowsEnabled: boolean; remoteApproval: boolean }>;
   allowedPath(p: string): Promise<boolean>;
-  integrationIds(): Promise<string[]>;
+  integrationIds(agentId: string): Promise<string[]>;
   callTool(
     ctx: RunContext,
     integration: string,
@@ -41,6 +41,8 @@ export interface WorkflowsDeps {
   agentVersion: string;
   now?: () => Date;
 }
+
+export const MAX_WAITING_ASKS_PER_RUN = 3;
 
 interface WaitingAsk {
   resolve: (a: 'allow' | 'deny' | 'timeout') => void;
@@ -54,6 +56,7 @@ export class WorkflowsFeature {
   readonly scheduler: WorkflowScheduler;
   private onServer = false;
   private readonly asks = new Map<string, WaitingAsk>();
+  private readonly askRuns = new Map<string, string>();
   private readonly seenRequests = new Set<string>();
   private readonly claims = new Map<string, (c: DraftClaim | null) => void>();
   private draftQueue: Promise<void> = Promise.resolve();
@@ -138,7 +141,11 @@ export class WorkflowsFeature {
     req: { kind: 'step' | 'tool'; message: string; timeoutMs: number; title: string; tool?: string },
   ): Promise<'allow' | 'deny' | 'timeout'> {
     if (!(await this.deps.pcPolicy()).remoteApproval) return 'deny';
+    // At most a few questions waiting per run (a run can't flood the phone).
+    const waiting = [...this.askRuns.values()].filter((r) => r === ctx.runId).length;
+    if (waiting >= MAX_WAITING_ASKS_PER_RUN) return 'deny';
     const requestId = randomUUID();
+    this.askRuns.set(requestId, ctx.runId);
     const expiresAt = new Date(Date.now() + req.timeoutMs).toISOString();
     this.deps.sendReliable(
       createEvent('workflow.ask', {

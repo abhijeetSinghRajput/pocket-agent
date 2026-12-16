@@ -1,6 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { mkdir, readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { statSync } from 'node:fs';
+import { lstat, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { isBlockedFolder } from '../folder-access.js';
 import path from 'node:path';
 import { RUN_COMMAND_OUTPUT_MAX, type RunPolicy } from '@pocket-agent/protocol';
 import type { RunContext } from './runner.js';
@@ -241,11 +243,15 @@ export const WORKSPACE_TOOLS = [
 export interface WorkspaceDeps {
   allowedPath(p: string): Promise<boolean>;
   ask: Asker;
+  /** The PC's blocked folders (default: folder-access isBlockedFolder). */
+  isBlocked?: (p: string) => boolean;
 }
 
 /**
- * Resolves a path against the policy's folders; it must stay inside one of them (also after links).
- * Returns the absolute path, its root and the path relative to that root.
+ * Resolves a path against the policy's folders. It must stay inside one of them; the PC's blocked
+ * folders (hidden ones such as .git and .ssh, system folders, app data) apply at every depth, not
+ * only to the root; and no part of it between the root and the path may be a link (a link, even a
+ * dangling one, could lead outside). Returns the absolute path, its root and the path relative to it.
  */
 export async function resolveInside(
   policy: RunPolicy,
@@ -254,31 +260,50 @@ export async function resolveInside(
 ): Promise<{ abs: string; root: string; rel: string } | null> {
   if (!policy.paths.length || typeof p !== 'string' || !p) return null;
   const candidate = path.isAbsolute(p) ? path.resolve(p) : path.resolve(policy.paths[0]!, p);
-  const norm = (x: string) => (process.platform === 'win32' ? x.toLowerCase() : x);
+  const blocked = deps.isBlocked ?? ((x: string) => isBlockedFolder(x));
   for (const root0 of policy.paths) {
     const root = path.resolve(root0);
     const rel = path.relative(root, candidate);
     if (rel.startsWith('..') || path.isAbsolute(rel)) continue;
     if (!(await deps.allowedPath(root))) return null;
-    // Links: the real location must still be inside the real root.
-    const realRoot = await realpath(root).catch(() => root);
-    let probe = candidate;
-    for (;;) {
-      const real = await realpath(probe).catch(() => null);
-      if (real) {
-        const tail = path.relative(probe, candidate);
-        const realFull = path.join(real, tail);
-        const r = path.relative(realRoot, realFull);
-        if (r.startsWith('..') || path.isAbsolute(r)) return null;
-        break;
-      }
-      const parent = path.dirname(probe);
-      if (parent === probe) return null;
-      probe = parent;
+    if (blocked(candidate)) return null;
+    let cur = root;
+    for (const seg of rel ? rel.split(path.sep) : []) {
+      cur = path.join(cur, seg);
+      const st = await lstat(cur).catch(() => null);
+      if (!st) break; // the rest doesn't exist yet (a new file or folder)
+      if (st.isSymbolicLink()) return null;
     }
-    if (norm(candidate) === norm(root) || !rel.startsWith('..'))
-      return { abs: candidate, root, rel: (rel || '.').split(path.sep).join('/') };
+    return { abs: candidate, root, rel: (rel || '.').split(path.sep).join('/') };
   }
+  return null;
+}
+
+/**
+ * The program for argv[0], from PATH only (absolute entries; never the working folder, where a
+ * planted git.exe could hide). On Windows only .exe/.com run (no shell, so no .cmd/.bat).
+ */
+export function resolveProgram(name: string, env: NodeJS.ProcessEnv = process.env): string | null {
+  const win = process.platform === 'win32';
+  const isFile = (f: string) => {
+    try {
+      return statSync(f).isFile();
+    } catch {
+      return false;
+    }
+  };
+  const runnable = (f: string) => !win || /\.(exe|com)$/i.test(f);
+  if (path.isAbsolute(name)) return isFile(name) && runnable(name) ? name : null;
+  if (name.includes('/') || name.includes(String.fromCharCode(92))) return null;
+  const dirs = (env['PATH'] ?? env['Path'] ?? '')
+    .split(path.delimiter)
+    .filter((d) => d && path.isAbsolute(d));
+  const exts = win ? (/\.(exe|com)$/i.test(name) ? [''] : ['.exe', '.com']) : [''];
+  for (const d of dirs)
+    for (const e of exts) {
+      const f = path.join(d, name + e);
+      if (isFile(f) && runnable(f)) return f;
+    }
   return null;
 }
 
@@ -308,10 +333,21 @@ export async function callWorkspace(
         : toolDec === 'ask' || cmdDec === 'ask'
           ? 'ask'
           : 'allow';
-    const what = (argv as string[]).join(' ').slice(0, 200);
-    const refused = await gate(entry, deps.ask, ref, decision, true, what);
+    // What leaves the PC (ask text, synced journal): the program and which allowed pattern matched,
+    // never the arguments (they may carry tokens).
+    const pattern = policy.commands.findIndex((c) => argvMatches(c.argv, argv as string[]));
+    const what = `${path.basename(String(argv[0])).slice(0, 80)}${pattern >= 0 ? ` (allowed command ${pattern + 1})` : ''}`;
+    const program = resolveProgram(String(argv[0]));
+    const refused = await gate(
+      entry,
+      deps.ask,
+      ref,
+      program ? decision : 'deny',
+      true,
+      program ? what : `${what}: program not found on PATH`,
+    );
     if (refused) return refused;
-    const r = await runCommand(argv as string[], cwd!.abs, entry.ctx.signal);
+    const r = await runCommand([program!, ...(argv as string[]).slice(1)], cwd!.abs, entry.ctx.signal);
     entry.ctx.recordCall({
       tool: ref,
       mutating: true,

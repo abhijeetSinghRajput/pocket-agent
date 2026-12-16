@@ -447,6 +447,10 @@ export class WorkflowStore {
         this.onChange({ entity: 'run', op: 'tombstone', key: id });
       }
       await writeJsonAtomic(file, []);
+      // Remembered, so a later full resync deletes them in the cloud too.
+      const delFile = path.join(this.wfDir(workflowId), 'deleted-runs.json');
+      const deleted = (await readJson(delFile, z.array(z.string()))) ?? [];
+      await writeJsonAtomic(delFile, [...deleted, ...ids].slice(-5000));
       return ids.length;
     });
   }
@@ -513,6 +517,11 @@ export class WorkflowStore {
         yield { entity: 'revisionState', op: 'upsert', key: `${id}:${s.rev}`, data: s };
       const summary = await this.summary(id);
       if (summary) yield { entity: 'workflow', op: 'upsert', key: id, data: summary };
+      for (const runId of (await readJson(
+        path.join(this.wfDir(id), 'deleted-runs.json'),
+        z.array(z.string()),
+      )) ?? [])
+        yield { entity: 'run', op: 'tombstone', key: runId };
       for (const runId of await this.runIds(id)) {
         const run = await this.run(runId);
         if (run) yield { entity: 'run', op: 'upsert', key: runId, data: run };

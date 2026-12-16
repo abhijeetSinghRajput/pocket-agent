@@ -264,6 +264,8 @@ export class McpGateway {
   runs: RunRegistry | null = null;
   runAsk: Asker | null = null;
   runAllowedPath: ((p: string) => Promise<boolean>) | null = null;
+  /** The PC's blocked folders for pa_workspace paths (default: folder-access isBlockedFolder). */
+  runIsBlocked: ((p: string) => boolean) | null = null;
   /** Approvals waiting on the user, by chat (or agent), connection and tool (MAX_WAITING_APPROVALS). */
   private readonly waiting = new Map<string, number>();
 
@@ -803,9 +805,11 @@ export class McpGateway {
   ): Promise<CallToolResult> {
     const ref = `pa_${id}.${name}`;
     const mutating = tool.annotations?.readOnlyHint !== true;
-    let decision = entry.integrations.has(id)
-      ? combine(this.policyFor(config, tool), runDecision(entry.ctx.policy, entry.ctx.stepTools, ref))
-      : 'deny';
+    // The integration's own per-agent setting applies to the workflow's agent too.
+    let decision =
+      entry.integrations.has(id) && allowsAgent(config, entry.agentId)
+        ? combine(this.policyFor(config, tool), runDecision(entry.ctx.policy, entry.ctx.stepTools, ref))
+        : 'deny';
     if (decision === 'allow' && isSensitive(config, tool)) decision = 'ask';
     const who = `workflow:${entry.agentId}`;
     if (decision === 'deny') {
@@ -851,8 +855,10 @@ export class McpGateway {
   }
 
   /** Integrations a workflow may name (enabled and set up), by id. */
-  integrationIds(): string[] {
-    return [...this.configs.values()].filter((c) => c.enabled && !isPending(c)).map((c) => c.id);
+  integrationIds(agentId?: string): string[] {
+    return [...this.configs.values()]
+      .filter((c) => c.enabled && !isPending(c) && (!agentId || allowsAgent(c, agentId)))
+      .map((c) => c.id);
   }
 
   /** An `mcp` step: a direct tool call through the gateway, under the run's policy. */
@@ -956,7 +962,11 @@ export class McpGateway {
           return reply(
             await callWorkspace(
               entry,
-              { allowedPath: this.runAllowedPath, ask: this.runAsk },
+              {
+                allowedPath: this.runAllowedPath,
+                ask: this.runAsk,
+                ...(this.runIsBlocked ? { isBlocked: this.runIsBlocked } : {}),
+              },
               name,
               args as Record<string, unknown>,
             ),

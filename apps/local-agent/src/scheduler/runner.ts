@@ -529,24 +529,32 @@ export class WorkflowRunner {
         case 'agent': {
           if (!c.adapter) return await end('failed', { failureCode: 'isolation_unsupported' });
           const servers = await this.deps.runServers(ctx);
-          const prompt = this.agentPrompt(c.def, step, c.outputs, c.revision);
-          // Continuity `resume` (opt-in, plan §4): the last session of this workflow's agent steps.
-          const resume =
-            c.def.agent.continuity === 'resume' ? await store.continuity(c.workflowId, step.id) : undefined;
-          const handle = c.adapter.run({
-            ...(resume ? { resumeSessionId: resume } : {}),
-            ...(c.def.agent.continuity === 'resume' ? { persistSession: true } : {}),
-            runId: c.runId,
-            stepId: step.id,
-            projectPath: c.def.policy.paths[0] ?? process.cwd(),
-            prompt,
-            systemPrompt: SYSTEM_PROMPT,
-            ...(c.def.agent.model ? { model: c.def.agent.model } : {}),
-            ...(c.def.agent.effort ? { effort: c.def.agent.effort } : {}),
-            mcpServers: servers.servers,
-            allowedServers: servers.servers.map((s) => s.name),
-            ...(step.outputSchema ? { outputSchema: step.outputSchema } : {}),
-          });
+          // The run token must die with the step even if starting the agent throws.
+          let started: ReturnType<AgentAdapter['run']>;
+          try {
+            const prompt = this.agentPrompt(c.def, step, c.outputs, c.revision);
+            // Continuity `resume` (opt-in, plan §4): the last session of this workflow's agent steps.
+            const resume =
+              c.def.agent.continuity === 'resume' ? await store.continuity(c.workflowId, step.id) : undefined;
+            started = c.adapter.run({
+              ...(resume ? { resumeSessionId: resume } : {}),
+              ...(c.def.agent.continuity === 'resume' ? { persistSession: true } : {}),
+              runId: c.runId,
+              stepId: step.id,
+              projectPath: c.def.policy.paths[0] ?? process.cwd(),
+              prompt,
+              systemPrompt: SYSTEM_PROMPT,
+              ...(c.def.agent.model ? { model: c.def.agent.model } : {}),
+              ...(c.def.agent.effort ? { effort: c.def.agent.effort } : {}),
+              mcpServers: servers.servers,
+              allowedServers: servers.servers.map((s) => s.name),
+              ...(step.outputSchema ? { outputSchema: step.outputSchema } : {}),
+            });
+          } catch (err) {
+            servers.release();
+            throw err;
+          }
+          const handle = started;
           const onStop = () => handle.cancel();
           stepCtl.signal.addEventListener('abort', onStop);
           try {

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -12,6 +12,7 @@ import {
   argvMatches,
   combine,
   globToRegExp,
+  resolveProgram,
   RunRegistry,
   runDecision,
   policyIntegrations,
@@ -89,6 +90,8 @@ async function setup(integrations: IntegrationInput[]) {
     return answer;
   };
   gateway.runAllowedPath = async () => true;
+  // Like the PC's rule, but the test folders live in the temp folder: hidden segments are blocked.
+  gateway.runIsBlocked = (p) => p.split(/[\\/]/).some((seg) => seg.startsWith('.') && seg.length > 1);
   cleanups.push(async () => {
     await gateway.close();
     await rm(home, { recursive: true, force: true });
@@ -202,6 +205,16 @@ describe('S3: gateway enforcement for runs', () => {
   });
 });
 
+describe('S3: programs come from PATH only', () => {
+  it('never runs a relative path or a program from the working folder', () => {
+    const node = resolveProgram('node');
+    expect(node && path.isAbsolute(node)).toBe(true);
+    expect(resolveProgram('./node')).toBeNull();
+    expect(resolveProgram('sub\\node')).toBeNull();
+    expect(resolveProgram('node', { PATH: '.' })).toBeNull();
+  });
+});
+
 describe('S3: pa_workspace', () => {
   it('stays inside the folders, follows path rules, logs no file bodies, and runs only allowed commands', async () => {
     const { gateway, home, asked, setAnswer } = await setup([]);
@@ -253,9 +266,18 @@ describe('S3: pa_workspace', () => {
       '42',
     );
     expect(await call('run_command', { argv: [process.execPath, '--version'] })).toContain('Not allowed');
+    // The PC's blocked folders apply below the root (.git, .ssh, …), and links are refused.
+    expect(await call('write', { path: 'src/.git/config', content: 'x' })).toContain('outside the folders');
+    const outside = path.join(home, 'elsewhere');
+    await mkdir(outside, { recursive: true });
+    await symlink(outside, path.join(root, 'src', 'link'), 'junction');
+    expect(await call('write', { path: 'src/link/x.ts', content: 'x' })).toContain('outside the folders');
     // The journal has paths and sizes, never file contents.
     const logged = JSON.stringify(calls);
     expect(logged).not.toContain('export const a');
+    // Commands leave the PC as the program and the pattern number, never their arguments.
+    expect(logged).not.toContain('console.log');
+    expect(logged).toContain('(allowed command 1)');
     expect(logged).toContain('src/a.ts (19 bytes)');
   });
 

@@ -68,7 +68,6 @@ import {
 } from 'react';
 import {
   FlatList,
-  Modal,
   Dimensions,
   Pressable,
   ScrollView,
@@ -94,7 +93,7 @@ import Animated, {
   withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
-import { GestureDetector, GestureHandlerRootView, useLongPressGesture } from 'react-native-gesture-handler';
+import { GestureDetector, useLongPressGesture } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ConnectorMarks } from '@/features/chat/chat-connectors';
 import { MatchAnchor, SearchQuery, useMark } from '@/features/chat/search-mark';
@@ -108,6 +107,7 @@ import { SentAttachments } from '@/features/chat/sent-attachments';
 import { dur, ease, enter, exit, STAGGER } from '@/lib/motion';
 import { alpha, fonts, radius, useTheme, type Colors } from '@/lib/theme';
 import { CopyIconButton } from '@/ui/copy';
+import { Overlay } from '@/ui/overlay';
 import { CodeBlock } from '@/ui/code-block';
 import { LabelSeparator } from '@/ui/separator';
 import { Pip, type PipState } from '@/ui/pip';
@@ -213,16 +213,9 @@ function BubbleMenu({
     void Clipboard.setStringAsync(text).catch(() => undefined);
   };
   return (
-    <Modal
-      transparent
-      visible
-      statusBarTranslucent
-      navigationBarTranslucent
-      animationType="none"
-      onRequestClose={onClose}
-    >
-      {/* A Modal is its own window on Android: its touches need their own gesture root. */}
-      <GestureHandlerRootView style={{ flex: 1 }}>
+    // Over the app in its own window (not a Modal): it opens while the finger is still down and
+    // takes the next tap at once (see ui/overlay.tsx).
+    <Overlay onBack={onClose}>
       <Pressable style={StyleSheet.absoluteFill} accessibilityLabel="Close menu" onPress={onClose} />
       <Animated.View
         entering={enter.pop}
@@ -308,8 +301,7 @@ function BubbleMenu({
           <T variant="bodyMedium">Select text</T>
         </Press>
       </Animated.View>
-      </GestureHandlerRootView>
-    </Modal>
+    </Overlay>
   );
 }
 
@@ -324,20 +316,12 @@ function HoldForMenu({ text, children }: { text: string; children: ReactNode }) 
   const [selecting, setSelecting] = useState(false);
   const openMenu = () => {
     if (!text.trim()) return;
-    box.current?.measureInWindow((x, y, width, height) => setMenu({ x, y, width, height }));
+    box.current?.measureInWindow((x, y, width, height) => {
+      thud();
+      setMenu({ x, y, width, height });
+    });
   };
-  // The hold is felt at once (a thud), but the menu opens only when the finger lifts: a menu (its
-  // own window) opened mid-touch could be left without touches until the back button.
-  const hold = useLongPressGesture({
-    minDuration: 350,
-    runOnJS: true,
-    onActivate: () => {
-      if (text.trim()) thud();
-    },
-    onDeactivate: (e) => {
-      if (!e.canceled) openMenu();
-    },
-  });
+  const hold = useLongPressGesture({ minDuration: 350, runOnJS: true, onActivate: () => openMenu() });
   return (
     <>
       <GestureDetector gesture={hold}>
@@ -392,11 +376,11 @@ function UserMessage({ item }: { item: Of<'user'> }) {
   const [menu, setMenu] = useState<Anchor | null>(null);
   const [selecting, setSelecting] = useState(false);
   const openMenu = () => {
-    bubble.current?.measureInWindow((x, y, width, height) => setMenu({ x, y, width, height }));
+    bubble.current?.measureInWindow((x, y, width, height) => {
+      thud();
+      setMenu({ x, y, width, height });
+    });
   };
-  // Felt at once, opened when the finger lifts (see HoldForMenu: a menu opened mid-touch can lose
-  // its touches).
-  const held = useRef(false);
   const cmd = item.command;
   const retry = useContext(RetryContext);
   const editMessage = useContext(EditContext);
@@ -444,15 +428,7 @@ function UserMessage({ item }: { item: Of<'user'> }) {
       {(!!item.text.trim() || !(item.attachments?.length || item.uploading?.length)) && (
       <Pressable
         ref={bubble}
-        onLongPress={() => {
-          held.current = true;
-          thud();
-        }}
-        onPressOut={() => {
-          if (!held.current) return;
-          held.current = false;
-          openMenu();
-        }}
+        onLongPress={openMenu}
         delayLongPress={350}
         accessibilityHint="Long-press for options"
         accessibilityActions={[{ name: 'longpress', label: 'Show options' }]}

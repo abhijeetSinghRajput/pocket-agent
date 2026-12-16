@@ -21,6 +21,7 @@ import { AuthProvider, useAuth } from '@/lib/auth';
 import { QueryProvider } from '@/lib/query';
 import { useTheme } from '@/lib/theme';
 import { Button, T } from '@/ui/core';
+import { OverlayProvider } from '@/ui/overlay';
 import { ToastProvider } from '@/ui/toast';
 
 void SplashScreen.preventAutoHideAsync();
@@ -140,8 +141,10 @@ export default function RootLayout() {
           <QueryProvider>
             <AuthProvider>
               <ToastProvider>
-                <StatusBar style={dark ? 'light' : 'dark'} />
-                {CRYPTO_CHECK ? <CryptoCheckOnly /> : <RootNavigator />}
+                <OverlayProvider>
+                  <StatusBar style={dark ? 'light' : 'dark'} />
+                  {CRYPTO_CHECK ? <CryptoCheckOnly /> : <RootNavigator />}
+                </OverlayProvider>
               </ToastProvider>
             </AuthProvider>
           </QueryProvider>

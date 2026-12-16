@@ -1,6 +1,6 @@
 import { deviceList, formatDate, timeAgo } from '@pocket-agent/core';
 import { type DeviceDto } from '@pocket-agent/protocol';
-import { ChevronRight, Monitor, Plug, Plus } from 'lucide-react-native';
+import { ChevronRight, Monitor, Plug, Plus, Workflow } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { View } from 'react-native';
@@ -109,6 +109,27 @@ function DeviceRow({
               <Plug size={18} color={c.mutedForeground} />
               <T variant="body" style={{ flex: 1 }}>
                 MCP
+              </T>
+              <ChevronRight size={18} color={c.mutedForeground} />
+            </Press>
+            <Divider />
+            <Press
+              accessibilityRole="button"
+              accessibilityLabel={`Workflows of ${device.name}`}
+              testID="device-workflows"
+              scale={0.98}
+              onPress={() => router.push('/workflows')}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 10,
+                paddingHorizontal: 16,
+                paddingVertical: 12,
+              }}
+            >
+              <Workflow size={18} color={c.mutedForeground} />
+              <T variant="body" style={{ flex: 1 }}>
+                Workflows
               </T>
               <ChevronRight size={18} color={c.mutedForeground} />
             </Press>

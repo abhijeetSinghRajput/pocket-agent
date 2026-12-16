@@ -43,6 +43,12 @@ export default function AppLayout() {
             name="agent/[sessionId]/[toolUseId]/transcript"
             options={{ animation: 'slide_from_right' }}
           />
+          <Stack.Screen name="workflows/index" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="workflows/[id]/index" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="workflows/[id]/runs/[runId]" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="workflows/edit" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="workflows/asks/index" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="workflows/asks/[askId]" options={{ animation: 'slide_from_right' }} />
         </Stack>
         <InAppToasts />
         <ApprovalPrompt />

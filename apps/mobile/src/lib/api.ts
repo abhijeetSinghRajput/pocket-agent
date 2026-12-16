@@ -14,6 +14,8 @@ export class ApiClientError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    /** The error response as sent (some carry more than a message, e.g. a draft's current copy). */
+    readonly body: unknown = null,
   ) {
     super(message);
     this.name = 'ApiClientError';
@@ -46,7 +48,13 @@ export function authHeaders(): Record<string, string> {
 export async function apiRequest<S extends z.ZodType>(
   path: string,
   schema: S | null,
-  init: { method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; body?: unknown; signal?: AbortSignal } = {},
+  init: {
+    method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+    body?: unknown;
+    signal?: AbortSignal;
+    /** Extra request headers (e.g. `If-Match` for an edit with optimistic locking). */
+    headers?: Record<string, string>;
+  } = {},
 ): Promise<z.infer<S>> {
   let res: Response;
   const hadToken = !!getToken();
@@ -66,6 +74,7 @@ export async function apiRequest<S extends z.ZodType>(
       credentials: 'omit',
       signal: timeout.signal,
       headers: {
+        ...init.headers,
         ...authHeaders(),
         ...(init.body === undefined ? {} : { 'content-type': 'application/json' }),
       },
@@ -89,6 +98,7 @@ export async function apiRequest<S extends z.ZodType>(
       res.status,
       code,
       (e.success && e.data.message) || FRIENDLY[code] || 'Request failed',
+      body,
     );
   }
   if (!schema) return body as z.infer<S>;

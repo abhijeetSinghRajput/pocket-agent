@@ -1,0 +1,196 @@
+import {
+  clockTime,
+  dayLabel,
+  daysAgo,
+  freshness,
+  NEEDS_PC_ONLINE,
+  type WorkflowDevice,
+} from '@pocket-agent/core';
+import type { DraftStatus, RevisionStatus, WorkflowDraftView } from '@pocket-agent/protocol';
+import { type ReactNode } from 'react';
+import { View } from 'react-native';
+import Animated from 'react-native-reanimated';
+import { enter } from '@/lib/motion';
+import { radius, useTheme } from '@/lib/theme';
+import { CodeBlock } from '@/ui/code-block';
+import { Card, Dot, T, type Tone } from '@/ui/core';
+import { Notice, Roll } from '@/ui/feedback';
+
+/**
+ * Parts every workflow screen shares. What the words say comes from `@pocket-agent/core`
+ * (freshness, statuses); this only draws them.
+ */
+
+/** "PC online" / "PC offline since 14:02" and "Last synced 14:01": on every workflow screen. */
+export function FreshnessBanner({ device, name }: { device: WorkflowDevice | undefined; name?: string }) {
+  const { c } = useTheme();
+  const f = freshness(device);
+  return (
+    <View style={{ gap: 8 }}>
+      <View
+        testID="workflow-freshness"
+        accessible
+        accessibilityLabel={`${name ? `${name}: ` : ''}${f.pc}. ${f.synced}.`}
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 10,
+          paddingHorizontal: 14,
+          paddingVertical: 10,
+          borderRadius: radius.lg,
+          backgroundColor: c.card,
+          borderWidth: 1,
+          borderColor: c.border,
+        }}
+      >
+        <Dot color={f.online ? c.success : c.mutedForeground} />
+        <View style={{ flex: 1, minWidth: 0 }}>
+          {name && (
+            <T variant="captionMedium" tone="muted" numberOfLines={1}>
+              {name}
+            </T>
+          )}
+          <Roll text={f.pc} variant="smallMedium" tone={f.online ? 'success' : 'default'} />
+        </View>
+        <T variant="caption" tone="muted" numberOfLines={1}>
+          {f.synced}
+        </T>
+      </View>
+      {device && !device.supportsWorkflows && !device.removed && (
+        <Notice tone="warning">Update Pocket Agent on this PC to run workflows.</Notice>
+      )}
+    </View>
+  );
+}
+
+/** Under actions that act on execution: why they are off. */
+export function NeedsPcOnline({ online }: { online: boolean }) {
+  if (online) return null;
+  return (
+    <T variant="caption" tone="muted" testID="needs-pc-online">
+      {NEEDS_PC_ONLINE}
+    </T>
+  );
+}
+
+/** A section of a workflow screen: a small heading, then its content. */
+export function Section({
+  title,
+  right,
+  children,
+  index = 0,
+  testID,
+}: {
+  title: string;
+  right?: ReactNode;
+  children: ReactNode;
+  index?: number;
+  testID?: string;
+}) {
+  return (
+    <Animated.View entering={enter.rise(index)} style={{ gap: 8 }} testID={testID}>
+      <View
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          paddingHorizontal: 4,
+        }}
+      >
+        <T variant="overline" tone="muted" accessibilityRole="header">
+          {title.toUpperCase()}
+        </T>
+        {right}
+      </View>
+      {children}
+    </Animated.View>
+  );
+}
+
+/** A label and its value on one line of a card. */
+export function InfoRow({ label, value, mono }: { label: string; value: ReactNode; mono?: boolean }) {
+  return (
+    <View style={{ flexDirection: 'row', gap: 12, alignItems: 'flex-start' }}>
+      <T variant="small" tone="muted" style={{ width: 96 }}>
+        {label}
+      </T>
+      {typeof value === 'string' ? (
+        <T variant={mono ? 'mono' : 'small'} selectable style={{ flex: 1 }}>
+          {value}
+        </T>
+      ) : (
+        <View style={{ flex: 1 }}>{value}</View>
+      )}
+    </View>
+  );
+}
+
+/** Pretty JSON in a code block (definitions, step outputs, log data). */
+export function JsonBlock({ value, maxHeight = 260 }: { value: unknown; maxHeight?: number }) {
+  const text = typeof value === 'string' ? value : (JSON.stringify(value, null, 2) ?? 'null');
+  return <CodeBlock text={text} maxHeight={maxHeight} />;
+}
+
+export const runTone = (status: string): Tone =>
+  status === 'succeeded'
+    ? 'success'
+    : status === 'failed' || status === 'timed_out' || status === 'blocked'
+      ? 'danger'
+      : status === 'waiting_approval' || status === 'retry_wait'
+        ? 'warning'
+        : status === 'cancelled'
+          ? 'muted'
+          : 'primary';
+
+export const revisionTone = (status: RevisionStatus | undefined): Tone =>
+  status === 'active'
+    ? 'success'
+    : status === 'pending'
+      ? 'warning'
+      : status === 'rejected'
+        ? 'danger'
+        : 'muted';
+
+export const draftTone = (status: DraftStatus): Tone =>
+  status === 'accepted'
+    ? 'success'
+    : status === 'rejected'
+      ? 'danger'
+      : status === 'conflict' || status === 'orphaned'
+        ? 'warning'
+        : status === 'pending' || status === 'claimed'
+          ? 'primary'
+          : 'muted';
+
+/** "3:04 PM" today, "Yesterday, 3:04 PM", "Fri, Nov 20, 3:04 PM". */
+export function stamp(iso: string | null): string {
+  if (!iso) return '—';
+  return daysAgo(iso) === 0 ? clockTime(iso) : `${dayLabel(iso)}, ${clockTime(iso)}`;
+}
+
+/** A card holding rows, with an optional accent edge (the eligible revision). */
+export function RowCard({
+  children,
+  accent,
+  testID,
+}: {
+  children: ReactNode;
+  accent?: boolean;
+  testID?: string;
+}) {
+  const { c } = useTheme();
+  return (
+    <View testID={testID}>
+      <Card style={[{ padding: 14, gap: 8 }, accent && { borderWidth: 1.5, borderColor: c.primary }]}>
+        {children}
+      </Card>
+    </View>
+  );
+}
+
+/** A draft's proposed name (its definition is untrusted until the PC checks it). */
+export function draftName(d: WorkflowDraftView): string {
+  const def = d.body.definition;
+  const name = def && typeof def === 'object' ? (def as { name?: unknown }).name : null;
+  return typeof name === 'string' && name.trim() ? name : 'Untitled workflow';
+}

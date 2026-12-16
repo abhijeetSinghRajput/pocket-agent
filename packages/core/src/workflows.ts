@@ -295,21 +295,36 @@ export const DRAFT_STATUS_TEXT: Record<DraftStatus, string> = {
 
 export const isOpenDraft = (d: { status: DraftStatus }) => OPEN_DRAFT_STATUSES.has(d.status);
 
-/** A new draft for an edit (draft ids come from the app so saving is idempotent). */
-export function newDraftRequest(input: {
-  deviceId: string;
-  workflowId: string | null;
-  base: { rev: number; hash: string } | null;
-  definition: WorkflowDefinition;
-}) {
+/**
+ * A new draft for an edit (draft ids come from the app so saving is idempotent). `newId` defaults to
+ * `crypto.randomUUID`; React Native passes its own (Hermes has no `crypto.randomUUID`).
+ */
+export function newDraftRequest(
+  input: {
+    deviceId: string;
+    workflowId: string | null;
+    base: { rev: number; hash: string } | null;
+    definition: WorkflowDefinition;
+  },
+  newId: () => string = () => globalThis.crypto.randomUUID(),
+) {
   return {
-    draftId: globalThis.crypto.randomUUID(),
+    draftId: newId(),
     deviceId: input.deviceId,
     workflowId: input.workflowId,
     baseRev: input.base?.rev ?? null,
     baseRevHash: input.base?.hash ?? null,
     body: { definition: input.definition },
   };
+}
+
+/** The revision edits must be based on: the newest active or pending one (plan §5.6). */
+export function headRevision<T extends { rev: number; state: { status: RevisionStatus } | null }>(
+  revisions: T[],
+): T | undefined {
+  return revisions
+    .filter((r) => r.state?.status === 'active' || r.state?.status === 'pending')
+    .sort((a, b) => b.rev - a.rev)[0];
 }
 
 /** The draft errors of one field (for showing them on the field). */

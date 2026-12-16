@@ -1,0 +1,262 @@
+import { agentName, failureText, freshness, runStatusText, type RunDetailResponse } from '@pocket-agent/core';
+import { TERMINAL_RUN_STATUSES, type RunStatus } from '@pocket-agent/protocol';
+import { Square } from 'lucide-react-native';
+import { useState } from 'react';
+import { RefreshControl, ScrollView, View } from 'react-native';
+import Animated from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { enter, layout } from '@/lib/motion';
+import { useTheme } from '@/lib/theme';
+import { requestErrorText, useRefreshWorkflows, useWorkflowRun, workflowRequest } from '@/lib/workflows';
+import { Badge, Button, buzz, Card, Divider, T } from '@/ui/core';
+import { Notice, Roll, Skeleton } from '@/ui/feedback';
+import { NavBar } from '@/ui/screen';
+import { useToast } from '@/ui/toast';
+import {
+  FreshnessBanner,
+  InfoRow,
+  JsonBlock,
+  NeedsPcOnline,
+  RowCard,
+  runTone,
+  Section,
+  stamp,
+} from './parts';
+
+type Step = RunDetailResponse['steps'][number];
+type Log = RunDetailResponse['logs'][number];
+
+/** The newest logs first shown; the rest on demand (a run can have thousands). */
+const LOGS_SHOWN = 100;
+
+function StepCard({ step: s, online, index }: { step: Step; online: boolean; index: number }) {
+  const failure = failureText(s.failureCode);
+  return (
+    <Animated.View entering={enter.rise(index)} layout={layout}>
+      <RowCard testID="workflow-step">
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <T variant="bodyMedium" numberOfLines={1} style={{ flex: 1 }}>
+            {s.stepId}
+          </T>
+          <Badge label={runStatusText(s.status, online)} tone={runTone(s.status)} />
+        </View>
+        <T variant="caption" tone="muted">
+          {s.kind}
+          {s.attempt > 1 ? ` · attempt ${s.attempt}` : ''} · {stamp(s.startedAt)}
+          {s.endedAt ? ` → ${stamp(s.endedAt)}` : ''}
+        </T>
+        {failure && (
+          <T variant="small" tone="danger">
+            {failure}
+            {s.failureDetail ? ` ${s.failureDetail}` : ''}
+          </T>
+        )}
+        {s.finalText ? (
+          <T variant="small" selectable>
+            {s.finalText}
+          </T>
+        ) : null}
+        {s.output !== null && s.output !== undefined && <JsonBlock value={s.output} maxHeight={220} />}
+      </RowCard>
+    </Animated.View>
+  );
+}
+
+function LogLine({ log }: { log: Log }) {
+  const data = Object.keys(log.data).length ? JSON.stringify(log.data) : '';
+  return (
+    <View style={{ paddingVertical: 6, gap: 2 }}>
+      <T variant="caption" tone="muted">
+        {log.at ? stamp(log.at) : `#${log.seq}`} · {log.kind}
+      </T>
+      {data !== '' && (
+        <T variant="mono" selectable numberOfLines={6} style={{ fontSize: 12.5, lineHeight: 18 }}>
+          {data}
+        </T>
+      )}
+    </View>
+  );
+}
+
+/**
+ * One run, from the cloud copy: status (never "running now" while the PC is offline), why it failed,
+ * each step with its output, and the logs. Cancel needs the PC online.
+ */
+export function RunDetailScreen({ workflowId, runId }: { workflowId: string; runId: string }) {
+  const { c } = useTheme();
+  const insets = useSafeAreaInsets();
+  const toast = useToast();
+  const run = useWorkflowRun(runId);
+  const refreshAll = useRefreshWorkflows();
+  const [cancelling, setCancelling] = useState(false);
+  const [allLogs, setAllLogs] = useState(false);
+
+  if (run.state.status !== 'ready')
+    return (
+      <View style={{ flex: 1, backgroundColor: c.background }}>
+        <NavBar title="Run" />
+        <View style={{ padding: 16, gap: 12 }}>
+          {run.state.status === 'loading' ? (
+            <View style={{ gap: 12 }} accessibilityState={{ busy: true }}>
+              <Skeleton height={44} />
+              <Skeleton height={140} />
+            </View>
+          ) : (
+            <>
+              <Notice>{run.state.error}</Notice>
+              <Button label="Try again" variant="outline" size="sm" onPress={() => void run.refresh()} />
+            </>
+          )}
+        </View>
+      </View>
+    );
+
+  const { device, run: r, steps, logs } = run.state.data;
+  const online = freshness(device).online;
+  const going = !TERMINAL_RUN_STATUSES.has(r.status as RunStatus);
+  const failure = failureText(r.failureCode);
+  const shownLogs = allLogs ? logs : logs.slice(-LOGS_SHOWN);
+
+  const cancel = async () => {
+    setCancelling(true);
+    try {
+      await workflowRequest(workflowId || r.workflowId, { op: 'cancelRun', runId: r.runId });
+      buzz(true);
+      toast({ title: 'Cancelling the run', tone: 'success', key: 'workflow-cancel' });
+    } catch (err) {
+      buzz(false);
+      toast({ title: requestErrorText(err), tone: 'danger', key: 'workflow-cancel' });
+    } finally {
+      setCancelling(false);
+      void refreshAll();
+    }
+  };
+
+  const usage = r.usage
+    ? [
+        r.usage.inputTokens !== undefined ? `${r.usage.inputTokens} in` : null,
+        r.usage.outputTokens !== undefined ? `${r.usage.outputTokens} out` : null,
+        r.usage.costUsd !== undefined ? `$${r.usage.costUsd.toFixed(2)}` : null,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : '';
+
+  return (
+    <View style={{ flex: 1, backgroundColor: c.background }}>
+      <NavBar title={r.workflowName} subtitle={`Run ${stamp(r.startedAt)}`} />
+      <ScrollView
+        contentContainerStyle={{ padding: 16, gap: 22, paddingBottom: insets.bottom + 32 }}
+        refreshControl={
+          <RefreshControl
+            refreshing={run.refreshing}
+            onRefresh={() => void run.refresh()}
+            tintColor={c.primary}
+            colors={[c.primary]}
+            progressBackgroundColor={c.card}
+          />
+        }
+      >
+        <FreshnessBanner device={device} />
+
+        <Animated.View entering={enter.rise(0)}>
+          <Card style={{ padding: 16, gap: 10 }}>
+            <View testID="workflow-run-status">
+              <Roll text={runStatusText(r.status, online)} variant="heading" tone={runTone(r.status)} />
+            </View>
+            {failure && (
+              <T variant="small" tone="danger" testID="workflow-run-failure">
+                {failure}
+                {r.failureDetail ? ` ${r.failureDetail}` : ''}
+              </T>
+            )}
+            <Divider />
+            <InfoRow label="Started" value={stamp(r.startedAt)} />
+            <InfoRow label="Ended" value={r.endedAt ? stamp(r.endedAt) : '—'} />
+            <InfoRow label="Revision" value={String(r.rev)} />
+            <InfoRow
+              label="Trigger"
+              value={
+                r.trigger.kind === 'manual'
+                  ? 'Run now'
+                  : r.trigger.kind === 'retry'
+                    ? 'Retry'
+                    : `Schedule${r.trigger.catchUp ? ' (catch-up)' : ''}${
+                        r.trigger.scheduledFor ? `, due ${stamp(r.trigger.scheduledFor)}` : ''
+                      }`
+              }
+            />
+            {r.agent && (
+              <InfoRow
+                label="Agent"
+                value={`${agentName(r.agent.id)}${r.agent.model ? ` · ${r.agent.model}` : ''}`}
+              />
+            )}
+            {usage !== '' && <InfoRow label="Usage" value={usage} />}
+            {r.truncated && (
+              <T variant="caption" tone="muted">
+                Some output was too long to sync and was shortened.
+              </T>
+            )}
+            {going && (
+              <>
+                <Button
+                  label={cancelling ? 'Cancelling…' : 'Cancel run'}
+                  icon={Square}
+                  variant="outline"
+                  size="sm"
+                  testID="workflow-run-cancel"
+                  loading={cancelling}
+                  disabled={!online}
+                  onPress={() => void cancel()}
+                />
+                <NeedsPcOnline online={online} />
+              </>
+            )}
+          </Card>
+        </Animated.View>
+
+        <Section title="Steps" index={1}>
+          {steps.length === 0 && (
+            <T variant="small" tone="muted">
+              No steps synced yet.
+            </T>
+          )}
+          {steps.map((s, i) => (
+            <StepCard key={`${s.stepId}:${s.attempt}`} step={s} online={online} index={i} />
+          ))}
+        </Section>
+
+        <Section
+          title="Logs"
+          index={2}
+          right={
+            logs.length > LOGS_SHOWN && !allLogs ? (
+              <Button
+                label={`Show all ${logs.length}`}
+                size="sm"
+                variant="ghost"
+                onPress={() => setAllLogs(true)}
+              />
+            ) : undefined
+          }
+        >
+          {logs.length === 0 ? (
+            <T variant="small" tone="muted">
+              No logs.
+            </T>
+          ) : (
+            <Card style={{ paddingHorizontal: 14, paddingVertical: 6 }}>
+              {shownLogs.map((l, i) => (
+                <View key={l.seq}>
+                  {i > 0 && <Divider />}
+                  <LogLine log={l} />
+                </View>
+              ))}
+            </Card>
+          )}
+        </Section>
+      </ScrollView>
+    </View>
+  );
+}

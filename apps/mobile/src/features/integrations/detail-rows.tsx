@@ -187,6 +187,7 @@ export function RichRow({
   tags,
   right,
   onPress,
+  onLongPress,
   accessibilityLabel,
   testID,
 }: {
@@ -197,6 +198,8 @@ export function RichRow({
   /** What sits on the right (a count badge, "Set up"); replaces the chevron. */
   right?: ReactNode;
   onPress: () => void;
+  /** Its menu of actions (an account's: turn off, nickname, default, sign out, remove). */
+  onLongPress?: () => void;
   accessibilityLabel: string;
   testID?: string;
 }) {
@@ -208,6 +211,15 @@ export function RichRow({
       accessibilityLabel={accessibilityLabel}
       scale={0.99}
       onPress={onPress}
+      {...(onLongPress
+        ? {
+            onLongPress,
+            delayLongPress: 350,
+            accessibilityHint: 'Long-press for actions',
+            accessibilityActions: [{ name: 'longpress', label: 'Actions' }],
+            onAccessibilityAction: onLongPress,
+          }
+        : {})}
       testID={testID}
       style={{
         flexDirection: 'row',

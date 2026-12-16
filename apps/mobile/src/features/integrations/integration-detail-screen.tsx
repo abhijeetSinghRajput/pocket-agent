@@ -28,7 +28,7 @@ import type { ReactNode } from 'react';
 import { useRouter } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import { useEffect, useRef, useState } from 'react';
-import { RefreshControl, ScrollView, View } from 'react-native';
+import { Image, RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   canBeDefault,
@@ -96,6 +96,8 @@ function DetailsHero({
 }) {
   const { c, dark } = useTheme();
   const person = i.identity?.name?.trim() || null;
+  const [broken, setBroken] = useState<string | null>(null);
+  const photo = i.identity?.avatarUrl && i.identity.avatarUrl !== broken ? i.identity.avatarUrl : null;
   const title = i.label ?? person ?? service;
   const address =
     i.identity?.email ?? i.google?.email ?? i.identity?.display ?? i.connection?.signIn?.account ?? null;
@@ -133,11 +135,22 @@ function DetailsHero({
               backgroundColor: c.accent,
               alignItems: 'center',
               justifyContent: 'center',
+              overflow: 'hidden',
             }}
           >
-            <T variant="subheading" style={{ color: c.primary }}>
-              {initials(person)}
-            </T>
+            {/* The account's own photo when the PC reports one; its initials until (or if) it loads. */}
+            {photo ? (
+              <Image
+                source={{ uri: photo }}
+                style={{ width: 52, height: 52 }}
+                onError={() => setBroken(photo)}
+                accessibilityIgnoresInvertColors
+              />
+            ) : (
+              <T variant="subheading" style={{ color: c.primary }}>
+                {initials(person)}
+              </T>
+            )}
           </View>
           <View
             style={{

@@ -14,6 +14,7 @@ import { Plus, Star } from 'lucide-react-native';
 import { useState } from 'react';
 import { ActivityIndicator, RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AccountMenu } from '@/features/integrations/account-menu';
 import { DefaultSheet } from '@/features/integrations/account-parts';
 import { ConnectorIcon } from '@/features/integrations/connector-icon';
 import { Group, RichRow, Row, Tag } from '@/features/integrations/detail-rows';
@@ -22,7 +23,7 @@ import { Banner, Command, StatusDot } from '@/features/integrations/parts';
 import { useDevices } from '@/lib/data';
 import { friendly, useIntegrationActions, useIntegrations } from '@/lib/integrations';
 import { alpha, useTheme } from '@/lib/theme';
-import { Avatar, T, buzz } from '@/ui/core';
+import { Avatar, T, buzz, thud } from '@/ui/core';
 import { Notice, Skeleton } from '@/ui/feedback';
 import { NavBar } from '@/ui/screen';
 import { ConnectorInfoButton } from '@/features/integrations/connector-info-button';
@@ -42,6 +43,7 @@ export function ProviderScreen({ deviceId, provider }: { deviceId: string; provi
   const actions = useIntegrationActions(deviceId);
   const [busy, setBusy] = useState(false);
   const [pickDefault, setPickDefault] = useState(false);
+  const [menu, setMenu] = useState<IntegrationMirror | null>(null);
   const data = state.data;
   const group = data
     ? groupConnections(data.integrations, {
@@ -187,6 +189,10 @@ export function ProviderScreen({ deviceId, provider }: { deviceId: string; provi
                   i.accountError && <Tag key="r" label="Sign-in refused" tone="warning" />,
                 ]}
                 onPress={() => open(i)}
+                onLongPress={() => {
+                  thud();
+                  setMenu(i);
+                }}
               />
             );
           })}
@@ -227,6 +233,16 @@ export function ProviderScreen({ deviceId, provider }: { deviceId: string; provi
         )}
       </ScrollView>
 
+      <AccountMenu
+        deviceId={deviceId}
+        account={menu}
+        all={data.integrations}
+        multiAccount={multi}
+        defaultConnectionId={group.defaultConnectionId}
+        provider={group.provider}
+        blocked={blocked}
+        onClose={() => setMenu(null)}
+      />
       <DefaultSheet
         open={pickDefault}
         providerName={group.name}

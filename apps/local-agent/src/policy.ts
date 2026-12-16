@@ -30,6 +30,12 @@ export const Policy = z.object({
    * when away from the PC); `pocket-agent approvals disable` turns it off, and that choice is kept.
    */
   remoteApproval: z.boolean().default(true),
+  /**
+   * Scheduled workflows may run on this PC (docs/workflow-scheduler-plan.md §5 rule 2). Off until
+   * the PC owner runs `pocket-agent workflows enable` (absent means off); while off, no trigger fires and Run now is
+   * refused, whatever the cloud says.
+   */
+  workflows: z.boolean().optional(),
 });
 export type Policy = z.infer<typeof Policy>;
 
@@ -40,6 +46,7 @@ const RESTRICTIVE: Policy = {
   observedInstructions: false,
   shareAttachments: false,
   remoteApproval: false,
+  workflows: false,
 };
 
 const file = (home: string) => path.join(home, 'policy.json');

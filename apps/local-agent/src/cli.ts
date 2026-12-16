@@ -1267,6 +1267,26 @@ export function buildCli(): Command {
     console.log(remoteApproval ? 'Enabled (default)' : 'Disabled');
   });
 
+  const workflows = program
+    .command('workflows')
+    .description('Scheduled workflows on this PC (off until you enable them)');
+  const setWorkflows = async (on: boolean) => {
+    const home = agentHome();
+    await savePolicy(home, { ...(await loadPolicy(home)), workflows: on });
+    console.log(
+      on
+        ? 'Enabled. Approved workflows run on their schedule while Pocket Agent runs on this PC.'
+        : 'Disabled. No scheduled workflow runs on this PC, and Run now is refused.',
+    );
+    await reloadAgent();
+  };
+  workflows.command('enable').action(() => setWorkflows(true));
+  workflows.command('disable').action(() => setWorkflows(false));
+  workflows.command('status').action(async () => {
+    const { workflows: on } = await loadPolicy(agentHome());
+    console.log(on === true ? 'Enabled' : 'Disabled (default)');
+  });
+
   // ── Claude Code integration ────────────────────────────────────────────────
   const hooks = program
     .command('hooks')

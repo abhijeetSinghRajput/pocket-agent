@@ -14,6 +14,27 @@ Builds on: `docs/architecture.md`, `docs/security.md`, `docs/mcp-chat-grants-pla
 | D6 | **Approval eligibility.** The newest revision that is still pending (not rejected, not discarded, newer than the active one) is the only one eligible for approval. Rejecting or discarding it makes the next older pending revision eligible again. Older revisions stay visible. Every approval names the exact revision, its hash and its policy hash (§3.1). | 2026-12-16 |
 | D5 | Cloud retention: run history, step results, logs and outputs for **90 days by default, configurable**. Definitions, revisions and skills are kept as long as the workflow exists. | 2026-12-16 |
 
+## Implementation status (2026-12-16, branch `feat/workflow-scheduler`, not pushed)
+
+| Milestone | State | Notes |
+|---|---|---|
+| S0 | Partly done | Docs fixed (§7) and the security section written; Claude isolation verified; Codex fails isolation; OpenCode retest pending (free-tier limit); Copilot not run; Anthropic clarification and the other vendors' terms checks still open. |
+| S1 | Done | Store, immutable revisions, snapshots, journal, cron/interval triggers with catch-up and overlap, deterministic steps, PC opt-in (`pocket-agent workflows enable`). |
+| S2 | Done | Cloud copy (Prisma models + migration), sequenced sync with resync, drafts with claim tokens, relayed requests, run approvals, retention. |
+| S3 | Done | Gateway-enforced run policy, per-run bridges, `pa_workspace`, `pa_workflow`; security-review fixes applied. |
+| S4 | Done with fake SDK; live API-key run pending | Isolated Claude session, D1 sign-in detection (live probe on this PC: Claude Max → `auth_method_unsupported`). A live run needs an API-key or cloud-provider sign-in. |
+| S5 | Blocked | Codex failed isolation; OpenCode and Copilot not verified. They stay `isolation_unsupported`. Antigravity and Cursor are tier C. |
+| S6 | Built; not yet seen running | Web dashboard (apps/web) and phone app (apps/mobile) screens; typecheck and lint clean. Neither has been opened in a running app or on a device yet, so the S6 acceptance (offline view on the phone) is not verified end to end. |
+| S7 | Partly done | Opt-in resume for Claude with `session_lost`; security review and fixes. Not done: re-checking isolation when an agent's version changes (Claude is checked on every run through its init message anyway), native structured output. |
+
+**Implementation notes (differences from the text above, all stricter or equivalent):**
+- Run now and Cancel are relayed `workflow.request` ops, not `Command` rows: they are never stored or re-sent, so an offline PC never runs them later (§7 asked for a 2-minute TTL; this is stricter).
+- Run approvals use their own table (`WorkflowAsk`), because scheduled runs have no chat session (§5.5).
+- One sync item must fit one frame: step outputs over 120 KB are replaced by a marker in the cloud copy (the PC keeps the full output); a skill or revision over 120 KB stays on the PC only. §5.1 said 256 KB per step.
+- The PC rewrites a draft's skill references to its own hashes (the phone never hashes).
+- `run_command` on Windows runs `.exe`/`.com` programs only (no shell, so no `.cmd`/`.bat`).
+- The feature turns on for PCs from 3.14.0 (`WORKFLOWS_AGENT_VERSION`); the Local Agent package is still 3.13.4, so a release (version bump) is needed before a real PC uses it.
+
 ## Revision 5 changes (from revision 4)
 
 | Area | Revision 4 | Revision 5 |
@@ -161,6 +182,7 @@ These were throwaway tests in a temporary folder outside the repo, one short pro
 - **Claude** is the first agent for S4, under D1. Only API-key, cloud-provider or gateway sign-ins can run scheduled steps. This PC is signed in with Claude Max, so on this PC scheduled Claude steps would be blocked with `auth_method_unsupported` until an API key or provider is set up in Claude Code.
 - **Codex:** the remaining work is finding documented switches for `functions.exec`, `apply_patch` and sub-agents, or confirming they are governed by the approval callback with **no** native auto-run in `read-only` + `untrusted`. Until then, `unattendedOk = false`.
 - **OpenCode:** rerun with `tools.execute:false` after the limit resets. If `execute` can be turned off and `pa_echo` still works directly, OpenCode passes.
+  - **Retest attempts (2026-12-16 21:43 and 22:57):** both hit the free-tier limit again (`provider.free-limit`, retry after about 67 minutes). The limit seems to roll forward with each attempt, so the retest needs a provider connected in OpenCode (or a paid plan). Until it passes, OpenCode stays `isolation_unsupported`; if any unrestricted tool remains after `execute` is off, it does not pass (owner rule).
 - **The isolation probe is weak for Codex and OpenCode.** Their tool lists here came from the model itself, not from a protocol message. For them the probe must rely on what the protocol reports (MCP startup status, tool-call events), plus refusing any tool call outside our servers at runtime. Claude's `init` message is the only authoritative tool inventory found so far.
 
 ## 3. Execution versioning (point 3)

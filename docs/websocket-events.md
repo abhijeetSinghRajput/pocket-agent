@@ -74,6 +74,32 @@ or modified input, so Pocket Agent cannot weaken local Claude Code permissions.
   in the same session. The next Stop marks the instruction `Completed`. This is the only hook Pocket Agent ever answers.
 - **Managed sessions** run one instruction per turn. An instruction sent mid-turn waits for the turn to end, or for `interrupt`.
 
+## Workflows (scheduler, docs/workflow-scheduler-plan.md)
+
+Only for PCs from `WORKFLOWS_AGENT_VERSION` (3.14.0), which get `workflows` in `server.features`.
+
+- **Sync (PC → cloud).** `workflow.sync {fromSeq, items[]}`: numbered store changes (workflow,
+  revision, revisionState, skill, run, step, log, draftResult), from the PC's persistent outbox. The
+  cloud applies them in order (each item must belong to a workflow of the sending PC; a stored
+  revision never changes; revision and skill hashes are recomputed) and answers
+  `workflow.sync.ack {seq, rejected?}`. A gap gets `workflow.sync.resync`; after every connect the
+  cloud sends `workflow.sync.state {ackedSeq}` and the PC resends from there.
+- **Drafts.** `workflow.drafts.pending` (cloud → PC, after connect and when a draft is saved while
+  the PC is online). The PC answers each with `workflow.draft.claim`, gets `workflow.draft.content`
+  (claim token, 2-minute lease) and reports the outcome as a `draftResult` sync item under that
+  token. Only the PC creates revisions.
+- **Requests (relayed live, never stored or re-sent).** `workflow.request {requestId, by, request}`
+  with `approveRevision` / `rejectRevision` / `discardRevision` / `restoreRevision` (each naming
+  `rev` and `revHash`, plus `policyHash` to approve), `setEnabled`, `delete`, `deleteHistory`,
+  `runNow`, `cancelRun`. The PC answers `workflow.response`. An offline PC means the app gets
+  `device_offline` at once: Run now never runs later.
+- **Run approvals.** `workflow.ask` (PC → cloud, through the outbox) creates a run approval;
+  `workflow.ask.decision` goes to the PC only while it is online; the PC answers
+  `workflow.ask.ack {applied|stale}`, or `workflow.ask.closed` when it stopped waiting.
+- **Notifications.** `workflow.notify {kind: message|failed|succeeded}` (through the outbox).
+- **Live, not stored.** `workflow.run.progress` is relayed to the apps; apps also get
+  `workflow.synced`, `workflow.draft.changed` and `workflow.ask.changed` to refetch.
+
 ## `/ws/client` (browser, M3)
 
 Server → browser only. The Origin is checked, and a session cookie is required. Frames are `BackendToWeb` events that say *what changed*

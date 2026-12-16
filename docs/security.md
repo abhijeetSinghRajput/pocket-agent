@@ -106,9 +106,9 @@ Pocket Agent sees nothing from that session, and it falls back safely to plain C
 | Secrets in the repository | `render.yaml` holds no secrets: `WEB_ORIGINS` is entered in the dashboard, and the FCM key is a Render Secret File. Key files are git-ignored. | config |
 | Database or Redis exposed to the internet | Both use an empty `ipAllowList`, so they are reachable only from services in the same Render account. | config |
 
-## Workflow scheduler (planned, see `docs/workflow-scheduler-plan.md`)
+## Workflow scheduler (see `docs/workflow-scheduler-plan.md`)
 
-Not built yet. These rules are fixed by the approved plan (decisions D1–D6) and apply from milestone S1.
+Built on branch `feat/workflow-scheduler` (S1–S4, S6, S7 partly). Active on PCs from Pocket Agent 3.14.0 that turned it on with `pocket-agent workflows enable`.
 
 **Workflow data in the cloud.** The PC is the owner of execution and the only writer of workflow data. The cloud keeps a synchronized copy, so the app can show it while the PC is offline.
 
@@ -128,6 +128,11 @@ Not built yet. These rules are fixed by the approved plan (decisions D1–D6) an
 | Agent auto-approve bypassing the workflow policy | Scheduled agents get only Pocket Agent MCP tools. The gateway enforces the run's approved policy, and native agent tools are removed. Agents that can't be isolated can't run workflows. |
 | Claude subscription sign-in used by a third-party product | Scheduled Claude steps require an API-key, cloud-provider or gateway sign-in (D1). A subscription sign-in is blocked with `auth_method_unsupported`. |
 | Long-lived history | Cloud run history, logs and outputs are deleted after 90 days by default (configurable). |
+| Paths escaping the workflow folders (pa_workspace) | Every path is checked against the policy folders, the PC's blocked folders (hidden ones such as `.git`/`.ssh`, system folders, app data) at every depth, and no link may sit between the folder and the path. |
+| Commands beyond the allow-list | `run_command` needs a tool rule and an argv pattern, runs without a shell, and takes the program from absolute PATH entries only (never the working folder). |
+| Secrets in command lines reaching the cloud | Asks and synced logs carry the program name and the matching pattern number, never the arguments. |
+
+**Accepted for now (owner decision pending):** a run approval for a sensitive tool shows only the tool's name (`Allow pa_gmail.send_message?`), never its arguments, because argument values never leave the PC (plan §5). The user approves without seeing the recipient or text. Showing a short, redacted summary would need a change to that rule.
 
 ## Known issues
 

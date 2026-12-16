@@ -77,7 +77,7 @@ export function Modal({
       <D.Portal>
         <D.Overlay className="fixed inset-0 z-40 bg-black/40 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0" />
         <D.Content
-          role={role}
+          role={role ?? 'dialog'}
           className={cn(
             'fixed z-50 flex max-h-[90dvh] flex-col overflow-y-auto border bg-popover text-popover-foreground shadow-lg outline-none',
             'inset-x-0 bottom-0 rounded-t-2xl p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))]',

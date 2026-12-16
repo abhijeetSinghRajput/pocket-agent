@@ -1,7 +1,7 @@
 'use client';
 
 import { blankDefinition, freshness, newDraftRequest, type WorkflowDevice } from '@pocket-agent/core';
-import type { DraftError, WorkflowDraftView } from '@pocket-agent/protocol';
+import { canonicalJson, type DraftError, type WorkflowDraftView } from '@pocket-agent/protocol';
 import Link from 'next/link';
 import { useRef, useState } from 'react';
 import { PageHeader } from '@/components/page';
@@ -185,7 +185,8 @@ function EditorForm({
         let r = await createDraft({ ...req, draftId: createId.current });
         createId.current = null;
         // A retry of a save that did arrive returns that draft: bring it up to this text.
-        if (JSON.stringify(r.draft.body.definition) !== JSON.stringify(parsed.definition))
+        // (The server stores JSON with its own key order: compare canonically.)
+        if (canonicalJson(r.draft.body.definition) !== canonicalJson(parsed.definition))
           r = await updateDraft(r.draft.draftId, r.draft.version, parsed.definition);
         setDraft({ draftId: r.draft.draftId, version: r.draft.version });
       }

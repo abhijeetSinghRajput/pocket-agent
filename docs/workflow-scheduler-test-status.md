@@ -1,0 +1,71 @@
+# Workflow scheduler: test status (2026-12-17)
+
+Branch `feat/workflow-scheduler`, last checked at commit `388e517` on the dev PC (Windows 11, Node
+24.19, Postgres 17 and Redis 7 in Docker). "Baseline" means the same suites run before any scheduler
+code, at `28bdef0` (the S0 docs commit), on the same PC.
+
+## Summary
+
+| Check | Result |
+|---|---|
+| `pnpm typecheck` | pass |
+| `pnpm lint` | pass |
+| protocol tests | 96 / 96 |
+| core tests | 322 / 322 |
+| API unit tests | 176 / 176 |
+| local agent tests | 754 passed, 1 failed (existing), 1 skipped |
+| web tests | 101 passed, 2 failed (existing) |
+| API integration tests | 255 passed, 3 failed (existing), 1 skipped |
+| phone app `tsc --noEmit`, `expo lint` | pass, pass |
+| workflow browser E2E (`apps/web/e2e/workflows.config.ts`) | 3 / 3, twice in a row |
+
+**New failures caused by the scheduler work: none.** Every failure below was already failing at the baseline.
+
+## A. Failures that already existed (not caused by this work)
+
+| Suite | Test | Baseline | Final sweep | Nature |
+|---|---|---|---|---|
+| web unit | `chat.test.ts` › compact execution activity › closes the current row at a permission and keeps later results in a new row | fail | fail | Deterministic assertion mismatch in the chat's execution-activity rows (`expect(failure).toMatchObject({ state: 'failed', … })`). Chat code, not touched by this work. |
+| web unit | `chat.test.ts` › compact execution activity › keeps separate command failures, progress text, approvals and errors in event order | fail | fail | Same as above. |
+| API integration | `chat-history.int.test.ts` › flagged projected chat history › keeps ambiguous results out of both turns and preserves authorized attachments and pending approvals | fail | fail | Deterministic, chat projection (`expected 'activity' to be 'permission'`). Unrelated. |
+| API integration | `chat-history.int.test.ts` › flagged projected chat history › shows a run's links and result under its row, and a background task ending | fail | fail | Same area. |
+| local agent | `mcp-auth-vault.test.ts` › integration vault › keeps every concurrent update | fail (timeout 20 s) | fail (timeout) | Slow on this PC under parallel load (DPAPI calls through PowerShell). Unrelated. |
+| local agent | `mcp-accounts.test.ts` › 10,000 fresh ids never repeat … | fail (timeout 60 s) | pass this time | Timing-dependent, same cause. |
+| API integration | `approvals.int.test.ts` › MCP integration approvals › clears it when denied, when the PC cancels … | fail | fail | Timing-dependent under full-suite load. |
+| API integration | `approvals.int.test.ts` › remote approvals › expired requests cannot be approved | fail | pass this time | Timing-dependent. |
+
+## B. Timing flakes seen during the work (pass when rerun alone)
+
+| Suite | Test | Seen | Rerun alone |
+|---|---|---|---|
+| API integration | `commands.int.test.ts` › expires commands that never reached the PC in time | once, full-suite load | 38 / 38, twice |
+| local agent | `local-agent.test.ts` › cli › prints its version | under parallel load | passes (spawns the CLI with tsx; slow under load) |
+| local agent | `scheduler-s2.test.ts` › 50-run sync comparison | once, at the default 20 s timeout | fixed: the test now has a 180 s timeout (it fsyncs every journal entry) |
+
+## C. Failures introduced and fixed during the work (none left)
+
+| Found by | Problem | Fix (commit) |
+|---|---|---|
+| API integration | Settings answer listed the new notification categories, which the apps' strict schema rejects | Always-on categories kept out of the settings answer (`74af9ec`) |
+| Security review | Blocked folders only checked at the root; links followed; programs from the working folder; argv to the cloud; per-agent setting ignored; run token leak on start failure; unbounded asks; resync revived deleted runs | `802a28f` |
+| Web E2E | Editor compared the server copy with `JSON.stringify`, so key order made it send an extra update refused by the PC's claim | Canonical compare (`690a0f3`) |
+| Web E2E | Shared `Modal` dropped `role="dialog"` (existing bug, every dialog) | Defaults to `dialog` (`690a0f3`) |
+| Phone E2E | Web build of the app crashed on native-only push calls | Push setup skipped on web (`d164f3d`) |
+| Review of "No AI" | `agentName(null)` falls back to "Claude", so a no-AI workflow would have read "Claude" | `workflowAgentLabel()` → "No AI" (`388e517`) |
+
+## D. Not covered by automated tests (manual checks before release)
+
+- **The phone app on a real Android device.** Tested only as a web build. One visual note: in the editor, the freshness banner's animated text looked empty in one browser screenshot, though its accessibility label was correct. Check it on a device.
+- **A live Claude AI step.** Needs an API-key or cloud-provider sign-in. This PC uses Claude Max, which is blocked by D1. Covered with a fake SDK and two live no-prompt checks: the sign-in detection, and the version plus isolation re-check.
+- **Codex, OpenCode, Copilot, Antigravity, Cursor AI steps:** disabled until each passes its isolation checks.
+- **Push notifications to a phone** (FCM): only in-app notifications were seen in the E2E.
+
+## How to rerun
+
+```
+pnpm build:packages && pnpm typecheck && pnpm lint && pnpm test
+pnpm infra:up && pnpm test:integration
+cd apps/web && pnpm build
+cd ../mobile && EXPO_PUBLIC_API_URL=http://localhost:4000 npx expo export --platform web --output-dir %TEMP%\pa-mobile-web
+cd ../web && npx playwright test -c e2e/workflows.config.ts
+```

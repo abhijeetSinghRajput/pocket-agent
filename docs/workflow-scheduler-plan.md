@@ -36,8 +36,10 @@ Consequences:
 | S3 | Done | Gateway-enforced run policy, per-run bridges, `pa_workspace`, `pa_workflow`; security-review fixes applied. |
 | S4 | Done with fake SDK; live API-key run pending | Isolated Claude session, D1 sign-in detection (live probe on this PC: Claude Max → `auth_method_unsupported`). A live run needs an API-key or cloud-provider sign-in. |
 | S5 | Blocked | Codex failed isolation; OpenCode and Copilot not verified. They stay `isolation_unsupported`. Antigravity and Cursor are tier C. |
-| S6 | Built; not yet seen running | Web dashboard (apps/web) and phone app (apps/mobile) screens; typecheck and lint clean. Neither has been opened in a running app or on a device yet, so the S6 acceptance (offline view on the phone) is not verified end to end. |
-| S7 | Partly done | Opt-in resume for Claude with `session_lost`; security review and fixes. Not done: re-checking isolation when an agent's version changes (Claude is checked on every run through its init message anyway), native structured output. |
+| S6 | Done; device check pending | Web dashboard and phone app screens, tested end to end in real browsers (web desktop + Pixel 7, and the phone app's web build) against the real API and a PC running the real workflow feature (`apps/web/e2e/workflows.config.ts`, 3 passed). Still to check on a real Android device (see `docs/workflow-scheduler-test-status.md` §D). |
+| S7 | Done, one proposal open | Opt-in resume (`session_lost`), security review fixes, isolation re-check when an agent's version changes (verified live: Claude Code 2.1.319). Open: what a run approval shows for sensitive tools; see `docs/workflow-approval-preview-proposal.md`. Not done: agent-native structured output (`report_result` covers it). |
+
+See also: `docs/workflow-scheduler-test-status.md` (tests, existing vs new failures) and `docs/workflow-scheduler-release-checklist.md`.
 
 **Implementation notes (differences from the text above, all stricter or equivalent):**
 - Run now and Cancel are relayed `workflow.request` ops, not `Command` rows: they are never stored or re-sent, so an offline PC never runs them later (§7 asked for a 2-minute TTL; this is stricter).

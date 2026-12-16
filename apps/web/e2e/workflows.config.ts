@@ -17,8 +17,14 @@ export default defineConfig({
   reporter: [['list']],
   use: { baseURL: WEB, trace: 'retain-on-failure' },
   projects: [
-    { name: 'desktop', use: { ...devices['Desktop Chrome'] } },
-    { name: 'mobile', use: { ...devices['Pixel 7'] } },
+    {
+      name: 'desktop',
+      testMatch: /^(?!.*phone-app).*workflows\.spec\.ts$/,
+      use: { ...devices['Desktop Chrome'] },
+    },
+    { name: 'mobile', testMatch: /^(?!.*phone-app).*workflows\.spec\.ts$/, use: { ...devices['Pixel 7'] } },
+    // The phone app (apps/mobile) from its web export, served on 8081 (see webServer below).
+    { name: 'phone-app', testMatch: /phone-app-workflows\.spec\.ts/, use: { ...devices['Pixel 7'] } },
   ],
   webServer: [
     {
@@ -38,6 +44,14 @@ export default defineConfig({
       url: WEB,
       reuseExistingServer: false,
       timeout: 300_000,
+    },
+    {
+      // Build first: cd apps/mobile && EXPO_PUBLIC_API_URL=http://localhost:4000 npx expo export --platform web --output-dir <dir>
+      command: `node e2e/support/serve-static.mjs ${process.env['PHONE_WEB_DIR'] ?? path.join(process.env['TEMP'] ?? '/tmp', 'pa-mobile-web')} 8081`,
+      cwd: path.resolve(import.meta.dirname, '..'),
+      url: 'http://localhost:8081',
+      reuseExistingServer: false,
+      timeout: 30_000,
     },
   ],
 });

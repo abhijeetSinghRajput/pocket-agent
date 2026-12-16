@@ -63,6 +63,10 @@ function connect() {
     );
     out({ event: 'connected' });
   });
+  // Like the real agent: a heartbeat keeps the PC's presence (online) alive.
+  const beat = setInterval(() => {
+    if (open) ws?.send(JSON.stringify(createEvent('device.heartbeat', { activeSessions: 0 })));
+  }, 10_000);
   ws.on('message', (data) => {
     let msg: BackendToAgent;
     try {
@@ -79,6 +83,7 @@ function connect() {
       void feature.handle(msg).catch((err: Error) => out({ event: 'log', level: 'warn', msg: err.message }));
   });
   ws.on('close', () => {
+    clearInterval(beat);
     open = false;
     feature.setOnServer(false);
     out({ event: 'disconnected' });

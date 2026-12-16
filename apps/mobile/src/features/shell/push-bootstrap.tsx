@@ -1,6 +1,7 @@
 import * as Notifications from 'expo-notifications';
 import { usePathname, useRouter } from 'expo-router';
 import { useEffect, useRef } from 'react';
+import { Platform } from 'react-native';
 import { answerFromNotification, registerPushActions, registerPushTask } from '@/features/shell/push-actions';
 import { markRead } from '@/lib/data';
 import { useLiveEvents } from '@/lib/live';
@@ -12,6 +13,13 @@ import { installForegroundHandler, notificationLink, refreshPushRegistration } f
  * app) marks it read and opens what it points to; the registration is kept current.
  */
 export function PushBootstrap() {
+  // Push exists only natively; the web build (used to test screens in a browser) has none of
+  // these calls (expo-notifications throws on the web).
+  if (Platform.OS === 'web') return null;
+  return <NativePushBootstrap />;
+}
+
+function NativePushBootstrap() {
   const router = useRouter();
   // Where the app is now (also when it comes back from the background on a tap).
   const pathname = usePathname();

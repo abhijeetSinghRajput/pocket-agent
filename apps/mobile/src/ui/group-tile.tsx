@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react';
-import { View, type StyleProp, type ViewStyle } from 'react-native';
+import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { radius, useTheme } from '@/lib/theme';
-import { Gloss, glossBorder } from '@/ui/gloss';
 
 /** The corners between the rows of a group (its two ends use radius.xl). */
 const INNER = 5;
@@ -35,14 +34,13 @@ export function GroupTile({
           borderTopRightRadius: first ? radius.xl : INNER,
           borderBottomLeftRadius: last ? radius.xl : INNER,
           borderBottomRightRadius: last ? radius.xl : INNER,
-          ...glossBorder(dark),
+          borderWidth: dark ? 0 : StyleSheet.hairlineWidth,
+          borderColor: c.border,
           overflow: 'hidden',
         },
         style,
       ]}
     >
-      {/* Glossy like a card: the group's first tile catches the warm light from above. */}
-      <Gloss glow={first} edge={first} />
       {children}
     </View>
   );

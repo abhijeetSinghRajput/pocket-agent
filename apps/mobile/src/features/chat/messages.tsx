@@ -108,7 +108,6 @@ import { SentAttachments } from '@/features/chat/sent-attachments';
 import { dur, ease, enter, exit, STAGGER } from '@/lib/motion';
 import { alpha, fonts, radius, useTheme, type Colors } from '@/lib/theme';
 import { CopyIconButton } from '@/ui/copy';
-import { Gloss, glossBorder } from '@/ui/gloss';
 import { CodeBlock } from '@/ui/code-block';
 import { LabelSeparator } from '@/ui/separator';
 import { Pip, type PipState } from '@/ui/pip';
@@ -233,7 +232,8 @@ function BubbleMenu({
           minWidth: 148,
           borderRadius: radius.lg,
           backgroundColor: c.popover,
-          ...glossBorder(dark),
+          borderWidth: dark ? 0 : StyleSheet.hairlineWidth,
+          borderColor: c.border,
           shadowColor: '#000',
           shadowOpacity: 0.22,
           shadowRadius: 16,
@@ -242,7 +242,6 @@ function BubbleMenu({
           overflow: 'hidden',
         }}
       >
-        <Gloss glow edge />
         {onEdit && (
           <>
             <Press
@@ -839,7 +838,7 @@ const QUESTION_STATE = {
 
 /** Claude asking the user something (AskUserQuestion), shown like the question card in VS Code. */
 function QuestionCard({ item }: { item: Of<'question'> }) {
-  const { c, dark } = useTheme();
+  const { c } = useTheme();
   // Answered from this phone: shown at once, until the PC reports the answers itself.
   const mine = useSentAnswers(item.toolUseId);
   const reported = Object.keys(item.answers).length > 0;
@@ -854,11 +853,8 @@ function QuestionCard({ item }: { item: Of<'question'> }) {
         backgroundColor: c.chatCard,
         paddingHorizontal: 14,
         paddingVertical: 12,
-        ...glossBorder(dark),
-        overflow: 'hidden',
       }}
     >
-      <Gloss glow edge />
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         <MessageCircleQuestion size={16} color={c.primary} strokeWidth={2.2} />
         <T variant="smallMedium" style={{ fontFamily: fonts.semibold, fontSize: 13 }}>

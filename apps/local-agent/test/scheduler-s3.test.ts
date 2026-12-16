@@ -1,0 +1,285 @@
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { RunPolicy } from '@pocket-agent/protocol';
+import type { IntegrationInput } from '../src/integrations/config.js';
+import { McpGateway } from '../src/integrations/gateway.js';
+import { IntegrationStore } from '../src/integrations/store.js';
+import { Vault } from '../src/integrations/vault.js';
+import type { RunContext } from '../src/scheduler/runner.js';
+import {
+  argvMatches,
+  combine,
+  globToRegExp,
+  RunRegistry,
+  runDecision,
+  policyIntegrations,
+  type RunEntry,
+} from '../src/scheduler/run-tools.js';
+import { asAddedBefore37 } from './fixtures/pre-37-defaults.js';
+import { testProtector } from './fixtures/test-protector.js';
+
+const STDIO_SERVER = path.join(import.meta.dirname, 'fixtures', 'mcp-stdio-server.mjs');
+const cleanups: Array<() => Promise<void>> = [];
+afterEach(async () => {
+  while (cleanups.length) await cleanups.pop()!();
+});
+
+const basePolicy = (over: Partial<RunPolicy> = {}): RunPolicy => ({
+  paths: [],
+  tools: [],
+  commands: [],
+  onAskTimeout: 'deny',
+  askTimeoutMin: 10,
+  ...over,
+});
+
+describe('S3: run policy decisions', () => {
+  it('denies what is not listed, prefers exact rules, and lets a step narrow', () => {
+    const p = basePolicy({
+      tools: [
+        { tool: 'pa_gmail.*', decision: 'ask' },
+        { tool: 'pa_gmail.search_threads', decision: 'allow' },
+        { tool: 'pa_workspace.write', match: 'src/**', decision: 'allow' },
+        { tool: 'pa_workspace.write', match: 'docs/*.md', decision: 'ask' },
+      ],
+    });
+    expect(runDecision(p, undefined, 'pa_gmail.search_threads')).toBe('allow');
+    expect(runDecision(p, undefined, 'pa_gmail.trash_thread')).toBe('ask');
+    expect(runDecision(p, undefined, 'pa_notion.search')).toBe('deny');
+    expect(runDecision(p, ['pa_gmail.search_threads'], 'pa_gmail.trash_thread')).toBe('deny');
+    expect(runDecision(p, undefined, 'pa_workspace.write', 'src/a/b.ts')).toBe('allow');
+    expect(runDecision(p, undefined, 'pa_workspace.write', 'docs/readme.md')).toBe('ask');
+    expect(runDecision(p, undefined, 'pa_workspace.write', 'secrets/.env')).toBe('deny');
+    expect(runDecision(p, undefined, 'pa_workspace.write')).toBe('deny');
+    expect(combine('off', 'allow')).toBe('deny');
+    expect(combine('ask', 'allow')).toBe('ask');
+    expect(combine('allow', 'ask')).toBe('ask');
+    expect(combine('allow', 'allow')).toBe('allow');
+    expect(policyIntegrations(p)).toEqual(new Set(['gmail']));
+  });
+
+  it('matches globs and argv patterns', () => {
+    expect(globToRegExp('src/**').test('src/a/b.ts')).toBe(true);
+    expect(globToRegExp('**/*.md').test('a/b/c.md')).toBe(true);
+    expect(globToRegExp('**/*.md').test('c.md')).toBe(true);
+    expect(globToRegExp('*.md').test('a/c.md')).toBe(false);
+    expect(argvMatches(['git', 'status'], ['git', 'status'])).toBe(true);
+    expect(argvMatches(['git', 'status'], ['git', 'status', '--short'])).toBe(false);
+    expect(argvMatches(['npm', 'test', '...'], ['npm', 'test', '--', 'x'])).toBe(true);
+    expect(argvMatches(['git', '*'], ['git', 'push'])).toBe(true);
+    expect(argvMatches(['git', '*'], ['git', 'push', 'origin'])).toBe(false);
+  });
+});
+
+async function setup(integrations: IntegrationInput[]) {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'pa-s3-'));
+  const store = IntegrationStore.inHome(home);
+  const vault = Vault.inHome(home, testProtector);
+  for (const i of integrations) await store.add(i);
+  await asAddedBefore37(store);
+  const gateway = new McpGateway({ store, vault, log: () => undefined, version: 'test' });
+  await gateway.reload();
+  const asked: string[] = [];
+  let answer: 'allow' | 'deny' | 'timeout' = 'deny';
+  gateway.runs = new RunRegistry();
+  gateway.runAsk = async (_e, req) => {
+    asked.push(req.tool);
+    return answer;
+  };
+  gateway.runAllowedPath = async () => true;
+  cleanups.push(async () => {
+    await gateway.close();
+    await rm(home, { recursive: true, force: true });
+  });
+  return { home, gateway, asked, setAnswer: (a: typeof answer) => (answer = a) };
+}
+
+function entry(
+  policy: RunPolicy,
+  calls: Array<Record<string, unknown>>,
+  over: Partial<RunContext> = {},
+): RunEntry {
+  const ctx: RunContext = {
+    runId: crypto.randomUUID(),
+    workflowId: crypto.randomUUID(),
+    workflowName: 'W',
+    agentId: 'claude-code',
+    rev: 1,
+    policy,
+    askTimeoutMs: 1000,
+    stepId: 'step',
+    signal: new AbortController().signal,
+    recordCall: (c) => calls.push(c),
+    reportResult: () => ({ ok: true }),
+    readSkill: async () => undefined,
+    ...over,
+  };
+  return { ctx, agentId: 'claude-code', integrations: policyIntegrations(policy), title: 'W' };
+}
+
+const stdio = (id = 'fx'): IntegrationInput => ({
+  id,
+  name: 'Fixture',
+  transport: { type: 'stdio', command: process.execPath, args: [STDIO_SERVER], env: {} },
+});
+const textOf = (r: unknown) => JSON.stringify(r);
+
+describe('S3: gateway enforcement for runs', () => {
+  it('an agent that would approve everything still gets exactly what the run policy says', async () => {
+    const { gateway, asked, setAnswer } = await setup([stdio()]);
+    const calls: Array<Record<string, unknown>> = [];
+    const e = entry(
+      basePolicy({
+        tools: [
+          { tool: 'pa_fx.echo', decision: 'allow' },
+          { tool: 'pa_fx.tidy', decision: 'allow' },
+        ],
+      }),
+      calls,
+    );
+    const token = gateway.runs!.register(e);
+    // tools/list: only what the policy lists (send_note, env_check… are hidden).
+    const list = (await gateway.runBridge('fx', token, { jsonrpc: '2.0', id: 1, method: 'tools/list' })) as {
+      result: { tools: Array<{ name: string }> };
+    };
+    expect(list.result.tools.map((t) => t.name).sort()).toEqual(['echo', 'tidy']);
+    // Allowed: runs.
+    const ok = await gateway.runBridge('fx', token, {
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: { name: 'echo', arguments: { text: 'hi' } },
+    });
+    expect(textOf(ok)).toContain('hi');
+    // Not listed: refused, even though the agent calls it directly.
+    const no = await gateway.runBridge('fx', token, {
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: { name: 'send_note', arguments: { text: 'x' } },
+    });
+    expect(textOf(no)).toContain("Not allowed by this workflow's approved policy");
+    // Allowed by the run but `ask` on the PC (sensitive tidy): the phone is asked; a deny means not run.
+    setAnswer('deny');
+    const tidy = await gateway.runBridge('fx', token, {
+      jsonrpc: '2.0',
+      id: 4,
+      method: 'tools/call',
+      params: { name: 'tidy', arguments: {} },
+    });
+    expect(asked).toEqual(['pa_fx.tidy']);
+    expect(textOf(tidy)).toContain('did not allow');
+    expect(calls.map((c) => [c['tool'], c['decision'], c['ran']])).toEqual([
+      ['pa_fx.echo', 'allow', true],
+      ['pa_fx.send_note', 'deny', false],
+      ['pa_fx.tidy', 'ask', false],
+    ]);
+    // An integration outside the policy, an unknown token, a released token: nothing.
+    expect(
+      textOf(await gateway.runBridge('other', token, { jsonrpc: '2.0', id: 5, method: 'tools/list' })),
+    ).toContain('not part of this workflow');
+    expect(
+      textOf(await gateway.runBridge('fx', 'x'.repeat(32), { jsonrpc: '2.0', id: 6, method: 'tools/list' })),
+    ).toContain('has ended');
+    gateway.runs!.release(token);
+    expect(
+      textOf(await gateway.runBridge('fx', token, { jsonrpc: '2.0', id: 7, method: 'tools/list' })),
+    ).toContain('has ended');
+  });
+
+  it('a step narrows the run policy, and an mcp step goes through the same gate', async () => {
+    const { gateway } = await setup([stdio()]);
+    const calls: Array<Record<string, unknown>> = [];
+    const e = entry(basePolicy({ tools: [{ tool: 'pa_fx.*', decision: 'allow' }] }), calls, {
+      stepTools: ['pa_fx.echo'],
+    });
+    const r = await gateway.callToolForRun(e, 'fx', 'env_check', {});
+    expect(textOf(r)).toContain("Not allowed by this workflow's approved policy");
+    const ok = await gateway.callToolForRun(e, 'fx', 'echo', { text: 'yo' });
+    expect(textOf(ok)).toContain('yo');
+  });
+});
+
+describe('S3: pa_workspace', () => {
+  it('stays inside the folders, follows path rules, logs no file bodies, and runs only allowed commands', async () => {
+    const { gateway, home, asked, setAnswer } = await setup([]);
+    const root = path.join(home, 'project');
+    await mkdir(path.join(root, 'src'), { recursive: true });
+    await writeFile(path.join(home, 'outside.txt'), 'secret');
+    const calls: Array<Record<string, unknown>> = [];
+    const e = entry(
+      basePolicy({
+        paths: [root],
+        tools: [
+          { tool: 'pa_workspace.read', decision: 'allow' },
+          { tool: 'pa_workspace.write', match: 'src/**', decision: 'allow' },
+          { tool: 'pa_workspace.write', match: 'README.md', decision: 'ask' },
+          { tool: 'pa_workspace.run_command', decision: 'allow' },
+        ],
+        commands: [{ argv: [process.execPath, '-e', '*'], decision: 'allow' }],
+      }),
+      calls,
+    );
+    const token = gateway.runs!.register(e);
+    const call = (name: string, args: Record<string, unknown>) =>
+      gateway
+        .runBridge('workspace', token, {
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name, arguments: args },
+        })
+        .then(textOf);
+
+    const list = (await gateway.runBridge('workspace', token, {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/list',
+    })) as { result: { tools: Array<{ name: string }> } };
+    expect(list.result.tools.map((t) => t.name).sort()).toEqual(['read', 'run_command', 'write']);
+
+    expect(await call('write', { path: 'src/a.ts', content: 'export const a = 1;' })).toContain('Wrote');
+    expect(await readFile(path.join(root, 'src', 'a.ts'), 'utf8')).toBe('export const a = 1;');
+    expect(await call('write', { path: 'package.json', content: '{}' })).toContain('Not allowed');
+    expect(await call('read', { path: '../outside.txt' })).toContain('outside the folders');
+    expect(await call('read', { path: path.join(home, 'outside.txt') })).toContain('outside the folders');
+    setAnswer('allow');
+    expect(await call('write', { path: 'README.md', content: '# hi' })).toContain('Wrote');
+    expect(asked).toEqual(['pa_workspace.write']);
+    expect(await call('edit', { path: 'src/a.ts', old: '1', new: '2' })).toContain('Not allowed');
+    expect(await call('run_command', { argv: [process.execPath, '-e', 'console.log(40+2)'] })).toContain(
+      '42',
+    );
+    expect(await call('run_command', { argv: [process.execPath, '--version'] })).toContain('Not allowed');
+    // The journal has paths and sizes, never file contents.
+    const logged = JSON.stringify(calls);
+    expect(logged).not.toContain('export const a');
+    expect(logged).toContain('src/a.ts (19 bytes)');
+  });
+
+  it('report_result goes to the step; read_skill serves only the snapshot', async () => {
+    const { gateway } = await setup([]);
+    let got: unknown;
+    const e = entry(basePolicy(), [], {
+      reportResult: (v) => ((got = v), { ok: true }),
+      readSkill: async (n) => (n === 'triage' ? '# Triage' : undefined),
+    });
+    const token = gateway.runs!.register(e);
+    await gateway.runBridge('workflow', token, {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'report_result', arguments: { result: { n: 1 } } },
+    });
+    expect(got).toEqual({ n: 1 });
+    const s = await gateway.runBridge('workflow', token, {
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: { name: 'read_skill', arguments: { name: 'other' } },
+    });
+    expect(textOf(s)).toContain('No such skill');
+  });
+});

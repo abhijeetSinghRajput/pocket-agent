@@ -12,6 +12,8 @@ export interface IngestHandlers {
   /** Returns hook output for Claude Code (only ever for Stop), or undefined to stay silent. */
   hook(payload: Record<string, unknown>): object | undefined | Promise<object | undefined>;
   reloadPolicy(focus?: string): Promise<void>;
+  /** A workflow run's MCP bridge (`/run/<server>/bridge`). */
+  runBridge?(server: string, token: string, msg: unknown, signal: AbortSignal): Promise<object | null>;
   listSessions(): unknown;
   startSession(body: {
     projectPath: string;
@@ -175,6 +177,19 @@ export class IngestServer {
           ...(typeof b['model'] === 'string' ? { model: b['model'] } : {}),
         });
         return send(201, r);
+      }
+      const run = /^\/run\/([a-z][a-z0-9_]{1,31})\/bridge$/.exec(url.pathname);
+      if (req.method === 'POST' && run && this.handlers.runBridge) {
+        // A workflow run's bridge: the run token names the run and its frozen policy.
+        const token = String(req.headers['x-pocket-agent-run'] ?? '');
+        if (!/^[A-Za-z0-9_-]{32,64}$/.test(token)) return send(400, { error: 'run token required' });
+        const body = await readJson(req);
+        const abort = new AbortController();
+        res.on('close', () => {
+          if (!res.writableFinished) abort.abort();
+        });
+        const out = await this.handlers.runBridge(run[1]!, token, body, abort.signal);
+        return out ? send(200, out) : send(204);
       }
       const mcp = /^\/mcp\/([a-z][a-z0-9_]{1,31})$/.exec(url.pathname);
       if (req.method === 'POST' && url.pathname === '/terminal/bridge' && this.handlers.terminalBridge) {

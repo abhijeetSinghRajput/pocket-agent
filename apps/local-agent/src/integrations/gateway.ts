@@ -47,6 +47,17 @@ import { reconcileTools } from './tool-fingerprint.js';
 import { ToolCache } from './tool-cache.js';
 import { Upstream, type CallContext, type UpstreamDeps, type UpstreamStatus } from './upstream.js';
 import type { Vault } from './vault.js';
+import {
+  callWorkflowTool,
+  callWorkspace,
+  combine,
+  runDecision,
+  WORKFLOW_TOOLS,
+  WORKSPACE_TOOLS,
+  type Asker,
+  type RunEntry,
+  type RunRegistry,
+} from '../scheduler/run-tools.js';
 
 /**
  * The MCP gateway: the one place on this PC that talks to upstream MCP servers. Every agent
@@ -245,6 +256,14 @@ export class McpGateway {
     | null = null;
   /** Chat approvals ("Allow for this chat"), in memory only. */
   readonly grants: ChatGrants;
+  /**
+   * Workflow runs (docs/workflow-scheduler-plan.md §2.1): run tokens of the per-run bridges, how a
+   * run asks the user, and how folders are checked. Set by the service; without them no run bridge
+   * is served.
+   */
+  runs: RunRegistry | null = null;
+  runAsk: Asker | null = null;
+  runAllowedPath: ((p: string) => Promise<boolean>) | null = null;
   /** Approvals waiting on the user, by chat (or agent), connection and tool (MAX_WAITING_APPROVALS). */
   private readonly waiting = new Map<string, number>();
 
@@ -655,13 +674,14 @@ export class McpGateway {
 
   private async runTool(
     id: string,
-    caller: { agent: string } | { terminal: true },
+    caller: { agent: string } | { terminal: true } | { run: RunEntry },
     name: string,
     args: Record<string, unknown>,
     signal?: AbortSignal,
     sessionRef?: string,
   ): Promise<CallToolResult> {
-    const agent = 'agent' in caller ? caller.agent : 'terminal';
+    const agent =
+      'agent' in caller ? caller.agent : 'run' in caller ? `workflow:${caller.run.agentId}` : 'terminal';
     const { config, upstream } = this.require(id);
     if (isPending(config)) {
       this.audit(id, name, agent, 'refused (account setup not finished)');
@@ -682,6 +702,7 @@ export class McpGateway {
     // The listing may have just reset a changed tool to Ask (plan §9.4): decide on the config as it is now.
     const now = this.configs.get(id);
     if (!now?.enabled || isPending(now)) return toolError(`${config.name} is turned off on this PC.`);
+    if ('run' in caller) return this.runForWorkflow(caller.run, id, now, tool, name, args, signal);
     const policy = this.policyFor(now, tool);
     const sensitive = isSensitive(now, tool);
     const account = this.accountView(id);
@@ -762,6 +783,191 @@ export class McpGateway {
     } catch (err) {
       this.audit(id, name, agent, 'failed');
       return toolError(errorText(err));
+    }
+  }
+
+  /**
+   * A tool call from a workflow run (an `mcp` step, or a run's agent through its per-run bridge).
+   * The decision is the narrower of the PC's integration policy and the run's approved policy;
+   * sensitive tools always ask; chat approvals never apply. Whatever the agent would have
+   * auto-approved on its own side is irrelevant here (plan §2.1).
+   */
+  private async runForWorkflow(
+    entry: RunEntry,
+    id: string,
+    config: IntegrationConfig,
+    tool: Tool,
+    name: string,
+    args: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<CallToolResult> {
+    const ref = `pa_${id}.${name}`;
+    const mutating = tool.annotations?.readOnlyHint !== true;
+    let decision = entry.integrations.has(id)
+      ? combine(this.policyFor(config, tool), runDecision(entry.ctx.policy, entry.ctx.stepTools, ref))
+      : 'deny';
+    if (decision === 'allow' && isSensitive(config, tool)) decision = 'ask';
+    const who = `workflow:${entry.agentId}`;
+    if (decision === 'deny') {
+      entry.ctx.recordCall({ tool: ref, mutating, decision: 'deny', ran: false });
+      this.audit(id, name, who, 'refused (workflow policy)');
+      return toolError(`Not allowed by this workflow's approved policy: ${ref}. Don't retry it.`);
+    }
+    if (decision === 'ask') {
+      const answer = this.runAsk ? await this.runAsk(entry, { tool: ref, message: `Allow ${ref}?` }) : 'deny';
+      if (answer !== 'allow') {
+        entry.ctx.recordCall({ tool: ref, mutating, decision: 'ask', ran: false, detail: answer });
+        this.audit(id, name, who, `denied (${answer})`);
+        return toolError(
+          answer === 'timeout'
+            ? 'Nobody approved this in time. Not run.'
+            : 'The user did not allow this action.',
+        );
+      }
+    }
+    if (signal?.aborted || entry.ctx.signal.aborted) return toolError('Cancelled: the run stopped.');
+    try {
+      const result = await this.require(id).upstream.call(
+        name,
+        args,
+        decision === 'ask',
+        signal ?? entry.ctx.signal,
+        { agent: who },
+      );
+      entry.ctx.recordCall({
+        tool: ref,
+        mutating,
+        decision,
+        ran: true,
+        ...(result.isError ? { detail: 'tool error' } : {}),
+      });
+      this.audit(id, name, who, result.isError ? 'ran (tool error)' : 'ran');
+      return this.withAccountNote(id, result);
+    } catch (err) {
+      entry.ctx.recordCall({ tool: ref, mutating, decision, ran: true, detail: 'failed' });
+      this.audit(id, name, who, 'failed');
+      return toolError(errorText(err));
+    }
+  }
+
+  /** Integrations a workflow may name (enabled and set up), by id. */
+  integrationIds(): string[] {
+    return [...this.configs.values()].filter((c) => c.enabled && !isPending(c)).map((c) => c.id);
+  }
+
+  /** An `mcp` step: a direct tool call through the gateway, under the run's policy. */
+  callToolForRun(
+    entry: RunEntry,
+    id: string,
+    name: string,
+    args: Record<string, unknown>,
+  ): Promise<CallToolResult> {
+    if (!this.configs.has(id)) return Promise.resolve(toolError(`No integration "${id}" on this PC.`));
+    return this.runTool(id, { run: entry }, name, args, entry.ctx.signal);
+  }
+
+  /**
+   * The MCP server a run's bridge talks to (`/run/<server>/bridge`): one of the run's integrations,
+   * `workspace` (files and commands) or `workflow` (report_result, read_skill). Unknown tokens,
+   * finished runs and servers outside the run's policy get nothing.
+   */
+  async runBridge(server: string, token: string, msg: JsonRpc, signal?: AbortSignal): Promise<object | null> {
+    const isRequest = msg.id !== undefined && msg.id !== null && typeof msg.method === 'string';
+    if (!isRequest) return null;
+    const reply = (result: unknown) => ({ jsonrpc: '2.0', id: msg.id, result });
+    const fail = (code: number, message: string) => ({
+      jsonrpc: '2.0',
+      id: msg.id,
+      error: { code, message },
+    });
+    const entry = this.runs?.get(token);
+    if (!entry || entry.ctx.signal.aborted) return fail(-32001, 'This workflow run has ended.');
+    const own = server === 'workspace' || server === 'workflow';
+    if (!own && !entry.integrations.has(server))
+      return fail(-32001, `pa_${server} is not part of this workflow.`);
+    const config = own ? undefined : this.configs.get(server);
+    if (!own && (!config || !config.enabled || isPending(config)))
+      return fail(-32001, `pa_${server} is not available on this PC.`);
+    switch (msg.method) {
+      case 'initialize':
+        return reply({
+          protocolVersion: '2025-06-18',
+          capabilities: { tools: {} },
+          serverInfo: { name: `pocket-agent-run-${server}`, version: this.opts.version ?? '0' },
+        });
+      case 'ping':
+        return reply({});
+      case 'tools/list': {
+        const visible = (ref: string) => runDecision(entry.ctx.policy, entry.ctx.stepTools, ref) !== 'deny';
+        if (server === 'workflow')
+          return reply({
+            tools: WORKFLOW_TOOLS.map((t) => ({
+              name: t.name,
+              description: t.description,
+              inputSchema: t.inputSchema,
+            })),
+          });
+        if (server === 'workspace') {
+          // A file tool is offered when any rule could allow or ask for it (paths are checked per call).
+          const offered = WORKSPACE_TOOLS.filter(
+            (t) =>
+              entry.ctx.policy.tools.some(
+                (r) => r.tool === `pa_workspace.${t.name}` || r.tool === 'pa_workspace.*',
+              ) &&
+              (!entry.ctx.stepTools ||
+                entry.ctx.stepTools.includes(`pa_workspace.${t.name}`) ||
+                entry.ctx.stepTools.includes('pa_workspace.*')),
+          );
+          return reply({
+            tools: offered.map((t) => ({
+              name: t.name,
+              description: t.description,
+              inputSchema: t.inputSchema,
+              annotations: { readOnlyHint: t.readOnly },
+            })),
+          });
+        }
+        try {
+          const tools = await this.require(server).upstream.tools();
+          const offered = tools.filter(
+            (t) => this.policyFor(config!, t) !== 'off' && visible(`pa_${server}.${t.name}`),
+          );
+          return reply({
+            tools: offered.map((t) => ({
+              name: t.name,
+              ...(t.description ? { description: t.description } : {}),
+              inputSchema: t.inputSchema,
+              ...(t.annotations ? { annotations: t.annotations } : {}),
+            })),
+          });
+        } catch (err) {
+          return fail(-32002, errorText(err));
+        }
+      }
+      case 'tools/call': {
+        const name = msg.params?.['name'];
+        const args = msg.params?.['arguments'] ?? {};
+        if (typeof name !== 'string' || typeof args !== 'object' || args === null || Array.isArray(args))
+          return fail(-32602, 'tools/call needs a name and an arguments object');
+        if (server === 'workflow')
+          return reply(await callWorkflowTool(entry, name, args as Record<string, unknown>));
+        if (server === 'workspace') {
+          if (!this.runAllowedPath || !this.runAsk) return fail(-32001, 'Workspace tools are not available.');
+          return reply(
+            await callWorkspace(
+              entry,
+              { allowedPath: this.runAllowedPath, ask: this.runAsk },
+              name,
+              args as Record<string, unknown>,
+            ),
+          );
+        }
+        return reply(
+          await this.runTool(server, { run: entry }, name, args as Record<string, unknown>, signal),
+        );
+      }
+      default:
+        return fail(-32601, `Method not supported: ${msg.method}`);
     }
   }
 

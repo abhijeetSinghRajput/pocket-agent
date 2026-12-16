@@ -35,6 +35,10 @@ const connected = process.argv.includes('--connected');
 const own = terminal || connect || connected;
 const agent = arg('agent');
 const session = arg('session');
+/** A workflow run's bridge (docs/workflow-scheduler-plan.md §2.1): its run token and server. */
+const runToken = arg('run');
+const runServer = arg('server');
+const isRun = runToken !== undefined;
 /** A tool call may wait for the user's decision on their phone. */
 const CALL_TIMEOUT_MS = 16 * 60_000;
 const MAX_LINE = 8 * 1024 * 1024;
@@ -42,7 +46,11 @@ const MAX_LINE = 8 * 1024 * 1024;
 if (
   !home ||
   !agent ||
-  (own ? !session : !integration || !/^[a-z][a-z0-9_]{1,31}$/.test(integration)) ||
+  (isRun
+    ? !/^[A-Za-z0-9_-]{32,64}$/.test(runToken) || !runServer || !/^[a-z][a-z0-9_]{1,31}$/.test(runServer)
+    : own
+      ? !session
+      : !integration || !/^[a-z][a-z0-9_]{1,31}$/.test(integration)) ||
   (session !== undefined && !/^[A-Za-z0-9_-]{8,64}$/.test(session))
 ) {
   process.stderr.write('usage: mcp-bridge --home <dir> --integration <id> --agent <provider>\n');
@@ -104,19 +112,22 @@ function relay(msg: Message, raw: string): void {
       host: '127.0.0.1',
       port: ep.port,
       method: 'POST',
-      path: terminal
-        ? '/terminal/bridge'
-        : connect
-          ? '/connect/bridge'
-          : connected
-            ? '/connected/bridge'
-            : `/mcp/${integration}`,
+      path: isRun
+        ? `/run/${runServer}/bridge`
+        : terminal
+          ? '/terminal/bridge'
+          : connect
+            ? '/connect/bridge'
+            : connected
+              ? '/connected/bridge'
+              : `/mcp/${integration}`,
       headers: {
         'content-type': 'application/json',
         'content-length': body.length,
         'x-pocket-agent-token': ep.token,
         'x-pocket-agent-agent': agent,
         ...(session ? { 'x-pocket-agent-session': session } : {}),
+        ...(isRun ? { 'x-pocket-agent-run': runToken } : {}),
       },
       signal: abort.signal,
       timeout: CALL_TIMEOUT_MS,

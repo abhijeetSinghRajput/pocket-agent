@@ -451,6 +451,25 @@ export class WorkflowStore {
     });
   }
 
+  // ───────────── Continuity (opt-in resume; local only, never synced) ─────────────
+
+  async continuity(workflowId: string, stepId: string): Promise<string | undefined> {
+    const all = await readJson(
+      path.join(this.wfDir(workflowId), 'continuity.json'),
+      z.record(z.string(), z.string()),
+    );
+    return all?.[stepId];
+  }
+
+  setContinuity(workflowId: string, stepId: string, sessionId: string): Promise<void> {
+    return this.locked(async () => {
+      const file = path.join(this.wfDir(workflowId), 'continuity.json');
+      const all = (await readJson(file, z.record(z.string(), z.string()))) ?? {};
+      all[stepId] = sessionId;
+      await writeJsonAtomic(file, all);
+    });
+  }
+
   // ───────────── Draft ledger (idempotent draft processing, plan §5.6 step 7) ─────────────
 
   async ledger(draftId: string, version: number): Promise<Omit<DraftResult, 'claimToken'> | undefined> {

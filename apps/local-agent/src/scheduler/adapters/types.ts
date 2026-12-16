@@ -38,7 +38,10 @@ export interface AgentRunRequest {
   /** Names the run's tools may have (server names), for the isolation probe. */
   allowedServers: string[];
   outputSchema?: Record<string, JsonValue>;
+  /** Continue this earlier session (continuity `resume`, plan §4); a failed resume is session_lost. */
   resumeSessionId?: string;
+  /** Keep the session on disk so a later run can resume it (only with continuity `resume`). */
+  persistSession?: boolean;
 }
 
 /** What one turn produced: the evidence the outcome rules decide on (plan §4). */

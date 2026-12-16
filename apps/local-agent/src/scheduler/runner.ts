@@ -530,7 +530,12 @@ export class WorkflowRunner {
           if (!c.adapter) return await end('failed', { failureCode: 'isolation_unsupported' });
           const servers = await this.deps.runServers(ctx);
           const prompt = this.agentPrompt(c.def, step, c.outputs, c.revision);
+          // Continuity `resume` (opt-in, plan §4): the last session of this workflow's agent steps.
+          const resume =
+            c.def.agent.continuity === 'resume' ? await store.continuity(c.workflowId, step.id) : undefined;
           const handle = c.adapter.run({
+            ...(resume ? { resumeSessionId: resume } : {}),
+            ...(c.def.agent.continuity === 'resume' ? { persistSession: true } : {}),
             runId: c.runId,
             stepId: step.id,
             projectPath: c.def.policy.paths[0] ?? process.cwd(),
@@ -584,6 +589,8 @@ export class WorkflowRunner {
               if (d.status === 'succeeded') {
                 const output = (d.output === 'result' ? reported : ev.finalText) as JsonValue;
                 c.outputs[step.id] = { output };
+                if (c.def.agent.continuity === 'resume' && ev.sessionId)
+                  await store.setContinuity(c.workflowId, step.id, ev.sessionId);
                 return await end('succeeded', {
                   output,
                   finalText: ev.finalText.slice(0, 250_000),

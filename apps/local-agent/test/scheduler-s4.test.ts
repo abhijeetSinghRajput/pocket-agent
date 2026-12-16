@@ -353,3 +353,57 @@ describe('S4: agent steps in a run', () => {
     expect(await h3.runner.run(wf3.workflowId, { kind: 'manual' })).toMatchObject({ status: 'blocked' });
   });
 });
+
+describe('S7: opt-in resume', () => {
+  it('resumes only when asked, and a failed resume is session_lost (never a silent fresh session)', async () => {
+    const fresh = isolatedOptions(req(), new AbortController(), 'sid') as Record<string, unknown>;
+    expect(fresh).toMatchObject({ sessionId: 'sid', persistSession: false });
+    expect(fresh['resume']).toBeUndefined();
+    const res = isolatedOptions(
+      req({ resumeSessionId: 'old', persistSession: true }),
+      new AbortController(),
+      'sid',
+    ) as Record<string, unknown>;
+    expect(res).toMatchObject({ resume: 'old', persistSession: true });
+    expect(res['sessionId']).toBeUndefined();
+
+    const f = fakeQuery({ init: { tools: [], mcp_servers: [] }, turns: [okResult('x')] });
+    const h = claudeWorkflowAdapter({ query: f.query, log: () => undefined }).run(
+      req({ resumeSessionId: 'old' }),
+    );
+    const ev = await h.done;
+    await h.close();
+    expect(ev.failure).toMatchObject({ code: 'session_lost' });
+  });
+
+  it('the runner passes the last session of the step on the next run', async () => {
+    const seen: Array<string | undefined> = [];
+    const a: AgentAdapter = {
+      id: 'claude-code',
+      probe: async () => ({ installed: true, signedIn: 'yes', unattendedOk: true }),
+      run: (r) => {
+        seen.push(r.resumeSessionId);
+        const ev = {
+          turnEnd: { ok: true as const },
+          processDiedBeforeTurnEnd: false,
+          finalText: 'ok',
+          sessionId: 'sess-1',
+        };
+        return {
+          done: Promise.resolve(ev),
+          followUp: () => Promise.resolve(ev),
+          cancel: () => undefined,
+          close: async () => undefined,
+        };
+      },
+    };
+    const h = runnerWith(a);
+    const wf = await approved(h.store, {
+      ...agentDef(false),
+      agent: { id: 'claude-code', continuity: 'resume' },
+    });
+    await h.runner.run(wf.workflowId, { kind: 'manual' });
+    await h.runner.run(wf.workflowId, { kind: 'manual' });
+    expect(seen).toEqual([undefined, 'sess-1']);
+  });
+});

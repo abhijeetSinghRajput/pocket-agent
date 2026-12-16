@@ -63,8 +63,9 @@ export function isolatedOptions(req: AgentRunRequest, abort: AbortController, se
   const allowed = new Set(req.allowedServers);
   return {
     cwd: req.projectPath,
-    sessionId,
-    persistSession: false,
+    // Resume (opt-in): the earlier session, kept on disk; otherwise a fresh, unsaved session.
+    ...(req.resumeSessionId ? { resume: req.resumeSessionId } : { sessionId }),
+    persistSession: req.persistSession === true,
     abortController: abort,
     settingSources: [],
     strictMcpConfig: true,
@@ -228,6 +229,13 @@ export function claudeWorkflowAdapter(opts: {
           for await (const m of q as AsyncIterable<SDKMessage>) {
             if (m.type === 'system' && m.subtype === 'init') {
               sessionId = m.session_id;
+              if (req.resumeSessionId && m.session_id !== req.resumeSessionId) {
+                // Never continue silently in a fresh session (plan §4).
+                failure = { code: 'session_lost', detail: 'The earlier session could not be resumed.' };
+                abort.abort();
+                finish({});
+                return;
+              }
               const problems = isolationProblems(
                 m as { tools?: string[]; mcp_servers?: Array<{ name: string }> },
                 req.allowedServers,
@@ -265,7 +273,10 @@ export function claudeWorkflowAdapter(opts: {
           // The stream ended without a result for the waiting turn: the process went away.
           if (turn) finish({ processDiedBeforeTurnEnd: true });
         } catch (err) {
-          if (turn) finish({ processDiedBeforeTurnEnd: !abort.signal.aborted });
+          // A resume that fails at start (no such session) is session_lost, not a crash.
+          if (req.resumeSessionId && sessionId === helper.id && !failure)
+            failure = { code: 'session_lost', detail: (err as Error).message.slice(0, 200) };
+          if (turn) finish({ processDiedBeforeTurnEnd: !abort.signal.aborted && !failure });
           if (!abort.signal.aborted)
             opts.log('warn', `workflow run ${req.runId}: Claude stopped: ${(err as Error).message}`);
         }

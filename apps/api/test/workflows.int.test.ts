@@ -322,6 +322,21 @@ describe('S2: cloud copy', () => {
   });
 });
 
+describe('provider independence', () => {
+  it('syncs and lists a workflow with no AI agent', async () => {
+    const t = await setup();
+    const wf = randomUUID();
+    const rev = revision(wf, 1, { ...definition('No AI'), agent: null });
+    const items = wfItems(wf, rev).map((i) =>
+      i.entity === 'workflow' ? { ...i, data: { ...(i.data as object), agentId: null } } : i,
+    );
+    const ack = await t.sync(items);
+    expect('rejected' in ack.payload && ack.payload.rejected).toBeFalsy();
+    const list = (await app.app.inject({ method: 'GET', url: '/workflows', headers: t.headers })).json();
+    expect(list.workflows[0]).toMatchObject({ name: 'No AI', agentId: null });
+  });
+});
+
 describe('S2: drafts (D4)', () => {
   const draftBody = (name: string) => ({ definition: definition(name) });
 

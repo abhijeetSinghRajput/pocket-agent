@@ -48,7 +48,7 @@ async function ownWorkflow(
   tx: Tx,
   device: DeviceRef,
   workflowId: string,
-  createWith?: { name: string; agentId: string; at: string },
+  createWith?: { name: string; agentId: string | null; at: string },
 ) {
   const wf = await tx.workflow.findUnique({ where: { id: workflowId }, select: { deviceId: true } });
   if (wf) {
@@ -156,7 +156,7 @@ async function applyItem(
         throw new Reject('revision hash mismatch');
       await ownWorkflow(tx, device, r.workflowId, {
         name: r.definition.name,
-        agentId: r.definition.agent.id,
+        agentId: r.definition.agent?.id ?? null,
         at: r.createdAt,
       });
       const existing = await tx.workflowRevision.findUnique({

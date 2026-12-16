@@ -12,6 +12,8 @@ import {
   revisionActions,
   type RevisionView,
   type WorkflowDetailResponse,
+  workflowAgentLabel,
+  agentName,
 } from '@pocket-agent/core';
 import type { WorkflowDraftView } from '@pocket-agent/protocol';
 import { ChevronRight, Pencil, Play, Power, Trash2 } from 'lucide-react';
@@ -78,7 +80,7 @@ export function WorkflowDetail({ id }: { id: string }) {
       <BackLink href={routes.workflows}>Workflows</BackLink>
       <PageHeader
         title={workflow.name}
-        description={`${device?.name ?? 'Unknown PC'} · ${workflow.agentId} · ${
+        description={`${device?.name ?? 'Unknown PC'} · ${workflowAgentLabel(workflow.agentId, agentName)} · ${
           workflow.activeRev !== null ? `active revision ${workflow.activeRev}` : 'no approved revision yet'
         }${workflow.enabled ? '' : ' · off'}`}
         actions={

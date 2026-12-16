@@ -92,7 +92,8 @@ export function commandDecision(policy: RunPolicy, argv: string[]): RunDecision 
 
 export interface RunEntry {
   ctx: RunContext;
-  agentId: string;
+  /** Null: a workflow with no AI agent (only deterministic steps reach the gateway). */
+  agentId: string | null;
   /** Integration ids this run's bridges may reach (from the policy). */
   integrations: Set<string>;
   title: string;

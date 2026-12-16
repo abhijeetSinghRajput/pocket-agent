@@ -361,15 +361,13 @@ export async function workflowRoutes(app: FastifyInstance, ctx: NotifyServices):
       if (!id.success) return reply.code(404).send({ error: 'not_found' });
       if (!b.success) return reply.code(400).send({ error: 'invalid_request' });
       try {
-        return reply
-          .code(201)
-          .send({
-            draft: await rebaseDraft(ctx, req.user!.id, id.data, {
-              newId: b.data.newDraftId,
-              onRev: b.data.onRev,
-              onRevHash: b.data.onRevHash,
-            }),
-          });
+        return reply.code(201).send({
+          draft: await rebaseDraft(ctx, req.user!.id, id.data, {
+            newId: b.data.newDraftId,
+            onRev: b.data.onRev,
+            onRevHash: b.data.onRevHash,
+          }),
+        });
       } catch (err) {
         return sendError(reply, err);
       }
@@ -431,13 +429,11 @@ export async function workflowRoutes(app: FastifyInstance, ctx: NotifyServices):
       }>(ctx, w.deviceId, workflowAnswerId(w.deviceId, requestId), frame);
       if (!answer) return reply.code(504).send({ error: 'pc_no_answer', message: PC_NO_ANSWER });
       if (!answer.ok)
-        return reply
-          .code(409)
-          .send({
-            error: answer.error ?? 'refused',
-            message: answer.message,
-            eligibleRev: answer.eligibleRev ?? null,
-          });
+        return reply.code(409).send({
+          error: answer.error ?? 'refused',
+          message: answer.message,
+          eligibleRev: answer.eligibleRev ?? null,
+        });
       return { ok: true, ...(answer.eligibleRev !== undefined ? { eligibleRev: answer.eligibleRev } : {}) };
     },
   );

@@ -12,7 +12,8 @@ export const PC_SCRIPT = path.resolve(import.meta.dirname, '../../../local-agent
 
 export const DEFINITION = {
   name: 'E2E inbox check',
-  agent: { id: 'claude-code', continuity: 'fresh' },
+  // No AI agent: the scheduler runs this workflow with no AI provider at all.
+  agent: null,
   trigger: { kind: 'manual' },
   catchUp: 'skip',
   overlap: 'skip',

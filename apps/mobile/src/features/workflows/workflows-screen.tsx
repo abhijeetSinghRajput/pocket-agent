@@ -7,6 +7,7 @@ import {
   timeAgo,
   type WorkflowDevice,
   type WorkflowListItem,
+  workflowAgentLabel,
 } from '@pocket-agent/core';
 import type { WorkflowDraftView } from '@pocket-agent/protocol';
 import { useRouter } from 'expo-router';
@@ -33,7 +34,7 @@ function WorkflowRow({
   const { c } = useTheme();
   const router = useRouter();
   const lines = [
-    agentName(w.agentId),
+    workflowAgentLabel(w.agentId, agentName),
     w.activeRev !== null ? `Revision ${w.activeRev} active` : 'No active revision',
   ];
   return (

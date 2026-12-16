@@ -83,7 +83,7 @@ export function createWorkflows(opts: {
     sendReliable: opts.sendReliable,
     pcPolicy: opts.pcPolicy,
     allowedPath: opts.allowedPath,
-    integrationIds: async (agentId) => opts.gateway.integrationIds(agentId),
+    integrationIds: async (agentId) => opts.gateway.integrationIds(agentId ?? undefined),
     callTool: async (ctx, integration, tool, args: Record<string, JsonValue>) =>
       toOutcome(await opts.gateway.callToolForRun(entryFor(ctx), integration, tool, args)),
     runServers: async (ctx) => {
@@ -96,7 +96,7 @@ export function createWorkflows(opts: {
         '--home',
         opts.home,
         '--agent',
-        ctx.agentId,
+        ctx.agentId ?? 'workflow',
         '--run',
         token,
       ];

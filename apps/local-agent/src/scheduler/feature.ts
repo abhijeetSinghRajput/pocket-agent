@@ -29,7 +29,7 @@ export interface WorkflowsDeps {
   sendReliable: (frame: { eventId: string }) => void;
   pcPolicy(): Promise<{ workflowsEnabled: boolean; remoteApproval: boolean }>;
   allowedPath(p: string): Promise<boolean>;
-  integrationIds(agentId: string): Promise<string[]>;
+  integrationIds(agentId: string | null): Promise<string[]>;
   callTool(
     ctx: RunContext,
     integration: string,

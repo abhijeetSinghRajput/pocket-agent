@@ -9,6 +9,7 @@ import {
   type RevisionView,
   type RunView,
   type WorkflowListItem,
+  workflowAgentLabel,
 } from '@pocket-agent/core';
 import type { WorkflowDefinition, WorkflowDraftView } from '@pocket-agent/protocol';
 import { useRouter } from 'expo-router';
@@ -392,7 +393,7 @@ export function WorkflowDetailScreen({ workflowId }: { workflowId: string }) {
 
         <Animated.View entering={enter.rise(0)}>
           <Card style={{ padding: 16, gap: 10 }}>
-            <InfoRow label="Agent" value={agentName(w.agentId)} />
+            <InfoRow label="Agent" value={workflowAgentLabel(w.agentId, agentName)} />
             <InfoRow
               label="Active"
               value={w.activeRev !== null ? `Revision ${w.activeRev}` : 'No approved revision yet'}

@@ -236,7 +236,11 @@ export type AgentBinding = z.infer<typeof AgentBinding>;
 export const WorkflowDefinition = z
   .object({
     name: z.string().min(1).max(WORKFLOW_NAME_MAX),
-    agent: AgentBinding,
+    /**
+     * The AI agent for this workflow's `agent` steps, or null for a workflow with no AI at all
+     * (scheduling, triggers and deterministic steps never need an AI provider).
+     */
+    agent: AgentBinding.nullable(),
     trigger: Trigger,
     catchUp: z.enum(['skip', 'once']),
     overlap: z.enum(['skip', 'queue-one']),
@@ -519,6 +523,7 @@ export const RunSnapshot = z
     revHash: sha256,
     policyHash: sha256,
     skillHashes: z.array(sha256).max(20),
+    /** Null: a run of a workflow with no AI agent. */
     agent: z
       .object({
         id: ProviderId,
@@ -526,7 +531,8 @@ export const RunSnapshot = z
         versionAtStart: z.string().max(50).optional(),
         authMethod: z.string().max(50).optional(),
       })
-      .strict(),
+      .strict()
+      .nullable(),
     trigger: RunTrigger,
     createdAt: isoDate,
   })
@@ -610,7 +616,8 @@ export const WorkflowSummary = z
     activeRev: z.number().int().min(1).nullable(),
     eligibleRev: z.number().int().min(1).nullable(),
     headRev: z.number().int().min(1).nullable(),
-    agentId: ProviderId,
+    /** Null: a workflow with no AI agent. */
+    agentId: ProviderId.nullable(),
     nextRunAt: isoDate.nullable(),
     lastRunAt: isoDate.nullable(),
     lastRunStatus: RunStatus.nullable(),
@@ -892,7 +899,13 @@ export function checkDefinition(def: WorkflowDefinition): DraftError[] {
           });
     }
   });
-  if (def.agent.continuity === 'resume' && def.agent.id === 'copilot')
+  if (!def.agent && def.steps.some((s) => s.kind === 'agent'))
+    errors.push({
+      path: 'agent',
+      code: 'agent_required',
+      message: 'Choose an agent for the AI steps, or remove them.',
+    });
+  if (def.agent?.continuity === 'resume' && def.agent.id === 'copilot')
     errors.push({
       path: 'agent.continuity',
       code: 'resume_unsupported',

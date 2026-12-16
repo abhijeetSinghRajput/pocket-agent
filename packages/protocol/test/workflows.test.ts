@@ -235,3 +235,16 @@ describe('sync data', () => {
     expect(parseSyncData({ seq: 3, entity: 'workflow', op: 'tombstone', key: WF }).ok).toBe(true);
   });
 });
+
+describe('provider independence', () => {
+  it('a workflow may have no AI agent, unless it has AI steps', () => {
+    const noAi = sampleDefinition({ agent: null });
+    expect(WorkflowDefinition.safeParse(noAi).success).toBe(true);
+    expect(checkDefinition(noAi)).toEqual([]);
+    const aiStepNoAgent = sampleDefinition({
+      agent: null,
+      steps: [{ kind: 'agent', id: 'think', prompt: 'x' }],
+    });
+    expect(checkDefinition(aiStepNoAgent).map((e) => e.code)).toEqual(['agent_required']);
+  });
+});

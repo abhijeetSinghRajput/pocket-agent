@@ -583,7 +583,8 @@ model Workflow {
   activeRev     Int?
   eligibleRev   Int?
   headRev       Int?
-  agentId       String
+  /// Null: a workflow with no AI agent (scheduling and deterministic steps need none).
+  agentId       String?
   nextRunAt     DateTime?
   lastRunAt     DateTime?
   lastRunStatus String?

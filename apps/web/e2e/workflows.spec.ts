@@ -38,9 +38,13 @@ test('create, approve, run, go offline, edit offline, reconnect', async ({ page 
       await page.goto('/workflows');
       await expect(page.getByText('E2E inbox check').first()).toBeVisible({ timeout: 2000 });
     }).toPass({ timeout: 30_000 });
-    await page.getByText('E2E inbox check').first().click();
+    await page
+      .getByRole('link', { name: /E2E inbox check/ })
+      .first()
+      .click();
     await expect(page).toHaveURL(/\/workflows\/[0-9a-f-]{36}$/);
     await expect(page.getByText('PC online').first()).toBeVisible();
+    await expect(page.getByText(/No AI/).first()).toBeVisible();
     await shot(page, '03-detail-waiting-approval');
 
     // ── Approve the exact revision ──

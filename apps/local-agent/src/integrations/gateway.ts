@@ -683,7 +683,11 @@ export class McpGateway {
     sessionRef?: string,
   ): Promise<CallToolResult> {
     const agent =
-      'agent' in caller ? caller.agent : 'run' in caller ? `workflow:${caller.run.agentId}` : 'terminal';
+      'agent' in caller
+        ? caller.agent
+        : 'run' in caller
+          ? `workflow:${caller.run.agentId ?? 'no-agent'}`
+          : 'terminal';
     const { config, upstream } = this.require(id);
     if (isPending(config)) {
       this.audit(id, name, agent, 'refused (account setup not finished)');
@@ -807,11 +811,11 @@ export class McpGateway {
     const mutating = tool.annotations?.readOnlyHint !== true;
     // The integration's own per-agent setting applies to the workflow's agent too.
     let decision =
-      entry.integrations.has(id) && allowsAgent(config, entry.agentId)
+      entry.integrations.has(id) && (entry.agentId === null || allowsAgent(config, entry.agentId))
         ? combine(this.policyFor(config, tool), runDecision(entry.ctx.policy, entry.ctx.stepTools, ref))
         : 'deny';
     if (decision === 'allow' && isSensitive(config, tool)) decision = 'ask';
-    const who = `workflow:${entry.agentId}`;
+    const who = `workflow:${entry.agentId ?? 'no-agent'}`;
     if (decision === 'deny') {
       entry.ctx.recordCall({ tool: ref, mutating, decision: 'deny', ran: false });
       this.audit(id, name, who, 'refused (workflow policy)');

@@ -34,7 +34,8 @@ export interface WorkflowListItem {
   activeRev: number | null;
   eligibleRev: number | null;
   headRev: number | null;
-  agentId: string;
+  /** Null: a workflow with no AI agent. */
+  agentId: string | null;
   nextRunAt: string | null;
   lastRunAt: string | null;
   lastRunStatus: string | null;
@@ -334,13 +335,16 @@ export function draftErrorsFor(draft: WorkflowDraftView, fieldPrefix: string): s
     .map((e) => e.message);
 }
 
-/** A default definition for "New workflow" (deterministic steps only; the user edits it). */
+/**
+ * A default definition for "New workflow": deterministic steps only and no AI agent (scheduling
+ * needs no provider). The user picks an agent only if they add AI steps.
+ */
 export function blankDefinition(
-  agentId: WorkflowDefinition['agent']['id'] = 'claude-code',
+  agentId: NonNullable<WorkflowDefinition['agent']>['id'] | null = null,
 ): WorkflowDefinition {
   return {
     name: 'New workflow',
-    agent: { id: agentId, continuity: 'fresh' },
+    agent: agentId ? { id: agentId, continuity: 'fresh' } : null,
     trigger: {
       kind: 'cron',
       expr: '0 9 * * *',
@@ -357,4 +361,12 @@ export function blankDefinition(
     notify: { onSuccess: false, onFailure: true },
     memory: { keepLastRuns: 20, passPreviousResult: false },
   };
+}
+
+/** Display name of a workflow's agent ("No AI" when it has none). */
+export function workflowAgentLabel(
+  agentId: string | null | undefined,
+  name: (id: string) => string = (id) => id,
+): string {
+  return agentId ? name(agentId) : 'No AI';
 }

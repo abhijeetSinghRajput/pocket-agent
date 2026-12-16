@@ -1,6 +1,12 @@
 'use client';
 
-import { DRAFT_STATUS_TEXT, freshness, type WorkflowListItem } from '@pocket-agent/core';
+import {
+  agentName,
+  DRAFT_STATUS_TEXT,
+  freshness,
+  workflowAgentLabel,
+  type WorkflowListItem,
+} from '@pocket-agent/core';
 import { WORKFLOWS_AGENT_VERSION, type WorkflowDraftView } from '@pocket-agent/protocol';
 import { ChevronRight, Plus, ShieldAlert, Workflow } from 'lucide-react';
 import Link from 'next/link';
@@ -140,7 +146,7 @@ function WorkflowRow({ w, online }: { w: WorkflowListItem; online: boolean }) {
             )}
           </div>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            {w.agentId} ·{' '}
+            {workflowAgentLabel(w.agentId, agentName)} ·{' '}
             {w.activeRev !== null ? `Active revision ${w.activeRev}` : 'No approved revision yet'}
           </p>
           <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">

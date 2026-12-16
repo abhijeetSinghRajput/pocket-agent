@@ -29,8 +29,8 @@ export interface RunContext {
   runId: string;
   workflowId: string;
   workflowName: string;
-  /** The workflow's bound agent (never another one, plan §1). */
-  agentId: string;
+  /** The workflow's bound agent (never another one, plan §1); null for a workflow with no AI. */
+  agentId: string | null;
   rev: number;
   policy: WorkflowRevision['definition']['policy'];
   /** How long an `ask` may wait (from the policy). */
@@ -205,7 +205,7 @@ export class WorkflowRunner {
       revHash: revision.hash,
       policyHash: revision.policyHash,
       skillHashes: def.skills.map((s) => s.sha256),
-      agent: { id: def.agent.id, ...(def.agent.model ? { model: def.agent.model } : {}) },
+      agent: def.agent ? { id: def.agent.id, ...(def.agent.model ? { model: def.agent.model } : {}) } : null,
       trigger,
       createdAt: startedAt,
     };
@@ -275,27 +275,30 @@ export class WorkflowRunner {
     if (todays >= def.limits.maxRunsPerDay)
       return finish('blocked', 'daily_cap', `Already ran ${todays} times today.`);
     const needsAgent = def.steps.some((s) => s.kind === 'agent');
-    const adapter = needsAgent ? this.deps.adapters.get(def.agent.id) : undefined;
+    const agent = def.agent;
+    const adapter = needsAgent && agent ? this.deps.adapters.get(agent.id) : undefined;
     if (needsAgent) {
-      if (!adapter)
-        return finish('blocked', 'isolation_unsupported', `${def.agent.id} can't run unattended.`);
+      // A workflow without an agent has no AI steps (checkDefinition); never pick one here.
+      if (!agent)
+        return finish('blocked', 'isolation_unsupported', 'This workflow has AI steps but no agent.');
+      if (!adapter) return finish('blocked', 'isolation_unsupported', `${agent.id} can't run unattended.`);
       const probe = await adapter.probe();
       if (!probe.installed) return finish('blocked', probe.reason ?? 'agent_not_installed', probe.detail);
       if (probe.signedIn === 'no')
-        return finish('blocked', 'auth_expired', probe.detail ?? `Sign in to ${def.agent.id} on your PC.`);
+        return finish('blocked', 'auth_expired', probe.detail ?? `Sign in to ${agent.id} on your PC.`);
       if (!probe.unattendedOk)
         return finish('blocked', probe.reason ?? 'isolation_unsupported', probe.detail);
-      if (def.agent.model && probe.models && !probe.models.includes(def.agent.model))
-        return finish('blocked', 'model_unavailable', `Model ${def.agent.model} is not available.`);
+      if (agent.model && probe.models && !probe.models.includes(agent.model))
+        return finish('blocked', 'model_unavailable', `Model ${agent.model} is not available.`);
       // Agent version changed since its isolation was last checked (plan §7, S7): check again
       // without running a model. Passes → note it and run; fails or can't be checked → blocked.
       if (probe.version) {
-        const known = await store.agentValidation(def.agent.id);
+        const known = await store.agentValidation(agent.id);
         if (!known || known.version !== probe.version) {
           const check = adapter.revalidate
             ? await adapter.revalidate()
             : { ok: false, detail: 'This agent cannot be re-checked.' };
-          await store.setAgentValidation(def.agent.id, {
+          await store.setAgentValidation(agent.id, {
             version: probe.version,
             ok: check.ok,
             checkedAt: this.now().toISOString(),
@@ -311,7 +314,7 @@ export class WorkflowRunner {
             });
             this.deps.notify(
               { runId, workflowId },
-              `${def.agent.id} was updated`,
+              `${agent.id} was updated`,
               `${known.version} → ${probe.version}. Isolation re-check ${check.ok ? 'passed; runs continue' : 'failed; runs are blocked'}.`,
             );
           }
@@ -330,7 +333,7 @@ export class WorkflowRunner {
         }
       }
       record.agent = {
-        ...snapshot.agent,
+        ...snapshot.agent!,
         ...(probe.version ? { versionAtStart: probe.version } : {}),
         ...(probe.authMethod ? { authMethod: probe.authMethod } : {}),
       };
@@ -460,7 +463,7 @@ export class WorkflowRunner {
       runId: c.runId,
       workflowId: c.workflowId,
       workflowName: c.def.name,
-      agentId: c.def.agent.id,
+      agentId: c.def.agent?.id ?? null,
       rev: c.revision.rev,
       policy: c.def.policy,
       askTimeoutMs:
@@ -577,17 +580,19 @@ export class WorkflowRunner {
             const prompt = this.agentPrompt(c.def, step, c.outputs, c.revision);
             // Continuity `resume` (opt-in, plan §4): the last session of this workflow's agent steps.
             const resume =
-              c.def.agent.continuity === 'resume' ? await store.continuity(c.workflowId, step.id) : undefined;
+              c.def.agent?.continuity === 'resume'
+                ? await store.continuity(c.workflowId, step.id)
+                : undefined;
             started = c.adapter.run({
               ...(resume ? { resumeSessionId: resume } : {}),
-              ...(c.def.agent.continuity === 'resume' ? { persistSession: true } : {}),
+              ...(c.def.agent?.continuity === 'resume' ? { persistSession: true } : {}),
               runId: c.runId,
               stepId: step.id,
               projectPath: c.def.policy.paths[0] ?? process.cwd(),
               prompt,
               systemPrompt: SYSTEM_PROMPT,
-              ...(c.def.agent.model ? { model: c.def.agent.model } : {}),
-              ...(c.def.agent.effort ? { effort: c.def.agent.effort } : {}),
+              ...(c.def.agent?.model ? { model: c.def.agent?.model } : {}),
+              ...(c.def.agent?.effort ? { effort: c.def.agent?.effort } : {}),
               mcpServers: servers.servers,
               allowedServers: servers.servers.map((s) => s.name),
               ...(step.outputSchema ? { outputSchema: step.outputSchema } : {}),
@@ -639,7 +644,7 @@ export class WorkflowRunner {
               if (d.status === 'succeeded') {
                 const output = (d.output === 'result' ? reported : ev.finalText) as JsonValue;
                 c.outputs[step.id] = { output };
-                if (c.def.agent.continuity === 'resume' && ev.sessionId)
+                if (c.def.agent?.continuity === 'resume' && ev.sessionId)
                   await store.setContinuity(c.workflowId, step.id, ev.sessionId);
                 return await end('succeeded', {
                   output,

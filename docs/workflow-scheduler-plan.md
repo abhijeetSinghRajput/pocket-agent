@@ -14,11 +14,23 @@ Builds on: `docs/architecture.md`, `docs/security.md`, `docs/mcp-chat-grants-pla
 | D6 | **Approval eligibility.** The newest revision that is still pending (not rejected, not discarded, newer than the active one) is the only one eligible for approval. Rejecting or discarding it makes the next older pending revision eligible again. Older revisions stay visible. Every approval names the exact revision, its hash and its policy hash (§3.1). | 2026-12-16 |
 | D5 | Cloud retention: run history, step results, logs and outputs for **90 days by default, configurable**. Definitions, revisions and skills are kept as long as the workflow exists. | 2026-12-16 |
 
+### Owner clarification (2026-12-16): provider independence
+
+The scheduler is Pocket Agent's own system, not a feature of any AI provider:
+- **Pocket Agent owns** scheduling, workflow storage, triggers, deterministic execution, approvals, cloud sync and run history.
+- **AI is used** to understand requests, help create workflows and reason inside an AI step. The selected agent (Claude, Codex, OpenCode, …) is only an execution and reasoning provider behind its adapter.
+
+Consequences:
+- The Anthropic clarification is an **open compliance task, not a blocker** for scheduler development, testing or release.
+- No Claude subscription or Anthropic API key is needed to use the scheduler. A workflow can have **no AI agent at all**: `agent: null`, allowed when it has no AI step.
+- Claude scheduled execution stays disabled under a Claude Max / subscription sign-in (D1) until the terms question is resolved.
+- Each agent is enabled independently, in its adapter, once its security and compatibility checks pass.
+
 ## Implementation status (2026-12-16, branch `feat/workflow-scheduler`, not pushed)
 
 | Milestone | State | Notes |
 |---|---|---|
-| S0 | Partly done | Docs fixed (§7) and the security section written; Claude isolation verified; Codex fails isolation; OpenCode retest pending (free-tier limit); Copilot not run; Anthropic clarification and the other vendors' terms checks still open. |
+| S0 | Done for the scheduler; per-agent checks continue | Docs fixed (§7), security section written, Claude isolation verified. Per-agent items stay open without blocking anything: Codex fails isolation; OpenCode retest pending (free-tier limit); Copilot not run; vendors' terms checks; Anthropic clarification (compliance task). |
 | S1 | Done | Store, immutable revisions, snapshots, journal, cron/interval triggers with catch-up and overlap, deterministic steps, PC opt-in (`pocket-agent workflows enable`). |
 | S2 | Done | Cloud copy (Prisma models + migration), sequenced sync with resync, drafts with claim tokens, relayed requests, run approvals, retention. |
 | S3 | Done | Gateway-enforced run policy, per-run bridges, `pa_workspace`, `pa_workflow`; security-review fixes applied. |

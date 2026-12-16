@@ -391,3 +391,26 @@ describe('report_result schema check', () => {
     expect(validateJsonSchema(schema, { count: 1, tags: [1] })).toMatch(/tags\[0\]/);
   });
 });
+
+describe('provider independence', () => {
+  it('a workflow with no AI agent runs with no adapter at all, and its summary names no agent', async () => {
+    const store = new WorkflowStore(home);
+    const runner = new WorkflowRunner({
+      store,
+      pcPolicy: async () => ({ workflowsEnabled: true, remoteApproval: true }),
+      allowedPath: async () => true,
+      callTool: async () => ({ ok: true, output: { count: 2 } }),
+      askUser: async () => 'allow',
+      notify: () => undefined,
+      progress: () => undefined,
+      adapters: new Map(), // no AI provider installed or allowed
+      runServers: async () => ({ servers: [], release: () => undefined }),
+      log: () => undefined,
+    });
+    const rev = await approved(store, definition({ agent: null }));
+    const res = await runner.run(rev.workflowId, { kind: 'manual' });
+    expect(res.status).toBe('succeeded');
+    expect((await store.snapshot(res.runId))!.agent).toBeNull();
+    expect((await store.summary(rev.workflowId))!.agentId).toBeNull();
+  });
+});

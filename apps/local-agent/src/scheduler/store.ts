@@ -310,7 +310,7 @@ export class WorkflowStore {
       activeRev: meta.activeRev,
       eligibleRev: eligibleRev(states, meta.activeRev),
       headRev: head,
-      agentId: ref.definition.agent.id,
+      agentId: ref.definition.agent?.id ?? null,
       nextRunAt: meta.nextRunAt ?? null,
       lastRunAt: meta.lastRunAt ?? null,
       lastRunStatus: (meta.lastRunStatus as RunStatus | null | undefined) ?? null,

@@ -32,7 +32,8 @@ export interface DraftCheckDeps {
   store: WorkflowStore;
   allowedPath(p: string): Promise<boolean>;
   /** Integrations configured on this PC (ids), to check `mcp` steps and policy tools. */
-  integrationIds(agentId: string): Promise<string[]>;
+  /** Integrations a workflow may use: for its agent (per-agent setting), or all for no agent. */
+  integrationIds(agentId: string | null): Promise<string[]>;
 }
 
 const BUILTIN_SERVERS = new Set(['pa_workspace', 'pa_workflow']);
@@ -145,7 +146,7 @@ export async function checkDraft(
         code: 'path_not_allowed',
         message: `${p} is not allowed on this PC.`,
       });
-  const ids = new Set(await deps.integrationIds(def.agent.id));
+  const ids = new Set(await deps.integrationIds(def.agent?.id ?? null));
   for (const [i, t] of def.policy.tools.entries()) {
     const server = t.tool.split('.')[0]!;
     if (!BUILTIN_SERVERS.has(server) && !ids.has(server.slice(3)))

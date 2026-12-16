@@ -28,6 +28,7 @@ import { Button, buzz, IconTile, Press, T, type Tone } from '@/ui/core';
 import { EmptyState, Notice, Skeleton } from '@/ui/feedback';
 import { Segmented } from '@/ui/form';
 import { SwipePages } from '@/ui/pages';
+import { GROUP_GAP, GroupTile } from '@/ui/group-tile';
 import { Screen } from '@/ui/screen';
 
 /** What each kind of alert looks like: an icon in the tone of what happened. */
@@ -81,12 +82,15 @@ function pushNote(n: NotificationDto): string | null {
 function Row({
   n,
   unread,
-  divider,
+  first,
+  last,
   onOpen,
 }: {
   n: NotificationDto;
   unread: boolean;
-  divider: boolean;
+  /** Its day's first and last notification: the group's round ends, as in the chats list. */
+  first: boolean;
+  last: boolean;
   onOpen: (n: NotificationDto) => void;
 }) {
   const { c } = useTheme();
@@ -104,7 +108,7 @@ function Row({
         flexDirection: 'row',
         alignItems: 'flex-start',
         gap: 14,
-        paddingHorizontal: 20,
+        paddingHorizontal: 16,
         paddingVertical: 14,
       }}
     >
@@ -158,23 +162,12 @@ function Row({
     </View>
   );
   return (
-    <View>
+    // A day's notifications are one group of tiles, as the chats list draws its chats.
+    <GroupTile first={first} last={last}>
       <Animated.View
         pointerEvents="none"
         style={[StyleSheet.absoluteFill, { backgroundColor: alpha(c.primary, 0.1) }, washStyle]}
       />
-      {divider && (
-        <View
-          style={{
-            position: 'absolute',
-            top: 0,
-            left: 74,
-            right: 0,
-            height: StyleSheet.hairlineWidth,
-            backgroundColor: c.border,
-          }}
-        />
-      )}
       {n.link ? (
         <Press
           accessibilityRole="button"
@@ -191,20 +184,22 @@ function Row({
           {body}
         </View>
       )}
-    </View>
+    </GroupTile>
   );
 }
 
 type Item =
   | { kind: 'header'; key: string; label: string }
-  | { kind: 'row'; key: string; n: NotificationDto; divider: boolean };
+  | { kind: 'row'; key: string; n: NotificationDto; first: boolean; last: boolean };
 
 /** Day headers and rows, flattened for one FlatList. */
 function flatten(sections: { label: string; items: NotificationDto[] }[]): Item[] {
   const out: Item[] = [];
   for (const s of sections) {
     out.push({ kind: 'header', key: `h:${s.label}`, label: s.label });
-    s.items.forEach((n, i) => out.push({ kind: 'row', key: n.id, n, divider: i > 0 }));
+    s.items.forEach((n, i) =>
+      out.push({ kind: 'row', key: n.id, n, first: i === 0, last: i === s.items.length - 1 }),
+    );
   }
   return out;
 }
@@ -325,7 +320,7 @@ function AlertsPage({
               accessibilityRole="header"
               testID="notification-section"
               style={{
-                paddingHorizontal: 20,
+                paddingHorizontal: 8,
                 paddingTop: index ? 18 : 4,
                 paddingBottom: 6,
                 textTransform: 'uppercase',
@@ -337,7 +332,8 @@ function AlertsPage({
             <Row
               n={item.n}
               unread={!item.n.readAt && !readNow.has(item.n.id)}
-              divider={item.divider}
+              first={item.first}
+              last={item.last}
               onOpen={onOpen}
             />
           )}
@@ -363,7 +359,7 @@ function AlertsPage({
       testID={`notifications-${tab}`}
       showsVerticalScrollIndicator={false}
       style={{ width }}
-      contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
+      contentContainerStyle={{ paddingHorizontal: 12, gap: GROUP_GAP, paddingBottom: insets.bottom + 24 }}
       refreshControl={
         <RefreshControl
           refreshing={pulling}
@@ -378,8 +374,8 @@ function AlertsPage({
 }
 
 /**
- * Notification history, newest first, by day, as the phone's own notification list draws it: flat
- * rows, unread ones on a light wash. Unread and All are two pages side by side: swipe between them,
+ * Notification history, newest first, by day: each day's notifications one group of tiles, as the
+ * chats list draws them, unread ones on a light wash. Unread and All are two pages side by side: swipe between them,
  * or tap the control. Tapping a notification marks it read and opens what it is about.
  */
 export function AlertsScreen() {

@@ -327,7 +327,9 @@ Local Agent: check requestId is still waiting locally → answer the hook / reso
    A unique `(userId, idempotencyKey)` index makes retries safe.
 2. If the device is online, the API sends `command.execute` and marks the command `Delivered` when the
    WS frame is acknowledged. If it's offline, the command fails at once with `device_offline`. Commands
-   are never queued for a later reconnect, so they can't run as a surprise.
+   are never queued for an offline PC, so they can't run as a surprise. The one bounded exception: a command
+   created while the PC was connected but not yet delivered when the socket dropped is re-sent on reconnect
+   (`resendPending`), and only until its `expiresAt` (`COMMAND_TTL_MS`, at most 15 minutes).
 3. The Local Agent dedupes on `commandId`, then routes the command:
    - managed session → push into the SDK inbox → `Accepted` → `Executing` → `Completed` or `Failed` on the result message
    - observed session, idle, wake on → resumed through the SDK at once (see "Waking idle observed sessions").

@@ -61,7 +61,7 @@ Audit log entries are written for: register, login, failed login, logout, pairin
 | Steering sessions the user started themselves | Off by default. The PC owner turns it on with `pocket-agent instructions enable`, and capabilities reflect the setting. The PC refuses even if the backend sends one anyway. | `commands`, `hooks`, E2E `control` |
 | Remote instructions bypassing local permissions | Instructions are just prompts. Claude Code still asks on the PC for every permission, and managed sessions still deny every action that needs approval until M5. The only hook Pocket Agent answers is **Stop**, never a permission hook. | `hooks`, `ingest-relay` |
 | Duplicate execution (retries, reconnects, replays) | Client idempotency key (unique per user), and the PC executes each `commandId` at most once. Reports may only move a command forward. | `commands.int`, `commands` |
-| Late execution | Every command has an `expiresAt`. The PC drops expired commands, the API marks them `Expired`, and a late report can't revive them. An offline PC means `Failed (device_offline)` immediately; nothing is queued. | `commands.int`, `hooks` |
+| Late execution | Every command has an `expiresAt`. The PC drops expired commands, the API marks them `Expired`, and a late report can't revive them. An offline PC means `Failed (device_offline)` immediately; nothing is queued for it. A command created while the PC was connected but not yet delivered when the socket dropped is re-sent on reconnect only until its `expiresAt` (`COMMAND_TTL_MS`, at most 15 minutes). | `commands.int`, `hooks` |
 | One user or device acting on another's commands | Commands are scoped to the owner's sessions and devices. Reports from any other device are ignored. | `commands.int` |
 | Instruction text in the audit trail | The audit log records kind, target, size and outcome, not the instruction text. | `commands.int` |
 | CLI crash on error exit (Windows) | The CLI uses `node:http(s)` with no connection pool instead of `fetch`, so it always exits cleanly with code 1. | E2E `pairing` |
@@ -105,6 +105,29 @@ Pocket Agent sees nothing from that session, and it falls back safely to plain C
 | Live socket without a cookie | `POST /ws/tickets` requires a session and an allow-listed Origin. The ticket is random, stored only as a hash, single-use (GETDEL), lasts 60 s and is bound to the login session. A ticket minted before sign-out stops working after it. The socket's Origin is still checked. | `client-gateway.int` |
 | Secrets in the repository | `render.yaml` holds no secrets: `WEB_ORIGINS` is entered in the dashboard, and the FCM key is a Render Secret File. Key files are git-ignored. | config |
 | Database or Redis exposed to the internet | Both use an empty `ipAllowList`, so they are reachable only from services in the same Render account. | config |
+
+## Workflow scheduler (planned, see `docs/workflow-scheduler-plan.md`)
+
+Not built yet. These rules are fixed by the approved plan (decisions D1–D6) and apply from milestone S1.
+
+**Workflow data in the cloud.** The PC is the owner of execution and the only writer of workflow data. The cloud keeps a synchronized copy, so the app can show it while the PC is offline.
+
+| Synced to the cloud | Never leaves the PC |
+|---|---|
+| Workflows, every revision (definition, instructions, steps, policy, agent binding), revision states and approval records | Agent credentials and sign-in files (only the sign-in *method*, such as `apiKey`, is reported) |
+| Skills (content-addressed) | Connector credentials (the DPAPI vault) and secrets in `integrations.json` |
+| Runs, step results, `report_result` data, final assistant text, status, timestamps, usage | Run tokens, the ingest token, environment variables |
+| Logs: assistant messages, tool-call records with summarized inputs, gateway decisions, errors | Contents of files read or written (path and size only); command output beyond 4 KB per call |
+
+| Threat | Control |
+|---|---|
+| A client writing the replica | No client route writes PC-owned tables. Clients can write only `WorkflowDraft` (proposals). The PC alone validates drafts, creates revisions and activates them. |
+| A changed or forged revision | Revisions are immutable and hashed. Approval names `{rev, revHash, policyHash}`, and the PC checks both hashes before every run. |
+| Stale cloud data shown as live | Every workflow screen shows PC presence and "Last synced". A run cut off while the PC was offline is shown as "Running when last synced", never as running now. |
+| Malicious or malformed drafts | Drafts are untrusted: strict schema, size caps, a policy check against the PC's `folderAccess`, and nothing runs before approval. |
+| Agent auto-approve bypassing the workflow policy | Scheduled agents get only Pocket Agent MCP tools. The gateway enforces the run's approved policy, and native agent tools are removed. Agents that can't be isolated can't run workflows. |
+| Claude subscription sign-in used by a third-party product | Scheduled Claude steps require an API-key, cloud-provider or gateway sign-in (D1). A subscription sign-in is blocked with `auth_method_unsupported`. |
+| Long-lived history | Cloud run history, logs and outputs are deleted after 90 days by default (configurable). |
 
 ## Known issues
 

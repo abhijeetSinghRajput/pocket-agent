@@ -59,7 +59,10 @@ or modified input, so Pocket Agent cannot weaken local Claude Code permissions.
 
 - `command.execute {commandId, commandType, …, expiresAt}`: session-scoped commands name the target in the envelope's
   `sessionId` (the `externalSessionId`). The API sends it to whichever instance holds the device's socket, using Redis
-  pub/sub. When the PC reconnects, commands still `Pending` are sent again.
+  pub/sub. A command is created only while the PC is connected; for an offline PC it fails at once with
+  `device_offline` and is never queued. A command still `Pending` (created while the PC was connected, but not yet
+  delivered when the socket dropped) is sent again after reconnect, but only until its `expiresAt` (`COMMAND_TTL_MS`
+  in `packages/protocol/src/commands.ts`: 1–15 minutes depending on the kind).
 - The PC runs each `commandId` at most once, drops anything past `expiresAt`, and checks its local policy (project allow-list,
   observed-instructions switch) **before** anything runs. It reports progress with `command.ack {commandId, status, error?, externalSessionId?}`,
   which goes through the same outbox as session events. The API applies a report only if it moves the command forward in the state

@@ -407,3 +407,115 @@ describe('S7: opt-in resume', () => {
     expect(seen).toEqual([undefined, 'sess-1']);
   });
 });
+
+describe('S7: agent version change → isolation re-check', () => {
+  function versioned(version: { v: string }, check: { ok: boolean; detail?: string } | null) {
+    let revalidations = 0;
+    let runs = 0;
+    const a: AgentAdapter = {
+      id: 'claude-code',
+      probe: async () => ({ installed: true, signedIn: 'yes', unattendedOk: true, version: version.v }),
+      run: () => {
+        runs++;
+        const ev = { turnEnd: { ok: true as const }, processDiedBeforeTurnEnd: false, finalText: 'ok' };
+        return {
+          done: Promise.resolve(ev),
+          followUp: () => Promise.resolve(ev),
+          cancel: () => undefined,
+          close: async () => undefined,
+        };
+      },
+      ...(check
+        ? {
+            revalidate: async () => {
+              revalidations++;
+              return check;
+            },
+          }
+        : {}),
+    };
+    return { a, counts: () => ({ revalidations, runs }) };
+  }
+
+  it('re-checks once per new version, notes the change, and keeps running when it passes', async () => {
+    const version = { v: '2.1.300' };
+    const notes: string[] = [];
+    const s = versioned(version, { ok: true });
+    const h = runnerWith(s.a, { notify: (_c, title, body) => notes.push(`${title}: ${body}`) });
+    const wf = await approved(h.store, agentDef(false));
+    expect((await h.runner.run(wf.workflowId, { kind: 'manual' })).status).toBe('succeeded');
+    expect((await h.runner.run(wf.workflowId, { kind: 'manual' })).status).toBe('succeeded');
+    expect(s.counts().revalidations).toBe(1); // first sight of 2.1.300 only
+    expect(notes).toHaveLength(0); // nothing changed yet
+    version.v = '2.1.319';
+    const r = await h.runner.run(wf.workflowId, { kind: 'manual' });
+    expect(r.status).toBe('succeeded');
+    expect(s.counts().revalidations).toBe(2);
+    expect(notes[0]).toMatch(/2\.1\.300 → 2\.1\.319\. Isolation re-check passed/);
+    const note = (await h.store.readJournal(r.runId)).find((e) => e.kind === 'note');
+    expect(note!.data).toMatchObject({
+      failureCode: 'agent_version_changed',
+      from: '2.1.300',
+      to: '2.1.319',
+      isolation: 'passed',
+    });
+    expect(await h.store.agentValidation('claude-code')).toMatchObject({
+      version: '2.1.319',
+      ok: true,
+      previous: '2.1.300',
+    });
+  });
+
+  it('blocks every run of that version when the re-check fails, before the agent starts', async () => {
+    const version = { v: '1.0.0' };
+    const s = versioned(version, { ok: true });
+    const h = runnerWith(s.a);
+    const wf = await approved(h.store, agentDef(false));
+    await h.runner.run(wf.workflowId, { kind: 'manual' });
+    const bad = versioned({ v: '1.1.0' }, { ok: false, detail: 'Visible with isolation on: github' });
+    const h2 = new WorkflowRunner({
+      ...(h.runner as unknown as { deps: RunnerDeps }).deps,
+      adapters: new Map([['claude-code', bad.a]]),
+    });
+    expect(await h2.run(wf.workflowId, { kind: 'manual' })).toMatchObject({
+      status: 'blocked',
+      failureCode: 'isolation_violation',
+    });
+    expect(await h2.run(wf.workflowId, { kind: 'manual' })).toMatchObject({
+      status: 'blocked',
+      failureCode: 'isolation_violation',
+    });
+    expect(bad.counts()).toEqual({ revalidations: 1, runs: 0 });
+  });
+
+  it('an agent that cannot be re-checked is blocked after a version change (fail closed)', async () => {
+    const s = versioned({ v: '3.0.0' }, null);
+    const h = runnerWith(s.a);
+    const wf = await approved(h.store, agentDef(false));
+    expect(await h.runner.run(wf.workflowId, { kind: 'manual' })).toMatchObject({
+      status: 'blocked',
+      failureCode: 'isolation_violation',
+    });
+    expect(s.counts().runs).toBe(0);
+  });
+
+  it('Claude: the re-check fails when any MCP server shows up under isolation, and the probe reports the version', async () => {
+    const mk = (servers: Array<{ name: string }>) =>
+      claudeWorkflowAdapter({
+        query: (() =>
+          Object.assign((async function* () {})(), {
+            mcpServerStatus: async () => servers,
+            accountInfo: async () => ({ apiProvider: 'firstParty', apiKeySource: 'ANTHROPIC_API_KEY' }),
+            supportedModels: async () => [],
+            initializationResult: async () => ({ claude_code_version: '2.1.319' }),
+          })) as never,
+        log: () => undefined,
+      });
+    expect(await mk([]).revalidate!()).toEqual({ ok: true });
+    expect(await mk([{ name: 'claude.ai Gmail' }]).revalidate!()).toMatchObject({
+      ok: false,
+      detail: expect.stringContaining('claude.ai Gmail'),
+    });
+    expect((await mk([]).probe()).version).toBe('2.1.319');
+  });
+});

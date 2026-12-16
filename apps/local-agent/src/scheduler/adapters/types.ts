@@ -69,6 +69,12 @@ export interface AgentAdapter {
   readonly id: ProviderId;
   probe(): Promise<AgentProbe>;
   run(req: AgentRunRequest): AgentRunHandle;
+  /**
+   * Re-checks isolation without running a model (after the agent's version changed, plan S7):
+   * an isolated session with no servers of ours must see nothing else. Absent = can't be checked,
+   * which blocks runs after a version change (fail closed).
+   */
+  revalidate?(): Promise<{ ok: boolean; detail?: string }>;
 }
 
 /** For agents that can't be isolated yet (plan §2.2 tier B not passed, tier C). */

@@ -287,6 +287,48 @@ export class WorkflowRunner {
         return finish('blocked', probe.reason ?? 'isolation_unsupported', probe.detail);
       if (def.agent.model && probe.models && !probe.models.includes(def.agent.model))
         return finish('blocked', 'model_unavailable', `Model ${def.agent.model} is not available.`);
+      // Agent version changed since its isolation was last checked (plan §7, S7): check again
+      // without running a model. Passes → note it and run; fails or can't be checked → blocked.
+      if (probe.version) {
+        const known = await store.agentValidation(def.agent.id);
+        if (!known || known.version !== probe.version) {
+          const check = adapter.revalidate
+            ? await adapter.revalidate()
+            : { ok: false, detail: 'This agent cannot be re-checked.' };
+          await store.setAgentValidation(def.agent.id, {
+            version: probe.version,
+            ok: check.ok,
+            checkedAt: this.now().toISOString(),
+            ...(check.detail ? { detail: check.detail.slice(0, 300) } : {}),
+            ...(known ? { previous: known.version } : {}),
+          });
+          if (known) {
+            await journal('note', {
+              failureCode: 'agent_version_changed',
+              from: known.version,
+              to: probe.version,
+              isolation: check.ok ? 'passed' : 'failed',
+            });
+            this.deps.notify(
+              { runId, workflowId },
+              `${def.agent.id} was updated`,
+              `${known.version} → ${probe.version}. Isolation re-check ${check.ok ? 'passed; runs continue' : 'failed; runs are blocked'}.`,
+            );
+          }
+          if (!check.ok)
+            return finish(
+              'blocked',
+              'isolation_violation',
+              `Isolation re-check after the update failed: ${check.detail ?? ''}`,
+            );
+        } else if (!known.ok) {
+          return finish(
+            'blocked',
+            'isolation_violation',
+            `Isolation re-check for ${probe.version} failed earlier: ${known.detail ?? ''}`,
+          );
+        }
+      }
       record.agent = {
         ...snapshot.agent,
         ...(probe.version ? { versionAtStart: probe.version } : {}),

@@ -44,6 +44,15 @@ export const WorkflowMeta = z.object({
 });
 export type WorkflowMeta = z.infer<typeof WorkflowMeta>;
 
+export const AgentValidation = z.object({
+  version: z.string(),
+  ok: z.boolean(),
+  checkedAt: z.string(),
+  detail: z.string().optional(),
+  previous: z.string().optional(),
+});
+export type AgentValidation = z.infer<typeof AgentValidation>;
+
 export interface StoreChange {
   entity: SyncEntity;
   op: 'upsert' | 'tombstone';
@@ -452,6 +461,25 @@ export class WorkflowStore {
       const deleted = (await readJson(delFile, z.array(z.string()))) ?? [];
       await writeJsonAtomic(delFile, [...deleted, ...ids].slice(-5000));
       return ids.length;
+    });
+  }
+
+  // ───────────── Agent versions validated for isolation (local only) ─────────────
+
+  async agentValidation(agentId: string): Promise<AgentValidation | undefined> {
+    const all = await readJson(
+      path.join(this.home, 'workflows', 'agent-validation.json'),
+      z.record(z.string(), AgentValidation),
+    );
+    return all?.[agentId];
+  }
+
+  setAgentValidation(agentId: string, v: AgentValidation): Promise<void> {
+    return this.locked(async () => {
+      const file = path.join(this.home, 'workflows', 'agent-validation.json');
+      const all = (await readJson(file, z.record(z.string(), AgentValidation))) ?? {};
+      all[agentId] = v;
+      await writeJsonAtomic(file, all);
     });
   }
 

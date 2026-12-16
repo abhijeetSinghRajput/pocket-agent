@@ -175,11 +175,17 @@ export function claudeWorkflowAdapter(opts: {
         });
         const account =
           typeof q.accountInfo === 'function' ? await q.accountInfo().catch(() => undefined) : undefined;
+        const init =
+          typeof q.initializationResult === 'function'
+            ? await q.initializationResult().catch(() => undefined)
+            : undefined;
+        const version = (init as { claude_code_version?: string } | undefined)?.claude_code_version;
         const models =
           typeof q.supportedModels === 'function' ? await q.supportedModels().catch(() => []) : [];
         const auth = claudeAuthDecision(account);
         return {
           installed: true,
+          ...(version ? { version } : {}),
           signedIn: account ? 'yes' : 'unknown',
           authMethod: auth.method,
           ...(models.length ? { models: models.map((m) => m.value) } : {}),
@@ -195,6 +201,60 @@ export function claudeWorkflowAdapter(opts: {
           reason: 'agent_unavailable',
           detail: (err as Error).message.slice(0, 300),
         };
+      } finally {
+        clearTimeout(timer);
+        abort.abort();
+        helper.release();
+      }
+    },
+
+    async revalidate(): Promise<{ ok: boolean; detail?: string }> {
+      // The same isolated options a run gets, with no servers of ours: whatever MCP server shows up
+      // (user servers, claude.ai connectors, plugins) would reach a scheduled run too.
+      const abort = new AbortController();
+      const helper = helperSessionId();
+      const never: AsyncIterable<SDKUserMessage> = {
+        [Symbol.asyncIterator]: () => ({
+          next: () =>
+            new Promise((r) =>
+              abort.signal.addEventListener('abort', () => r({ done: true, value: undefined }), {
+                once: true,
+              }),
+            ),
+        }),
+      };
+      const timer = setTimeout(() => abort.abort(), 30_000);
+      try {
+        const q = opts.query({
+          prompt: never,
+          options: isolatedOptions(
+            {
+              runId: 'revalidate',
+              stepId: 'revalidate',
+              projectPath: opts.cwd ?? process.cwd(),
+              prompt: '',
+              systemPrompt: '',
+              mcpServers: [],
+              allowedServers: [],
+            },
+            abort,
+            helper.id,
+          ) as never,
+        });
+        if (typeof q.mcpServerStatus !== 'function')
+          return { ok: false, detail: 'This Claude Code version cannot report its MCP servers.' };
+        const servers = await q.mcpServerStatus();
+        if (servers.length)
+          return {
+            ok: false,
+            detail: `Visible with isolation on: ${servers
+              .map((s) => s.name)
+              .slice(0, 5)
+              .join(', ')}`,
+          };
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, detail: (err as Error).message.slice(0, 300) };
       } finally {
         clearTimeout(timer);
         abort.abort();

@@ -32,3 +32,4 @@ export * from './connect-flow.js';
 export * from './reply-draft.js';
 export * from './stream-text.js';
 export * from './pip.js';
+export * from './workflows.js';

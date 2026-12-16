@@ -1,0 +1,344 @@
+import {
+  OPEN_DRAFT_STATUSES,
+  TERMINAL_RUN_STATUSES,
+  type DraftStatus,
+  type RevisionStatus,
+  type RunStatus,
+  type WorkflowDefinition,
+  type WorkflowDraftView,
+} from '@pocket-agent/protocol';
+import { clockTime, timeAgo } from './format.js';
+
+/**
+ * Workflow screens' shared logic (docs/workflow-scheduler-plan.md §3.1, §5.3, §5.6). Web and mobile
+ * draw these; they never decide anything themselves: the PC does, and the cloud copy shows it.
+ */
+
+// ───────────── API shapes (apps/api/src/workflows/routes.ts) ─────────────
+
+export interface WorkflowDevice {
+  deviceId: string;
+  name: string;
+  online: boolean;
+  removed: boolean;
+  lastSeenAt: string | null;
+  lastSyncedAt: string | null;
+  supportsWorkflows: boolean;
+}
+
+export interface WorkflowListItem {
+  workflowId: string;
+  deviceId: string;
+  name: string;
+  enabled: boolean;
+  activeRev: number | null;
+  eligibleRev: number | null;
+  headRev: number | null;
+  agentId: string;
+  nextRunAt: string | null;
+  lastRunAt: string | null;
+  lastRunStatus: string | null;
+  updatedAt: string | null;
+  syncedAt: string | null;
+}
+
+export interface WorkflowListResponse {
+  devices: WorkflowDevice[];
+  workflows: WorkflowListItem[];
+  openDrafts: number;
+  pendingAsks: number;
+}
+
+export interface RevisionView {
+  rev: number;
+  hash: string;
+  policyHash: string;
+  origin: { kind: 'draft'; draftId: string; draftVersion: number } | { kind: 'pc' };
+  createdAt: string | null;
+  definition: WorkflowDefinition;
+  state: {
+    status: RevisionStatus;
+    changedAt: string | null;
+    changedBy: { userId: string } | null;
+    reason: string | null;
+    supersededByRev: number | null;
+    approval: { revHash: string; policyHash: string; approvedAt: string } | null;
+  } | null;
+}
+
+export interface WorkflowDetailResponse {
+  device: WorkflowDevice | undefined;
+  workflow: WorkflowListItem;
+  revisions: RevisionView[];
+  drafts: WorkflowDraftView[];
+}
+
+export interface RunView {
+  runId: string;
+  rev: number;
+  revHash: string;
+  trigger: { kind: string; scheduledFor?: string; catchUp?: boolean };
+  status: string;
+  failureCode: string | null;
+  failureDetail: string | null;
+  startedAt: string | null;
+  endedAt: string | null;
+  agent: { id: string; model?: string; versionAtStart?: string; authMethod?: string } | null;
+  usage: { inputTokens?: number; outputTokens?: number; costUsd?: number } | null;
+  truncated: boolean;
+  syncedAt: string | null;
+}
+
+export interface RunDetailResponse {
+  device: WorkflowDevice | undefined;
+  run: RunView & { workflowId: string; workflowName: string };
+  steps: Array<{
+    stepId: string;
+    attempt: number;
+    kind: string;
+    status: string;
+    startedAt: string | null;
+    endedAt: string | null;
+    output: unknown;
+    finalText: string | null;
+    failureCode: string | null;
+    failureDetail: string | null;
+  }>;
+  logs: Array<{ seq: number; at: string | null; kind: string; data: Record<string, unknown> }>;
+}
+
+export interface WorkflowAskView {
+  askId: string;
+  deviceId: string;
+  runId: string;
+  workflowId: string;
+  workflowName: string;
+  stepId: string | null;
+  kind: 'step' | 'tool' | string;
+  tool: string | null;
+  message: string;
+  status: string;
+  decision: string | null;
+  createdAt: string | null;
+  expiresAt: string | null;
+}
+
+// ───────────── Freshness (plan §5.3) ─────────────
+
+export const NEEDS_PC_ONLINE = 'Needs your PC online';
+
+/** "PC online" / "PC offline since 14:02" and "Last synced 14:01" for every workflow screen. */
+export function freshness(
+  device: WorkflowDevice | undefined,
+  now: number = Date.now(),
+): { pc: string; synced: string; online: boolean } {
+  if (!device) return { pc: 'PC unknown', synced: 'Never synced', online: false };
+  const pc = device.removed
+    ? 'PC removed'
+    : device.online
+      ? 'PC online'
+      : device.lastSeenAt
+        ? `PC offline since ${sinceText(device.lastSeenAt, now)}`
+        : 'PC offline';
+  const synced = device.lastSyncedAt ? `Last synced ${sinceText(device.lastSyncedAt, now)}` : 'Never synced';
+  return { pc, synced, online: device.online && !device.removed };
+}
+
+function sinceText(iso: string, now: number): string {
+  const ms = now - new Date(iso).getTime();
+  return ms < 24 * 60 * 60 * 1000 ? clockTime(iso) : timeAgo(iso, now);
+}
+
+// ───────────── Runs ─────────────
+
+const RUN_LABELS: Record<string, string> = {
+  scheduled: 'Scheduled',
+  preflight: 'Starting',
+  running: 'Running',
+  waiting_approval: 'Waiting for your approval',
+  retry_wait: 'Waiting to retry',
+  succeeded: 'Succeeded',
+  failed: 'Failed',
+  cancelled: 'Cancelled',
+  timed_out: 'Timed out',
+  blocked: 'Blocked',
+};
+
+const FAILURE_TEXT: Record<string, string> = {
+  auth_method_unsupported:
+    'The agent’s sign-in can’t be used for scheduled runs (needs an API key or cloud provider).',
+  auth_expired: 'Sign in to the agent again on your PC.',
+  agent_not_installed: 'The agent is not installed on your PC.',
+  isolation_unsupported: 'This agent can’t run unattended yet.',
+  isolation_violation: 'The agent could see more than this workflow allows, so the run was stopped.',
+  model_unavailable: 'The chosen model is not available.',
+  quota_exhausted: 'The agent’s usage limit was reached.',
+  workflows_disabled: 'Scheduled workflows are turned off on your PC.',
+  path_not_allowed: 'A folder of this workflow is not allowed on your PC.',
+  approval_mismatch: 'The approved revision changed on the PC; the workflow was turned off.',
+  not_approved: 'No approved revision yet.',
+  approval_timeout: 'Nobody approved in time.',
+  policy_denied: 'Declined.',
+  timeout: 'It took too long.',
+  agent_crashed: 'The agent stopped before finishing.',
+  no_result: 'The agent did not report a result.',
+  interrupted: 'Your PC restarted during the run.',
+  daily_cap: 'The daily run limit was reached.',
+};
+
+export function failureText(code: string | null | undefined): string | null {
+  if (!code) return null;
+  return FAILURE_TEXT[code] ?? code.replace(/_/g, ' ');
+}
+
+/**
+ * What a run's status says on screen. A run that was still going when the PC went offline is
+ * never shown as running now (plan §5.3).
+ */
+export function runStatusText(status: string, online: boolean): string {
+  if (!TERMINAL_RUN_STATUSES.has(status as RunStatus) && !online)
+    return `${RUN_LABELS[status] ?? status} when last synced`;
+  return RUN_LABELS[status] ?? status;
+}
+
+// ───────────── Revisions (D6) ─────────────
+
+export interface RevisionActions {
+  approve: boolean;
+  reject: boolean;
+  discard: boolean;
+  restore: boolean;
+  /** Why the actions are off (offline), if they are. */
+  disabledReason: string | null;
+}
+
+/** Which decisions a revision offers. Only the eligible revision can be approved (§3.1). */
+export function revisionActions(
+  rev: RevisionView,
+  workflow: WorkflowListItem,
+  online: boolean,
+): RevisionActions {
+  const status = rev.state?.status;
+  const eligible = workflow.eligibleRev === rev.rev;
+  const newer = workflow.activeRev === null || rev.rev > workflow.activeRev;
+  const can = {
+    approve: eligible && status === 'pending',
+    reject: eligible && status === 'pending',
+    discard: eligible && status === 'pending',
+    restore: newer && (status === 'rejected' || status === 'discarded'),
+  };
+  if (!online)
+    return {
+      approve: false,
+      reject: false,
+      discard: false,
+      restore: false,
+      disabledReason: Object.values(can).some(Boolean) ? NEEDS_PC_ONLINE : null,
+    };
+  return { ...can, disabledReason: null };
+}
+
+export const REVISION_STATUS_TEXT: Record<RevisionStatus, string> = {
+  pending: 'Waiting for approval',
+  active: 'Active',
+  previous: 'Previously active',
+  rejected: 'Rejected',
+  discarded: 'Discarded',
+  superseded: 'Superseded',
+};
+
+/**
+ * The approval screen's warning: the eligible revision may carry changes from revisions the user
+ * rejected or discarded (a draft builds on the head). Plan §3.1 "Lineage note".
+ */
+export function rejectedLineageWarning(revisions: RevisionView[], workflow: WorkflowListItem): string | null {
+  const eligible = workflow.eligibleRev;
+  if (eligible === null) return null;
+  const between = revisions
+    .filter((r) => r.rev < eligible && (workflow.activeRev === null || r.rev > workflow.activeRev))
+    .filter((r) => r.state?.status === 'rejected' || r.state?.status === 'discarded')
+    .map((r) => r.rev)
+    .sort((a, b) => a - b);
+  if (!between.length) return null;
+  const list = between.map((n) => `revision ${n}`).join(', ');
+  return `May include changes from ${list}, which you ${between.length > 1 ? 'rejected or discarded' : 'rejected or discarded'}. Check the changes against the active revision.`;
+}
+
+/** Top-level differences between two definitions (for the approval screen's diff). */
+export function definitionChanges(
+  from: WorkflowDefinition | null,
+  to: WorkflowDefinition,
+): Array<{ field: string; before: string; after: string }> {
+  const fields = Object.keys(to) as Array<keyof WorkflowDefinition>;
+  const out: Array<{ field: string; before: string; after: string }> = [];
+  for (const f of fields) {
+    const before = from ? JSON.stringify(from[f], null, 2) : '';
+    const after = JSON.stringify(to[f], null, 2);
+    if (before !== after) out.push({ field: f, before, after });
+  }
+  return out;
+}
+
+// ───────────── Drafts (D4) ─────────────
+
+export const DRAFT_STATUS_TEXT: Record<DraftStatus, string> = {
+  pending: 'Pending: waiting for your PC',
+  claimed: 'Being checked by your PC',
+  accepted: 'Accepted: approve the new revision',
+  rejected: 'Rejected: fix the errors',
+  conflict: 'Conflict: a newer revision exists',
+  withdrawn: 'Discarded',
+  superseded: 'Replaced by a newer draft',
+  orphaned: 'Workflow deleted on the PC',
+};
+
+export const isOpenDraft = (d: { status: DraftStatus }) => OPEN_DRAFT_STATUSES.has(d.status);
+
+/** A new draft for an edit (draft ids come from the app so saving is idempotent). */
+export function newDraftRequest(input: {
+  deviceId: string;
+  workflowId: string | null;
+  base: { rev: number; hash: string } | null;
+  definition: WorkflowDefinition;
+}) {
+  return {
+    draftId: globalThis.crypto.randomUUID(),
+    deviceId: input.deviceId,
+    workflowId: input.workflowId,
+    baseRev: input.base?.rev ?? null,
+    baseRevHash: input.base?.hash ?? null,
+    body: { definition: input.definition },
+  };
+}
+
+/** The draft errors of one field (for showing them on the field). */
+export function draftErrorsFor(draft: WorkflowDraftView, fieldPrefix: string): string[] {
+  return (draft.result?.errors ?? [])
+    .filter((e) => e.path === fieldPrefix || e.path.startsWith(`${fieldPrefix}.`))
+    .map((e) => e.message);
+}
+
+/** A default definition for "New workflow" (deterministic steps only; the user edits it). */
+export function blankDefinition(
+  agentId: WorkflowDefinition['agent']['id'] = 'claude-code',
+): WorkflowDefinition {
+  return {
+    name: 'New workflow',
+    agent: { id: agentId, continuity: 'fresh' },
+    trigger: {
+      kind: 'cron',
+      expr: '0 9 * * *',
+      tz: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+    },
+    catchUp: 'skip',
+    overlap: 'skip',
+    instructions: '',
+    skills: [],
+    steps: [{ kind: 'notify', id: 'hello', title: 'Workflow ran', body: 'It works.' }],
+    policy: { paths: [], tools: [], commands: [], onAskTimeout: 'deny', askTimeoutMin: 10 },
+    retry: { maxAttempts: 0, backoffMin: 5, retryOn: [] },
+    limits: { runTimeoutMin: 30, stepTimeoutMin: 10, maxRunsPerDay: 24 },
+    notify: { onSuccess: false, onFailure: true },
+    memory: { keepLastRuns: 20, passPreviousResult: false },
+  };
+}

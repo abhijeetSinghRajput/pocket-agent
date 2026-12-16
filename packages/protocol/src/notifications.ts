@@ -43,11 +43,31 @@ export const NOTIFICATION_CATEGORIES = {
     /** Shown in the app's notification list only: never pushed (owner decision, Milestone 4). */
     inAppOnly: true,
   },
+  workflow_failed: {
+    priority: 'high',
+    defaultEnabled: true,
+    label: 'Workflow failed',
+    description: 'A scheduled workflow failed, was blocked or timed out on one of your PCs.',
+    /** Not in the settings screen (apps before the scheduler know only the original five). */
+    alwaysOn: true,
+  },
+  workflow_update: {
+    priority: 'normal',
+    defaultEnabled: true,
+    label: 'Workflow messages',
+    description: 'A scheduled workflow sent a message or finished (when it is set to tell you).',
+    /** Each workflow decides what it tells; not switched in the settings screen. */
+    alwaysOn: true,
+  },
 } as const;
 
 /** Whether a category is never pushed (only listed in the app). */
 export const isInAppOnly = (category: string): boolean =>
   Boolean((NOTIFICATION_CATEGORIES as Record<string, { inAppOnly?: boolean }>)[category]?.inAppOnly);
+
+/** Whether a category is always on (pushed, but not switchable in the settings screen). */
+export const isAlwaysOn = (category: string): boolean =>
+  Boolean((NOTIFICATION_CATEGORIES as Record<string, { alwaysOn?: boolean }>)[category]?.alwaysOn);
 
 export type NotificationCategory = keyof typeof NOTIFICATION_CATEGORIES;
 export const NotificationCategory = z.enum(

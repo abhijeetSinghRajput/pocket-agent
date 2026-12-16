@@ -63,18 +63,20 @@ enum ActorType {
 }
 
 model User {
-  id           String   @id @default(uuid(7)) @db.Uuid
-  name         String
+  id                           String   @id @default(uuid(7)) @db.Uuid
+  name                         String
   /// Stored lower-cased; uniqueness is case-insensitive by construction.
-  email        String   @unique
+  email                        String   @unique
   /// Null for accounts that only sign in with Google.
-  passwordHash String?
+  passwordHash                 String?
   /// Firebase Auth user id of the linked Google account.
-  googleUid    String?  @unique
+  googleUid                    String?  @unique
   /// Google profile photo (https), shown as the avatar.
-  avatarUrl    String?
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  avatarUrl                    String?
+  createdAt                    DateTime @default(now())
+  updatedAt                    DateTime @updatedAt
+  /// Days the cloud keeps workflow run history, logs and outputs (D5; the PC keeps its own copy).
+  workflowHistoryRetentionDays Int      @default(90)
 
   authSessions         AuthSession[]
   pairingCodes         PairingCode[]
@@ -88,6 +90,10 @@ model User {
   attachments          Attachment[]
   pushSubscriptions    PushSubscription[]
   auditLogs            AuditLog[]
+  workflows            Workflow[]
+  workflowDrafts       WorkflowDraft[]
+  workflowAsks         WorkflowAsk[]
+  skillBlobs           SkillBlob[]
 
   @@map("users")
 }
@@ -195,17 +201,23 @@ model Device {
   integrationKey           Json?
   integrationKeyVerifiedAt DateTime?
   integrationKeyVerifiedBy String?      @db.Uuid
+  /// Workflow sync (docs/workflow-scheduler-plan.md §5.2): the highest sync seq applied, and when.
+  workflowSyncSeq          Int          @default(0)
+  workflowsSyncedAt        DateTime?
   lastHeartbeatAt          DateTime?
   revokedAt                DateTime?
   createdAt                DateTime     @default(now())
   updatedAt                DateTime     @updatedAt
 
-  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
-  sessions  AgentSession[]
-  events    AgentEvent[]
-  approvals Approval[]
-  commands  Command[]
-  icons     IntegrationIcon[]
+  user           User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sessions       AgentSession[]
+  events         AgentEvent[]
+  approvals      Approval[]
+  commands       Command[]
+  icons          IntegrationIcon[]
+  workflows      Workflow[]
+  workflowDrafts WorkflowDraft[]
+  workflowAsks   WorkflowAsk[]
 
   @@index([userId])
   @@map("devices")
@@ -255,14 +267,14 @@ model AgentSession {
   inputTokens       BigInt      @default(0)
   outputTokens      BigInt      @default(0)
 
-  device    Device       @relation(fields: [deviceId], references: [id], onDelete: Cascade)
-  events    AgentEvent[]
-  commands  Command[]
-  approvals Approval[]
-  chatMessages ChatMessage[]
-  chatTurns ChatTurn[]
+  device             Device              @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  events             AgentEvent[]
+  commands           Command[]
+  approvals          Approval[]
+  chatMessages       ChatMessage[]
+  chatTurns          ChatTurn[]
   chatProjectionWork ChatProjectionWork?
-  chatTimeline ChatTimelineEntry[]
+  chatTimeline       ChatTimelineEntry[]
 
   /// Reconnects must not create duplicate sessions.
   @@unique([deviceId, externalSessionId])
@@ -273,21 +285,21 @@ model AgentSession {
 /// Append-only activity log of agent events. eventId is the protocol dedupe key.
 /// Retention: payloads older than 30 days are pruned (job added in M3).
 model AgentEvent {
-  id        String   @id @default(uuid(7)) @db.Uuid
-  eventId   String   @unique @db.Uuid
-  deviceId  String   @db.Uuid
-  sessionId String?  @db.Uuid
-  eventType String
-  payload   Json
-  createdAt DateTime @default(now())
+  id           String    @id @default(uuid(7)) @db.Uuid
+  eventId      String    @unique @db.Uuid
+  deviceId     String    @db.Uuid
+  sessionId    String?   @db.Uuid
+  eventType    String
+  payload      Json
+  createdAt    DateTime  @default(now())
   chatSequence BigInt?
   chatQueuedAt DateTime?
 
-  device  Device        @relation(fields: [deviceId], references: [id], onDelete: Cascade)
-  session AgentSession? @relation(fields: [sessionId], references: [id], onDelete: Cascade)
-  projectedMessage ChatMessage?
-  projectedTurn ChatTurn?
-  projectedTurnEvent ChatTurnEvent?
+  device                 Device             @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  session                AgentSession?      @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  projectedMessage       ChatMessage?
+  projectedTurn          ChatTurn?
+  projectedTurnEvent     ChatTurnEvent?
   projectedTimelineEntry ChatTimelineEntry?
 
   @@index([sessionId, createdAt])
@@ -319,16 +331,16 @@ model ChatMessage {
 
 /// A turn starts at a stored prompt or an explicit transition to Running.
 model ChatTurn {
-  id           String   @id @db.Uuid
-  sessionId    String   @db.Uuid
-  startedAt    DateTime
-  endedAt      DateTime?
-  status       String
-  toolCount    Int
-  readCount    Int
-  writeCount   Int
-  commandCount Int
-  failedCount  Int
+  id            String    @id @db.Uuid
+  sessionId     String    @db.Uuid
+  startedAt     DateTime
+  endedAt       DateTime?
+  status        String
+  toolCount     Int
+  readCount     Int
+  writeCount    Int
+  commandCount  Int
+  failedCount   Int
   detailVersion String?
 
   source   AgentEvent      @relation(fields: [id], references: [id], onDelete: Cascade)
@@ -355,14 +367,14 @@ model ChatTurnEvent {
 
 /// One durable, coalesced replay request per session. Revision fences stale worker results.
 model ChatProjectionWork {
-  sessionId   String   @id @db.Uuid
-  revision    BigInt   @default(1)
-  pending     Boolean  @default(true)
-  availableAt DateTime @default(now())
-  failures    Int      @default(0)
-  appliedRevision BigInt @default(0)
-  fullReplay Boolean @default(true)
-  timelineReady Boolean @default(false)
+  sessionId       String   @id @db.Uuid
+  revision        BigInt   @default(1)
+  pending         Boolean  @default(true)
+  availableAt     DateTime @default(now())
+  failures        Int      @default(0)
+  appliedRevision BigInt   @default(0)
+  fullReplay      Boolean  @default(true)
+  timelineReady   Boolean  @default(false)
 
   session AgentSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
 
@@ -555,4 +567,205 @@ model AuditLog {
   @@index([userId, createdAt])
   @@index([targetType, targetId])
   @@map("audit_logs")
+}
+
+// ───────────── Workflow scheduler (docs/workflow-scheduler-plan.md) ─────────────
+// The PC owns execution and is the only writer of these tables (through workflow.sync), except
+// WorkflowDraft (proposals written by the apps) and WorkflowAsk (the user's decisions).
+
+model Workflow {
+  /// The PC's workflow id.
+  id            String    @id @db.Uuid
+  userId        String    @db.Uuid
+  deviceId      String    @db.Uuid
+  name          String
+  enabled       Boolean   @default(false)
+  activeRev     Int?
+  eligibleRev   Int?
+  headRev       Int?
+  agentId       String
+  nextRunAt     DateTime?
+  lastRunAt     DateTime?
+  lastRunStatus String?
+  pcUpdatedAt   DateTime
+  syncedAt      DateTime  @default(now())
+
+  user      User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  device    Device             @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  revisions WorkflowRevision[]
+  states    RevisionState[]
+  runs      WorkflowRun[]
+
+  @@index([userId, deviceId])
+  @@map("workflows")
+}
+
+/// Immutable once synced: a different hash for the same (workflowId, rev) is refused.
+model WorkflowRevision {
+  workflowId String   @db.Uuid
+  rev        Int
+  hash       String
+  policyHash String
+  origin     Json
+  definition Json
+  createdAt  DateTime
+
+  workflow Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+
+  @@id([workflowId, rev])
+  @@map("workflow_revisions")
+}
+
+/// Changeable revision metadata (pending/active/previous/rejected/discarded/superseded, approval).
+model RevisionState {
+  workflowId      String   @db.Uuid
+  rev             Int
+  status          String
+  changedAt       DateTime
+  changedBy       Json?
+  reason          String?
+  supersededByRev Int?
+  approval        Json?
+
+  workflow Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+
+  @@id([workflowId, rev])
+  @@map("workflow_revision_states")
+}
+
+/// Content-addressed skill files (synced by the PC).
+model SkillBlob {
+  userId    String   @db.Uuid
+  sha256    String
+  name      String
+  files     Json
+  size      Int
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, sha256])
+  @@map("workflow_skill_blobs")
+}
+
+model WorkflowRun {
+  /// The PC's run id.
+  id            String    @id @db.Uuid
+  workflowId    String    @db.Uuid
+  rev           Int
+  revHash       String
+  trigger       Json
+  status        String
+  failureCode   String?
+  failureDetail String?
+  startedAt     DateTime
+  endedAt       DateTime?
+  agent         Json?
+  usage         Json?
+  truncated     Boolean   @default(false)
+  /// Bytes of log data kept in the cloud for this run (capped; the PC keeps the full copy).
+  logBytes      Int       @default(0)
+  syncedAt      DateTime  @default(now())
+
+  workflow Workflow          @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  steps    WorkflowRunStep[]
+  logs     WorkflowRunLog[]
+
+  @@index([workflowId, startedAt])
+  @@index([startedAt])
+  @@map("workflow_runs")
+}
+
+model WorkflowRunStep {
+  runId         String    @db.Uuid
+  stepId        String
+  attempt       Int
+  kind          String
+  status        String
+  startedAt     DateTime
+  endedAt       DateTime?
+  output        Json?
+  finalText     String?
+  failureCode   String?
+  failureDetail String?
+  usage         Json?
+
+  run WorkflowRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@id([runId, stepId, attempt])
+  @@map("workflow_run_steps")
+}
+
+model WorkflowRunLog {
+  runId String   @db.Uuid
+  seq   Int
+  at    DateTime
+  kind  String
+  data  Json
+
+  run WorkflowRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@id([runId, seq])
+  @@map("workflow_run_logs")
+}
+
+/// An edit proposed by an app (D4). Only the PC turns it into a revision.
+model WorkflowDraft {
+  /// Made by the app, so creating a draft is idempotent.
+  id              String    @id @db.Uuid
+  userId          String    @db.Uuid
+  deviceId        String    @db.Uuid
+  /// Null for a new workflow (the PC assigns the id when it accepts the draft).
+  workflowId      String?   @db.Uuid
+  baseRev         Int?
+  baseRevHash     String?
+  body            Json
+  version         Int       @default(1)
+  status          String    @default("pending")
+  claimToken      String?
+  leaseUntil      DateTime?
+  result          Json?
+  supersededBy    String?   @db.Uuid
+  authorSessionId String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  submittedAt     DateTime  @default(now())
+  resolvedAt      DateTime?
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  device Device @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@index([deviceId, status, submittedAt])
+  @@index([workflowId, status])
+  @@map("workflow_drafts")
+}
+
+/// A run asking the user (approval step or an `ask` tool call). Never holds tool arguments.
+model WorkflowAsk {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  userId       String    @db.Uuid
+  deviceId     String    @db.Uuid
+  /// The PC's request id.
+  requestId    String    @db.Uuid
+  runId        String    @db.Uuid
+  workflowId   String    @db.Uuid
+  workflowName String
+  stepId       String?
+  kind         String
+  tool         String?
+  message      String
+  /// Pending | Approved | Denied | Expired | Cancelled
+  status       String    @default("Pending")
+  decision     String?
+  decidedBy    String?   @db.Uuid
+  createdAt    DateTime  @default(now())
+  expiresAt    DateTime
+  decidedAt    DateTime?
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  device Device @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@unique([deviceId, requestId])
+  @@index([userId, status])
+  @@map("workflow_asks")
 }

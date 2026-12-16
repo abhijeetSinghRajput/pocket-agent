@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  isAlwaysOn,
   isInAppOnly,
   NOTIFICATION_CATEGORIES,
   NotificationSettingsDto,
@@ -8,8 +9,8 @@ import {
 import { z } from 'zod';
 
 describe('notification settings categories', () => {
-  it('are exactly the categories that are not in-app only', () => {
-    const expected = Object.keys(NOTIFICATION_CATEGORIES).filter((c) => !isInAppOnly(c));
+  it('are exactly the categories that are neither in-app only nor always on', () => {
+    const expected = Object.keys(NOTIFICATION_CATEGORIES).filter((c) => !isInAppOnly(c) && !isAlwaysOn(c));
     expect([...SETTINGS_CATEGORIES].sort()).toEqual(expected.sort());
     expect(isInAppOnly('integration_changed')).toBe(true);
   });

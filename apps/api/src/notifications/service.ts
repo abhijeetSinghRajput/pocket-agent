@@ -9,6 +9,7 @@ import {
   type NotificationSettingsDto,
   type QuietHours,
   type SettingsCategory,
+  isAlwaysOn,
   isInAppOnly,
 } from '@pocket-agent/protocol';
 import type { AppContext } from '../context.js';
@@ -63,7 +64,7 @@ export async function loadSettings(ctx: NotifyServices, userId: string): Promise
   ]);
   const categories = Object.fromEntries(
     (Object.keys(NOTIFICATION_CATEGORIES) as NotificationCategory[])
-      .filter((c) => !isInAppOnly(c))
+      .filter((c) => !isInAppOnly(c) && !isAlwaysOn(c))
       .map((c) => [
         c,
         prefs.find((p) => p.category === c)?.enabled ?? NOTIFICATION_CATEGORIES[c].defaultEnabled,
@@ -87,6 +88,7 @@ export async function notify(ctx: NotifyServices, input: NotifyInput): Promise<N
   if (
     input.category !== 'test' &&
     !isInAppOnly(input.category) &&
+    !isAlwaysOn(input.category) &&
     !settings.categories[input.category as SettingsCategory]
   )
     return null;

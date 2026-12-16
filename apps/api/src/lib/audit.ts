@@ -38,14 +38,20 @@ export type AuditAction =
   | 'integration.key_verified'
   | 'integration.key_rejected'
   | 'integration.setup_completed'
-  | 'integration.default_changed';
+  | 'integration.default_changed'
+  // Workflow scheduler: ids, ops and outcomes only, never workflow content.
+  | 'workflow.request'
+  | 'workflow.draft_saved'
+  | 'workflow.draft_discarded'
+  | 'workflow.draft_resolved'
+  | 'workflow.ask_decided';
 
 export interface AuditEntry {
   userId: string;
   actorType: 'user' | 'device' | 'system';
   actorId?: string | null;
   action: AuditAction;
-  targetType: 'user' | 'device' | 'pairing_code' | 'command' | 'approval';
+  targetType: 'user' | 'device' | 'pairing_code' | 'command' | 'approval' | 'workflow' | 'workflow_draft';
   targetId?: string | null;
   metadata?: Prisma.InputJsonValue;
   ip?: string | null;

@@ -173,6 +173,20 @@ export class WorkflowStore {
     return r;
   }
 
+  /** The revision a draft (draftId, version) already produced, if any (plan §5.6 step 7). */
+  async revisionFromDraft(
+    draftId: string,
+    version: number,
+    workflowId: string | null,
+  ): Promise<WorkflowRevision | undefined> {
+    const ids = workflowId ? [workflowId] : await this.listIds();
+    for (const id of ids)
+      for (const r of await this.revisions(id).catch(() => []))
+        if (r.origin.kind === 'draft' && r.origin.draftId === draftId && r.origin.draftVersion === version)
+          return r;
+    return undefined;
+  }
+
   async states(id: string): Promise<RevisionState[]> {
     return (await readJson(path.join(this.wfDir(id), 'states.json'), z.array(RevisionState))) ?? [];
   }

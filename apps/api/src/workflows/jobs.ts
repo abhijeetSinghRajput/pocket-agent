@@ -1,0 +1,79 @@
+import { createEvent } from '@pocket-agent/protocol';
+import type { FastifyInstance } from 'fastify';
+import type { AppContext } from '../context.js';
+import { notifyUser, type Bus } from '../realtime/bus.js';
+import { releaseExpiredClaims } from './service.js';
+
+/**
+ * Workflow housekeeping: draft claims whose lease ran out go back to `pending`; run approvals past
+ * their expiry close; cloud run history past each user's retention is deleted (D5: the PC keeps its
+ * own copy, and definitions, revisions and skills are never pruned here).
+ */
+
+const LEASE_EVERY_MS = 15_000;
+const RETENTION_EVERY_MS = 6 * 60 * 60 * 1000;
+
+export async function expireAsks(ctx: AppContext & { bus: Bus }): Promise<number> {
+  const due = await ctx.prisma.workflowAsk.findMany({
+    where: { status: 'Pending', expiresAt: { lt: ctx.now() } },
+    select: { id: true, userId: true },
+    take: 500,
+  });
+  for (const a of due) {
+    const r = await ctx.prisma.workflowAsk.updateMany({
+      where: { id: a.id, status: 'Pending' },
+      data: { status: 'Expired' },
+    });
+    if (r.count) await notifyUser(ctx.bus, a.userId, createEvent('workflow.ask.changed', { askId: a.id }));
+  }
+  return due.length;
+}
+
+/** Deletes runs (with their steps and logs) older than each user's retention. */
+export async function pruneWorkflowHistory(ctx: AppContext): Promise<number> {
+  const users = await ctx.prisma.user.findMany({
+    where: { workflows: { some: {} } },
+    select: { id: true, workflowHistoryRetentionDays: true },
+  });
+  let total = 0;
+  for (const u of users) {
+    const cutoff = new Date(ctx.now().getTime() - u.workflowHistoryRetentionDays * 86_400_000);
+    const r = await ctx.prisma.workflowRun.deleteMany({
+      where: { workflow: { userId: u.id }, startedAt: { lt: cutoff } },
+    });
+    total += r.count;
+  }
+  // Drafts that are finished (accepted, withdrawn, superseded) follow the same retention; open
+  // drafts are never removed automatically (plan §5.6).
+  for (const u of users) {
+    const cutoff = new Date(ctx.now().getTime() - u.workflowHistoryRetentionDays * 86_400_000);
+    await ctx.prisma.workflowDraft.deleteMany({
+      where: {
+        userId: u.id,
+        status: { in: ['accepted', 'withdrawn', 'superseded'] },
+        resolvedAt: { lt: cutoff },
+      },
+    });
+  }
+  return total;
+}
+
+export async function workflowJobs(app: FastifyInstance, ctx: AppContext & { bus: Bus }): Promise<void> {
+  const leases = setInterval(() => {
+    void releaseExpiredClaims(ctx).catch((err: unknown) =>
+      app.log.warn({ err }, 'draft lease release failed'),
+    );
+    void expireAsks(ctx).catch((err: unknown) => app.log.warn({ err }, 'workflow ask expiry failed'));
+  }, LEASE_EVERY_MS);
+  const prune = () =>
+    pruneWorkflowHistory(ctx)
+      .then((n) => n && app.log.info({ deleted: n }, 'pruned old workflow runs'))
+      .catch((err: unknown) => app.log.warn({ err }, 'workflow retention failed'));
+  const first = setTimeout(prune, 90_000);
+  const timer = setInterval(prune, RETENTION_EVERY_MS);
+  app.addHook('onClose', async () => {
+    clearInterval(leases);
+    clearTimeout(first);
+    clearInterval(timer);
+  });
+}

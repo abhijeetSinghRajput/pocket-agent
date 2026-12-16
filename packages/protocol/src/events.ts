@@ -12,6 +12,26 @@ import { defineEvent } from './envelope.js';
 import { ShellChunk, ShellInfo, ShellReadRequest, ShellReadResultPayload } from './shells.js';
 import { SUBAGENT_EVENTS_MAX, SUBAGENTS_MAX, SubagentEvent, SubagentInfo } from './subagents.js';
 import {
+  WorkflowAskAckPayload,
+  WorkflowAskChangedPayload,
+  WorkflowAskClosedPayload,
+  WorkflowAskDecisionPayload,
+  WorkflowAskPayload,
+  WorkflowDraftChangedPayload,
+  WorkflowDraftClaimPayload,
+  WorkflowDraftContentPayload,
+  WorkflowDraftsPendingPayload,
+  WorkflowNotifyPayload,
+  WorkflowRequestPayload,
+  WorkflowResponsePayload,
+  WorkflowRunProgressPayload,
+  WorkflowSyncAckPayload,
+  WorkflowSyncedPayload,
+  WorkflowSyncPayload,
+  WorkflowSyncResyncPayload,
+  WorkflowSyncStatePayload,
+} from './workflows.js';
+import {
   AgentStatus,
   ApprovalStatus,
   CommandStatus,
@@ -414,6 +434,22 @@ export const ShellStopped = defineEvent(
   z.object({ requestId: z.uuid(), stopped: z.boolean(), error: z.string().max(100).optional() }),
 );
 
+// Workflow scheduler (docs/workflow-scheduler-plan.md): PC → cloud.
+/** Store changes, numbered; the cloud applies them in order and acknowledges the highest seq. */
+export const WorkflowSync = defineEvent('workflow.sync', WorkflowSyncPayload);
+/** The PC's answer to `workflow.request` (relayed to the waiting app request; not stored). */
+export const WorkflowResponse = defineEvent('workflow.response', WorkflowResponsePayload);
+/** Live progress of a run (relayed to the apps; the durable copy arrives through sync). */
+export const WorkflowRunProgress = defineEvent('workflow.run.progress', WorkflowRunProgressPayload);
+/** The PC takes a draft to check it (answered with `workflow.draft.content`). */
+export const WorkflowDraftClaim = defineEvent('workflow.draft.claim', WorkflowDraftClaimPayload);
+/** A run asks the user (approval step or an `ask` tool call). */
+export const WorkflowAsk = defineEvent('workflow.ask', WorkflowAskPayload);
+export const WorkflowAskAck = defineEvent('workflow.ask.ack', WorkflowAskAckPayload);
+export const WorkflowAskClosed = defineEvent('workflow.ask.closed', WorkflowAskClosedPayload);
+/** A notify step, or a run's end, for the phone. */
+export const WorkflowNotify = defineEvent('workflow.notify', WorkflowNotifyPayload);
+
 export const AgentToBackend = z.discriminatedUnion('eventType', [
   DeviceConnected,
   DeviceHeartbeat,
@@ -447,6 +483,14 @@ export const AgentToBackend = z.discriminatedUnion('eventType', [
   ShellOutputChunk,
   ShellReadResult,
   ShellStopped,
+  WorkflowSync,
+  WorkflowResponse,
+  WorkflowRunProgress,
+  WorkflowDraftClaim,
+  WorkflowAsk,
+  WorkflowAskAck,
+  WorkflowAskClosed,
+  WorkflowNotify,
 ]);
 export type AgentToBackend = z.infer<typeof AgentToBackend>;
 
@@ -605,6 +649,17 @@ export const ShellStop = defineEvent(
   z.object({ requestId: z.uuid(), shellId: ShellInfo.shape.shellId, owner: ShellReadRequest.shape.owner }),
 );
 
+// Workflow scheduler: cloud → PC.
+export const WorkflowSyncAck = defineEvent('workflow.sync.ack', WorkflowSyncAckPayload);
+export const WorkflowSyncResync = defineEvent('workflow.sync.resync', WorkflowSyncResyncPayload);
+/** After connect: how far the cloud copy got (the PC resends from there). */
+export const WorkflowSyncState = defineEvent('workflow.sync.state', WorkflowSyncStatePayload);
+/** A change asked from the app (approve/reject/discard/restore, enable, delete, run, cancel). */
+export const WorkflowRequest = defineEvent('workflow.request', WorkflowRequestPayload);
+export const WorkflowDraftsPending = defineEvent('workflow.drafts.pending', WorkflowDraftsPendingPayload);
+export const WorkflowDraftContent = defineEvent('workflow.draft.content', WorkflowDraftContentPayload);
+export const WorkflowAskDecision = defineEvent('workflow.ask.decision', WorkflowAskDecisionPayload);
+
 export const BackendToAgent = z.discriminatedUnion('eventType', [
   CommandExecute,
   ApprovalDecision,
@@ -619,6 +674,13 @@ export const BackendToAgent = z.discriminatedUnion('eventType', [
   ShellRead,
   ShellStop,
   ConnectorAnswer,
+  WorkflowSyncAck,
+  WorkflowSyncResync,
+  WorkflowSyncState,
+  WorkflowRequest,
+  WorkflowDraftsPending,
+  WorkflowDraftContent,
+  WorkflowAskDecision,
 ]);
 export type BackendToAgent = z.infer<typeof BackendToAgent>;
 
@@ -670,6 +732,14 @@ export const AgentDraftLive = defineEvent(
   z.object({ text: z.string().max(DRAFT_TEXT_MAX) }),
 );
 
+export const WorkflowSyncedLive = defineEvent('workflow.synced', WorkflowSyncedPayload);
+export const WorkflowRunProgressLive = defineEvent(
+  'workflow.run.progress',
+  WorkflowRunProgressPayload.extend({ deviceId: z.uuid() }),
+);
+export const WorkflowDraftChanged = defineEvent('workflow.draft.changed', WorkflowDraftChangedPayload);
+export const WorkflowAskChanged = defineEvent('workflow.ask.changed', WorkflowAskChangedPayload);
+
 export const BackendToWeb = z.discriminatedUnion('eventType', [
   DeviceStatusChanged,
   AgentStatusChanged,
@@ -683,5 +753,9 @@ export const BackendToWeb = z.discriminatedUnion('eventType', [
   ShellChanged,
   ShellOutputLive,
   AgentDraftLive,
+  WorkflowSyncedLive,
+  WorkflowRunProgressLive,
+  WorkflowDraftChanged,
+  WorkflowAskChanged,
 ]);
 export type BackendToWeb = z.infer<typeof BackendToWeb>;

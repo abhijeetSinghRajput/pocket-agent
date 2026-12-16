@@ -28,8 +28,13 @@ import { validateJsonSchema } from './json-schema.js';
 export interface RunContext {
   runId: string;
   workflowId: string;
+  workflowName: string;
+  /** The workflow's bound agent (never another one, plan §1). */
+  agentId: string;
   rev: number;
   policy: WorkflowRevision['definition']['policy'];
+  /** How long an `ask` may wait (from the policy). */
+  askTimeoutMs: number;
   /** The current step (its `tools` narrow the policy further for agent steps). */
   stepId: string;
   stepTools?: string[];
@@ -412,8 +417,14 @@ export class WorkflowRunner {
     const ctx: RunContext = {
       runId: c.runId,
       workflowId: c.workflowId,
+      workflowName: c.def.name,
+      agentId: c.def.agent.id,
       rev: c.revision.rev,
       policy: c.def.policy,
+      askTimeoutMs:
+        c.def.policy.onAskTimeout === 'pause-run'
+          ? c.def.limits.runTimeoutMin * 60_000
+          : c.def.policy.askTimeoutMin * 60_000,
       stepId: step.id,
       ...(step.kind === 'agent' && step.tools ? { stepTools: step.tools } : {}),
       signal: stepCtl.signal,

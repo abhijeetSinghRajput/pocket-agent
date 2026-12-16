@@ -813,6 +813,12 @@ export const WorkflowRequestOp = z.discriminatedUnion('op', [
   z.object({ op: z.literal('setEnabled'), workflowId: z.uuid(), enabled: z.boolean() }).strict(),
   z.object({ op: z.literal('delete'), workflowId: z.uuid() }).strict(),
   z.object({ op: z.literal('deleteHistory'), workflowId: z.uuid() }).strict(),
+  /**
+   * Run now / cancel: relayed live and never stored or re-sent, so a PC that was offline never runs
+   * them later (stricter than a Command's bounded re-send; plan §7).
+   */
+  z.object({ op: z.literal('runNow'), workflowId: z.uuid() }).strict(),
+  z.object({ op: z.literal('cancelRun'), workflowId: z.uuid(), runId: z.uuid() }).strict(),
 ]);
 export type WorkflowRequestOp = z.infer<typeof WorkflowRequestOp>;
 
@@ -906,3 +912,59 @@ export function readPath(root: unknown, path: string): unknown {
   }
   return cur;
 }
+
+// ───────────────────────────── Run approvals and notifications (PC ↔ API) ─────────────────────────────
+
+/**
+ * A run needs the user's yes/no: an approval step, or an `ask` tool call (plan §5). Scheduled runs
+ * have no chat, so these are workflow approvals, not session approvals. Arguments are never sent:
+ * only the tool name and the step's own message.
+ */
+export const WorkflowAskPayload = z
+  .object({
+    requestId: z.uuid(),
+    runId: z.uuid(),
+    workflowId: z.uuid(),
+    workflowName: z.string().min(1).max(WORKFLOW_NAME_MAX),
+    stepId: stepId.optional(),
+    kind: z.enum(['step', 'tool']),
+    /** `pa_<server>.<tool>` for a tool ask. */
+    tool: z.string().max(200).optional(),
+    message: z.string().max(500),
+    expiresAt: isoDate,
+  })
+  .strict();
+export type WorkflowAskPayload = z.infer<typeof WorkflowAskPayload>;
+export const WorkflowAskDecisionPayload = z
+  .object({ requestId: z.uuid(), decision: z.enum(['allow', 'deny']), decidedBy: id })
+  .strict();
+export const WorkflowAskAckPayload = z
+  .object({ requestId: z.uuid(), result: z.enum(['applied', 'stale']) })
+  .strict();
+/** The PC stopped waiting (timeout, run ended); the cloud closes the approval. */
+export const WorkflowAskClosedPayload = z
+  .object({ requestId: z.uuid(), reason: z.enum(['timeout', 'cancelled', 'run_ended']) })
+  .strict();
+
+export const WorkflowNotifyPayload = z
+  .object({
+    runId: z.uuid(),
+    workflowId: z.uuid(),
+    kind: z.enum(['message', 'failed', 'succeeded']),
+    title: z.string().min(1).max(120),
+    body: z.string().max(1000),
+  })
+  .strict();
+
+/** The cloud copy changed for these workflows (the app reloads them). Relayed, not stored. */
+export const WorkflowSyncedPayload = z
+  .object({ deviceId: z.uuid(), workflowIds: z.array(z.uuid()).max(500), lastSyncedAt: isoDate })
+  .strict();
+export const WorkflowDraftChangedPayload = z
+  .object({ deviceId: z.uuid(), draftId: z.uuid(), status: DraftStatus })
+  .strict();
+export const WorkflowAskChangedPayload = z.object({ askId: z.uuid() }).strict();
+
+/** Server feature a PC learns in server.features (PCs from WORKFLOWS_AGENT_VERSION). */
+export const WORKFLOWS_FEATURE = 'workflows';
+export const WORKFLOWS_AGENT_VERSION = '3.14.0';

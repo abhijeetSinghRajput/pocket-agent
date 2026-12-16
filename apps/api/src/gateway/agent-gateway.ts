@@ -13,6 +13,8 @@ import {
   DRAFTS_AGENT_VERSION,
   REPLY_DRAFTS_FEATURE,
   GRANTS_AGENT_VERSION,
+  WORKFLOWS_AGENT_VERSION,
+  WORKFLOWS_FEATURE,
   versionBelow,
   AgentToBackend,
   BackendToAgent,
@@ -41,6 +43,7 @@ import {
   markDeviceSessionsDisconnected,
 } from '../sessions/ingest.js';
 import { scrubPreview } from '../lib/privacy.js';
+import { handleWorkflowEvent, onConnect as workflowsOnConnect } from '../workflows/gateway.js';
 
 /** Invalid frames tolerated per connection before it is closed. */
 const MAX_INVALID_FRAMES = 10;
@@ -269,12 +272,33 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
                     ...(!versionBelow(msg.payload.agentVersion, CONNECT_REQUESTS_AGENT_VERSION)
                       ? [CONNECT_REQUESTS_FEATURE]
                       : []),
+                    // Workflow scheduler (docs/workflow-scheduler-plan.md): sync, drafts, run approvals.
+                    ...(!versionBelow(msg.payload.agentVersion, WORKFLOWS_AGENT_VERSION)
+                      ? [WORKFLOWS_FEATURE]
+                      : []),
                   ],
                 }),
               );
             }
+            // Workflows: where the cloud copy stands, then any drafts waiting for this PC.
+            void workflowsOnConnect(ctx, { id: device.id, agentVersion: msg.payload.agentVersion }, (frame) =>
+              send(socket, frame),
+            ).catch((err: unknown) => log.warn({ err }, 'workflow connect failed'));
           }
           return ack(msg.eventId);
+        }
+
+        if (msg.eventType.startsWith('workflow.')) {
+          const handled = await handleWorkflowEvent(ctx, device, msg, (frame) => send(socket, frame), log);
+          // Run approvals and notifications go through the PC's outbox: acknowledged once stored.
+          if (
+            handled &&
+            ['workflow.ask', 'workflow.ask.ack', 'workflow.ask.closed', 'workflow.notify'].includes(
+              msg.eventType,
+            )
+          )
+            ack(msg.eventId);
+          return;
         }
 
         if (isSessionEvent(msg)) {

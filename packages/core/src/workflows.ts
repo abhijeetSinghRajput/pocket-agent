@@ -370,3 +370,25 @@ export function workflowAgentLabel(
 ): string {
   return agentId ? name(agentId) : 'No AI';
 }
+
+/**
+ * A draft's badge text. An accepted draft follows what happened to the revision it became:
+ * "approve the new revision" only while that revision still waits for approval.
+ */
+export function draftStatusText(
+  draft: Pick<WorkflowDraftView, 'status' | 'result'>,
+  revisions: ReadonlyArray<Pick<RevisionView, 'rev' | 'state'>> = [],
+): string {
+  if (draft.status !== 'accepted') return DRAFT_STATUS_TEXT[draft.status];
+  const rev = draft.result?.rev;
+  const state = rev ? revisions.find((r) => r.rev === rev)?.state?.status : undefined;
+  if (!rev || !state || state === 'pending') return DRAFT_STATUS_TEXT.accepted;
+  const after: Record<Exclude<RevisionStatus, 'pending'>, string> = {
+    active: 'approved and active',
+    previous: 'approved, since replaced',
+    rejected: 'rejected',
+    discarded: 'discarded',
+    superseded: 'replaced by a newer revision',
+  };
+  return `Accepted: revision ${rev} ${after[state]}`;
+}

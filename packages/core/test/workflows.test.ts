@@ -92,3 +92,20 @@ describe('workflow screens', () => {
     expect(definitionChanges(a, b).map((c) => c.field)).toEqual(['name']);
   });
 });
+
+describe('draft badge', () => {
+  it('follows what happened to the revision an accepted draft became', async () => {
+    const { draftStatusText } = await import('../src/workflows.js');
+    const accepted = {
+      status: 'accepted' as const,
+      result: { draftId: 'd', version: 1, outcome: 'accepted' as const, rev: 2 },
+    };
+    expect(draftStatusText(accepted, [rev(2, 'pending')])).toBe('Accepted: approve the new revision');
+    expect(draftStatusText(accepted, [rev(2, 'active')])).toBe('Accepted: revision 2 approved and active');
+    expect(draftStatusText(accepted, [rev(2, 'previous')])).toBe(
+      'Accepted: revision 2 approved, since replaced',
+    );
+    expect(draftStatusText(accepted, [rev(2, 'rejected')])).toBe('Accepted: revision 2 rejected');
+    expect(draftStatusText({ status: 'pending', result: null })).toBe('Pending: waiting for your PC');
+  });
+});

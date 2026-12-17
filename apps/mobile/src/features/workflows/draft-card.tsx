@@ -1,4 +1,4 @@
-import { DRAFT_STATUS_TEXT, type RevisionView } from '@pocket-agent/core';
+import { draftStatusText, type RevisionView } from '@pocket-agent/core';
 import { EDITABLE_DRAFT_STATUSES, type WorkflowDraftView } from '@pocket-agent/protocol';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
@@ -75,7 +75,7 @@ export function DraftCard({
             {draftName(draft)}
           </T>
         </View>
-        <Badge label={DRAFT_STATUS_TEXT[s]} tone={draftTone(s)} dot pulse={s === 'claimed'} />
+        <Badge label={draftStatusText(draft, revisions)} tone={draftTone(s)} dot pulse={s === 'claimed'} />
         <T variant="caption" tone="muted">
           {draft.baseRev ? `Edit of revision ${draft.baseRev}` : 'New workflow'} · saved{' '}
           {stamp(draft.submittedAt)}

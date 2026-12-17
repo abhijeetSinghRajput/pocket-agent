@@ -2,7 +2,7 @@
 
 import {
   definitionChanges,
-  DRAFT_STATUS_TEXT,
+  draftStatusText,
   failureText,
   freshness,
   NEEDS_PC_ONLINE,
@@ -578,7 +578,7 @@ function DraftRow({ d, detail, onDone }: { d: WorkflowDraftView; detail: Detail;
   return (
     <li className="flex flex-col gap-2 px-4 py-3" data-testid="draft" data-status={d.status}>
       <div className="flex flex-wrap items-center gap-2">
-        <Badge variant={DRAFT_TONE[d.status] ?? 'neutral'}>{DRAFT_STATUS_TEXT[d.status]}</Badge>
+        <Badge variant={DRAFT_TONE[d.status] ?? 'neutral'}>{draftStatusText(d, detail.revisions)}</Badge>
         <span className="text-xs text-muted-foreground">
           {d.baseRev !== null ? `Based on revision ${d.baseRev}` : 'New workflow'} · saved{' '}
           {timeAgo(d.updatedAt)} · version {d.version}

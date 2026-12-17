@@ -369,13 +369,29 @@ describe('Approval preview for sensitive tools (owner decision 2026-12-17)', () 
     expect(JSON.stringify(calls)).not.toContain('Quarterly');
   });
 
+  it('refuses an email whose preview would not show what is sent', async () => {
+    const { gateway, asked, setAnswer } = await setup([email()]);
+    setAnswer('allow');
+    const e = entry(basePolicy({ tools: rules, sensitivePreview: 'on' }), []);
+    for (const [args, why] of [
+      [{ ...send, draftId: 'r-1' }, 'saved draft'],
+      [{ ...send, htmlBody: '<p>something else</p>' }, 'both a text and an HTML body'],
+      [{ ...send, attachments: [{ content: 'eA==' }] }, 'attachments'],
+      [{ subject: 'x', body: 'y' }, 'no recipient'],
+    ] as const) {
+      const r = await gateway.callToolForRun(e, 'mail', 'send_message', args);
+      expect(textOf(r)).toContain(why);
+    }
+    expect(asked).toEqual([]);
+  });
+
   it('refuses a sensitive tool that has no preview, instead of asking blind', async () => {
     const { gateway, asked, setAnswer } = await setup([email()]);
     setAnswer('allow');
     const calls: Array<Record<string, unknown>> = [];
     const e = entry(basePolicy({ tools: rules, sensitivePreview: 'on' }), calls);
     const r = await gateway.callToolForRun(e, 'mail', 'tidy', {});
-    expect(textOf(r)).toContain('has no approval preview');
+    expect(textOf(r)).toContain('this tool has no approval preview');
     expect(asked).toEqual([]);
   });
 });

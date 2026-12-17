@@ -133,3 +133,30 @@ export function buildPreview(req: {
       : {}),
   };
 }
+
+/** Gmail tools that send at once. */
+const EMAIL_SENDS = new Set(['send_message', 'reply', 'forward']);
+
+/**
+ * Why a preview of this email call would not show what is actually sent, or null when it does.
+ * Workflow runs refuse such calls rather than ask with a preview that misleads (owner decision
+ * 2026-12-17: no blind approval of a sensitive tool). Checked against Gmail's tool schemas:
+ * `draftId` sends a saved draft and ignores every other field; `htmlBody` is what mail apps show
+ * when `body` is also given; a reply without `to` goes to the original sender (or everyone);
+ * a forward includes the original message; attachments aren't shown.
+ */
+export function emailPreviewGap(tool: string, args: Record<string, unknown>): string | null {
+  if (!EMAIL_COMPOSE.has(tool)) return null;
+  const has = (k: string) => {
+    const v = args[k];
+    return v !== undefined && v !== null && v !== '' && !(Array.isArray(v) && v.length === 0);
+  };
+  if (EMAIL_SENDS.has(tool) && has('draftId')) return "it sends a saved draft, whose content can't be shown";
+  if (tool === 'forward') return "it forwards a message whose content can't be shown";
+  if (tool === 'reply' && (args['replyAll'] === true || !has('to')))
+    return "its recipients come from the original email and can't be shown";
+  if (tool === 'send_message' && !has('to') && !has('cc') && !has('bcc')) return 'it names no recipient';
+  if (has('attachments')) return "it has attachments, which can't be shown";
+  if (has('body') && has('htmlBody')) return 'it has both a text and an HTML body, and only one can be shown';
+  return null;
+}

@@ -80,6 +80,44 @@ describe('final review fixes: run approvals', () => {
     expect(sent.at(-1)).toMatchObject({ eventType: 'workflow.ask.closed', payload: { reason: 'cancelled' } });
   });
 
+  it('on connect, tells the cloud which questions still wait; a preview goes with the ask only', async () => {
+    const { f, sent } = feature();
+    const preview = {
+      integration: 'gmail',
+      integrationName: 'Gmail',
+      tool: 'send_message',
+      action: 'send an email',
+      sensitive: true,
+      kind: 'tool' as const,
+      fields: [{ label: 'To', value: 'boss@example.com' }],
+    };
+    const p = f.askUser(ctx(), {
+      kind: 'tool',
+      tool: 'pa_gmail.send_message',
+      message: 'Allow?',
+      timeoutMs: 60_000,
+      title: 'W',
+      preview,
+    });
+    await new Promise((r) => setTimeout(r, 5));
+    const ask = sent.find((s) => s.eventType === 'workflow.ask')!;
+    expect(ask.payload['preview']).toEqual(preview);
+    await f.handle(createEvent('workflow.sync.state', { ackedSeq: 0 }) as BackendToAgent);
+    expect(sent.at(-1)).toMatchObject({
+      eventType: 'workflow.asks.live',
+      payload: { requestIds: [ask.payload['requestId']] },
+    });
+    await answer(f, sent, 'deny');
+    expect(await p).toBe('deny');
+    await f.handle(createEvent('workflow.sync.state', { ackedSeq: 0 }) as BackendToAgent);
+    expect(sent.at(-1)).toMatchObject({ eventType: 'workflow.asks.live', payload: { requestIds: [] } });
+    // Nothing on the PC's disk holds the preview's values.
+    const { readdir, readFile } = await import('node:fs/promises');
+    const files = (await readdir(home, { recursive: true, withFileTypes: true })).filter((d) => d.isFile());
+    for (const d of files)
+      expect(await readFile(path.join(d.parentPath, d.name), 'utf8')).not.toContain('boss@example.com');
+  });
+
   it('a server without workflows gets no workflow frames (they would drop the link)', async () => {
     const { f, sent } = feature();
     f.setOnServer(false);

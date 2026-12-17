@@ -95,7 +95,12 @@ Only for PCs from `WORKFLOWS_AGENT_VERSION` (3.14.0), which get `workflows` in `
   `device_offline` at once: Run now never runs later.
 - **Run approvals.** `workflow.ask` (PC → cloud, through the outbox) creates a run approval;
   `workflow.ask.decision` goes to the PC only while it is online; the PC answers
-  `workflow.ask.ack {applied|stale}`, or `workflow.ask.closed` when it stopped waiting.
+  `workflow.ask.ack {applied|stale}`, or `workflow.ask.closed` when it stopped waiting. A sensitive
+  tool's ask may carry `preview` (policy `sensitivePreview: 'on'` only), kept on the pending
+  approval and deleted when it ends. On every connect the PC answers `workflow.sync.state` with
+  `workflow.asks.live {requestIds}`: the cloud cancels this PC's other pending approvals (a PC that
+  restarted waits on none) and deletes their previews. An ask replayed after its expiry is stored
+  as Expired, without its preview or a notification.
 - **Notifications.** `workflow.notify {kind: message|failed|succeeded}` (through the outbox).
 - **Live, not stored.** `workflow.run.progress` is relayed to the apps; apps also get
   `workflow.synced`, `workflow.draft.changed` and `workflow.ask.changed` to refetch.

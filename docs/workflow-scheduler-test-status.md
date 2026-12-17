@@ -4,6 +4,23 @@ Branch `feat/workflow-scheduler`, full sweep at commit `388e517`; after the fina
 24.19, Postgres 17 and Redis 7 in Docker). "Baseline" means the same suites run before any scheduler
 code, at `28bdef0` (the S0 docs commit), on the same PC.
 
+## Update 2026-12-17: draft badge fix and approval preview
+
+After the draft-status fix (`fcf2d82`), the approval preview (`c282f08`) and its review fixes:
+
+| Check | Result |
+|---|---|
+| lint (api, local-agent, protocol, core, web and phone workflow screens) | pass |
+| typecheck (api, local-agent, web, phone) | pass |
+| protocol / core / API unit | 96 / 324 / 176, all pass |
+| PC scheduler, gateway and preview tests | 100 / 100 |
+| API workflows integration | 16 / 16. One earlier draft test timed out once; two reruns passed 16/16 |
+| Workflow browser E2E (desktop, mobile web, phone app) | 3 / 3, run after the draft fix and again after the review fixes |
+| Full PC agent suite, run right after the E2E | 758 passed, 13 failed, 1 skipped. All 13 are vault/sign-in tests (DPAPI through PowerShell) timing out under load; rerun alone: 167 / 167. None touch this work |
+| Android device (EAS `workflow-test` APK) | Passed in full; its one finding (the draft badge) is fixed |
+
+The earlier sweep follows.
+
 ## Summary
 
 | Check | Result |
@@ -56,7 +73,8 @@ code, at `28bdef0` (the S0 docs commit), on the same PC.
 
 ## D. Not covered by automated tests (manual checks before release)
 
-- **The phone app on a real Android device.** Tested only as a web build. One visual note: in the editor, the freshness banner's animated text looked empty in one browser screenshot, though its accessibility label was correct. Check it on a device.
+- ~~The phone app on a real Android device.~~ Done on 2026-12-17 (see the update above).
+- **A sensitive tool approval with a preview on a phone**, against real Gmail: covered by automated PC and API tests and by the web/phone build, not yet with a live run (release checklist §6).
 - **A live Claude AI step.** Needs an API-key or cloud-provider sign-in. This PC uses Claude Max, which is blocked by D1. Covered with a fake SDK and two live no-prompt checks: the sign-in detection, and the version plus isolation re-check.
 - **Codex, OpenCode, Copilot, Antigravity, Cursor AI steps:** disabled until each passes its isolation checks.
 - **Push notifications to a phone** (FCM): only in-app notifications were seen in the E2E.

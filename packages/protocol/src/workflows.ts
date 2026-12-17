@@ -978,6 +978,14 @@ export const WorkflowAskAckPayload = z
   .object({ requestId: z.uuid(), result: z.enum(['applied', 'stale']) })
   .strict();
 /** The PC stopped waiting (timeout, run ended); the cloud closes the approval. */
+/**
+ * The run approvals the PC is still waiting on, sent on every connect (answer to
+ * `workflow.sync.state`). The cloud cancels its other pending approvals of this PC and deletes
+ * their previews: after a PC restart, nothing waits on them any more.
+ */
+export const WorkflowAsksLivePayload = z
+  .object({ requestIds: z.array(z.uuid()).max(500) })
+  .strict();
 export const WorkflowAskClosedPayload = z
   .object({ requestId: z.uuid(), reason: z.enum(['timeout', 'cancelled', 'run_ended']) })
   .strict();

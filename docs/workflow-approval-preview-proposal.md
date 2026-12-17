@@ -1,7 +1,7 @@
 # Proposal: what a workflow run approval shows (open S7 security item)
 
-Status: **proposal, not implemented. Revision 2 (2026-12-17)** after the owner's review. Needs the
-owner's decision.
+Status: **approved with conditions on 2026-12-17, and implemented** (see "Owner's decision" at
+the end). Revision 2 (2026-12-17).
 Builds on: `docs/workflow-scheduler-plan.md` §5, `docs/security.md` ("Workflow scheduler"), the
 integration-preview rule for chat approvals (owner decision 2026-12-06, option A).
 
@@ -71,8 +71,40 @@ Non-sensitive tools are unchanged. `run_command` and `pa_workspace` never show v
 | tests | Preview present only while pending; gone after each way out; never in sync items, journal, logs, push or notifications; default policy refuses sensitive tools without an ask |
 | docs | `security.md`: this rule, with the residual copies listed |
 
-## 4. Decision needed
+## 4. Owner's decision (2026-12-17)
 
-- [ ] Approve the revised proposal: default off and deny, explicit opt-in per workflow, pending-only, deleted on close.
-- [ ] Confirm the default for `sensitiveTools` when preview is off. Recommended: `deny`. The alternative is `ask` (blind).
-- [ ] Accept the residual copies (Postgres internals and backups), or ask for option D (an end-to-end encrypted preview the cloud can't read), which is a larger piece of work.
+Approved with these conditions:
+- Show the recipient, subject and the first 300 characters of the message for sensitive tool approvals.
+- The preview exists only while the approval is pending, and is deleted at once after approval, rejection, cancellation or expiry.
+- Preview values never go into workflow history, run logs or permanent records.
+- The residual copies (Postgres internals, backups) are accepted, provided they are documented and governed by the existing retention and security controls (`docs/security.md`).
+- **No blind approval at all:** sensitive tools are refused by default when previews are off or unavailable. This is stricter than §2, which allowed an explicit blind `ask`.
+- A workflow-level option denies sensitive tools entirely.
+
+## 5. As implemented
+
+| Policy | Result |
+|---|---|
+| no fields (default) | Sensitive tools refused, never asked |
+| `sensitiveTools: 'deny'` | Refused, even with previews on |
+| `sensitivePreview: 'on'` | Asked with the preview. A sensitive tool that has no preview (no argument values to show, for example a delete) is refused. So is an email the preview can't fully show: `draftId`, forward, a reply without `to` or with reply-all, attachments, both text and HTML bodies, no recipient |
+
+Both fields are optional, so revisions made before them keep their hashes. Both are part of the policy and its hash, so changing either one needs a new approved revision. The approval screen states what the policy does with sensitive tools in plain words.
+
+| Requirement | Where |
+|---|---|
+| Refuse or ask with a preview | `apps/local-agent/src/integrations/gateway.ts` (`runForWorkflow`, `runPreview`) |
+| Sent with the ask, never journaled on the PC | `scheduler/feature.ts` (`askUser`), `scheduler/wiring.ts` |
+| Stored while pending, served only then | `apps/api/src/workflows/gateway.ts`, `routes.ts` (`GET /workflows/asks`) |
+| Cleared on decide, ack, close and expiry, plus a 15-second sweep | `routes.ts` (decide), `gateway.ts` (ack, closed), `jobs.ts` (`expireAsks`, `clearClosedAskPreviews`) |
+| Cleared after a PC restart; never stored for a late replay | `workflow.asks.live` on every connect (`feature.ts`, API `gateway.ts`) |
+| Emails the preview can't fully show are refused | `integrations/preview.ts` (`emailPreviewGap`) |
+| Not in logs | `lib/privacy.ts` redaction; `agent-gateway.ts` scrubs errors on `workflow.ask` frames |
+| Shown on the cards | web `asks-view.tsx`, phone `asks-screen.tsx` (the chat approval's `IntegrationDetails`) |
+| Tests | `apps/local-agent/test/scheduler-s3.test.ts` ("Approval preview for sensitive tools"), `test/preview-gap.test.ts`, `test/scheduler-final-review.test.ts` (live list, nothing on disk), `apps/api/test/workflows.int.test.ts` ("keeps a sensitive tool preview only while the approval is pending"), `packages/core/test/workflows.test.ts` |
+
+**Security review of the implementation (2026-12-17).** An independent review checked each condition against the code:
+- **Fixed:** a preview that could differ from what is sent (`draftId`, `htmlBody`, reply recipients, forwarded content, attachments) is now refused.
+- **Fixed:** a preview that could outlive its approval after a PC restart or a late replay.
+- **Met:** deny wins, the hash covers both fields, no blind ask on any run path (agent bridge, `mcp` step), access control, no logging, plain-text rendering, and Prisma null handling.
+- **Documented, not changed:** agent-written run history can repeat values the agent chose; tools that send or delete under names the sensitivity check doesn't recognise (existing behaviour; see `docs/security.md`).

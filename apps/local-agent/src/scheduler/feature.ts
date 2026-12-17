@@ -236,6 +236,8 @@ export class WorkflowsFeature {
         return true;
       case 'workflow.sync.state':
         await this.sync.onState(msg.payload.ackedSeq);
+        // Which approvals still wait here: the cloud cancels the rest (and deletes their previews).
+        this.deps.send(createEvent('workflow.asks.live', { requestIds: [...this.asks.keys()].slice(0, 500) }));
         return true;
       case 'workflow.sync.resync':
         await this.sync.onResync();

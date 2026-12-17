@@ -15,6 +15,7 @@ import {
   WorkflowAskAckPayload,
   WorkflowAskChangedPayload,
   WorkflowAskClosedPayload,
+  WorkflowAsksLivePayload,
   WorkflowAskDecisionPayload,
   WorkflowAskPayload,
   WorkflowDraftChangedPayload,
@@ -447,6 +448,7 @@ export const WorkflowDraftClaim = defineEvent('workflow.draft.claim', WorkflowDr
 export const WorkflowAsk = defineEvent('workflow.ask', WorkflowAskPayload);
 export const WorkflowAskAck = defineEvent('workflow.ask.ack', WorkflowAskAckPayload);
 export const WorkflowAskClosed = defineEvent('workflow.ask.closed', WorkflowAskClosedPayload);
+export const WorkflowAsksLive = defineEvent('workflow.asks.live', WorkflowAsksLivePayload);
 /** A notify step, or a run's end, for the phone. */
 export const WorkflowNotify = defineEvent('workflow.notify', WorkflowNotifyPayload);
 
@@ -490,6 +492,7 @@ export const AgentToBackend = z.discriminatedUnion('eventType', [
   WorkflowAsk,
   WorkflowAskAck,
   WorkflowAskClosed,
+  WorkflowAsksLive,
   WorkflowNotify,
 ]);
 export type AgentToBackend = z.infer<typeof AgentToBackend>;

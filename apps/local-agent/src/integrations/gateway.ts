@@ -15,7 +15,7 @@ import {
   type IntegrationMirror,
   type IntegrationPreview,
 } from '@pocket-agent/protocol';
-import { buildPreview } from './preview.js';
+import { buildPreview, emailPreviewGap } from './preview.js';
 import { completeOf, providerFor, type Accounts } from './accounts.js';
 import { GMAIL_MCP_URL } from './catalog.js';
 import {
@@ -801,15 +801,17 @@ export class McpGateway {
 
   /**
    * The approval preview of a sensitive tool in a workflow run, as for chat approvals (recipient,
-   * subject, the first 300 characters, the acting account). Null when the tool has none: a preview
-   * without any of the call's values would be a blind approval.
+   * subject, the first 300 characters, the acting account). A gap when the tool has none, or when
+   * what would be sent differs from what the preview can show: that would be a blind approval.
    */
   private runPreview(
     id: string,
     config: IntegrationConfig,
     name: string,
     args: Record<string, unknown>,
-  ): IntegrationPreview | undefined {
+  ): { preview: IntegrationPreview } | { gap: string } {
+    const gap = config.template === 'gmail' ? emailPreviewGap(name, args) : null;
+    if (gap) return { gap };
     const account = this.accountView(id);
     const preview = buildPreview({
       integrationId: id,
@@ -831,7 +833,9 @@ export class McpGateway {
           }
         : {}),
     });
-    return preview.fields.some((f) => f.label !== 'From') ? preview : undefined;
+    return preview.fields.some((f) => f.label !== 'From')
+      ? { preview }
+      : { gap: 'this tool has no approval preview' };
   }
 
   /**
@@ -876,12 +880,13 @@ export class McpGateway {
           'sensitive tool without preview',
           "Sensitive tools need an approval preview, which this workflow's approved policy doesn't turn on.",
         );
-      preview = this.runPreview(id, config, name, args);
-      if (!preview)
+      const built = this.runPreview(id, config, name, args);
+      if ('gap' in built)
         return refuse(
           'no preview available',
-          'This sensitive tool has no approval preview, so it cannot be approved from a workflow.',
+          `This call can't be shown in an approval preview (${built.gap}), so it cannot be approved from a workflow.`,
         );
+      preview = built.preview;
     }
     if (decision === 'deny') {
       entry.ctx.recordCall({ tool: ref, mutating, decision: 'deny', ran: false });

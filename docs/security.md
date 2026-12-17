@@ -132,7 +132,24 @@ Built on branch `feat/workflow-scheduler` (S1–S4, S6, S7 partly). Active on PC
 | Commands beyond the allow-list | `run_command` needs a tool rule and an argv pattern, runs without a shell, and takes the program from absolute PATH entries only (never the working folder). |
 | Secrets in command lines reaching the cloud | Asks and synced logs carry the program name and the matching pattern number, never the arguments. |
 
-**Accepted for now (owner decision pending):** a run approval for a sensitive tool shows only the tool's name (`Allow pa_gmail.send_message?`), never its arguments, because argument values never leave the PC (plan §5). The user approves without seeing the recipient or text. Showing a short, redacted summary would need a change to that rule.
+**Run approvals of sensitive tools (owner decision 2026-12-17).** Tools that send, delete or share are never approved blind in a workflow run:
+
+| Policy | What happens |
+|---|---|
+| Default (`sensitivePreview` off) | Refused at the gateway; nothing is asked and no values leave the PC |
+| `sensitiveTools: 'deny'` | Refused, always (deny wins over previews) |
+| `sensitivePreview: 'on'` (explicit opt-in, part of the approved policy and its hash) | The phone is asked with a preview: recipient, Cc/Bcc, subject, the first 300 characters of the body and the acting account. A sensitive tool with no preview (no values to show) is refused |
+
+A call is also refused when the preview would not show what is actually sent (checked against Gmail's tool schemas): sending a saved draft (`draftId`), forwarding (the original message isn't shown), a reply without explicit `to` or with reply-all, attachments, both a text and an HTML body, or no recipient.
+
+The preview follows the chat-approval rules (data flow: `docs/workflow-approval-preview-proposal.md` §1):
+- It is built on the PC and sent with the `workflow.ask` frame only. The PC keeps it in memory until the cloud acknowledges the frame. It is not in the run journal or the synced run history.
+- The cloud stores it on the pending `workflow_asks` row only, and serves it only while the approval is pending and not expired.
+- It is deleted when the user decides (in the same write as the decision), when the PC acknowledges, closes or cancels the approval, and at expiry. A sweep every 15 seconds removes any preview left on a closed approval. An expired approval stops being served at once, even before the sweep. On every reconnect the PC lists the approvals it still waits on, and the cloud cancels the others (after a PC restart, none), deleting their previews. An approval replayed after its expiry is stored without its preview.
+- It is never in notifications, push, audit records, run history or logs. Pino redacts `preview` paths, and errors on such frames are scrubbed of its values.
+- **Not covered by this rule:** what the agent itself writes. Its final text and step outputs are synced run history (D3), and they can repeat a recipient or subject the agent chose. The preview object itself is never stored there.
+- **Classification:** only tools Pocket Agent classifies as sensitive get this treatment (the integration's sensitive list, `destructiveHint`, and verbs such as send, delete or share in the tool name). A tool that sends or deletes under another name is handled by its normal rule (ask without values, or allow if both policies allow it). Workflow policies list each tool explicitly, so such a tool runs only when the approved policy names it.
+- **Accepted residual copies:** after deletion, old row versions and the write-ahead log can keep the values until Postgres reclaims them, and database backups taken while an approval was open can contain them for the backup retention period. These copies are covered by the existing database access controls and backup retention. They can't be read through the app or the API.
 
 ## Known issues
 

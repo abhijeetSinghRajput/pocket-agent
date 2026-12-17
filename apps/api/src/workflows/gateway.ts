@@ -127,6 +127,9 @@ export async function handleWorkflowEvent(
         select: { deviceId: true },
       });
       if (wf && wf.deviceId !== device.id) return true;
+      // Replayed after it already expired (the PC was offline): kept for the record, without its
+      // preview and without notifying anyone.
+      const late = new Date(p.expiresAt) <= new Date();
       const ask = await ctx.prisma.workflowAsk.upsert({
         where: { deviceId_requestId: { deviceId: device.id, requestId: p.requestId } },
         create: {
@@ -141,11 +144,13 @@ export async function handleWorkflowEvent(
           tool: p.tool ?? null,
           message: p.message,
           // Only while Pending (owner decision 2026-12-17); every way out clears it.
-          preview: p.preview ?? Prisma.DbNull,
+          preview: late ? Prisma.DbNull : (p.preview ?? Prisma.DbNull),
+          ...(late ? { status: 'Expired' } : {}),
           expiresAt: new Date(p.expiresAt),
         },
         update: {},
       });
+      if (late) return true;
       await notifyUser(ctx.bus, device.userId, createEvent('workflow.ask.changed', { askId: ask.id }));
       await notify(ctx, {
         userId: device.userId,
@@ -170,6 +175,20 @@ export async function handleWorkflowEvent(
         data: { status, preview: Prisma.DbNull },
       });
       await notifyUser(ctx.bus, device.userId, createEvent('workflow.ask.changed', { askId: ask.id }));
+      return true;
+    }
+    case 'workflow.asks.live': {
+      const stale = await ctx.prisma.workflowAsk.findMany({
+        where: { deviceId: device.id, status: 'Pending', requestId: { notIn: msg.payload.requestIds } },
+        select: { id: true },
+      });
+      if (!stale.length) return true;
+      await ctx.prisma.workflowAsk.updateMany({
+        where: { id: { in: stale.map((a) => a.id) }, status: 'Pending' },
+        data: { status: 'Cancelled', preview: Prisma.DbNull },
+      });
+      for (const a of stale)
+        await notifyUser(ctx.bus, device.userId, createEvent('workflow.ask.changed', { askId: a.id }));
       return true;
     }
     case 'workflow.ask.closed': {

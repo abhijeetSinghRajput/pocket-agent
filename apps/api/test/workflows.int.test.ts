@@ -925,6 +925,45 @@ describe('S2: requests and run approvals', () => {
     expect(await clearClosedAskPreviews(app.ctx)).toBeGreaterThanOrEqual(1);
     expect(await stored(a4.id)).toBeNull();
 
+    // 6. After a PC restart: approvals it no longer waits on are cancelled, previews deleted.
+    const live = await ask();
+    const dead = await ask();
+    t.agent.sendRaw(createEvent('workflow.asks.live', { requestIds: [live.requestId] }));
+    await expect
+      .poll(
+        async () => (await app.ctx.prisma.workflowAsk.findUniqueOrThrow({ where: { id: dead.id } })).status,
+        {
+          timeout: 5000,
+        },
+      )
+      .toBe('Cancelled');
+    expect(await stored(dead.id)).toBeNull();
+    expect(await stored(live.id)).not.toBeNull();
+
+    // 7. Replayed after it expired: no preview stored, no notification.
+    const before = await app.ctx.prisma.notification.count({ where: { userId: t.user.user.id } });
+    const lateId = randomUUID();
+    await t.agent.send(
+      createEvent('workflow.ask', {
+        requestId: lateId,
+        runId: randomUUID(),
+        workflowId: wf,
+        workflowName: 'Mailer',
+        kind: 'tool',
+        tool: 'pa_gmail.send_message',
+        message: 'Allow pa_gmail.send_message?',
+        preview,
+        expiresAt: new Date(Date.now() - 1000).toISOString(),
+      }),
+    );
+    await expect
+      .poll(() => app.ctx.prisma.workflowAsk.count({ where: { requestId: lateId } }), { timeout: 5000 })
+      .toBe(1);
+    const late = await app.ctx.prisma.workflowAsk.findFirstOrThrow({ where: { requestId: lateId } });
+    expect(late.status).toBe('Expired');
+    expect(late.preview).toBeNull();
+    expect(await app.ctx.prisma.notification.count({ where: { userId: t.user.user.id } })).toBe(before);
+
     // Never in the run history copy.
     const logs = await app.ctx.prisma.workflowRunLog.findMany({ where: { run: { workflowId: wf } } });
     expect(JSON.stringify(logs)).not.toContain('boss@example.com');

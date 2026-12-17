@@ -37,7 +37,7 @@ Consequences:
 | S4 | Done with fake SDK; live API-key run pending | Isolated Claude session, D1 sign-in detection (live probe on this PC: Claude Max → `auth_method_unsupported`). A live run needs an API-key or cloud-provider sign-in. |
 | S5 | Blocked | Codex failed isolation; OpenCode and Copilot not verified. They stay `isolation_unsupported`. Antigravity and Cursor are tier C. |
 | S6 | Done; device check pending | Web dashboard and phone app screens, tested end to end in real browsers (web desktop + Pixel 7, and the phone app's web build) against the real API and a PC running the real workflow feature (`apps/web/e2e/workflows.config.ts`, 3 passed). Still to check on a real Android device (see `docs/workflow-scheduler-test-status.md` §D). |
-| S7 | Done, one proposal open | Opt-in resume (`session_lost`), security review fixes, isolation re-check when an agent's version changes (verified live: Claude Code 2.1.319). Open: what a run approval shows for sensitive tools; see `docs/workflow-approval-preview-proposal.md`. Not done: agent-native structured output (`report_result` covers it). |
+| S7 | Done | Opt-in resume (`session_lost`), security review fixes, isolation re-check when an agent's version changes (verified live: Claude Code 2.1.319). Run approvals of sensitive tools: preview approved with conditions on 2026-12-17 and implemented (`docs/workflow-approval-preview-proposal.md`, `docs/security.md`). Not done: agent-native structured output (`report_result` covers it). |
 
 See also: `docs/workflow-scheduler-test-status.md` (tests, existing vs new failures) and `docs/workflow-scheduler-release-checklist.md`.
 

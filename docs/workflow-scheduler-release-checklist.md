@@ -21,7 +21,15 @@ what turns the feature on (3.14.0).
   - [ ] Claude Code (tier A) with API-key / cloud sign-ins only. Codex, OpenCode, Copilot, Antigravity and Cursor stay `isolation_unsupported` until each passes its isolation and terms checks; each is enabled on its own, in its adapter.
   - [ ] OpenCode: if the S0 retest is wanted first, connect a provider in OpenCode and rerun the throwaway test (`AppData\Local\Temp\pa-s0-spikes\opencode-spike.mjs`).
 - [x] **Phone bottom bar:** keep "Workflows" as the 6th bottom-bar slot (owner decision 2026-12-17).
-- [ ] **Live acceptance, stage A** (local stack, real Gmail, real phone and PC; no production): every test in `docs/workflow-scheduler-live-test-plan.md` §1, §2.1, §2.2 and §2.4 passes, and the owner signs off. **This is the evidence for the release authorization.** Real Gmail (G1–G6) is **PENDING**.
+- [ ] **Live acceptance, stage A** (2026-12-17, report: `docs/workflow-scheduler-stage-a-report.md`):
+  - [x] G1–G6 with a Gmail-shaped tool through the real agent, cloud, web, database and logs: 16/16. G3 on a real Android phone (APK built on this PC): pass.
+  - [x] W1–W15 and W16 in-app: all pass. Three scheduler defects were found and fixed (`762bde3`, `205fbbb`, `c0497f6`) and verified live.
+  - [x] A phone wording defect after the owner's own decision was fixed and verified in the phone web build. Re-check it on a device after the OTA.
+  - [x] C1, C2, C3, C4 and C6 pass. C5 is covered by automated tests (22/22).
+  - [x] O2–O4 pass. O1 is production-only.
+  - [ ] **PENDING (needs the owner):** G1–G6 with **real Gmail**, which needs the Google OAuth client on the local API or a Stage B run.
+  - [ ] **PENDING (needs the owner):** **real push (FCM)**, which needs an FCM service account or a Stage B check.
+  - [ ] Owner sign-off.
 - [ ] **Other vendors' terms** checked (OpenAI/ChatGPT plan, GitHub Copilot, Cursor, Google) before any of them is enabled later.
 
 ## 1. Review and merge (no deploy yet)

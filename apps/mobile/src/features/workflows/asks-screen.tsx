@@ -36,7 +36,8 @@ function AskCard({
   online: boolean;
   highlighted: boolean;
   index: number;
-  onDecided: () => void;
+  /** `decision`: what this phone just recorded, or null when it failed. */
+  onDecided: (decision: 'allow' | 'deny' | null) => void;
 }) {
   const router = useRouter();
   const toast = useToast();
@@ -44,8 +45,10 @@ function AskCard({
   const decide = async (decision: 'allow' | 'deny') => {
     setBusy(decision);
     thud();
+    let recorded: 'allow' | 'deny' | null = null;
     try {
       await decideAsk(a.askId, decision);
+      recorded = decision;
       buzz(true);
       toast({ title: decision === 'allow' ? 'Allowed' : 'Denied', tone: 'success', key: `ask-${a.askId}` });
     } catch (err) {
@@ -54,7 +57,7 @@ function AskCard({
       toast({ title: known ?? requestErrorText(err), tone: 'danger', key: `ask-${a.askId}` });
     } finally {
       setBusy(null);
-      onDecided();
+      onDecided(recorded);
     }
   };
   return (
@@ -126,6 +129,9 @@ export function AsksScreen({ askId }: { askId?: string }) {
     ? [...items].sort((x, y) => Number(y.askId === askId) - Number(x.askId === askId))
     : items;
   const missing = !!askId && asks.state.status === 'ready' && !items.some((a) => a.askId === askId);
+  // Answered here a moment ago: say so, not "already answered" (Stage A device finding 2026-12-17).
+  const [answered, setAnswered] = useState<Record<string, 'allow' | 'deny'>>({});
+  const mine = askId ? answered[askId] : undefined;
 
   return (
     <Screen
@@ -143,7 +149,14 @@ export function AsksScreen({ askId }: { askId?: string }) {
         </Animated.View>
       )}
       {asks.state.status === 'error' && <Notice>{asks.state.error}</Notice>}
-      {missing && <Notice tone="muted">This request was already answered or expired.</Notice>}
+      {missing &&
+        (mine ? (
+          <Notice tone="muted">
+            {mine === 'allow' ? 'You allowed this request.' : 'You denied this request.'}
+          </Notice>
+        ) : (
+          <Notice tone="muted">This request was already answered or expired.</Notice>
+        ))}
       {asks.state.status === 'ready' && items.length === 0 && (
         <EmptyState
           icon={ShieldCheck}
@@ -159,7 +172,10 @@ export function AsksScreen({ askId }: { askId?: string }) {
           highlighted={a.askId === askId}
           // Until the PCs load, the API decides (it refuses with "PC offline").
           online={!list.state.data || freshness(devices.find((d) => d.deviceId === a.deviceId)).online}
-          onDecided={() => void refreshAll()}
+          onDecided={(d) => {
+            if (d) setAnswered((m) => ({ ...m, [a.askId]: d }));
+            void refreshAll();
+          }}
         />
       ))}
     </Screen>

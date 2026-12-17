@@ -1,7 +1,7 @@
 # Workflow scheduler: release checklist
 
-Status: **prepared, not executed** (updated 2026-12-17). Nothing has been pushed, deployed or
-published. **Release not authorized yet:** no push, publish, deploy or 3.14.0 until the owner says so.
+Status: **release authorized by the owner on 2026-12-17** ("Go live now"), with real Gmail and real
+push to be tested on production right after (Stage B). The steps below are being executed in order.
 Branch: `feat/workflow-scheduler` (local). Plan: `docs/workflow-scheduler-plan.md`.
 
 Each box is done by the owner (or on the owner's say-so). The order matters: the API goes first,

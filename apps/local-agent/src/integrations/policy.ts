@@ -105,6 +105,19 @@ export function isSensitive(config: SensitivityConfig, tool: ToolInfo): boolean 
 }
 
 /**
+ * Whether a tool is recognised as only reading: not sensitive, and either the server marks it
+ * read-only or its name starts with a read verb with no sensitive word after it (`get_and_delete`
+ * is not recognised). Unattended workflow runs treat every other tool as potentially sensitive
+ * (owner decision 2026-12-17: unrecognised tools fail closed, never run automatically).
+ */
+export function isRecognisedRead(config: SensitivityConfig, tool: ToolInfo): boolean {
+  if (isSensitive(config, tool)) return false;
+  if (tool.annotations?.readOnlyHint === true) return true;
+  const w = words(tool.name);
+  return READ_VERBS.includes(w[0] ?? '') && !w.slice(1).some((x) => SENSITIVE_WORDS.includes(x));
+}
+
+/**
  * Connections added from 3.7.0 on (Milestone 9.1): every tool starts at Ask, read-only ones included. Kept as an
  * entry of `tools` rather than a new field so that an older agent (3.6.1) keeps it when it rewrites the file (it
  * drops unknown fields, but keeps every `tools` entry). It is never a real tool: MCP tool names can't contain ':'.

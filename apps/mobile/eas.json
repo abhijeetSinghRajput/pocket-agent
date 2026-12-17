@@ -24,16 +24,6 @@
         "GOOGLE_SERVICES_JSON": "./google-services.json"
       }
     },
-    "workflow-test": {
-      "distribution": "internal",
-      "android": {
-        "buildType": "apk"
-      },
-      "env": {
-        "POCKET_AGENT_VARIANT": "workflow-test",
-        "EXPO_PUBLIC_API_URL": "https://doable-display-ozone.ngrok-free.dev"
-      }
-    },
     "development": {
       "developmentClient": true,
       "distribution": "internal",

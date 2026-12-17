@@ -12,7 +12,10 @@ what turns the feature on (3.14.0).
 
 - [ ] *(Open compliance task, not a release blocker.)* **Anthropic clarification** (text in the planning chat). The scheduler doesn't depend on it: workflows without AI steps, and other agents once they pass their checks, work regardless. Until it's resolved, D1 stays in force: scheduled Claude steps run only with an API key, a cloud provider or a gateway sign-in, and a Claude Max / subscription sign-in stays blocked.
 - [x] **Run-approval preview:** approved with conditions (2026-12-17) and implemented: previews off by default, sensitive tools refused unless previews are on and the call can be fully shown, a workflow-level `sensitiveTools: 'deny'`. See `docs/workflow-approval-preview-proposal.md` §4–5.
-- [x] **Final security review of the preview** (2026-12-17): the two high and the two medium findings were fixed with tests. Two limits are documented in `docs/security.md`: agent-written history, and the sensitivity classification.
+- [x] **Final security review of the preview** (2026-12-17): the two high and the two medium findings were fixed with tests.
+- [x] **Owner's decisions on the review's remaining points** (2026-12-17):
+  - Agent-written outputs stay in run history, with the privacy warning in `docs/security.md`.
+  - Tools not recognised as only reading fail closed in workflow runs. They never run automatically and are refused unless fully previewable.
 - [x] **Android device test** (2026-12-17, EAS `workflow-test` APK via a tunnel): approve, run, PC offline view, offline draft, reconnect → revision 2, approve, run on revision 2, in-app notification. Its one finding (the draft badge) is fixed. The test API, tunnel and stand-in PC are stopped.
 - [ ] **Scope of this release:** the scheduler itself (triggers, deterministic steps, drafts, approvals, sync, history) for every user, with no AI provider needed. AI steps:
   - [ ] Claude Code (tier A) with API-key / cloud sign-ins only. Codex, OpenCode, Copilot, Antigravity and Cursor stay `isolation_unsupported` until each passes its isolation and terms checks; each is enabled on its own, in its adapter.
@@ -30,7 +33,7 @@ what turns the feature on (3.14.0).
   - [ ] `pnpm infra:up && pnpm test:integration`. Expected: chat-history ×2, plus timing flakes that pass when rerun alone.
   - [ ] Workflow E2E: `cd apps/web && pnpm build`, export the phone app (`cd apps/mobile && EXPO_PUBLIC_API_URL=http://localhost:4000 npx expo export --platform web --output-dir %TEMP%\pa-mobile-web`), then `npx playwright test -c e2e/workflows.config.ts`. Expected: 3 passed.
   - [ ] `cd apps/mobile && npx tsc --noEmit && npx expo lint`.
-- [ ] Remove the `workflow-test` profile from `apps/mobile/eas.json` (it holds the temporary tunnel address, now offline); the variant code in `app.config.ts` can stay.
+- [x] Removed the `workflow-test` profile from `apps/mobile/eas.json` (it held the temporary tunnel address). The variant code in `app.config.ts` stays: without that profile, no build uses it.
 - [x] Final code/security review done (`3de36bb` fixed its 11 findings). The preview change was reviewed separately, and its findings were fixed.
 - [x] Workflow browser E2E rerun after the draft-status fix and the preview: 3 / 3 (see `docs/workflow-scheduler-test-status.md`).
 - [ ] Merge into `main` (no push until step 2).
@@ -59,7 +62,7 @@ what turns the feature on (3.14.0).
 ## 5. PC agent 3.14.0 (npm) — last
 
 - [ ] Bump `apps/local-agent/package.json` to `3.14.0` (it matches `WORKFLOWS_AGENT_VERSION`; below it the server never offers workflows).
-- [ ] Release notes: scheduled workflows; off until `pocket-agent workflows enable`; Claude needs an API key / cloud sign-in for scheduled steps (D1); other agents not yet available for unattended runs; sensitive tools are refused unless the workflow turns on approval previews.
+- [ ] Release notes: scheduled workflows; off until `pocket-agent workflows enable`; Claude needs an API key / cloud sign-in for scheduled steps (D1); other agents not yet available for unattended runs; sensitive tools, and tools Pocket Agent doesn't recognise as only reading, are refused unless the workflow turns on approval previews and the call can be fully shown.
 - [ ] Publish: `pnpm --filter @pocket-agent/local-agent publish:npm`. It prints the npm approval link; see the "npm publish from phone" memory note.
 - [ ] On a test PC: `pocket-agent update`, `pocket-agent workflows status` (Disabled), then `pocket-agent workflows enable`.
 
@@ -72,10 +75,11 @@ what turns the feature on (3.14.0).
 - [ ] **Claude step** (needs an API-key or cloud-provider sign-in in Claude Code on that PC):
   - [ ] A step with `pa_workspace` read/write in a test folder and `report_result`.
   - [ ] Check a write outside the policy is refused, and that the phone is asked for `ask` rules.
-- [ ] **Sensitive tool preview** (a Gmail send in an `mcp` step):
+- [ ] **PENDING: sensitive tool preview with real Gmail** (a Gmail send in an `mcp` step; not done yet, only automated tests so far):
   - [ ] With the default policy, it is refused and nothing is asked.
   - [ ] With `sensitivePreview: 'on'`, the phone shows To, Subject and the body start, and after deciding the preview is gone (`workflow_asks.preview` is null).
   - [ ] With `sensitiveTools: 'deny'`, it is refused.
+  - [ ] A write tool that isn't recognised as only reading (for example Notion `notion-create-pages`), allowed by the policy, is refused and never runs.
   - [ ] A subscription-signed-in PC shows "auth method unsupported" (already verified live on the dev PC).
 - [ ] **Version change:** after `claude update`, the next run notes "Claude was updated … isolation re-check passed".
 - [ ] **Retention:** set history retention to 1 day on a test account and check old runs leave the cloud but not the PC.

@@ -411,21 +411,22 @@ export function sensitiveToolsText(policy: WorkflowDefinition['policy']): {
     case 'deny':
       return {
         title: 'Sensitive tools: refused',
-        detail: 'This workflow denies tools that send, delete or share. They are never run or asked about.',
+        detail:
+          "This workflow denies tools that send, delete or share, and tools Pocket Agent doesn't recognise as only reading. They are never run or asked about.",
         tone: 'muted',
       };
     case 'refused-no-preview':
       return {
         title: 'Sensitive tools: refused',
         detail:
-          'Approval previews are off, so tools that send, delete or share are refused instead of asked about blind.',
+          "Approval previews are off, so tools that send, delete or share, and tools Pocket Agent doesn't recognise as only reading, are refused instead of asked about blind.",
         tone: 'muted',
       };
     default:
       return {
         title: 'Sensitive tools: asked, with a preview',
         detail:
-          'Approvals of sensitive tools will show the recipient, subject and the first 300 characters on your phone, stored in the cloud only while you decide. Tools with no preview are refused.',
+          "Approvals of sensitive tools will show the recipient, subject and the first 300 characters on your phone, stored in the cloud only while you decide. Tools with no preview, including tools Pocket Agent doesn't recognise as only reading, are refused.",
         tone: 'warning',
       };
   }

@@ -395,3 +395,32 @@ describe('Approval preview for sensitive tools (owner decision 2026-12-17)', () 
     expect(asked).toEqual([]);
   });
 });
+
+describe('Unrecognised tools fail closed in runs (owner decision 2026-12-17)', () => {
+  it('a write Pocket Agent does not recognise never runs automatically, even when both policies allow it', async () => {
+    const { gateway, asked, setAnswer } = await setup([stdio()]);
+    setAnswer('allow');
+    const calls: Array<Record<string, unknown>> = [];
+    // `crash` has no read-only hint and no telling name: it would exit the server if it ran.
+    const e = entry(basePolicy({ tools: [{ tool: 'pa_fx.*', decision: 'allow' }] }), calls);
+    const r = await gateway.callToolForRun(e, 'fx', 'crash', {});
+    expect(textOf(r)).toContain("doesn't recognise this tool as only reading");
+    expect(asked).toEqual([]);
+    expect(calls).toEqual([expect.objectContaining({ tool: 'pa_fx.crash', decision: 'deny', ran: false })]);
+    // A recognised read still runs.
+    expect(textOf(await gateway.callToolForRun(e, 'fx', 'echo', { text: 'ok' }))).toContain('ok');
+  });
+
+  it('recognises reads by the server hint or a read verb, never with a sensitive word after it', async () => {
+    const { isRecognisedRead } = await import('../src/integrations/policy.js');
+    const c = { sensitive: [] as string[] };
+    expect(isRecognisedRead(c, { name: 'anything', annotations: { readOnlyHint: true } })).toBe(true);
+    expect(isRecognisedRead(c, { name: 'list_labels' })).toBe(true);
+    expect(isRecognisedRead(c, { name: 'getPage' })).toBe(true);
+    expect(isRecognisedRead(c, { name: 'get_and_delete' })).toBe(false);
+    expect(isRecognisedRead(c, { name: 'create_issue' })).toBe(false);
+    expect(isRecognisedRead(c, { name: 'apply_migration' })).toBe(false);
+    expect(isRecognisedRead(c, { name: 'send_message', annotations: { readOnlyHint: true } })).toBe(false);
+    expect(isRecognisedRead({ sensitive: ['list_x'] }, { name: 'list_x' })).toBe(false);
+  });
+});

@@ -33,6 +33,7 @@ import {
   denyChoice,
   effectivePolicy,
   filterChoices,
+  isRecognisedRead,
   isSensitive,
   onceChoice,
   type ApprovalChoice,
@@ -860,7 +861,10 @@ export class McpGateway {
       entry.integrations.has(id) && (entry.agentId === null || allowsAgent(config, entry.agentId))
         ? combine(this.policyFor(config, tool), runDecision(entry.ctx.policy, entry.ctx.stepTools, ref))
         : 'deny';
-    const sensitive = isSensitive(config, tool);
+    // Unattended runs: anything not recognised as only reading is potentially sensitive and goes
+    // through the same rule (preview or refuse), never run automatically.
+    const recognisedSensitive = isSensitive(config, tool);
+    const sensitive = !isRecognisedRead(config, tool);
     if (decision === 'allow' && sensitive) decision = 'ask';
     const who = `workflow:${entry.agentId ?? 'no-agent'}`;
     // Sensitive tools (owner decision 2026-12-17): asked about only with a preview of what they
@@ -873,18 +877,24 @@ export class McpGateway {
         this.audit(id, name, who, `refused (${reason})`);
         return toolError(`${why} Not run: ${ref}. Don't retry it.`);
       };
+      const what = recognisedSensitive
+        ? ''
+        : " Pocket Agent doesn't recognise this tool as only reading, so it is treated as sensitive.";
       if (mode === 'deny')
-        return refuse('sensitive tools denied', "This workflow's approved policy denies sensitive tools.");
+        return refuse(
+          'sensitive tools denied',
+          `This workflow's approved policy denies sensitive tools.${what}`,
+        );
       if (mode === 'refused-no-preview')
         return refuse(
           'sensitive tool without preview',
-          "Sensitive tools need an approval preview, which this workflow's approved policy doesn't turn on.",
+          `Sensitive tools need an approval preview, which this workflow's approved policy doesn't turn on.${what}`,
         );
       const built = this.runPreview(id, config, name, args);
       if ('gap' in built)
         return refuse(
           'no preview available',
-          `This call can't be shown in an approval preview (${built.gap}), so it cannot be approved from a workflow.`,
+          `This call can't be shown in an approval preview (${built.gap}), so it cannot be approved from a workflow.${what}`,
         );
       preview = built.preview;
     }

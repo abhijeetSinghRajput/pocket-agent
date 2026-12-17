@@ -107,4 +107,6 @@ Both fields are optional, so revisions made before them keep their hashes. Both 
 - **Fixed:** a preview that could differ from what is sent (`draftId`, `htmlBody`, reply recipients, forwarded content, attachments) is now refused.
 - **Fixed:** a preview that could outlive its approval after a PC restart or a late replay.
 - **Met:** deny wins, the hash covers both fields, no blind ask on any run path (agent bridge, `mcp` step), access control, no logging, plain-text rendering, and Prisma null handling.
-- **Documented, not changed:** agent-written run history can repeat values the agent chose; tools that send or delete under names the sensitivity check doesn't recognise (existing behaviour; see `docs/security.md`).
+- **Owner's decisions on the two remaining points (2026-12-17):**
+  - Agent-written run history stays as designed, with the documented privacy warning.
+  - Tools that aren't recognised as only reading now fail closed in workflow runs (`isRecognisedRead` in `integrations/policy.ts`). They are treated as sensitive, so they are refused unless they have a full preview.

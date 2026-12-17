@@ -83,10 +83,12 @@ async function setup(integrations: IntegrationInput[]) {
   const gateway = new McpGateway({ store, vault, log: () => undefined, version: 'test' });
   await gateway.reload();
   const asked: string[] = [];
+  const previews: unknown[] = [];
   let answer: 'allow' | 'deny' | 'timeout' = 'deny';
   gateway.runs = new RunRegistry();
   gateway.runAsk = async (_e, req) => {
     asked.push(req.tool);
+    previews.push(req.preview);
     return answer;
   };
   gateway.runAllowedPath = async () => true;
@@ -96,7 +98,7 @@ async function setup(integrations: IntegrationInput[]) {
     await gateway.close();
     await rm(home, { recursive: true, force: true });
   });
-  return { home, gateway, asked, setAnswer: (a: typeof answer) => (answer = a) };
+  return { home, gateway, asked, previews, setAnswer: (a: typeof answer) => (answer = a) };
 }
 
 function entry(
@@ -164,20 +166,21 @@ describe('S3: gateway enforcement for runs', () => {
       params: { name: 'send_note', arguments: { text: 'x' } },
     });
     expect(textOf(no)).toContain("Not allowed by this workflow's approved policy");
-    // Allowed by the run but `ask` on the PC (sensitive tidy): the phone is asked; a deny means not run.
-    setAnswer('deny');
+    // Allowed by the run, but sensitive (destructive tidy), and previews are off by default:
+    // refused, and the phone is never asked blind.
+    setAnswer('allow');
     const tidy = await gateway.runBridge('fx', token, {
       jsonrpc: '2.0',
       id: 4,
       method: 'tools/call',
       params: { name: 'tidy', arguments: {} },
     });
-    expect(asked).toEqual(['pa_fx.tidy']);
-    expect(textOf(tidy)).toContain('did not allow');
+    expect(asked).toEqual([]);
+    expect(textOf(tidy)).toContain('need an approval preview');
     expect(calls.map((c) => [c['tool'], c['decision'], c['ran']])).toEqual([
       ['pa_fx.echo', 'allow', true],
       ['pa_fx.send_note', 'deny', false],
-      ['pa_fx.tidy', 'ask', false],
+      ['pa_fx.tidy', 'deny', false],
     ]);
     // An integration outside the policy, an unknown token, a released token: nothing.
     expect(
@@ -303,5 +306,76 @@ describe('S3: pa_workspace', () => {
       params: { name: 'read_skill', arguments: { name: 'other' } },
     });
     expect(textOf(s)).toContain('No such skill');
+  });
+});
+
+describe('Approval preview for sensitive tools (owner decision 2026-12-17)', () => {
+  const email = (): IntegrationInput => ({
+    id: 'mail',
+    name: 'Mail',
+    template: 'gmail',
+    transport: {
+      type: 'stdio',
+      command: process.execPath,
+      args: [STDIO_SERVER],
+      env: { FIXTURE_EMAIL: '1' },
+    },
+  });
+  const send = { to: 'boss@example.com', subject: 'Quarterly numbers', body: 'Hello, '.repeat(100) };
+  const rules = [
+    { tool: 'pa_mail.send_message', decision: 'ask' as const },
+    { tool: 'pa_mail.tidy', decision: 'ask' as const },
+  ];
+
+  it('refuses by default (preview off), without asking', async () => {
+    const { gateway, asked, setAnswer } = await setup([email()]);
+    setAnswer('allow');
+    const calls: Array<Record<string, unknown>> = [];
+    const e = entry(basePolicy({ tools: rules, sensitiveTools: 'ask' }), calls);
+    const r = await gateway.callToolForRun(e, 'mail', 'send_message', send);
+    expect(textOf(r)).toContain('need an approval preview');
+    expect(asked).toEqual([]);
+    expect(calls).toEqual([
+      expect.objectContaining({ tool: 'pa_mail.send_message', decision: 'deny', ran: false }),
+    ]);
+  });
+
+  it('denies sensitive tools entirely when the workflow says so, even with previews on', async () => {
+    const { gateway, asked, setAnswer } = await setup([email()]);
+    setAnswer('allow');
+    const calls: Array<Record<string, unknown>> = [];
+    const e = entry(basePolicy({ tools: rules, sensitiveTools: 'deny', sensitivePreview: 'on' }), calls);
+    const r = await gateway.callToolForRun(e, 'mail', 'send_message', send);
+    expect(textOf(r)).toContain('denies sensitive tools');
+    expect(asked).toEqual([]);
+  });
+
+  it('with previews on, asks with the recipient, subject and first 300 characters', async () => {
+    const { gateway, asked, previews, setAnswer } = await setup([email()]);
+    setAnswer('deny');
+    const calls: Array<Record<string, unknown>> = [];
+    const e = entry(basePolicy({ tools: rules, sensitivePreview: 'on' }), calls);
+    const r = await gateway.callToolForRun(e, 'mail', 'send_message', send);
+    expect(asked).toEqual(['pa_mail.send_message']);
+    const p = previews[0] as { fields: Array<{ label: string; value: string }>; sensitive: boolean };
+    expect(p.sensitive).toBe(true);
+    const field = (l: string) => p.fields.find((f) => f.label === l)?.value;
+    expect(field('To')).toBe('boss@example.com');
+    expect(field('Subject')).toBe('Quarterly numbers');
+    expect(field('Body')!.length).toBeLessThanOrEqual(300);
+    expect(textOf(r)).toContain('did not allow');
+    // The run journal never holds the values.
+    expect(JSON.stringify(calls)).not.toContain('boss@example.com');
+    expect(JSON.stringify(calls)).not.toContain('Quarterly');
+  });
+
+  it('refuses a sensitive tool that has no preview, instead of asking blind', async () => {
+    const { gateway, asked, setAnswer } = await setup([email()]);
+    setAnswer('allow');
+    const calls: Array<Record<string, unknown>> = [];
+    const e = entry(basePolicy({ tools: rules, sensitivePreview: 'on' }), calls);
+    const r = await gateway.callToolForRun(e, 'mail', 'tidy', {});
+    expect(textOf(r)).toContain('has no approval preview');
+    expect(asked).toEqual([]);
   });
 });

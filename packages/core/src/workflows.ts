@@ -1,7 +1,9 @@
 import {
   OPEN_DRAFT_STATUSES,
+  sensitiveToolMode,
   TERMINAL_RUN_STATUSES,
   type DraftStatus,
+  type IntegrationPreview,
   type RevisionStatus,
   type RunStatus,
   type WorkflowDefinition,
@@ -119,6 +121,8 @@ export interface WorkflowAskView {
   kind: 'step' | 'tool' | string;
   tool: string | null;
   message: string;
+  /** A sensitive tool's preview; the server sends it only while the approval is waiting. */
+  preview?: IntegrationPreview | null;
   status: string;
   decision: string | null;
   createdAt: string | null;
@@ -391,4 +395,38 @@ export function draftStatusText(
     superseded: 'replaced by a newer revision',
   };
   return `Accepted: revision ${rev} ${after[state]}`;
+}
+
+/**
+ * What a revision's policy does with sensitive tools (send, delete, share), in plain words for the
+ * approval screen (owner decision 2026-12-17). Turning previews on is an explicit opt-in, so the
+ * approval says exactly what leaves the PC.
+ */
+export function sensitiveToolsText(policy: WorkflowDefinition['policy']): {
+  title: string;
+  detail: string;
+  tone: 'muted' | 'warning';
+} {
+  switch (sensitiveToolMode(policy)) {
+    case 'deny':
+      return {
+        title: 'Sensitive tools: refused',
+        detail: 'This workflow denies tools that send, delete or share. They are never run or asked about.',
+        tone: 'muted',
+      };
+    case 'refused-no-preview':
+      return {
+        title: 'Sensitive tools: refused',
+        detail:
+          'Approval previews are off, so tools that send, delete or share are refused instead of asked about blind.',
+        tone: 'muted',
+      };
+    default:
+      return {
+        title: 'Sensitive tools: asked, with a preview',
+        detail:
+          'Approvals of sensitive tools will show the recipient, subject and the first 300 characters on your phone, stored in the cloud only while you decide. Tools with no preview are refused.',
+        tone: 'warning',
+      };
+  }
 }

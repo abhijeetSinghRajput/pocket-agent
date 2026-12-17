@@ -1,6 +1,7 @@
 import { createEvent } from '@pocket-agent/protocol';
 import type { FastifyInstance } from 'fastify';
 import type { AppContext } from '../context.js';
+import { Prisma } from '../generated/prisma/client.js';
 import { notifyUser, type Bus } from '../realtime/bus.js';
 import { releaseExpiredClaims } from './service.js';
 
@@ -22,11 +23,27 @@ export async function expireAsks(ctx: AppContext & { bus: Bus }): Promise<number
   for (const a of due) {
     const r = await ctx.prisma.workflowAsk.updateMany({
       where: { id: a.id, status: 'Pending' },
-      data: { status: 'Expired' },
+      data: { status: 'Expired', preview: Prisma.DbNull },
     });
     if (r.count) await notifyUser(ctx.bus, a.userId, createEvent('workflow.ask.changed', { askId: a.id }));
   }
+  await clearClosedAskPreviews(ctx);
   return due.length;
+}
+
+/**
+ * Removes the preview of any run approval that is no longer waiting (decided, expired, cancelled,
+ * closed), in case a path missed it. Runs with the expiry job, every 15 seconds.
+ */
+export async function clearClosedAskPreviews(ctx: AppContext): Promise<number> {
+  const r = await ctx.prisma.workflowAsk.updateMany({
+    where: {
+      preview: { not: Prisma.DbNull },
+      OR: [{ status: { not: 'Pending' } }, { decision: { not: null } }, { expiresAt: { lte: ctx.now() } }],
+    },
+    data: { preview: Prisma.DbNull },
+  });
+  return r.count;
 }
 
 /** Deletes runs (with their steps and logs) older than each user's retention. */

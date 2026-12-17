@@ -11,6 +11,7 @@ import { z } from 'zod';
 import { requireTrustedOrigin, requireUser } from '../auth/session.js';
 import { limit } from '../context.js';
 import { askPc, pcOnline } from '../devices/ask-pc.js';
+import { Prisma } from '../generated/prisma/client.js';
 import { audit } from '../lib/audit.js';
 import type { NotifyServices } from '../notifications/service.js';
 import { notifyUser } from '../realtime/bus.js';
@@ -453,6 +454,7 @@ export async function workflowRoutes(app: FastifyInstance, ctx: NotifyServices):
       orderBy: { createdAt: 'desc' },
       take: 100,
     });
+    const now = new Date();
     return {
       asks: asks.map((a) => ({
         askId: a.id,
@@ -464,6 +466,8 @@ export async function workflowRoutes(app: FastifyInstance, ctx: NotifyServices):
         kind: a.kind,
         tool: a.tool,
         message: a.message,
+        // A sensitive tool's preview: only while the approval is still waiting for the user.
+        preview: a.status === 'Pending' && !a.decision && a.expiresAt > now && a.preview ? a.preview : null,
         status: a.status,
         decision: a.decision,
         createdAt: iso(a.createdAt),
@@ -493,7 +497,8 @@ export async function workflowRoutes(app: FastifyInstance, ctx: NotifyServices):
         return reply.code(409).send({ error: 'device_offline', message: 'Your PC is offline.' });
       const r = await ctx.prisma.workflowAsk.updateMany({
         where: { id: ask.id, status: 'Pending', decision: null },
-        data: { decision: b.data.decision, decidedBy: userId, decidedAt: new Date() },
+        // The preview goes with the decision (it's only for deciding).
+        data: { decision: b.data.decision, decidedBy: userId, decidedAt: new Date(), preview: Prisma.DbNull },
       });
       if (!r.count) return reply.code(409).send({ error: 'already_decided' });
       await audit(ctx.prisma, {

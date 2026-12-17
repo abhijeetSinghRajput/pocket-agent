@@ -8,7 +8,14 @@ import {
   isReadOnlyTool,
   providerName,
 } from '@pocket-agent/core';
-import { EmailReceipt, type EmailDraft, type IntegrationMirror } from '@pocket-agent/protocol';
+import {
+  EmailReceipt,
+  sensitiveToolMode,
+  type EmailDraft,
+  type IntegrationMirror,
+  type IntegrationPreview,
+} from '@pocket-agent/protocol';
+import { buildPreview } from './preview.js';
 import { completeOf, providerFor, type Accounts } from './accounts.js';
 import { GMAIL_MCP_URL } from './catalog.js';
 import {
@@ -793,6 +800,41 @@ export class McpGateway {
   }
 
   /**
+   * The approval preview of a sensitive tool in a workflow run, as for chat approvals (recipient,
+   * subject, the first 300 characters, the acting account). Null when the tool has none: a preview
+   * without any of the call's values would be a blind approval.
+   */
+  private runPreview(
+    id: string,
+    config: IntegrationConfig,
+    name: string,
+    args: Record<string, unknown>,
+  ): IntegrationPreview | undefined {
+    const account = this.accountView(id);
+    const preview = buildPreview({
+      integrationId: id,
+      integrationName: account ? composeName(account.providerName, account.label) : config.name,
+      template: config.template,
+      tool: name,
+      args,
+      kind: 'tool',
+      sensitive: true,
+      ...(account?.connectionId && account.providerConnections >= 1
+        ? {
+            account: {
+              connectionId: account.connectionId,
+              label: account.label,
+              identity: account.identity,
+              isDefault: account.isDefault,
+              providerConnections: Math.max(1, account.providerConnections),
+            },
+          }
+        : {}),
+    });
+    return preview.fields.some((f) => f.label !== 'From') ? preview : undefined;
+  }
+
+  /**
    * A tool call from a workflow run (an `mcp` step, or a run's agent through its per-run bridge).
    * The decision is the narrower of the PC's integration policy and the run's approved policy;
    * sensitive tools always ask; chat approvals never apply. Whatever the agent would have
@@ -814,15 +856,42 @@ export class McpGateway {
       entry.integrations.has(id) && (entry.agentId === null || allowsAgent(config, entry.agentId))
         ? combine(this.policyFor(config, tool), runDecision(entry.ctx.policy, entry.ctx.stepTools, ref))
         : 'deny';
-    if (decision === 'allow' && isSensitive(config, tool)) decision = 'ask';
+    const sensitive = isSensitive(config, tool);
+    if (decision === 'allow' && sensitive) decision = 'ask';
     const who = `workflow:${entry.agentId ?? 'no-agent'}`;
+    // Sensitive tools (owner decision 2026-12-17): asked about only with a preview of what they
+    // send, under a policy that opted in to previews. Otherwise refused, never asked blind.
+    let preview: IntegrationPreview | undefined;
+    if (decision === 'ask' && sensitive) {
+      const mode = sensitiveToolMode(entry.ctx.policy);
+      const refuse = (reason: string, why: string) => {
+        entry.ctx.recordCall({ tool: ref, mutating, decision: 'deny', ran: false, detail: reason });
+        this.audit(id, name, who, `refused (${reason})`);
+        return toolError(`${why} Not run: ${ref}. Don't retry it.`);
+      };
+      if (mode === 'deny')
+        return refuse('sensitive tools denied', "This workflow's approved policy denies sensitive tools.");
+      if (mode === 'refused-no-preview')
+        return refuse(
+          'sensitive tool without preview',
+          "Sensitive tools need an approval preview, which this workflow's approved policy doesn't turn on.",
+        );
+      preview = this.runPreview(id, config, name, args);
+      if (!preview)
+        return refuse(
+          'no preview available',
+          'This sensitive tool has no approval preview, so it cannot be approved from a workflow.',
+        );
+    }
     if (decision === 'deny') {
       entry.ctx.recordCall({ tool: ref, mutating, decision: 'deny', ran: false });
       this.audit(id, name, who, 'refused (workflow policy)');
       return toolError(`Not allowed by this workflow's approved policy: ${ref}. Don't retry it.`);
     }
     if (decision === 'ask') {
-      const answer = this.runAsk ? await this.runAsk(entry, { tool: ref, message: `Allow ${ref}?` }) : 'deny';
+      const answer = this.runAsk
+        ? await this.runAsk(entry, { tool: ref, message: `Allow ${ref}?`, ...(preview ? { preview } : {}) })
+        : 'deny';
       if (answer !== 'allow') {
         entry.ctx.recordCall({ tool: ref, mutating, decision: 'ask', ran: false, detail: answer });
         this.audit(id, name, who, `denied (${answer})`);

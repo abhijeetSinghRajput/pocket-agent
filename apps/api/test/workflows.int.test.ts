@@ -9,7 +9,7 @@ import {
   type WorkflowRevision,
 } from '@pocket-agent/protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { pruneWorkflowHistory } from '../src/workflows/jobs.js';
+import { clearClosedAskPreviews, expireAsks, pruneWorkflowHistory } from '../src/workflows/jobs.js';
 import {
   browser,
   connectAgent,
@@ -838,6 +838,96 @@ describe('S2: requests and run approvals', () => {
     });
     expect(r.statusCode).toBe(409);
     expect((await app.ctx.prisma.workflowAsk.findUnique({ where: { id: ask.id } }))!.decision).toBeNull();
+  });
+
+  it('keeps a sensitive tool preview only while the approval is pending (owner decision 2026-12-17)', async () => {
+    const t = await setup();
+    const wf = randomUUID();
+    await t.sync(wfItems(wf, revision(wf, 1)));
+    const preview = {
+      integration: 'gmail',
+      integrationName: 'Gmail',
+      tool: 'send_message',
+      action: 'send an email',
+      sensitive: true,
+      kind: 'tool' as const,
+      fields: [
+        { label: 'To', value: 'boss@example.com' },
+        { label: 'Subject', value: 'Quarterly numbers secret' },
+        { label: 'Body', value: 'The numbers are attached here.' },
+      ],
+    };
+    const ask = async (expiresInMs = 600_000) => {
+      const requestId = randomUUID();
+      await t.agent.send(
+        createEvent('workflow.ask', {
+          requestId,
+          runId: randomUUID(),
+          workflowId: wf,
+          workflowName: 'Mailer',
+          kind: 'tool',
+          tool: 'pa_gmail.send_message',
+          message: 'Allow pa_gmail.send_message?',
+          preview,
+          expiresAt: new Date(Date.now() + expiresInMs).toISOString(),
+        }),
+      );
+      await expect
+        .poll(() => app.ctx.prisma.workflowAsk.count({ where: { requestId } }), { timeout: 5000 })
+        .toBe(1);
+      return app.ctx.prisma.workflowAsk.findFirstOrThrow({ where: { requestId } });
+    };
+    const list = async (status = 'Pending') =>
+      (
+        await app.app.inject({ method: 'GET', url: `/workflows/asks?status=${status}`, headers: t.headers })
+      ).json().asks as Array<{ askId: string; preview: unknown }>;
+    const stored = async (id: string) =>
+      (await app.ctx.prisma.workflowAsk.findUniqueOrThrow({ where: { id } })).preview;
+
+    // 1. Pending: shown, and stored on the approval only.
+    const a1 = await ask();
+    expect((await list()).find((x) => x.askId === a1.id)?.preview).toEqual(preview);
+    // Never in the notification or push text.
+    const notes = await app.ctx.prisma.notification.findMany({ where: { userId: t.user.user.id } });
+    expect(JSON.stringify(notes)).not.toContain('boss@example.com');
+    expect(JSON.stringify(notes)).not.toContain('Quarterly');
+
+    // 2. Decided: gone at once, before the PC even confirms.
+    const d = await app.app.inject({
+      method: 'POST',
+      url: `/workflows/asks/${a1.id}/decide`,
+      headers: t.headers,
+      payload: { decision: 'deny' },
+    });
+    expect(d.statusCode).toBe(200);
+    expect(await stored(a1.id)).toBeNull();
+    expect((await list('all')).find((x) => x.askId === a1.id)?.preview).toBeNull();
+    const audits = await app.ctx.prisma.auditLog.findMany({ where: { userId: t.user.user.id } });
+    expect(JSON.stringify(audits)).not.toContain('boss@example.com');
+
+    // 3. Closed by the PC (run cancelled): gone.
+    const a2 = await ask();
+    await t.agent.send(createEvent('workflow.ask.closed', { requestId: a2.requestId, reason: 'cancelled' }));
+    await expect.poll(() => stored(a2.id), { timeout: 5000 }).toBeNull();
+
+    // 4. Expired: not served once past its expiry, then removed by the expiry job.
+    const a3 = await ask(400);
+    await new Promise((r) => setTimeout(r, 600));
+    expect((await list('all')).find((x) => x.askId === a3.id)?.preview).toBeNull();
+    const quietBus = { publish: async () => undefined, on: () => undefined, close: async () => undefined };
+    await expireAsks({ ...app.ctx, bus: quietBus });
+    expect(await stored(a3.id)).toBeNull();
+
+    // 5. The sweep: any closed approval that still holds one (a path that missed it).
+    const a4 = await ask();
+    await app.ctx.prisma.workflowAsk.update({ where: { id: a4.id }, data: { status: 'Cancelled' } });
+    expect(await stored(a4.id)).not.toBeNull();
+    expect(await clearClosedAskPreviews(app.ctx)).toBeGreaterThanOrEqual(1);
+    expect(await stored(a4.id)).toBeNull();
+
+    // Never in the run history copy.
+    const logs = await app.ctx.prisma.workflowRunLog.findMany({ where: { run: { workflowId: wf } } });
+    expect(JSON.stringify(logs)).not.toContain('boss@example.com');
   });
 
   it('PCs older than the scheduler never get workflow frames', async () => {

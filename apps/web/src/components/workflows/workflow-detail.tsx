@@ -14,6 +14,7 @@ import {
   type WorkflowDetailResponse,
   workflowAgentLabel,
   agentName,
+  sensitiveToolsText,
 } from '@pocket-agent/core';
 import type { WorkflowDraftView } from '@pocket-agent/protocol';
 import { ChevronRight, Pencil, Play, Power, Trash2 } from 'lucide-react';
@@ -464,6 +465,15 @@ function DecisionModal({
               <dt className="text-muted-foreground">Policy hash</dt>
               <dd className="font-mono break-all">{rev.policyHash}</dd>
             </dl>
+            {(() => {
+              const s = sensitiveToolsText(rev.definition.policy);
+              return (
+                <div data-testid="sensitive-tools" className="text-sm">
+                  <p className={cn('font-medium', s.tone === 'warning' && 'text-warning')}>{s.title}</p>
+                  <p className="text-muted-foreground">{s.detail}</p>
+                </div>
+              );
+            })()}
             {changes.length === 0 ? (
               <p className="text-sm text-muted-foreground">No changes against the active revision.</p>
             ) : (

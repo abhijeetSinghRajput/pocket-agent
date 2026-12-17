@@ -2,6 +2,7 @@ import {
   definitionChanges,
   rejectedLineageWarning,
   revisionActions,
+  sensitiveToolsText,
   type RevisionView,
   type WorkflowListItem,
 } from '@pocket-agent/core';
@@ -52,6 +53,7 @@ export function ApprovalSheet({
   const changes = r ? definitionChanges(active?.definition ?? null, r.definition) : [];
   const warning = rejectedLineageWarning(revisions, workflow);
   const can = r ? revisionActions(r, workflow, online) : null;
+  const sensitive = r ? sensitiveToolsText(r.definition.policy) : null;
   const working = busy !== null;
 
   return (
@@ -98,6 +100,19 @@ export function ApprovalSheet({
               <InfoRow label="Revision" value={String(r.rev)} />
               <InfoRow label="Content hash" value={r.hash} mono />
               <InfoRow label="Policy hash" value={r.policyHash} mono />
+              {sensitive && (
+                <View style={{ gap: 4 }} testID="sensitive-tools">
+                  <T
+                    variant="smallMedium"
+                    style={sensitive.tone === 'warning' ? { color: c.warning } : undefined}
+                  >
+                    {sensitive.title}
+                  </T>
+                  <T variant="small" tone="muted">
+                    {sensitive.detail}
+                  </T>
+                </View>
+              )}
             </View>
           </ScrollView>
           {error && <Notice>{error}</Notice>}

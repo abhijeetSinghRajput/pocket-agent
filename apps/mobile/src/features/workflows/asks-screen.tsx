@@ -4,6 +4,7 @@ import { ShieldCheck } from 'lucide-react-native';
 import { useState } from 'react';
 import { View } from 'react-native';
 import Animated from 'react-native-reanimated';
+import { IntegrationDetails } from '@/features/approvals/integration-details';
 import { ApiClientError } from '@/lib/api';
 import { enter, exit, layout } from '@/lib/motion';
 import {
@@ -64,6 +65,8 @@ function AskCard({
           {a.stepId ? ` · ${a.stepId}` : ''}
         </T>
         <T variant="bodyMedium">{a.message}</T>
+        {/* A sensitive tool's preview: sent by the server only while the approval waits. */}
+        {a.preview && <IntegrationDetails preview={a.preview} />}
         {a.tool && (
           <T variant="mono" selectable numberOfLines={2}>
             {a.tool}

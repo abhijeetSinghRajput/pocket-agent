@@ -755,6 +755,9 @@ model WorkflowAsk {
   kind         String
   tool         String?
   message      String
+  /// A sensitive tool's approval preview (recipient, subject, start of the body), only while the
+  /// approval is Pending: cleared when it is decided, expires, is cancelled or closed, and swept.
+  preview      Json?
   /// Pending | Approved | Denied | Expired | Cancelled
   status       String    @default("Pending")
   decision     String?

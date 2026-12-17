@@ -4,7 +4,7 @@ import { statSync } from 'node:fs';
 import { lstat, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { isBlockedFolder } from '../folder-access.js';
 import path from 'node:path';
-import { RUN_COMMAND_OUTPUT_MAX, type RunPolicy } from '@pocket-agent/protocol';
+import { RUN_COMMAND_OUTPUT_MAX, type IntegrationPreview, type RunPolicy } from '@pocket-agent/protocol';
 import type { RunContext } from './runner.js';
 
 /**
@@ -141,7 +141,11 @@ const text = (t: string, isError = false): ToolResult => ({
 });
 
 export interface Asker {
-  (entry: RunEntry, req: { tool: string; message: string }): Promise<'allow' | 'deny' | 'timeout'>;
+  (
+    entry: RunEntry,
+    /** `preview`: a sensitive tool's approval preview (shown on the phone, never stored on the PC). */
+    req: { tool: string; message: string; preview?: IntegrationPreview },
+  ): Promise<'allow' | 'deny' | 'timeout'>;
 }
 
 /** Asks (when needed) and records the call in the run journal. */

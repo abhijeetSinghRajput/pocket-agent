@@ -289,7 +289,16 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
         }
 
         if (msg.eventType.startsWith('workflow.')) {
-          const handled = await handleWorkflowEvent(ctx, device, msg, (frame) => send(socket, frame), log);
+          // Logged without any approval preview the frame carried (as for session approvals below).
+          const handled = await handleWorkflowEvent(
+            ctx,
+            device,
+            msg,
+            (frame) => send(socket, frame),
+            log,
+          ).catch((err: unknown) => {
+            throw scrubPreview(err, msg.eventType === 'workflow.ask' ? msg.payload.preview : undefined);
+          });
           // Run approvals and notifications go through the PC's outbox: acknowledged once stored.
           if (
             handled &&

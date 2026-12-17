@@ -5,7 +5,7 @@ import type { McpGateway } from '../integrations/gateway.js';
 import { unsupportedAdapter, type AgentAdapter } from './adapters/types.js';
 import { WorkflowsFeature } from './feature.js';
 import type { RunContext, ToolCallOutcome } from './runner.js';
-import { policyIntegrations, RunRegistry, type RunEntry } from './run-tools.js';
+import { policyIntegrations, RunRegistry, type Asker, type RunEntry } from './run-tools.js';
 
 /**
  * Builds the workflow feature for the Local Agent service: the gateway gets the run registry (per-run
@@ -61,13 +61,14 @@ export function createWorkflows(opts: {
     adapters.set(id, unsupportedAdapter(id as ProviderId, why));
 
   const holder: { feature?: WorkflowsFeature } = {};
-  const ask = (entry: RunEntry, req: { tool: string; message: string }) =>
+  const ask: Asker = (entry, req) =>
     holder.feature!.askUser(
       { runId: entry.ctx.runId, workflowId: entry.ctx.workflowId, stepId: entry.ctx.stepId },
       {
         kind: 'tool',
         tool: req.tool,
         message: req.message,
+        ...(req.preview ? { preview: req.preview } : {}),
         timeoutMs: entry.ctx.askTimeoutMs,
         title: entry.title,
       },

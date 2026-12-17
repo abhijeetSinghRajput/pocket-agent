@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { IntegrationPreview } from './approvals.js';
 import { ProviderId } from './enums.js';
 
 /**
@@ -113,9 +114,27 @@ export const RunPolicy = z
       .int()
       .min(1)
       .max(24 * 60),
+    /**
+     * Sensitive tools (send, delete, share; owner decision 2026-12-17). `deny` refuses them
+     * entirely. `ask` (the default) asks the phone, but only with a preview: see `sensitivePreview`.
+     */
+    sensitiveTools: z.enum(['ask', 'deny']).optional(),
+    /**
+     * Explicit opt-in: the approval of a sensitive tool shows its recipient, subject and the first
+     * 300 characters, held in the cloud only while the approval is pending. Default `off`. With it
+     * off, or when no preview can be built for the tool, sensitive tools are refused: there is no
+     * blind approval of a sensitive tool.
+     */
+    sensitivePreview: z.enum(['off', 'on']).optional(),
   })
   .strict();
 export type RunPolicy = z.infer<typeof RunPolicy>;
+
+/** How a run treats sensitive tools under its policy (absent fields: ask with preview off = refused). */
+export function sensitiveToolMode(policy: Pick<RunPolicy, 'sensitiveTools' | 'sensitivePreview'>) {
+  if (policy.sensitiveTools === 'deny') return 'deny' as const;
+  return policy.sensitivePreview === 'on' ? ('ask-with-preview' as const) : ('refused-no-preview' as const);
+}
 
 // ───────────────────────────── Steps ─────────────────────────────
 
@@ -931,7 +950,10 @@ export function readPath(root: unknown, path: string): unknown {
 /**
  * A run needs the user's yes/no: an approval step, or an `ask` tool call (plan §5). Scheduled runs
  * have no chat, so these are workflow approvals, not session approvals. Arguments are never sent:
- * only the tool name and the step's own message.
+ * only the tool name and the step's own message, plus, for a sensitive tool under a policy with
+ * `sensitivePreview: 'on'`, its preview (recipient, subject, start of the body). The cloud keeps
+ * the preview on the pending approval only and deletes it when the approval ends; it never goes
+ * into run history, logs, notifications or push.
  */
 export const WorkflowAskPayload = z
   .object({
@@ -944,6 +966,7 @@ export const WorkflowAskPayload = z
     /** `pa_<server>.<tool>` for a tool ask. */
     tool: z.string().max(200).optional(),
     message: z.string().max(500),
+    preview: IntegrationPreview.optional(),
     expiresAt: isoDate,
   })
   .strict();

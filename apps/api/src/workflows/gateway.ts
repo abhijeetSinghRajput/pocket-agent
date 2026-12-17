@@ -6,6 +6,7 @@ import {
   type AgentToBackend,
 } from '@pocket-agent/protocol';
 import type { AppContext } from '../context.js';
+import { Prisma } from '../generated/prisma/client.js';
 import { pcAnswered } from '../devices/ask-pc.js';
 import { notify, type NotifyServices } from '../notifications/service.js';
 import { notifyUser } from '../realtime/bus.js';
@@ -139,6 +140,8 @@ export async function handleWorkflowEvent(
           kind: p.kind,
           tool: p.tool ?? null,
           message: p.message,
+          // Only while Pending (owner decision 2026-12-17); every way out clears it.
+          preview: p.preview ?? Prisma.DbNull,
           expiresAt: new Date(p.expiresAt),
         },
         update: {},
@@ -162,7 +165,10 @@ export async function handleWorkflowEvent(
       if (!ask) return true;
       const status =
         msg.payload.result === 'applied' ? (ask.decision === 'allow' ? 'Approved' : 'Denied') : 'Cancelled';
-      await ctx.prisma.workflowAsk.updateMany({ where: { id: ask.id, status: 'Pending' }, data: { status } });
+      await ctx.prisma.workflowAsk.updateMany({
+        where: { id: ask.id, status: 'Pending' },
+        data: { status, preview: Prisma.DbNull },
+      });
       await notifyUser(ctx.bus, device.userId, createEvent('workflow.ask.changed', { askId: ask.id }));
       return true;
     }
@@ -173,7 +179,7 @@ export async function handleWorkflowEvent(
       if (!ask) return true;
       await ctx.prisma.workflowAsk.updateMany({
         where: { id: ask.id, status: 'Pending' },
-        data: { status: msg.payload.reason === 'timeout' ? 'Expired' : 'Cancelled' },
+        data: { status: msg.payload.reason === 'timeout' ? 'Expired' : 'Cancelled', preview: Prisma.DbNull },
       });
       await notifyUser(ctx.bus, device.userId, createEvent('workflow.ask.changed', { askId: ask.id }));
       return true;

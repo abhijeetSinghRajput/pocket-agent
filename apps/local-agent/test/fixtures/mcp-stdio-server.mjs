@@ -1,5 +1,6 @@
 // A small MCP stdio server for the gateway tests (2025-era, newline-delimited JSON-RPC, no deps).
-// Env: CALL_LOG = file to append each tools/call name to; PA_SECRET / PA_PLAIN are reported by env_check.
+// Env: CALL_LOG = file to append each tools/call name to; PA_SECRET / PA_PLAIN are reported by env_check;
+// FIXTURE_EMAIL=1 adds send_message.
 import { appendFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 
@@ -42,6 +43,13 @@ const tools = [
     annotations: { readOnlyHint: true },
   },
 ];
+// FIXTURE_EMAIL=1: also a Gmail-like send_message (for the workflow approval preview tests).
+if (process.env.FIXTURE_EMAIL === '1')
+  tools.push({
+    name: 'send_message',
+    description: 'Sends an email',
+    inputSchema: { type: 'object', properties: { to: { type: 'string' }, subject: { type: 'string' } } },
+  });
 process.stderr.write('fixture server started\n');
 
 const waiting = new Map();

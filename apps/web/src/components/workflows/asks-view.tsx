@@ -4,6 +4,7 @@ import type { WorkflowAskView, WorkflowDevice } from '@pocket-agent/core';
 import { ShieldCheck } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
+import { IntegrationDetails } from '@/components/approvals/integration-details';
 import { PageHeader } from '@/components/page';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -156,6 +157,8 @@ function AskCard({
         </Badge>
       </div>
       <p className="text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{ask.message}</p>
+      {/* A sensitive tool's preview: sent by the server only while the approval waits. */}
+      {open && ask.preview && <IntegrationDetails preview={ask.preview} />}
       <p className="text-xs text-muted-foreground">
         {ask.stepId && `Step ${ask.stepId} · `}
         {ask.createdAt && `asked ${timeAgo(ask.createdAt)}`}

@@ -4,6 +4,7 @@ import {
   decideRevision,
   eligibleRev,
   type BackendToAgent,
+  type IntegrationPreview,
   type JsonValue,
   type WorkflowRequestOp,
 } from '@pocket-agent/protocol';
@@ -164,7 +165,15 @@ export class WorkflowsFeature {
    */
   async askUser(
     ctx: { runId: string; workflowId: string; stepId?: string },
-    req: { kind: 'step' | 'tool'; message: string; timeoutMs: number; title: string; tool?: string },
+    req: {
+      kind: 'step' | 'tool';
+      message: string;
+      timeoutMs: number;
+      title: string;
+      tool?: string;
+      /** A sensitive tool's preview: sent with the ask only, never kept on the PC (not journaled). */
+      preview?: IntegrationPreview;
+    },
     /** The run's (or step's) abort signal: cancel and timeouts stop the wait (answer: deny). */
     signal?: AbortSignal,
   ): Promise<'allow' | 'deny' | 'timeout'> {
@@ -185,6 +194,7 @@ export class WorkflowsFeature {
         kind: req.kind,
         ...(req.tool ? { tool: req.tool } : {}),
         message: req.message.slice(0, 500),
+        ...(req.preview ? { preview: req.preview } : {}),
         expiresAt,
       }),
     );

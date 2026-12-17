@@ -109,3 +109,18 @@ describe('draft badge', () => {
     expect(draftStatusText({ status: 'pending', result: null })).toBe('Pending: waiting for your PC');
   });
 });
+
+describe('sensitive tools on the approval screen', () => {
+  it('says refused unless previews are explicitly on, and deny always wins', async () => {
+    const { sensitiveToolsText } = await import('../src/workflows.js');
+    const base = { paths: [], tools: [], commands: [], onAskTimeout: 'deny' as const, askTimeoutMin: 10 };
+    expect(sensitiveToolsText(base).title).toBe('Sensitive tools: refused');
+    expect(sensitiveToolsText({ ...base, sensitiveTools: 'ask' }).title).toBe('Sensitive tools: refused');
+    expect(sensitiveToolsText({ ...base, sensitivePreview: 'on' }).title).toBe(
+      'Sensitive tools: asked, with a preview',
+    );
+    expect(sensitiveToolsText({ ...base, sensitivePreview: 'on', sensitiveTools: 'deny' }).title).toBe(
+      'Sensitive tools: refused',
+    );
+  });
+});

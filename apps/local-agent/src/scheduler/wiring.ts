@@ -71,6 +71,7 @@ export function createWorkflows(opts: {
         timeoutMs: entry.ctx.askTimeoutMs,
         title: entry.title,
       },
+      entry.ctx.signal,
     );
   opts.gateway.runs = runs;
   opts.gateway.runAsk = ask;

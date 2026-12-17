@@ -90,7 +90,19 @@ export class WorkflowScheduler {
     return mine;
   }
 
-  private async pass(): Promise<void> {
+  /** Every read-modify-write of the state file goes through here (no lost updates). */
+  private stateLock: Promise<unknown> = Promise.resolve();
+  private withState<T>(fn: () => Promise<T>): Promise<T> {
+    const next = this.stateLock.then(fn, fn);
+    this.stateLock = next.catch(() => undefined);
+    return next;
+  }
+
+  private pass(): Promise<void> {
+    return this.withState(() => this.passLocked());
+  }
+
+  private async passLocked(): Promise<void> {
     const state = await this.load();
     const now = this.now();
     const on = await this.opts.enabled();
@@ -176,16 +188,17 @@ export class WorkflowScheduler {
         const def = rev?.definition;
         const attempt = trigger.kind === 'retry' ? trigger.attempt : 0;
         if (def && result.retryable && attempt < def.retry.maxAttempts) {
-          const state = await this.load();
-          const s = state[id];
-          if (s) {
+          await this.withState(async () => {
+            const state = await this.load();
+            const s = state[id];
+            if (!s) return;
             s.retry = {
               at: new Date(this.now().getTime() + def.retry.backoffMin * 60_000).toISOString(),
               attempt: attempt + 1,
               ofRunId: trigger.kind === 'retry' ? trigger.ofRunId : result.runId,
             };
             await this.save(state);
-          }
+          });
         }
       })
       .catch((err: Error) => this.opts.log('warn', `workflow ${id}: run failed to start: ${err.message}`))

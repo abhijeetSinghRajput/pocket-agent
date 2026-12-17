@@ -265,13 +265,10 @@ export class WorkflowRunner {
     for (const p of def.policy.paths)
       if (!(await this.deps.allowedPath(p)))
         return finish('blocked', 'path_not_allowed', `Folder not allowed on this PC: ${p}`);
+    // Runs that started today (UTC), counted apart from the run list: pruning to keepLastRuns
+    // must not hide runs from the cap.
     const today = startedAt.slice(0, 10);
-    let todays = 0;
-    for (const id of await store.runIds(workflowId)) {
-      if (id === runId) continue;
-      const r = await store.run(id);
-      if (r && r.startedAt.slice(0, 10) === today && r.status !== 'blocked') todays++;
-    }
+    const todays = await store.runsOnDay(workflowId, today);
     if (todays >= def.limits.maxRunsPerDay)
       return finish('blocked', 'daily_cap', `Already ran ${todays} times today.`);
     const needsAgent = def.steps.some((s) => s.kind === 'agent');
@@ -331,6 +328,14 @@ export class WorkflowRunner {
             `Isolation re-check for ${probe.version} failed earlier: ${known.detail ?? ''}`,
           );
         }
+      } else {
+        // The version can't be read, so a change can't be noticed: re-check on every run (fail
+        // closed when the adapter can't).
+        const check = adapter.revalidate
+          ? await adapter.revalidate()
+          : { ok: false, detail: 'The agent version is unknown and this agent cannot be re-checked.' };
+        if (!check.ok)
+          return finish('blocked', 'isolation_violation', `Isolation re-check failed: ${check.detail ?? ''}`);
       }
       record.agent = {
         ...snapshot.agent!,
@@ -344,6 +349,7 @@ export class WorkflowRunner {
     const key = `${workflowId}/${runId}`;
     this.active.set(key, ctl);
     const runTimer = setTimeout(() => ctl.abort(new Error('timeout')), def.limits.runTimeoutMin * 60_000);
+    await store.countRunOnDay(workflowId, today);
     record.status = 'running';
     await store.putRun(record);
     this.deps.progress({ runId, workflowId, status: 'running' });

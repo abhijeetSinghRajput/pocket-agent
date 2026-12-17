@@ -57,6 +57,7 @@ export class WorkflowsFeature {
   private onServer = false;
   private readonly asks = new Map<string, WaitingAsk>();
   private readonly askRuns = new Map<string, string>();
+  private requestChain: Promise<unknown> = Promise.resolve();
   private readonly seenRequests = new Set<string>();
   private readonly claims = new Map<string, (c: DraftClaim | null) => void>();
   private draftQueue: Promise<void> = Promise.resolve();
@@ -73,7 +74,11 @@ export class WorkflowsFeature {
       allowedPath: deps.allowedPath,
       callTool: deps.callTool,
       askUser: (ctx, req) =>
-        this.askUser(ctx, { kind: 'step', message: req.message, timeoutMs: req.timeoutMs, title: req.title }),
+        this.askUser(
+          ctx,
+          { kind: 'step', message: req.message, timeoutMs: req.timeoutMs, title: req.title },
+          ctx.signal,
+        ),
       notify: (c, title, body) => this.notify(c, 'message', title, body),
       progress: (p) => {
         if (this.onServer) this.deps.send(createEvent('workflow.run.progress', p));
@@ -108,10 +113,31 @@ export class WorkflowsFeature {
     }
   }
 
-  /** The server supports workflows (server.features), or the link dropped. */
+  /** What the server said in server.features (null until the first connect). */
+  private serverSupport: boolean | null = null;
+
+  /** The server told us (server.features) whether it supports workflows. */
   setOnServer(on: boolean): void {
     this.onServer = on;
+    this.serverSupport = on;
     this.sync.setOnline(on);
+  }
+
+  /** The link dropped: nothing is sent until the server says again what it supports. */
+  linkDown(): void {
+    this.onServer = false;
+    this.sync.setOnline(false);
+  }
+
+  /**
+   * Reliable workflow frames (asks, notifications) are queued unless the server is known NOT to
+   * support workflows: an older server would count them as invalid frames and drop the link,
+   * and the outbox would replay them on every reconnect.
+   */
+  private sendWorkflowFrame(frame: { eventId: string }): boolean {
+    if (this.serverSupport === false) return false;
+    this.deps.sendReliable(frame);
+    return true;
   }
 
   /** Run end / failure notifications (sent reliably; the cloud dedupes). */
@@ -121,7 +147,7 @@ export class WorkflowsFeature {
     title: string,
     body: string,
   ): void {
-    this.deps.sendReliable(
+    this.sendWorkflowFrame(
       createEvent('workflow.notify', {
         runId: c.runId,
         workflowId: c.workflowId,
@@ -139,15 +165,17 @@ export class WorkflowsFeature {
   async askUser(
     ctx: { runId: string; workflowId: string; stepId?: string },
     req: { kind: 'step' | 'tool'; message: string; timeoutMs: number; title: string; tool?: string },
+    /** The run's (or step's) abort signal: cancel and timeouts stop the wait (answer: deny). */
+    signal?: AbortSignal,
   ): Promise<'allow' | 'deny' | 'timeout'> {
     if (!(await this.deps.pcPolicy()).remoteApproval) return 'deny';
+    if (signal?.aborted) return 'deny';
     // At most a few questions waiting per run (a run can't flood the phone).
     const waiting = [...this.askRuns.values()].filter((r) => r === ctx.runId).length;
     if (waiting >= MAX_WAITING_ASKS_PER_RUN) return 'deny';
     const requestId = randomUUID();
-    this.askRuns.set(requestId, ctx.runId);
     const expiresAt = new Date(Date.now() + req.timeoutMs).toISOString();
-    this.deps.sendReliable(
+    const sent = this.sendWorkflowFrame(
       createEvent('workflow.ask', {
         requestId,
         runId: ctx.runId,
@@ -160,6 +188,10 @@ export class WorkflowsFeature {
         expiresAt,
       }),
     );
+    // A server without workflows can't ask anyone: nobody can approve, so it's a deny.
+    if (!sent) return 'deny';
+    this.askRuns.set(requestId, ctx.runId);
+    let cancelled = false;
     const answer = await new Promise<'allow' | 'deny' | 'timeout'>((resolve) => {
       const timer = setTimeout(() => {
         this.asks.delete(requestId);
@@ -167,9 +199,22 @@ export class WorkflowsFeature {
       }, req.timeoutMs);
       timer.unref?.();
       this.asks.set(requestId, { resolve, timer });
-    });
-    if (answer === 'timeout')
-      this.deps.sendReliable(createEvent('workflow.ask.closed', { requestId, reason: 'timeout' }));
+      signal?.addEventListener(
+        'abort',
+        () => {
+          if (!this.asks.has(requestId)) return;
+          clearTimeout(timer);
+          this.asks.delete(requestId);
+          cancelled = true;
+          resolve('deny');
+        },
+        { once: true },
+      );
+    }).finally(() => this.askRuns.delete(requestId));
+    if (answer === 'timeout' || cancelled)
+      this.sendWorkflowFrame(
+        createEvent('workflow.ask.closed', { requestId, reason: cancelled ? 'cancelled' : 'timeout' }),
+      );
     return answer;
   }
 
@@ -229,7 +274,11 @@ export class WorkflowsFeature {
         if (this.seenRequests.has(requestId)) return true;
         this.seenRequests.add(requestId);
         if (this.seenRequests.size > 1000) this.seenRequests.clear();
-        const answer = await this.request(request, by).catch((err: Error) => ({
+        // One request at a time: a decision reads the revision states and writes them back, so two
+        // at once (approve on one device, reject on another) must not interleave.
+        const run = this.requestChain.then(() => this.request(request, by));
+        this.requestChain = run.catch(() => undefined);
+        const answer = await run.catch((err: Error) => ({
           ok: false,
           error: 'pc_error',
           message: err.message.slice(0, 300),

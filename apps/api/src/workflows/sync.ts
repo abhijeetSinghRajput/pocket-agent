@@ -350,6 +350,8 @@ export async function applySync(
 ): Promise<SyncOutcome> {
   return ctx.prisma.$transaction(
     async (tx) => {
+      // One batch per device at a time: a resent batch waits here and then skips what's applied.
+      await tx.$queryRaw`SELECT 1 FROM "devices" WHERE "id" = ${device.id}::uuid FOR UPDATE`;
       const row = await tx.device.findUniqueOrThrow({
         where: { id: device.id },
         select: { workflowSyncSeq: true },

@@ -238,6 +238,8 @@ function scriptedAdapter(
       authMethod: 'apiKey',
       ...probe,
     }),
+    // Agents without a readable version are re-checked on every run (fail closed without one).
+    revalidate: async () => ({ ok: true }),
     run: () => {
       runs.push(1);
       const next = () => Promise.resolve(turns.shift()!(ctxFn));
@@ -381,6 +383,7 @@ describe('S7: opt-in resume', () => {
     const a: AgentAdapter = {
       id: 'claude-code',
       probe: async () => ({ installed: true, signedIn: 'yes', unattendedOk: true }),
+      revalidate: async () => ({ ok: true }),
       run: (r) => {
         seen.push(r.resumeSessionId);
         const ev = {

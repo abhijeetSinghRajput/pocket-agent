@@ -85,7 +85,7 @@ function connect() {
   ws.on('close', () => {
     clearInterval(beat);
     open = false;
-    feature.setOnServer(false);
+    feature.linkDown();
     out({ event: 'disconnected' });
   });
   ws.on('error', (err) => out({ event: 'log', level: 'warn', msg: err.message }));

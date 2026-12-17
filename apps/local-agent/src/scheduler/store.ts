@@ -483,6 +483,26 @@ export class WorkflowStore {
     });
   }
 
+  // ───────────── Runs per day (the daily cap; independent of pruning) ─────────────
+
+  async runsOnDay(workflowId: string, day: string): Promise<number> {
+    const d = await readJson(
+      path.join(this.wfDir(workflowId), 'daily.json'),
+      z.object({ day: z.string(), count: z.number() }),
+    );
+    return d?.day === day ? d.count : 0;
+  }
+
+  countRunOnDay(workflowId: string, day: string): Promise<number> {
+    return this.locked(async () => {
+      const file = path.join(this.wfDir(workflowId), 'daily.json');
+      const d = await readJson(file, z.object({ day: z.string(), count: z.number() }));
+      const count = (d?.day === day ? d.count : 0) + 1;
+      await writeJsonAtomic(file, { day, count });
+      return count;
+    });
+  }
+
   // ───────────── Continuity (opt-in resume; local only, never synced) ─────────────
 
   async continuity(workflowId: string, stepId: string): Promise<string | undefined> {

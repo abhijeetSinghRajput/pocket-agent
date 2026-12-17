@@ -641,6 +641,79 @@ describe('S2: drafts (D4)', () => {
   });
 });
 
+describe('final review fixes (API)', () => {
+  it('a rebase never retires a draft the PC is checking, and never reuses a draft id', async () => {
+    const t = await setup();
+    const wf = randomUUID();
+    const rev = revision(wf, 1);
+    await t.sync(wfItems(wf, rev, { status: 'active' }));
+    const id = randomUUID();
+    await app.app.inject({
+      method: 'POST',
+      url: '/workflows/drafts',
+      headers: t.headers,
+      payload: {
+        draftId: id,
+        deviceId: t.device.deviceId,
+        workflowId: wf,
+        baseRev: 1,
+        baseRevHash: rev.hash,
+        body: { definition: definition('x') },
+      },
+    });
+    t.agent.sendRaw(createEvent('workflow.draft.claim', { draftId: id, version: 1 }));
+    await t.agent.next((m) => m['eventType'] === 'workflow.draft.content');
+    const r = await app.app.inject({
+      method: 'POST',
+      url: `/workflows/drafts/${id}/rebase`,
+      headers: t.headers,
+      payload: { newDraftId: randomUUID(), onRev: 1, onRevHash: rev.hash },
+    });
+    expect(r.statusCode).toBe(409);
+    expect(r.json().error).toBe('being_checked');
+    expect((await app.ctx.prisma.workflowDraft.findUnique({ where: { id } }))!.status).toBe('claimed');
+    const other = randomUUID();
+    await app.app.inject({
+      method: 'POST',
+      url: '/workflows/drafts',
+      headers: t.headers,
+      payload: {
+        draftId: other,
+        deviceId: t.device.deviceId,
+        workflowId: wf,
+        baseRev: 1,
+        baseRevHash: rev.hash,
+        body: { definition: definition('y') },
+      },
+    });
+    const taken = await app.app.inject({
+      method: 'POST',
+      url: `/workflows/drafts/${other}/rebase`,
+      headers: t.headers,
+      payload: { newDraftId: id, onRev: 1, onRevHash: rev.hash },
+    });
+    expect(taken.statusCode).toBe(409);
+    expect(taken.json().error).toBe('draft_id_taken');
+    expect((await app.ctx.prisma.workflowDraft.findUnique({ where: { id: other } }))!.status).toBe('pending');
+  });
+
+  it('the same sync batch sent twice at once is applied once, without errors', async () => {
+    const t = await setup();
+    const wf = randomUUID();
+    const items = wfItems(wf, revision(wf, 1)).map((item, i) => ({ ...item, seq: i + 1 }));
+    const frame = () => createEvent('workflow.sync', { fromSeq: 1, items });
+    t.agent.sendRaw(frame());
+    t.agent.sendRaw(frame());
+    const a = BackendToAgent.parse(await t.agent.next((m) => m['eventType'] === 'workflow.sync.ack'));
+    const b = BackendToAgent.parse(await t.agent.next((m) => m['eventType'] === 'workflow.sync.ack'));
+    for (const ack of [a, b]) {
+      expect(ack.payload).toMatchObject({ seq: 3 });
+      expect('rejected' in ack.payload && ack.payload.rejected).toBeFalsy();
+    }
+    expect(await app.ctx.prisma.workflowRevision.count({ where: { workflowId: wf } })).toBe(1);
+  });
+});
+
 describe('S2: requests and run approvals', () => {
   it('relays requests only while the PC is online', async () => {
     const t = await setup();

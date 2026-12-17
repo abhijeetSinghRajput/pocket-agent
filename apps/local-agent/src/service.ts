@@ -604,7 +604,7 @@ export class AgentService {
       this.chatGrantsOnServer = false;
       this.connectOnServer = false;
       this.draftsOnServer = false;
-      this.workflows.setOnServer(false);
+      this.workflows.linkDown();
       this.lastSnapshot = '';
     });
     this.link.on('message', (msg) => {

@@ -1,4 +1,5 @@
 import {
+  canonicalJson,
   checkDefinition,
   headRev,
   WorkflowDefinition,
@@ -8,6 +9,7 @@ import {
 } from '@pocket-agent/protocol';
 import { parseCron, validTimeZone } from './cron.js';
 import { supportedSchema } from './json-schema.js';
+import { ITEM_MAX_BYTES } from './sync.js';
 import type { WorkflowStore } from './store.js';
 
 /**
@@ -203,6 +205,21 @@ export async function checkDraft(
       path: 'policy.paths',
       code: 'paths_required',
       message: 'An agent step needs at least one folder to work in.',
+    });
+  // The revision must fit one sync item, or the cloud (and so the phone) could never show or
+  // approve it.
+  const size = Buffer.byteLength(
+    canonicalJson({
+      definition: def,
+      origin: { kind: 'draft', draftId: claim.draftId, draftVersion: claim.version },
+    }),
+    'utf8',
+  );
+  if (size > ITEM_MAX_BYTES - 4096)
+    errors.push({
+      path: 'definition',
+      code: 'too_large',
+      message: `The workflow is too large (${Math.ceil(size / 1024)} KB; at most ${Math.floor((ITEM_MAX_BYTES - 4096) / 1024)} KB).`,
     });
   // A missing or signed-out agent is not a draft error: it shows at approval and preflight.
   if (errors.length) return done({ ...base, outcome: 'rejected', errors: errors.slice(0, 100) });

@@ -315,6 +315,7 @@ export async function callWorkspace(
   args: Record<string, unknown>,
 ): Promise<ToolResult> {
   const policy = entry.ctx.policy;
+  const blocked = deps.isBlocked ?? ((x: string) => isBlockedFolder(x));
   const ref = `pa_workspace.${name}`;
   const spec = WORKSPACE_TOOLS.find((t) => t.name === name);
   if (!spec) return text(`pa_workspace has no tool "${name}".`, true);
@@ -407,6 +408,9 @@ export async function callWorkspace(
             if (hits.length >= SEARCH_HITS_MAX || seen >= SEARCH_FILES_MAX) return;
             if (e.name === 'node_modules' || e.name === '.git') continue;
             const full = path.join(dir, e.name);
+            // The PC's blocked folders (.ssh, .aws, app data, …) apply inside the search too, and
+            // links are never followed (they could lead outside the workflow folders).
+            if (e.isSymbolicLink() || blocked(full)) continue;
             if (e.isDirectory()) await walk(full);
             else if (e.isFile()) {
               seen++;

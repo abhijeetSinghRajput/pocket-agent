@@ -261,21 +261,50 @@ export async function rebaseDraft(
   input: { newId: string; onRev: number; onRevHash: string },
 ) {
   const old = await mine(ctx, userId, id);
+  if (old.status === 'claimed')
+    throw new DraftError(
+      409,
+      'being_checked',
+      'Your PC is checking this draft. Try again in a moment.',
+      draftView(old),
+    );
   if (!['conflict', 'rejected', 'pending'].includes(old.status))
     throw new DraftError(409, 'not_rebasable', `A ${old.status} draft can't be rebased.`, draftView(old));
   if (!old.workflowId) throw new DraftError(400, 'not_rebasable', 'A new workflow has no base.');
-  const created = await createDraft(ctx, userId, {
-    id: input.newId,
-    deviceId: old.deviceId,
-    workflowId: old.workflowId,
-    baseRev: input.onRev,
-    baseRevHash: input.onRevHash,
-    body: old.body,
-  });
-  await ctx.prisma.workflowDraft.update({
-    where: { id },
+  if (await ctx.prisma.workflowDraft.findUnique({ where: { id: input.newId }, select: { id: true } }))
+    throw new DraftError(409, 'draft_id_taken', 'Use a new draft id for the rebased draft.');
+  // Retire the old draft first, and only if nobody (the PC's claim) took it meanwhile.
+  const retired = await ctx.prisma.workflowDraft.updateMany({
+    where: { id, status: { in: ['conflict', 'rejected', 'pending'] } },
     data: { status: 'superseded', supersededBy: input.newId, resolvedAt: new Date() },
   });
+  if (!retired.count) {
+    const now = await mine(ctx, userId, id);
+    throw new DraftError(
+      409,
+      'being_checked',
+      'Your PC is checking this draft. Try again in a moment.',
+      draftView(now),
+    );
+  }
+  let created: Awaited<ReturnType<typeof createDraft>>;
+  try {
+    created = await createDraft(ctx, userId, {
+      id: input.newId,
+      deviceId: old.deviceId,
+      workflowId: old.workflowId,
+      baseRev: input.onRev,
+      baseRevHash: input.onRevHash,
+      body: old.body,
+    });
+  } catch (err) {
+    // The new draft couldn't be made: the old one goes back to what it was (never lost).
+    await ctx.prisma.workflowDraft.updateMany({
+      where: { id, status: 'superseded', supersededBy: input.newId },
+      data: { status: old.status, supersededBy: null, resolvedAt: old.resolvedAt },
+    });
+    throw err;
+  }
   await changed(ctx, userId, await mine(ctx, userId, id));
   return created.draft;
 }

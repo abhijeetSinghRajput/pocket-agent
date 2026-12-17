@@ -1,6 +1,6 @@
 # Workflow scheduler: test status (2026-12-17)
 
-Branch `feat/workflow-scheduler`, last checked at commit `388e517` on the dev PC (Windows 11, Node
+Branch `feat/workflow-scheduler`, full sweep at commit `388e517`; after the final review fixes (`3de36bb`): local scheduler 57/57, API workflows integration 15/15, API unit 176/176, browser E2E 3/3 on the dev PC (Windows 11, Node
 24.19, Postgres 17 and Redis 7 in Docker). "Baseline" means the same suites run before any scheduler
 code, at `28bdef0` (the S0 docs commit), on the same PC.
 
@@ -51,6 +51,7 @@ code, at `28bdef0` (the S0 docs commit), on the same PC.
 | Web E2E | Editor compared the server copy with `JSON.stringify`, so key order made it send an extra update refused by the PC's claim | Canonical compare (`690a0f3`) |
 | Web E2E | Shared `Modal` dropped `role="dialog"` (existing bug, every dialog) | Defaults to `dialog` (`690a0f3`) |
 | Phone E2E | Web build of the app crashed on native-only push calls | Push setup skipped on web (`d164f3d`) |
+| Final code/security review | search walked into blocked folders; 4th question of a run always denied; state-file lost update (double run); daily cap hidden by pruning; cancel didn't end a waiting question; oversized revision never synced; unknown agent version skipped the re-check; rebase vs claim race; concurrent decisions; duplicate sync batch; workflow frames to an older server | All fixed with tests (`3de36bb`) |
 | Review of "No AI" | `agentName(null)` falls back to "Claude", so a no-AI workflow would have read "Claude" | `workflowAgentLabel()` → "No AI" (`388e517`) |
 
 ## D. Not covered by automated tests (manual checks before release)

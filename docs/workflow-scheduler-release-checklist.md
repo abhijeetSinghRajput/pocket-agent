@@ -27,6 +27,8 @@ what turns the feature on (3.14.0).
   - [ ] `pnpm infra:up && pnpm test:integration`. Expected: chat-history ×2, plus timing flakes that pass when rerun alone.
   - [ ] Workflow E2E: `cd apps/web && pnpm build`, export the phone app (`cd apps/mobile && EXPO_PUBLIC_API_URL=http://localhost:4000 npx expo export --platform web --output-dir %TEMP%\pa-mobile-web`), then `npx playwright test -c e2e/workflows.config.ts`. Expected: 3 passed.
   - [ ] `cd apps/mobile && npx tsc --noEmit && npx expo lint`.
+- [ ] Remove the `workflow-test` profile from `apps/mobile/eas.json` (it holds the temporary tunnel address); the variant code in `app.config.ts` can stay.
+- [ ] Final code/security review done (`3de36bb` fixed its 11 findings); re-review only what changed after it.
 - [ ] Merge into `main` (no push until step 2).
 
 ## 2. API (Render)

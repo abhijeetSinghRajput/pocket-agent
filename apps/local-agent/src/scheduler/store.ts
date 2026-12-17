@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, open, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   eligibleRev,
@@ -546,6 +546,60 @@ export class WorkflowStore {
   }
 
   /** Everything, for a full resync (plan §5.2): workflows, revisions, states, skills, runs. */
+  /**
+   * What changed on disk at or after `sinceMs` (file times), in the same order as `everything()`.
+   * A change is written to its file first and queued for sync right after: a crash or a kill in
+   * between leaves it on the PC only. The sync outbox queues these again on start (live-test
+   * finding 2026-12-17: a run finished on the PC stayed "running" in the cloud).
+   */
+  async *changedSince(sinceMs: number): AsyncGenerator<StoreChange> {
+    const newer = async (file: string) => ((await stat(file).catch(() => null))?.mtimeMs ?? 0) >= sinceMs;
+    for (const id of await this.listIds()) {
+      const dir = this.wfDir(id);
+      const meta = await this.meta(id).catch(() => undefined);
+      if (!meta) continue;
+      if (meta.deleted) {
+        if (await newer(path.join(dir, 'meta.json'))) yield { entity: 'workflow', op: 'tombstone', key: id };
+        continue;
+      }
+      const revs: StoreChange[] = [];
+      for (const r of await this.revisions(id)) {
+        if (!(await newer(path.join(dir, 'rev', `${r.rev}.json`)))) continue;
+        for (const s of r.definition.skills) {
+          const blob = await this.skill(s.name, s.sha256);
+          if (blob) revs.push({ entity: 'skill', op: 'upsert', key: blob.sha256, data: blob });
+        }
+        revs.push({ entity: 'revision', op: 'upsert', key: `${id}:${r.rev}`, data: r });
+      }
+      const runs: StoreChange[] = [];
+      for (const runId of await this.runIds(id)) {
+        const rd = this.runDir(runId);
+        if ((await newer(path.join(rd, 'run.json'))) || (await newer(path.join(rd, 'steps.json')))) {
+          const run = await this.run(runId);
+          if (run) runs.push({ entity: 'run', op: 'upsert', key: runId, data: run });
+          for (const st of await this.steps(runId))
+            runs.push({ entity: 'step', op: 'upsert', key: `${runId}:${st.stepId}:${st.attempt}`, data: st });
+        }
+        if (await newer(path.join(rd, 'journal.jsonl')))
+          for (const e of await this.readJournal(runId))
+            runs.push({ entity: 'log', op: 'upsert', key: `${runId}:${e.seq}`, data: e });
+      }
+      const wfFiles = ['meta.json', 'states.json', 'runs.json', 'deleted-runs.json'];
+      let wfChanged = revs.length > 0 || runs.length > 0;
+      for (const f of wfFiles) if (!wfChanged && (await newer(path.join(dir, f)))) wfChanged = true;
+      yield* revs;
+      if (wfChanged) {
+        for (const s of await this.states(id))
+          yield { entity: 'revisionState', op: 'upsert', key: `${id}:${s.rev}`, data: s };
+        const summary = await this.summary(id);
+        if (summary) yield { entity: 'workflow', op: 'upsert', key: id, data: summary };
+        for (const runId of (await readJson(path.join(dir, 'deleted-runs.json'), z.array(z.string()))) ?? [])
+          yield { entity: 'run', op: 'tombstone', key: runId };
+      }
+      yield* runs;
+    }
+  }
+
   async *everything(): AsyncGenerator<StoreChange> {
     for (const id of await this.listIds()) {
       const meta = await this.meta(id).catch(() => undefined);

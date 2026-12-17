@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, utimes } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -141,6 +141,66 @@ describe('S2: sync outbox', () => {
     expect(sent.at(-1)![0]!.seq).toBe(3);
     await outbox.onResync();
     expect(sent.at(-1)![0]!.seq).toBe(1);
+  });
+
+  it('after a kill between a write and its sync item, the change is queued again on start', async () => {
+    const store = new WorkflowStore(home);
+    const outbox = new SyncOutbox({ home, store, send: () => true, log: () => undefined });
+    store.onChange = (c) => void outbox.enqueue(c);
+    await outbox.load();
+    const r = await approved(store, definition());
+    const runId = crypto.randomUUID();
+    await store.createRun({
+      runId,
+      workflowId: r.workflowId,
+      rev: r.rev,
+      revHash: r.hash,
+      policyHash: r.policyHash,
+      skillHashes: [],
+      agent: null,
+      trigger: { kind: 'manual' },
+      createdAt: new Date().toISOString(),
+    });
+    const base = {
+      runId,
+      workflowId: r.workflowId,
+      rev: r.rev,
+      revHash: r.hash,
+      trigger: { kind: 'manual' as const },
+      startedAt: new Date().toISOString(),
+    };
+    await store.putRun({ ...base, status: 'running' });
+    await outbox.settle();
+    // The agent is killed after the run file is written and before its sync item is queued.
+    store.onChange = () => undefined;
+    await store.putRun({ ...base, status: 'succeeded', endedAt: new Date().toISOString() });
+
+    // Restart: a new outbox over the same folder.
+    const after = new SyncOutbox({
+      home,
+      store: new WorkflowStore(home),
+      send: () => true,
+      log: () => undefined,
+    });
+    await after.load();
+    expect(await after.recover()).toBeGreaterThan(0);
+    const queued = (after as unknown as { queue: SyncItem[] }).queue;
+    const last = queued.filter((i) => i.entity === 'run' && i.key === runId).at(-1);
+    expect(last?.data).toMatchObject({ status: 'succeeded' });
+
+    // Nothing changed since: a later start queues nothing (files older than the last queued change).
+    const old = new Date(Date.now() - 3_600_000);
+    for (const d of await readdir(home, { recursive: true, withFileTypes: true }))
+      if (d.isFile() && !d.parentPath.includes('sync'))
+        await utimes(path.join(d.parentPath, d.name), old, old);
+    const again = new SyncOutbox({
+      home,
+      store: new WorkflowStore(home),
+      send: () => true,
+      log: () => undefined,
+    });
+    await again.load();
+    expect(await again.recover()).toBe(0);
   });
 
   it('keeps every item inside one frame', () => {

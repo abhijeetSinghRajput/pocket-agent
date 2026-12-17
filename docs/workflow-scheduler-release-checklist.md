@@ -20,7 +20,7 @@ what turns the feature on (3.14.0).
 - [ ] **Scope of this release:** the scheduler itself (triggers, deterministic steps, drafts, approvals, sync, history) for every user, with no AI provider needed. AI steps:
   - [ ] Claude Code (tier A) with API-key / cloud sign-ins only. Codex, OpenCode, Copilot, Antigravity and Cursor stay `isolation_unsupported` until each passes its isolation and terms checks; each is enabled on its own, in its adapter.
   - [ ] OpenCode: if the S0 retest is wanted first, connect a provider in OpenCode and rerun the throwaway test (`AppData\Local\Temp\pa-s0-spikes\opencode-spike.mjs`).
-- [ ] **Phone bottom bar (owner decision, still open):** keep "Workflows" as the 6th slot, or move it to the desktop sidebar only.
+- [x] **Phone bottom bar:** keep "Workflows" as the 6th bottom-bar slot (owner decision 2026-12-17).
 - [ ] **Live acceptance, stage A** (local stack, real Gmail, real phone and PC; no production): every test in `docs/workflow-scheduler-live-test-plan.md` §1, §2.1, §2.2 and §2.4 passes, and the owner signs off. **This is the evidence for the release authorization.** Real Gmail (G1–G6) is **PENDING**.
 - [ ] **Other vendors' terms** checked (OpenAI/ChatGPT plan, GitHub Copilot, Cursor, Google) before any of them is enabled later.
 

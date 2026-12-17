@@ -20,7 +20,14 @@ const BATCH_MAX_BYTES = 200 * 1024;
 const BATCH_MAX_ITEMS = 400;
 const RESEND_AFTER_MS = 30_000;
 
-const State = z.object({ nextSeq: z.number().int().min(1), ackedSeq: z.number().int().min(0) });
+const State = z.object({
+  nextSeq: z.number().int().min(1),
+  ackedSeq: z.number().int().min(0),
+  /** When the last change was queued (ms): on start, what the store changed after it is queued again. */
+  lastAt: z.number().optional(),
+});
+/** File times and the clock can differ slightly; re-sending a little more is harmless (upserts). */
+const RECOVER_MARGIN_MS = 5_000;
 type QueuedItem = SyncItem;
 
 const size = (v: unknown) => Buffer.byteLength(JSON.stringify(v ?? null), 'utf8');
@@ -47,7 +54,7 @@ export function fitItem(change: StoreChange): StoreChange | null {
 }
 
 export class SyncOutbox {
-  private state = { nextSeq: 1, ackedSeq: 0 };
+  private state: z.infer<typeof State> = { nextSeq: 1, ackedSeq: 0 };
   private queue: QueuedItem[] = [];
   private inflight: { upTo: number; at: number } | null = null;
   private chain: Promise<unknown> = Promise.resolve();
@@ -109,6 +116,32 @@ export class SyncOutbox {
   enqueue(change: StoreChange): Promise<void> {
     return this.locked(async () => {
       if (!this.loaded) await this.load();
+      await this.add(change);
+    });
+  }
+
+  /**
+   * On start: queues again whatever the store changed after the last queued change. A change that
+   * was written but not yet queued when the agent stopped (a crash, a kill, a power cut) would
+   * otherwise never reach the cloud. Returns how many items were queued.
+   */
+  recover(): Promise<number> {
+    return this.locked(async () => {
+      if (!this.loaded) await this.load();
+      const since = this.state.lastAt;
+      if (since === undefined) return 0;
+      let n = 0;
+      for await (const change of this.opts.store.changedSince(since - RECOVER_MARGIN_MS)) {
+        await this.add(change);
+        n++;
+      }
+      if (n) this.opts.log('info', `sync: queued ${n} recent change(s) again after the last stop`);
+      return n;
+    });
+  }
+
+  private async add(change: StoreChange): Promise<void> {
+    {
       const fitted = fitItem(change);
       if (!fitted) {
         this.dropped++;
@@ -126,10 +159,11 @@ export class SyncOutbox {
         ...(fitted.data !== undefined ? { data: fitted.data } : {}),
       };
       await appendFile(path.join(this.dir, 'outbox.jsonl'), JSON.stringify(item) + '\n', 'utf8');
+      this.state.lastAt = this.now();
       await this.saveState();
       this.queue.push(item);
       this.flushSoon();
-    });
+    }
   }
 
   private flushTimer: NodeJS.Timeout | null = null;
@@ -207,7 +241,7 @@ export class SyncOutbox {
 
   /** Queues the whole store, numbered from `after + 1` (plan §5.2 full resync). */
   private async rebuild(after: number): Promise<void> {
-    this.state = { nextSeq: after + 1, ackedSeq: after };
+    this.state = { nextSeq: after + 1, ackedSeq: after, lastAt: this.now() };
     this.queue = [];
     await writeFile(path.join(this.dir, 'outbox.jsonl'), '', 'utf8');
     const lines: string[] = [];

@@ -102,6 +102,8 @@ export class WorkflowsFeature {
 
   async start(): Promise<void> {
     await this.sync.load();
+    // Before anything new happens: what was written but not queued when the agent last stopped.
+    await this.sync.recover().catch((err: Error) => this.deps.log('warn', `sync recover: ${err.message}`));
     await this.scheduler.start();
   }
 
@@ -237,7 +239,9 @@ export class WorkflowsFeature {
       case 'workflow.sync.state':
         await this.sync.onState(msg.payload.ackedSeq);
         // Which approvals still wait here: the cloud cancels the rest (and deletes their previews).
-        this.deps.send(createEvent('workflow.asks.live', { requestIds: [...this.asks.keys()].slice(0, 500) }));
+        this.deps.send(
+          createEvent('workflow.asks.live', { requestIds: [...this.asks.keys()].slice(0, 500) }),
+        );
         return true;
       case 'workflow.sync.resync':
         await this.sync.onResync();

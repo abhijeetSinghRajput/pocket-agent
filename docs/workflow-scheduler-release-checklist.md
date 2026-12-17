@@ -20,19 +20,21 @@ what turns the feature on (3.14.0).
 - [ ] **Scope of this release:** the scheduler itself (triggers, deterministic steps, drafts, approvals, sync, history) for every user, with no AI provider needed. AI steps:
   - [ ] Claude Code (tier A) with API-key / cloud sign-ins only. Codex, OpenCode, Copilot, Antigravity and Cursor stay `isolation_unsupported` until each passes its isolation and terms checks; each is enabled on its own, in its adapter.
   - [ ] OpenCode: if the S0 retest is wanted first, connect a provider in OpenCode and rerun the throwaway test (`AppData\Local\Temp\pa-s0-spikes\opencode-spike.mjs`).
-- [ ] **Phone bottom bar:** keep "Workflows" as the 6th slot, or move it to the desktop sidebar only.
+- [ ] **Phone bottom bar (owner decision, still open):** keep "Workflows" as the 6th slot, or move it to the desktop sidebar only.
+- [ ] **Live acceptance, stage A** (local stack, real Gmail, real phone and PC; no production): every test in `docs/workflow-scheduler-live-test-plan.md` §1, §2.1, §2.2 and §2.4 passes, and the owner signs off. **This is the evidence for the release authorization.** Real Gmail (G1–G6) is **PENDING**.
 - [ ] **Other vendors' terms** checked (OpenAI/ChatGPT plan, GitHub Copilot, Cursor, Google) before any of them is enabled later.
 
 ## 1. Review and merge (no deploy yet)
 
 - [ ] Review the branch: `git log 28bdef0..feat/workflow-scheduler` (the scheduler commits, S0 docs onward).
-- [ ] Re-run the checks on a clean checkout:
-  - [ ] `pnpm install --frozen-lockfile && pnpm build:packages`
-  - [ ] `pnpm typecheck && pnpm lint`
-  - [ ] `pnpm test`. Expected failures, all from before this work (`docs/workflow-scheduler-test-status.md`): web `chat.test.ts` ×2 and local-agent vault timeouts ×2 under load.
-  - [ ] `pnpm infra:up && pnpm test:integration`. Expected: chat-history ×2, plus timing flakes that pass when rerun alone.
-  - [ ] Workflow E2E: `cd apps/web && pnpm build`, export the phone app (`cd apps/mobile && EXPO_PUBLIC_API_URL=http://localhost:4000 npx expo export --platform web --output-dir %TEMP%\pa-mobile-web`), then `npx playwright test -c e2e/workflows.config.ts`. Expected: 3 passed.
-  - [ ] `cd apps/mobile && npx tsc --noEmit && npx expo lint`.
+- [x] Re-ran the checks on a clean checkout (2026-12-17, commit `be92c98`; details in `docs/workflow-scheduler-test-status.md`):
+  - [x] `pnpm install --frozen-lockfile && pnpm build:packages`: pass.
+  - [x] `pnpm typecheck && pnpm lint`: pass.
+  - [x] `pnpm test`: the only failures already existed. Web `chat.test.ts` ×2 also fails on a clean `main`. The local-agent vault and ids timeouts ×2 pass when rerun alone. API unit 176/176.
+  - [x] `pnpm test:integration`: chat-history ×2 also fails on a clean `main`. The `approvals` timing test passes alone (22/22).
+  - [x] Workflow E2E: 3 passed.
+  - [x] `cd apps/mobile && npm ci && npx tsc --noEmit && npx expo lint`: pass.
+  - [ ] Repeat on the final commit if anything changes before the merge.
 - [x] Removed the `workflow-test` profile from `apps/mobile/eas.json` (it held the temporary tunnel address). The variant code in `app.config.ts` stays: without that profile, no build uses it.
 - [x] Final code/security review done (`3de36bb` fixed its 11 findings). The preview change was reviewed separately, and its findings were fixed.
 - [x] Workflow browser E2E rerun after the draft-status fix and the preview: 3 / 3 (see `docs/workflow-scheduler-test-status.md`).
@@ -41,32 +43,48 @@ what turns the feature on (3.14.0).
 ## 2. API (Render)
 
 - [ ] Push `main`. Render deploys from `render.yaml`.
-- [ ] Migrations `20261216164414_workflow_scheduler`, `20261216183130_workflow_optional_agent` and `20261217120000_workflow_ask_preview` (adds `workflow_asks.preview`) run at start-up (`prisma migrate deploy`). It only adds tables and columns: `workflows`, `workflow_revisions`, `workflow_revision_states`, `workflow_skill_blobs`, `workflow_runs`, `workflow_run_steps`, `workflow_run_logs`, `workflow_drafts`, `workflow_asks`, plus `devices.workflowSyncSeq` / `workflowsSyncedAt` and `users.workflowHistoryRetentionDays`.
-- [ ] Back up the database before deploying (Render dashboard). Rollback = redeploy the previous commit; the new tables can stay. They are unused by older code.
+- [ ] Migrations `20261216164414_workflow_scheduler`, `20261216183130_workflow_optional_agent` and `20261217120000_workflow_ask_preview` (adds `workflow_asks.preview`) run at start-up (`prisma migrate deploy` in `render.yaml`'s start command), in that order, after `main`'s last migration `20261211160000_chat_runs_connectors`. They only add things: 9 tables (`workflows`, `workflow_revisions`, `workflow_revision_states`, `workflow_skill_blobs`, `workflow_runs`, `workflow_run_steps`, `workflow_run_logs`, `workflow_drafts`, `workflow_asks`), `devices.workflowSyncSeq` (NOT NULL DEFAULT 0) / `workflowsSyncedAt`, `users.workflowHistoryRetentionDays` (NOT NULL DEFAULT 90), a nullable `workflows.agentId` and `workflow_asks.preview`. Nothing is dropped or renamed.
+  - [x] **Rehearsed locally on 2026-12-17** (scratch database `pa_migration_check` in the dev Docker Postgres; production not touched). `main`'s 27 migrations were applied first, then 200 users and 200 PCs on 3.13.4. Then the branch's `migrate deploy`:
+    - The 3 migrations applied in order. A second run reported "No pending migrations" (start-up reruns it safely).
+    - Existing rows got the defaults (90 days, seq 0). No difference between the schema and the migrated database (`prisma migrate diff --exit-code`).
+    - Old-style inserts without the new columns, and cascade deletes, work.
+    - The old code's `migrate deploy` against the migrated database runs cleanly, so a rollback redeploy starts.
+  - [ ] On production: `ADD COLUMN … DEFAULT <constant>` is a metadata-only change on Postgres 11+, so the locks on `users`/`devices` are brief. Confirm the Render Postgres version is 11 or newer before deploying.
+- [ ] Back up the database before deploying (Render dashboard), and record the backup time. Rollback = redeploy the previous commit; the new tables can stay. They are unused by older code.
+- [ ] Older clients against the new API: a 3.13.4 PC chats, approves and uses integrations as before and receives no workflow frames (live-test plan C1). The installed phone app works as before (C2).
 - [ ] Check `GET /health`, then sign in on the web and open `/workflows`: with only older PCs it says "No PC can run workflows yet" (update Pocket Agent to 3.14.0), and New workflow is disabled.
 - [ ] Watch the logs for `workflow sync items rejected` and `workflow` warnings.
+- [ ] After the Gmail preview test: search the Render logs for the test values. Nothing may be found (live-test plan O3).
 
 ## 3. Web dashboard (Vercel)
 
 - [ ] Deploy `apps/web` (Vercel builds from `main`). No new environment variables.
 - [ ] Smoke: `/workflows`, `/workflows/asks`, and that the Workflows nav entry shows on desktop and on a phone-size screen.
 - [ ] Includes two fixes found by the E2E: the shared `Modal` now has `role="dialog"`, and the editor's draft compare.
+- [ ] Regression: every existing dialog opens and closes (the `Modal` role change applies to all of them; C4), and chat approvals with an email preview are unchanged (C5).
 
 ## 4. Phone app
 
-- [ ] JS-only change: no new native dependency and `app.config.ts` unchanged. So it's an **OTA update**: `cd apps/mobile && npm run ota -- "Workflows"` (see `docs/releases.md`). The script refuses if native parts changed.
+- [ ] JS-only change, so it's an **OTA update**: `cd apps/mobile && npm run ota -- "Workflows"` (see `docs/releases.md`). The script refuses if native parts changed.
+  - [x] Verified on 2026-12-17: no package or lockfile changes vs `main`, and the native fingerprint of the branch (`nativeFingerprint()`) is `5fe739e90c06a16444145f10bbe2163188eef3c1`, **identical** to the one recorded for the installed 2.8.2 APK. `app.config.ts` gained the test-variant code, but it only applies when `POCKET_AGENT_VARIANT` is set, which no remaining build profile does.
+  - [ ] The OTA preflight also needs the commit pushed and `origin/main` current, so it can only run after step 2.
 - [ ] On a real phone: Devices → a PC → **Workflows**, the list, a workflow, the approval sheet, a run, "PC offline since …" (turn off the PC's Pocket Agent), and an offline edit saved as a draft.
   - [ ] Check the editor's freshness banner shows "PC offline since …". In the browser test it rendered empty during its animation; this needs a device check.
   - [ ] Tap a workflow notification: it opens the run, and a run-approval notification opens Run approvals.
+  - [ ] Push (FCM) arrives for a failed run and for a run approval, with no preview values in its text (never verified with real push so far; the Android test saw in-app notifications only).
+  - [ ] Regression smoke of chats and chat approvals after the update (C3).
 
 ## 5. PC agent 3.14.0 (npm) — last
 
 - [ ] Bump `apps/local-agent/package.json` to `3.14.0` (it matches `WORKFLOWS_AGENT_VERSION`; below it the server never offers workflows).
 - [ ] Release notes: scheduled workflows; off until `pocket-agent workflows enable`; Claude needs an API key / cloud sign-in for scheduled steps (D1); other agents not yet available for unattended runs; sensitive tools, and tools Pocket Agent doesn't recognise as only reading, are refused unless the workflow turns on approval previews and the call can be fully shown.
+- [ ] Package contents: `npm pack --dry-run` in `apps/local-agent` lists the built scheduler and no tests or fixtures, and the version is 3.14.0 (C6).
 - [ ] Publish: `pnpm --filter @pocket-agent/local-agent publish:npm`. It prints the npm approval link; see the "npm publish from phone" memory note.
 - [ ] On a test PC: `pocket-agent update`, `pocket-agent workflows status` (Disabled), then `pocket-agent workflows enable`.
 
 ## 6. End-to-end on real systems (after 2–5)
+
+Stage B of `docs/workflow-scheduler-live-test-plan.md`: repeat its tests on the deployed systems. The items below are the minimum.
 
 - [ ] **Deterministic workflow** (Gmail search + notify) on a PC with workflows enabled. Approve it on the phone, then:
   - [ ] Run now.
@@ -80,14 +98,16 @@ what turns the feature on (3.14.0).
   - [ ] With `sensitivePreview: 'on'`, the phone shows To, Subject and the body start, and after deciding the preview is gone (`workflow_asks.preview` is null).
   - [ ] With `sensitiveTools: 'deny'`, it is refused.
   - [ ] A write tool that isn't recognised as only reading (for example Notion `notion-create-pages`), allowed by the policy, is refused and never runs.
-  - [ ] A subscription-signed-in PC shows "auth method unsupported" (already verified live on the dev PC).
+  - [ ] Each of the four ways an approval ends (deny, allow, expiry, cancel), plus a PC restart, removes the preview; the test values appear in no log or record (G3a–G3e, G6).
+- [ ] A subscription-signed-in PC shows "auth method unsupported" for a Claude step (already verified live on the dev PC).
 - [ ] **Version change:** after `claude update`, the next run notes "Claude was updated … isolation re-check passed".
 - [ ] **Retention:** set history retention to 1 day on a test account and check old runs leave the cloud but not the PC.
 
 ## 7. After release
 
 - [ ] Watch: `workflow sync items rejected`, `isolation_violation`, `approval_mismatch`, draft claims stuck in `claimed` (they should return to pending after 2 minutes).
-- [ ] Follow-ups: the approval preview (if B), S5 agents once each passes isolation, and per-workflow counts in `GET /workflows`.
+- [ ] Follow-ups: S5 agents once each passes isolation; per-workflow counts in `GET /workflows`; possibly a PC-side list of tools the user marks safe, since unrecognised write tools are refused in workflows.
+- [x] Removed the local worktrees used for the clean-checkout checks and the scratch database `pa_migration_check` (2026-12-17).
 
 ## Rollback
 
@@ -96,4 +116,4 @@ what turns the feature on (3.14.0).
 | PC agent | `npm i -g @pocket-agent/local-agent@3.13.4` (or `pocket-agent workflows disable` to stop scheduled runs at once) |
 | Phone app | OTA rollback per `docs/releases.md` |
 | Web | Redeploy the previous Vercel deployment |
-| API | Redeploy the previous commit; the tables stay unused |
+| API | Redeploy the previous commit; the tables stay unused. Its `migrate deploy` runs cleanly against the migrated database (rehearsed). 3.14.0 PCs see no `workflows` server feature and send no workflow frames |

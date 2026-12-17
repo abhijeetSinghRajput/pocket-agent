@@ -4,7 +4,27 @@ Branch `feat/workflow-scheduler`, full sweep at commit `388e517`; after the fina
 24.19, Postgres 17 and Redis 7 in Docker). "Baseline" means the same suites run before any scheduler
 code, at `28bdef0` (the S0 docs commit), on the same PC.
 
-## Update 2026-12-17: draft badge fix and approval preview
+## Clean checkout, 2026-12-17 (commit `be92c98`)
+
+A fresh `git worktree` of `be92c98` in `%TEMP%`, with only the local `.env` files copied in (local Postgres and Redis on 127.0.0.1). Production was not touched.
+
+| Step | Result |
+|---|---|
+| `pnpm install --frozen-lockfile`, `pnpm build:packages` | pass |
+| `pnpm typecheck`, `pnpm lint` | pass, pass |
+| protocol / core | 96 / 96, 324 / 324 |
+| web unit | 101 passed, **2 failed**: `chat.test.ts` ×2 (compact execution activity) |
+| API unit | 176 / 176 |
+| local agent | 771 passed, **2 failed**, 1 skipped: `mcp-auth-vault` "keeps every concurrent update" (20 s timeout) and `mcp-accounts` "10,000 fresh ids" (60 s timeout). Rerun alone: 50 / 50 |
+| API integration | 258 passed, **3 failed**, 1 skipped: `chat-history` ×2, and `approvals` "clears it when denied…". The `approvals` test rerun alone: 22 / 22 |
+| phone app `npm ci`, `tsc --noEmit`, `expo lint` | pass |
+| web `pnpm build`, phone web export | pass |
+| Workflow browser E2E | 3 / 3 |
+
+**Same tests on a clean `main` (`1174691`), to prove the deterministic failures already existed:** web `chat.test.ts` 2 failed / 50 passed and API `chat-history.int.test.ts` 2 failed / 11 passed, the same 4 tests. The branch doesn't change the code they test (chat history projection, chat activity rows). The other 3 are timing tests that pass when rerun alone, as recorded in the baseline below.
+
+**Failures introduced by the workflow scheduler: none.**
+
 
 After the draft-status fix (`fcf2d82`), the approval preview (`c282f08`) and its review fixes:
 

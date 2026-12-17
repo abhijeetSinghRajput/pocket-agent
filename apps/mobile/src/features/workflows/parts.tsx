@@ -1,19 +1,38 @@
 import {
+  agentName,
   clockTime,
   dayLabel,
   daysAgo,
   freshness,
   NEEDS_PC_ONLINE,
+  splitRich,
+  workflowOverview,
+  type Rich,
+  type StepKind,
   type WorkflowDevice,
 } from '@pocket-agent/core';
-import type { DraftStatus, RevisionStatus, WorkflowDraftView } from '@pocket-agent/protocol';
-import { type ReactNode } from 'react';
-import { View } from 'react-native';
+import type {
+  DraftStatus,
+  RevisionStatus,
+  WorkflowDefinition,
+  WorkflowDraftView,
+} from '@pocket-agent/protocol';
+import {
+  Bell,
+  ChevronRight,
+  GitBranch,
+  Plug,
+  ShieldQuestion,
+  Sparkles,
+  type LucideIcon,
+} from 'lucide-react-native';
+import { useState, type ReactNode } from 'react';
+import { View, type StyleProp, type TextStyle } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { enter } from '@/lib/motion';
-import { radius, useTheme } from '@/lib/theme';
+import { alpha, fonts, radius, useTheme } from '@/lib/theme';
 import { CodeBlock } from '@/ui/code-block';
-import { Card, Dot, T, type Tone } from '@/ui/core';
+import { Badge, Card, Divider, Dot, Press, T, type TextVariant, type Tone } from '@/ui/core';
 import { Notice, Roll } from '@/ui/feedback';
 
 /**
@@ -193,4 +212,195 @@ export function draftName(d: WorkflowDraftView): string {
   const def = d.body.definition;
   const name = def && typeof def === 'object' ? (def as { name?: unknown }).name : null;
   return typeof name === 'string' && name.trim() ? name : 'Untitled workflow';
+}
+
+// ───────────── Plain words (packages/core workflow-words) ─────────────
+
+/** Text whose `**key parts**` are highlighted, so the one thing that matters in a line stands out. */
+export function Hi({
+  text,
+  variant = 'small',
+  tone = 'default',
+  style,
+}: {
+  text: Rich;
+  variant?: TextVariant;
+  tone?: Tone;
+  style?: StyleProp<TextStyle>;
+}) {
+  const { c } = useTheme();
+  return (
+    <T variant={variant} tone={tone} style={style}>
+      {splitRich(text).map((p, i) =>
+        p.strong ? (
+          <T
+            key={i}
+            variant={variant}
+            style={{ fontFamily: fonts.medium, color: c.foreground, backgroundColor: alpha(c.primary, 0.16) }}
+          >
+            {` ${p.text} `}
+          </T>
+        ) : (
+          p.text
+        ),
+      )}
+    </T>
+  );
+}
+
+const STEP_ICON: Record<StepKind, LucideIcon> = {
+  mcp: Plug,
+  notify: Bell,
+  approval: ShieldQuestion,
+  condition: GitBranch,
+  agent: Sparkles,
+};
+
+function ToneTag({ tone, label }: { tone: 'allow' | 'ask' | 'deny'; label?: string }) {
+  return (
+    <Badge
+      label={label ?? (tone === 'allow' ? 'Without asking' : tone === 'ask' ? 'Asks you first' : 'Refused')}
+      tone={tone === 'allow' ? 'success' : tone === 'ask' ? 'warning' : 'muted'}
+    />
+  );
+}
+
+function Block({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <View style={{ gap: 8 }}>
+      <T variant="captionMedium" tone="muted">
+        {label}
+      </T>
+      {children}
+    </View>
+  );
+}
+
+/**
+ * A workflow in plain words: when it runs, what it does step by step, and what it may do. Shown on
+ * the workflow's screen, in the editor and when approving (never JSON).
+ */
+export function WorkflowOverview({ definition }: { definition: WorkflowDefinition }) {
+  const { c } = useTheme();
+  const o = workflowOverview(definition, definition.agent ? agentName(definition.agent.id) : null);
+  return (
+    <View style={{ gap: 16 }} testID="workflow-overview">
+      <Block label="When it runs">
+        <Hi text={o.schedule} variant="body" />
+        {o.zone && (
+          <T variant="caption" tone="muted">
+            {o.zone}
+          </T>
+        )}
+      </Block>
+      <Divider />
+      <Block label="What it does">
+        {o.steps.length === 0 && (
+          <T variant="small" tone="muted">
+            No steps yet.
+          </T>
+        )}
+        {o.steps.map((s, i) => {
+          const Icon = STEP_ICON[s.kind];
+          return (
+            <View key={s.id} style={{ flexDirection: 'row', gap: 10 }}>
+              <View
+                style={{
+                  width: 26,
+                  height: 26,
+                  borderRadius: radius.sm,
+                  backgroundColor: c.muted,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Icon size={14} color={c.mutedForeground} />
+              </View>
+              <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                <Hi text={`${i + 1}. ${s.title}`} />
+                {s.detail && (
+                  <T variant="caption" tone="muted">
+                    {s.detail}
+                  </T>
+                )}
+              </View>
+            </View>
+          );
+        })}
+      </Block>
+      <Divider />
+      <Block label="What it may do">
+        {o.permissions.map((p, i) => (
+          <View key={i} style={{ gap: 4, alignItems: 'flex-start' }}>
+            <ToneTag tone={p.tone} />
+            <Hi text={p.text} />
+          </View>
+        ))}
+        {o.folders.map((f) => (
+          <View key={f} style={{ gap: 4, alignItems: 'flex-start' }}>
+            <Badge label="Folder" tone="muted" />
+            <T variant="mono" selectable>
+              {f}
+            </T>
+          </View>
+        ))}
+        {o.permissions.length === 0 && o.folders.length === 0 && (
+          <T variant="small" tone="muted">
+            No apps, files or commands.
+          </T>
+        )}
+        <View style={{ gap: 4, alignItems: 'flex-start' }} testID="sensitive-tools">
+          <ToneTag
+            tone={o.sensitive.tone}
+            label={o.sensitive.tone === 'ask' ? 'Asks with a preview' : 'Refused'}
+          />
+          <Hi text={o.sensitive.text} />
+          <T variant="caption" tone="muted">
+            {o.sensitive.detail}
+          </T>
+        </View>
+      </Block>
+      <Divider />
+      <Block label="Good to know">
+        {o.notes.map((n) => (
+          <Hi key={n} text={n} tone="muted" />
+        ))}
+      </Block>
+    </View>
+  );
+}
+
+/** Anything raw (hashes, JSON) stays out of the way until asked for. */
+export function Technical({
+  label = 'Technical details',
+  children,
+  testID,
+}: {
+  label?: string;
+  children: ReactNode;
+  testID?: string;
+}) {
+  const { c } = useTheme();
+  const [open, setOpen] = useState(false);
+  return (
+    <View style={{ gap: 10 }}>
+      <Press
+        onPress={() => setOpen((o) => !o)}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        testID={testID}
+        style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 6 }}
+      >
+        <ChevronRight
+          size={16}
+          color={c.mutedForeground}
+          style={{ transform: [{ rotate: open ? '90deg' : '0deg' }] }}
+        />
+        <T variant="small" tone="muted">
+          {label}
+        </T>
+      </Press>
+      {open && <View style={{ gap: 10 }}>{children}</View>}
+    </View>
+  );
 }

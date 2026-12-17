@@ -1,18 +1,18 @@
 import {
+  changeLines,
   definitionChanges,
+  plainText,
   rejectedLineageWarning,
   revisionActions,
-  sensitiveToolsText,
   type RevisionView,
   type WorkflowListItem,
 } from '@pocket-agent/core';
 import { useState } from 'react';
 import { ScrollView, useWindowDimensions, View } from 'react-native';
-import { useTheme } from '@/lib/theme';
 import { Button, Divider, T } from '@/ui/core';
 import { Notice } from '@/ui/feedback';
 import { Sheet } from '@/ui/sheet';
-import { InfoRow, JsonBlock, NeedsPcOnline } from './parts';
+import { Hi, InfoRow, JsonBlock, NeedsPcOnline, Technical, WorkflowOverview } from './parts';
 
 export type RevisionDecision = 'approveRevision' | 'rejectRevision' | 'discardRevision';
 
@@ -43,7 +43,6 @@ export function ApprovalSheet({
   error: string | null;
   onDecide: (op: RevisionDecision, rev: RevisionView) => void;
 }) {
-  const { c } = useTheme();
   const { height } = useWindowDimensions();
   // The revision stays on the sheet while it leaves.
   const [shown, setShown] = useState<RevisionView | null>(revision);
@@ -53,7 +52,7 @@ export function ApprovalSheet({
   const changes = r ? definitionChanges(active?.definition ?? null, r.definition) : [];
   const warning = rejectedLineageWarning(revisions, workflow);
   const can = r ? revisionActions(r, workflow, online) : null;
-  const sensitive = r ? sensitiveToolsText(r.definition.policy) : null;
+  const words = r && active ? changeLines(active.definition, r.definition) : [];
   const working = busy !== null;
 
   return (
@@ -64,8 +63,8 @@ export function ApprovalSheet({
       title={r ? `Approve revision ${r.rev}?` : 'Approve revision'}
       description={
         active
-          ? `Changes against the active revision ${active.rev}. Scheduled runs use the approved revision.`
-          : 'No revision is active yet: this is the whole workflow. Scheduled runs use the approved revision.'
+          ? `It replaces revision ${active.rev}. Runs use the new one from then on.`
+          : 'Nothing runs until you approve. Check what it does and what it may do.'
       }
     >
       {r && (
@@ -73,46 +72,50 @@ export function ApprovalSheet({
           <ScrollView style={{ maxHeight: height * 0.5 }} nestedScrollEnabled>
             <View style={{ gap: 12, paddingBottom: 4 }}>
               {warning && <Notice tone="warning">{warning}</Notice>}
-              {changes.length === 0 && (
-                <T variant="small" tone="muted">
-                  No changes against the active revision.
-                </T>
-              )}
-              {changes.map((ch) => (
-                <View key={ch.field} style={{ gap: 6 }} testID="approval-change">
-                  <T variant="smallMedium">{ch.field}</T>
-                  {ch.before !== '' && (
-                    <>
-                      <T variant="caption" style={{ color: c.destructive }}>
-                        Before
-                      </T>
-                      <JsonBlock value={ch.before} maxHeight={180} />
-                    </>
+              {active && (
+                <View style={{ gap: 10 }} testID="approval-changes">
+                  <T variant="smallMedium">What changes</T>
+                  {words.length === 0 && (
+                    <T variant="small" tone="muted">
+                      Nothing changes against the active revision.
+                    </T>
                   )}
-                  <T variant="caption" style={{ color: c.success }}>
-                    {ch.before !== '' ? 'After' : 'New'}
-                  </T>
-                  <JsonBlock value={ch.after} maxHeight={180} />
-                </View>
-              ))}
-              <Divider />
-              <T variant="smallMedium">What you approve</T>
-              <InfoRow label="Revision" value={String(r.rev)} />
-              <InfoRow label="Content hash" value={r.hash} mono />
-              <InfoRow label="Policy hash" value={r.policyHash} mono />
-              {sensitive && (
-                <View style={{ gap: 4 }} testID="sensitive-tools">
-                  <T
-                    variant="smallMedium"
-                    style={sensitive.tone === 'warning' ? { color: c.warning } : undefined}
-                  >
-                    {sensitive.title}
-                  </T>
-                  <T variant="small" tone="muted">
-                    {sensitive.detail}
-                  </T>
+                  {words.map((ch) => (
+                    <View key={ch.label} style={{ gap: 2 }}>
+                      <T variant="captionMedium" tone="muted">
+                        {ch.label}
+                      </T>
+                      {ch.before && (
+                        <T variant="small" tone="muted" style={{ textDecorationLine: 'line-through' }}>
+                          {plainText(ch.before)}
+                        </T>
+                      )}
+                      <Hi text={ch.after} />
+                    </View>
+                  ))}
+                  <Divider />
                 </View>
               )}
+              <T variant="smallMedium">{active ? `Revision ${r.rev} in full` : 'What you are approving'}</T>
+              <WorkflowOverview definition={r.definition} />
+              <Technical testID="approval-technical">
+                <InfoRow label="Revision" value={String(r.rev)} />
+                <InfoRow label="Content hash" value={r.hash} mono />
+                <InfoRow label="Policy hash" value={r.policyHash} mono />
+                {changes.map((ch) => (
+                  <View key={ch.field} style={{ gap: 6 }}>
+                    <T variant="mono" tone="muted">
+                      {ch.field}
+                    </T>
+                    {ch.before !== '' && <JsonBlock value={ch.before} maxHeight={160} />}
+                    <JsonBlock value={ch.after} maxHeight={160} />
+                  </View>
+                ))}
+              </Technical>
+              <T variant="caption" tone="muted" testID="approval-fingerprint">
+                You approve exactly revision {r.rev} (fingerprint {r.hash.slice(0, 8)}). Any later edit needs
+                a new approval.
+              </T>
             </View>
           </ScrollView>
           {error && <Notice>{error}</Notice>}

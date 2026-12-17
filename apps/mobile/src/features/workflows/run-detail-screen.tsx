@@ -1,4 +1,12 @@
-import { agentName, failureText, freshness, runStatusText, type RunDetailResponse } from '@pocket-agent/core';
+import {
+  agentName,
+  clockTime,
+  failureText,
+  freshness,
+  logLine,
+  runStatusText,
+  type RunDetailResponse,
+} from '@pocket-agent/core';
 import { TERMINAL_RUN_STATUSES, type RunStatus } from '@pocket-agent/protocol';
 import { Square } from 'lucide-react-native';
 import { useState } from 'react';
@@ -8,16 +16,18 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { enter, layout } from '@/lib/motion';
 import { useTheme } from '@/lib/theme';
 import { requestErrorText, useRefreshWorkflows, useWorkflowRun, workflowRequest } from '@/lib/workflows';
-import { Badge, Button, buzz, Card, Divider, T } from '@/ui/core';
+import { Badge, Button, buzz, Card, Divider, Dot, T } from '@/ui/core';
 import { Notice, Roll, Skeleton } from '@/ui/feedback';
 import { NavBar } from '@/ui/screen';
 import { useToast } from '@/ui/toast';
 import {
   FreshnessBanner,
+  Hi,
   InfoRow,
   JsonBlock,
   NeedsPcOnline,
   RowCard,
+  Technical,
   runTone,
   Section,
   stamp,
@@ -62,18 +72,21 @@ function StepCard({ step: s, online, index }: { step: Step; online: boolean; ind
   );
 }
 
+const LOG_TONE = { muted: 'mutedForeground', ok: 'success', bad: 'destructive', ask: 'warning' } as const;
+
+/** One thing the run did, as a sentence with its time; the raw entry is under "Raw log". */
 function LogLine({ log }: { log: Log }) {
-  const data = Object.keys(log.data).length ? JSON.stringify(log.data) : '';
+  const { c } = useTheme();
+  const line = logLine(log.kind, log.data);
   return (
-    <View style={{ paddingVertical: 6, gap: 2 }}>
-      <T variant="caption" tone="muted">
-        {log.at ? stamp(log.at) : `#${log.seq}`} · {log.kind}
+    <View style={{ flexDirection: 'row', gap: 10, paddingVertical: 7, alignItems: 'flex-start' }}>
+      <T variant="caption" tone="muted" style={{ width: 62, marginTop: 1 }}>
+        {log.at ? clockTime(log.at) : `#${log.seq}`}
       </T>
-      {data !== '' && (
-        <T variant="mono" selectable numberOfLines={6} style={{ fontSize: 12.5, lineHeight: 18 }}>
-          {data}
-        </T>
-      )}
+      <View style={{ marginTop: 7 }}>
+        <Dot color={c[LOG_TONE[line.tone]]} size={6} />
+      </View>
+      <Hi text={line.text} tone={line.tone === 'muted' ? 'muted' : 'default'} style={{ flex: 1 }} />
     </View>
   );
 }
@@ -228,7 +241,7 @@ export function RunDetailScreen({ workflowId, runId }: { workflowId: string; run
         </Section>
 
         <Section
-          title="Logs"
+          title="What happened"
           index={2}
           right={
             logs.length > LOGS_SHOWN && !allLogs ? (
@@ -243,16 +256,28 @@ export function RunDetailScreen({ workflowId, runId }: { workflowId: string; run
         >
           {logs.length === 0 ? (
             <T variant="small" tone="muted">
-              No logs.
+              Nothing recorded yet.
             </T>
           ) : (
             <Card style={{ paddingHorizontal: 14, paddingVertical: 6 }}>
-              {shownLogs.map((l, i) => (
-                <View key={l.seq}>
-                  {i > 0 && <Divider />}
-                  <LogLine log={l} />
-                </View>
+              {shownLogs.map((l) => (
+                <LogLine key={l.seq} log={l} />
               ))}
+              <Divider />
+              <Technical label="Raw log" testID="run-logs-raw">
+                {shownLogs.map((l) => (
+                  <View key={l.seq} style={{ gap: 2 }}>
+                    <T variant="mono" tone="muted" style={{ fontSize: 12 }}>
+                      {l.kind}
+                    </T>
+                    {Object.keys(l.data).length > 0 && (
+                      <T variant="mono" selectable style={{ fontSize: 12.5, lineHeight: 18 }}>
+                        {JSON.stringify(l.data)}
+                      </T>
+                    )}
+                  </View>
+                ))}
+              </Technical>
             </Card>
           )}
         </Section>

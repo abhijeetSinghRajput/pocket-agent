@@ -70,6 +70,15 @@ test('phone: approve, run, PC offline, offline draft', async ({ page }) => {
     // ── Approve revision 1 on the phone ──
     await page.getByText('E2E inbox check').filter({ visible: true }).first().click();
     await page.getByRole('button', { name: 'Review and approve' }).first().click();
+    // In plain words first; the hashes are behind "Technical details".
+    await expect(page.getByText('What you are approving').filter({ visible: true }).first()).toBeVisible();
+    await expect(
+      page
+        .getByText(/always refused/)
+        .filter({ visible: true })
+        .first(),
+    ).toBeVisible();
+    await page.getByTestId('approval-technical').filter({ visible: true }).first().click();
     await expect(page.getByText('Policy hash').filter({ visible: true }).first()).toBeVisible();
     await shot(page, '02-approval-sheet');
     await page.getByTestId('approve-revision').click();
@@ -103,8 +112,7 @@ test('phone: approve, run, PC offline, offline draft', async ({ page }) => {
 
     // ── Edit offline: a pending draft, the active revision unchanged ──
     await page.getByText('Edit', { exact: true }).filter({ visible: true }).first().click();
-    const box = page.getByLabel('Workflow definition (JSON)');
-    await box.fill(JSON.stringify({ ...DEFINITION, name: 'Edited on the phone' }, null, 2));
+    await page.getByTestId('wf-name').filter({ visible: true }).first().fill('Edited on the phone');
     await page.getByText(/^Save/).filter({ visible: true }).first().click();
     await expect(
       page

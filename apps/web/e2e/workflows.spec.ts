@@ -29,7 +29,14 @@ test('create, approve, run, go offline, edit offline, reconnect', async ({ page 
     await expect(page.getByText('PC online').first()).toBeVisible();
     await shot(page, '01-list-empty');
     await page.getByRole('link', { name: 'New workflow' }).first().click();
-    await page.locator('textarea').fill(JSON.stringify(DEFINITION, null, 2));
+    // The form first: a blank workflow already reads in plain words.
+    await expect(page.getByTestId('workflow-form')).toBeVisible();
+    await expect(page.getByTestId('wf-schedule-words')).toContainText('Every day at 9:00 AM');
+    await page.getByText('Advanced: edit as JSON').click();
+    await page.getByTestId('definition-editor').fill(JSON.stringify(DEFINITION, null, 2));
+    // The form and the summary follow the JSON.
+    await expect(page.getByTestId('wf-name')).toHaveValue(DEFINITION.name);
+    await expect(page.getByTestId('editor-summary')).toContainText('Use gmail: search threads');
     await page.getByRole('button', { name: 'Save as draft' }).click();
     await expect(page.getByText(/Saved as a draft/)).toBeVisible();
     await shot(page, '02-new-draft-saved');
@@ -50,6 +57,11 @@ test('create, approve, run, go offline, edit offline, reconnect', async ({ page 
     // ── Approve the exact revision ──
     await page.getByRole('button', { name: 'Approve', exact: true }).first().click();
     const dialog = page.getByRole('dialog');
+    // In plain words first; the exact hashes are one tap away.
+    await expect(dialog.getByTestId('workflow-overview')).toContainText('Use gmail: search threads');
+    await expect(dialog.getByTestId('workflow-overview')).toContainText('always refused');
+    await expect(dialog.getByTestId('approval-fingerprint')).toBeVisible();
+    await dialog.getByText('Technical details').click();
     await expect(dialog.getByText('Revision hash')).toBeVisible();
     await expect(dialog.getByText('Policy hash')).toBeVisible();
     await shot(page, '04-approve-dialog');
@@ -81,9 +93,7 @@ test('create, approve, run, go offline, edit offline, reconnect', async ({ page 
 
     // ── Edit while offline: saved as a pending draft, the active revision is unchanged ──
     await page.getByRole('link', { name: 'Edit' }).click();
-    await page
-      .locator('textarea')
-      .fill(JSON.stringify({ ...DEFINITION, name: 'E2E inbox check (edited offline)' }, null, 2));
+    await page.getByTestId('wf-name').fill('E2E inbox check (edited offline)');
     await page.getByRole('button', { name: /Save/ }).click();
     await expect(page.getByText(/Saved as a draft/)).toBeVisible();
     await page.goto(workflowUrl);

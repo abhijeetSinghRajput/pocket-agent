@@ -52,6 +52,7 @@ import {
   runTone,
   Section,
   stamp,
+  WorkflowOverview,
 } from './parts';
 
 /** One revision in the history: its state, who decided, and the decisions it offers. */
@@ -369,6 +370,9 @@ export function WorkflowDetailScreen({ workflowId }: { workflowId: string }) {
   const { workflow: w, revisions, drafts, device } = data!;
   const headRev = headRevision(revisions)?.rev;
   const eligible = revisions.find((r) => r.rev === w.eligibleRev) ?? null;
+  // In plain words: the active revision, or the newest one while nothing is approved yet.
+  const shown =
+    revisions.find((r) => r.rev === w.activeRev) ?? [...revisions].sort((x, y) => y.rev - x.rev)[0] ?? null;
   const openDrafts = drafts.filter(isOpenDraft);
   // Closed drafts: the last few, for what became of them.
   const closedDrafts = drafts.filter((d) => !isOpenDraft(d)).slice(0, 3);
@@ -480,6 +484,18 @@ export function WorkflowDetailScreen({ workflowId }: { workflowId: string }) {
               </Notice>
             </Press>
           </Animated.View>
+        )}
+
+        {shown && (
+          <Section
+            title={w.activeRev !== null ? 'What it does' : `What it will do (revision ${shown.rev})`}
+            index={1}
+            testID="workflow-what"
+          >
+            <Card style={{ padding: 16 }}>
+              <WorkflowOverview definition={shown.definition} />
+            </Card>
+          </Section>
         )}
 
         {(openDrafts.length > 0 || closedDrafts.length > 0) && (

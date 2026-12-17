@@ -1,6 +1,13 @@
 'use client';
 
-import { failureText, freshness, NEEDS_PC_ONLINE, runStatusText } from '@pocket-agent/core';
+import {
+  clockTime,
+  failureText,
+  freshness,
+  logLine,
+  NEEDS_PC_ONLINE,
+  runStatusText,
+} from '@pocket-agent/core';
 import { TERMINAL_RUN_STATUSES, type RunStatus } from '@pocket-agent/protocol';
 import { useState, type ReactNode } from 'react';
 import { PageHeader } from '@/components/page';
@@ -10,17 +17,30 @@ import { Notice } from '@/components/ui/notice';
 import {
   BackLink,
   FreshnessBanner,
+  Hi,
   JsonBlock,
+  Technical,
   LoadError,
   Loading,
   RunStatusBadge,
   Section,
 } from '@/components/workflows/shared';
 import { formatDate } from '@/lib/format';
+import { cn } from '@/lib/utils';
 import { useLiveEvents } from '@/lib/live';
 import { routes } from '@/lib/nav';
 import { useWorkflowRun, workflowRequest } from '@/lib/use-workflows';
 import { shortId, triggerText, workflowErrorText } from '@/lib/workflows';
+
+/** A run's moments need the time, not only the day. */
+const when = (iso: string) => `${formatDate(iso)}, ${clockTime(iso)}`;
+
+const LOG_DOT = {
+  muted: 'bg-muted-foreground/40',
+  ok: 'bg-success',
+  bad: 'bg-destructive',
+  ask: 'bg-warning',
+};
 
 /** One run: status, steps with their results, and its logs, from the cloud copy. */
 export function RunDetail({ workflowId, runId }: { workflowId: string; runId: string }) {
@@ -115,10 +135,10 @@ export function RunDetail({ workflowId, runId }: { workflowId: string; runId: st
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
           <Item label="Trigger">
             {triggerText(run.trigger)}
-            {run.trigger.scheduledFor && ` · for ${formatDate(run.trigger.scheduledFor)}`}
+            {run.trigger.scheduledFor && ` · for ${when(run.trigger.scheduledFor)}`}
           </Item>
-          <Item label="Started">{run.startedAt ? formatDate(run.startedAt) : 'Not yet'}</Item>
-          {run.endedAt && <Item label="Ended">{formatDate(run.endedAt)}</Item>}
+          <Item label="Started">{run.startedAt ? when(run.startedAt) : 'Not yet'}</Item>
+          {run.endedAt && <Item label="Ended">{when(run.endedAt)}</Item>}
           <Item label="Revision">
             {run.rev} <span className="font-mono text-xs break-all text-muted-foreground">{run.revHash}</span>
           </Item>
@@ -145,7 +165,7 @@ export function RunDetail({ workflowId, runId }: { workflowId: string; runId: st
                 .join(' · ') || '—'}
             </Item>
           )}
-          {run.syncedAt && <Item label="Synced">{formatDate(run.syncedAt)}</Item>}
+          {run.syncedAt && <Item label="Synced">{when(run.syncedAt)}</Item>}
         </dl>
         {run.truncated && (
           <p className="text-xs text-muted-foreground" data-testid="run-truncated">
@@ -175,8 +195,8 @@ export function RunDetail({ workflowId, runId }: { workflowId: string; runId: st
                   )}
                   {s.startedAt && (
                     <span className="text-xs text-muted-foreground">
-                      {formatDate(s.startedAt)}
-                      {s.endedAt && ` → ${formatDate(s.endedAt)}`}
+                      {when(s.startedAt)}
+                      {s.endedAt && ` → ${when(s.endedAt)}`}
                     </span>
                   )}
                 </div>
@@ -206,23 +226,47 @@ export function RunDetail({ workflowId, runId }: { workflowId: string; runId: st
         )}
       </Section>
 
-      <Section title="Logs" testId="run-logs">
+      <Section title="What happened" testId="run-logs">
         {logs.length === 0 ? (
-          <p className="rounded-xl bg-card px-4 py-4 text-sm text-muted-foreground">No logs.</p>
+          <p className="rounded-xl bg-card px-4 py-4 text-sm text-muted-foreground">Nothing recorded yet.</p>
         ) : (
-          <ol className="divide-y rounded-xl bg-card">
-            {logs.map((l) => (
-              <li key={l.seq} className="flex flex-col gap-1 px-4 py-2.5" data-testid="run-log">
-                <div className="flex flex-wrap items-baseline gap-2 text-xs">
-                  <span className="font-mono font-medium">{l.kind}</span>
-                  {l.at && <time className="text-muted-foreground tabular-nums">{formatDate(l.at)}</time>}
-                </div>
-                {Object.keys(l.data ?? {}).length > 0 && (
-                  <JsonBlock value={l.data} className="max-h-48 text-xs" />
-                )}
-              </li>
-            ))}
-          </ol>
+          <div className="rounded-xl bg-card px-4 py-3">
+            <ol className="flex flex-col gap-2.5">
+              {logs.map((l) => {
+                const line = logLine(l.kind, l.data);
+                return (
+                  <li key={l.seq} className="flex items-baseline gap-3 text-sm" data-testid="run-log">
+                    <time className="w-[4.5rem] shrink-0 text-xs text-muted-foreground tabular-nums">
+                      {l.at ? clockTime(l.at) : ''}
+                    </time>
+                    <span
+                      aria-hidden
+                      className={cn('mt-1.5 size-1.5 shrink-0 self-start rounded-full', LOG_DOT[line.tone])}
+                    />
+                    <Hi
+                      text={line.text}
+                      className={cn(
+                        'min-w-0 [overflow-wrap:anywhere]',
+                        line.tone === 'muted' && 'text-muted-foreground',
+                      )}
+                    />
+                  </li>
+                );
+              })}
+            </ol>
+            <div className="mt-3 border-t border-border/70 pt-2">
+              <Technical label="Raw log" testId="run-logs-raw">
+                {logs.map((l) => (
+                  <div key={l.seq}>
+                    <p className="font-mono text-xs text-muted-foreground">{l.kind}</p>
+                    {Object.keys(l.data ?? {}).length > 0 && (
+                      <JsonBlock value={l.data} className="mt-1 max-h-48 text-xs" />
+                    )}
+                  </div>
+                ))}
+              </Technical>
+            </div>
+          </div>
         )}
       </Section>
     </>

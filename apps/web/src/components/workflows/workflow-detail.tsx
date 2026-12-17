@@ -14,7 +14,8 @@ import {
   type WorkflowDetailResponse,
   workflowAgentLabel,
   agentName,
-  sensitiveToolsText,
+  changeLines,
+  plainText,
 } from '@pocket-agent/core';
 import type { WorkflowDraftView } from '@pocket-agent/protocol';
 import { ChevronRight, Pencil, Play, Power, Trash2 } from 'lucide-react';
@@ -29,7 +30,10 @@ import { Notice } from '@/components/ui/notice';
 import {
   BackLink,
   FreshnessBanner,
+  Hi,
   JsonBlock,
+  Technical,
+  WorkflowOverviewCard,
   LoadError,
   Loading,
   RunStatusBadge,
@@ -100,10 +104,26 @@ export function WorkflowDetail({ id }: { id: string }) {
       )}
 
       <Actions detail={detail} online={online} onDone={refresh} onError={setNotice} />
+      <Overview detail={detail} />
       <Revisions detail={detail} online={online} onDone={refresh} onNotice={setNotice} />
       <Drafts detail={detail} onDone={refresh} />
       <Runs id={id} online={online} />
     </>
+  );
+}
+
+// ───────────── What it does, in plain words ─────────────
+
+function Overview({ detail }: { detail: Detail }) {
+  const active = activeRevision(detail);
+  const shown = active ?? [...detail.revisions].sort((a, b) => b.rev - a.rev)[0];
+  if (!shown) return null;
+  return (
+    <Section title={active ? 'What it does' : `What it will do (revision ${shown.rev}, not approved yet)`}>
+      <div className="rounded-2xl bg-card px-4 py-1 sm:px-5">
+        <WorkflowOverviewCard definition={shown.definition} />
+      </div>
+    </Section>
   );
 }
 
@@ -407,6 +427,7 @@ function DecisionModal({
   const active = activeRevision(detail);
   const changes = decision === 'approve' ? definitionChanges(active?.definition ?? null, rev.definition) : [];
   const warning = decision === 'approve' ? rejectedLineageWarning(detail.revisions, detail.workflow) : null;
+  const words = decision === 'approve' && active ? changeLines(active.definition, rev.definition) : [];
 
   const submit = async () => {
     setBusy(true);
@@ -441,8 +462,8 @@ function DecisionModal({
       description={
         decision === 'approve'
           ? active
-            ? `Changes against the active revision ${active.rev}.`
-            : 'There is no active revision yet: this is the whole workflow.'
+            ? `It replaces revision ${active.rev}. Runs use the new one from then on.`
+            : 'Nothing runs until you approve. Check what it does and what it may do.'
           : undefined
       }
     >
@@ -457,46 +478,66 @@ function DecisionModal({
         )}
         {decision === 'approve' && (
           <>
-            <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs" data-testid="approval-hashes">
-              <dt className="text-muted-foreground">Revision</dt>
-              <dd className="font-mono">{rev.rev}</dd>
-              <dt className="text-muted-foreground">Revision hash</dt>
-              <dd className="font-mono break-all">{rev.hash}</dd>
-              <dt className="text-muted-foreground">Policy hash</dt>
-              <dd className="font-mono break-all">{rev.policyHash}</dd>
-            </dl>
-            {(() => {
-              const s = sensitiveToolsText(rev.definition.policy);
-              return (
-                <div data-testid="sensitive-tools" className="text-sm">
-                  <p className={cn('font-medium', s.tone === 'warning' && 'text-warning')}>{s.title}</p>
-                  <p className="text-muted-foreground">{s.detail}</p>
-                </div>
-              );
-            })()}
-            {changes.length === 0 ? (
-              <p className="text-sm text-muted-foreground">No changes against the active revision.</p>
-            ) : (
-              <ul className="flex flex-col gap-3" data-testid="approval-changes">
-                {changes.map((c) => (
-                  <li key={c.field}>
-                    <p className="mb-1 text-sm font-medium">{c.field}</p>
-                    <div className="grid gap-2 sm:grid-cols-2">
-                      {active && (
-                        <div>
-                          <p className="mb-0.5 text-xs text-muted-foreground">Before</p>
-                          <JsonBlock value={c.before || '(none)'} className="max-h-60 bg-destructive/8" />
-                        </div>
-                      )}
-                      <div className={cn(!active && 'sm:col-span-2')}>
-                        <p className="mb-0.5 text-xs text-muted-foreground">{active ? 'After' : 'Value'}</p>
-                        <JsonBlock value={c.after} className="max-h-60 bg-success/8" />
-                      </div>
-                    </div>
-                  </li>
-                ))}
-              </ul>
+            {active && (
+              <section data-testid="approval-changes">
+                <h3 className="mb-2 text-sm font-semibold">What changes</h3>
+                {words.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">
+                    Nothing changes against the active revision.
+                  </p>
+                ) : (
+                  <ul className="flex flex-col gap-2.5">
+                    {words.map((c) => (
+                      <li key={c.label} className="grid gap-1 text-sm sm:grid-cols-[7.5rem_1fr] sm:gap-3">
+                        <span className="text-muted-foreground">{c.label}</span>
+                        <span className="min-w-0">
+                          {c.before && (
+                            <span className="mr-2 text-muted-foreground line-through decoration-muted-foreground/50">
+                              {plainText(c.before)}
+                            </span>
+                          )}
+                          <Hi text={c.after} />
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
             )}
+            <section>
+              <h3 className="text-sm font-semibold">
+                {active ? `Revision ${rev.rev} in full` : 'What you are approving'}
+              </h3>
+              <WorkflowOverviewCard definition={rev.definition} />
+            </section>
+            <Technical testId="approval-technical">
+              <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs" data-testid="approval-hashes">
+                <dt className="text-muted-foreground">Revision</dt>
+                <dd className="font-mono">{rev.rev}</dd>
+                <dt className="text-muted-foreground">Revision hash</dt>
+                <dd className="font-mono break-all">{rev.hash}</dd>
+                <dt className="text-muted-foreground">Policy hash</dt>
+                <dd className="font-mono break-all">{rev.policyHash}</dd>
+              </dl>
+              {changes.map((c) => (
+                <div key={c.field}>
+                  <p className="mb-1 font-mono text-xs text-muted-foreground">{c.field}</p>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {active && (
+                      <JsonBlock value={c.before || '(none)'} className="max-h-60 bg-destructive/8" />
+                    )}
+                    <JsonBlock
+                      value={c.after}
+                      className={cn('max-h-60 bg-success/8', !active && 'sm:col-span-2')}
+                    />
+                  </div>
+                </div>
+              ))}
+            </Technical>
+            <p className="text-xs text-muted-foreground" data-testid="approval-fingerprint">
+              You approve exactly revision {rev.rev} (fingerprint{' '}
+              <span className="font-mono">{rev.hash.slice(0, 8)}</span>). Any later edit needs a new approval.
+            </p>
           </>
         )}
         {decision !== 'approve' && (

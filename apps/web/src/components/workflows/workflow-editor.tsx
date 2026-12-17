@@ -1,13 +1,28 @@
 'use client';
 
 import { blankDefinition, freshness, newDraftRequest, type WorkflowDevice } from '@pocket-agent/core';
-import { canonicalJson, type DraftError, type WorkflowDraftView } from '@pocket-agent/protocol';
+import {
+  canonicalJson,
+  checkDefinition,
+  WorkflowDefinition,
+  type DraftError,
+  type WorkflowDraftView,
+} from '@pocket-agent/protocol';
 import Link from 'next/link';
 import { useRef, useState } from 'react';
 import { PageHeader } from '@/components/page';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
-import { BackLink, FreshnessBanner, JsonBlock, LoadError, Loading } from '@/components/workflows/shared';
+import {
+  BackLink,
+  FreshnessBanner,
+  JsonBlock,
+  LoadError,
+  Loading,
+  Technical,
+  WorkflowOverviewCard,
+} from '@/components/workflows/shared';
+import { WorkflowForm } from '@/components/workflows/workflow-form';
 import { routes } from '@/lib/nav';
 import { createDraft, updateDraft, useAllDrafts, useWorkflow, useWorkflowList } from '@/lib/use-workflows';
 import {
@@ -26,8 +41,9 @@ export const SAVED_AS_DRAFT =
 
 /**
  * Editing a workflow. Every save is a draft (plan §5.6): it works with the PC offline, and only the
- * PC turns it into a revision, which then needs approval. The definition is edited as JSON; only
- * its syntax is checked here, the PC validates the rest.
+ * PC turns it into a revision, which then needs approval. It is edited as a form, with a summary in
+ * plain words of what will be asked for approval; the raw JSON stays under "Advanced". The PC
+ * validates everything again.
  */
 export function WorkflowEditor({ workflowId, draftId }: { workflowId?: string; draftId?: string }) {
   return workflowId ? <EditExisting id={workflowId} draftId={draftId} /> : <EditNew draftId={draftId} />;
@@ -168,6 +184,12 @@ function EditorForm({
   const device = devices ? devices.find((d) => d.deviceId === deviceId) : initialDevice;
   const online = freshness(device).online;
   const parsed = parseDefinitionText(text);
+  // The form needs a well-formed definition; anything else is fixed in Advanced first.
+  const shaped = parsed.ok ? WorkflowDefinition.safeParse(parsed.definition) : null;
+  const formDef = shaped?.success ? shaped.data : null;
+  const problems = formDef ? checkDefinition(formDef) : [];
+  // Typing in Advanced rebuilds the form from the new text.
+  const [advancedEdits, setAdvancedEdits] = useState(0);
   const errors: DraftError[] = initialDraft?.status === 'rejected' ? (initialDraft.result?.errors ?? []) : [];
 
   const save = async (version = draft?.version) => {
@@ -249,31 +271,77 @@ function EditorForm({
           <ul className="mt-1 list-disc pl-5">
             {errors.map((e, i) => (
               <li key={i}>
-                <code className="font-mono text-[12.5px]">{e.path || '(definition)'}</code>: {e.message}
+                {e.message}{' '}
+                <span className="font-mono text-[12px] opacity-70">({e.path || 'definition'})</span>
               </li>
             ))}
           </ul>
         </div>
       )}
 
-      <label className="flex flex-col gap-1.5 text-sm">
-        <span className="font-medium">Definition (JSON)</span>
-        <textarea
-          data-testid="definition-editor"
-          value={text}
-          spellCheck={false}
-          autoCapitalize="off"
-          autoCorrect="off"
-          rows={28}
-          aria-invalid={!parsed.ok || undefined}
-          onChange={(e) => {
-            setText(e.target.value);
+      {formDef ? (
+        <WorkflowForm
+          key={advancedEdits}
+          definition={formDef}
+          deviceId={deviceId}
+          onChange={(next) => {
+            setText(definitionText(next));
             setSaved(false);
           }}
-          className="min-h-80 rounded-md border bg-background px-3 py-2 font-mono text-[13px] leading-relaxed outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/40 aria-invalid:border-destructive"
         />
-      </label>
-      {!parsed.ok && <p className="text-sm text-destructive">{parsed.error}</p>}
+      ) : (
+        <Notice>
+          {parsed.ok
+            ? `This definition has a part the form can’t show (${shaped?.error?.issues[0]?.path.join('.') || 'definition'}: ${shaped?.error?.issues[0]?.message ?? 'invalid'}). Fix it under Advanced.`
+            : 'The JSON under Advanced isn’t valid yet. Fix it there to use the form.'}
+        </Notice>
+      )}
+
+      {formDef && (
+        <section className="rounded-2xl bg-card px-4 pt-4 pb-1 sm:px-5" data-testid="editor-summary">
+          <h2 className="text-[15px] font-semibold">Summary</h2>
+          <p className="mt-0.5 text-sm text-muted-foreground">
+            This is what you will be asked to approve after your PC checks the draft.
+          </p>
+          <WorkflowOverviewCard definition={formDef} className="mt-1" />
+        </section>
+      )}
+      {problems.length > 0 && (
+        <div
+          className="rounded-xl bg-warning/12 px-4 py-3 text-sm"
+          role="status"
+          data-testid="editor-problems"
+        >
+          <p className="font-medium text-warning">Your PC would reject this draft:</p>
+          <ul className="mt-1 list-disc pl-5">
+            {problems.slice(0, 6).map((p, i) => (
+              <li key={i}>{p.message}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <Technical label="Advanced: edit as JSON" testId="advanced-json">
+        <label className="flex flex-col gap-1.5 text-sm">
+          <span className="font-medium">Definition (JSON)</span>
+          <textarea
+            data-testid="definition-editor"
+            value={text}
+            spellCheck={false}
+            autoCapitalize="off"
+            autoCorrect="off"
+            rows={24}
+            aria-invalid={!parsed.ok || undefined}
+            onChange={(e) => {
+              setText(e.target.value);
+              setAdvancedEdits((n) => n + 1);
+              setSaved(false);
+            }}
+            className="min-h-80 rounded-md border bg-background px-3 py-2 font-mono text-[13px] leading-relaxed outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/40 aria-invalid:border-destructive"
+          />
+        </label>
+        {!parsed.ok && <p className="text-sm text-destructive">{parsed.error}</p>}
+      </Technical>
 
       {conflict && (
         <div

@@ -14,27 +14,38 @@ const allowHttp = process.env.POCKET_AGENT_ALLOW_HTTP === '1';
  * touching it; no push, no over-the-air updates, never released.
  */
 const cryptoCheck = process.env.POCKET_AGENT_VARIANT === 'crypto-check';
+/**
+ * POCKET_AGENT_VARIANT=workflow-test: the full app as a test build for checking new screens on a
+ * phone against a test API (EXPO_PUBLIC_API_URL). Its own package id, name and scheme, so it
+ * installs next to the real app; no push, no over-the-air updates, never released.
+ */
+const workflowTest = process.env.POCKET_AGENT_VARIANT === 'workflow-test';
+const testBuild = cryptoCheck || workflowTest;
 const BRAND = '#ee6a1b';
 
 const config: ExpoConfig = {
-  name: cryptoCheck ? 'PA Encryption Check' : 'Pocket Agent',
+  name: cryptoCheck ? 'PA Encryption Check' : workflowTest ? 'PA Workflow Test' : 'Pocket Agent',
   slug: 'pocket-agent',
   owner: 'pocket-agents-team',
   version: '2.8.2',
   orientation: 'portrait',
   icon: './assets/images/icon.png',
-  scheme: cryptoCheck ? 'pocketagentcheck' : 'pocketagent',
+  scheme: cryptoCheck ? 'pocketagentcheck' : workflowTest ? 'pocketagenttest' : 'pocketagent',
   userInterfaceStyle: 'automatic',
   ios: {
     bundleIdentifier: 'com.mrcodium.pocketagent',
     supportsTablet: false,
   },
   android: {
-    package: cryptoCheck ? 'com.mrcodium.pocketagent.cryptocheck' : 'com.mrcodium.pocketagent',
+    package: cryptoCheck
+      ? 'com.mrcodium.pocketagent.cryptocheck'
+      : workflowTest
+        ? 'com.mrcodium.pocketagent.workflowtest'
+        : 'com.mrcodium.pocketagent',
     versionCode: 17,
     // Firebase config for push (Firebase console → project settings → the Android app). Locally:
     // GOOGLE_SERVICES_JSON=./google-services.json; on EAS: a file environment variable of that name.
-    ...(process.env.GOOGLE_SERVICES_JSON && !cryptoCheck
+    ...(process.env.GOOGLE_SERVICES_JSON && !testBuild
       ? { googleServicesFile: process.env.GOOGLE_SERVICES_JSON }
       : {}),
     // The logo (brand/pa-logo.svg, rendered by brand/render-logo.mjs): its mark over the tile's own gradient,
@@ -153,7 +164,7 @@ const config: ExpoConfig = {
   // update targets one app version (a new native build is a new version, installed from the app).
   runtimeVersion: { policy: 'appVersion' },
   updates: {
-    enabled: !cryptoCheck,
+    enabled: !testBuild,
     url: `${process.env.EXPO_PUBLIC_API_URL || 'https://pocket-agent-api.onrender.com'}/updates/manifest`,
     checkAutomatically: 'ON_LOAD',
     // Start with what is on the phone at once; a new update is used from the next start.

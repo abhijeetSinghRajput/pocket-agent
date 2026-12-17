@@ -75,7 +75,16 @@ export interface RunnerDeps {
     ctx: RunContext,
     req: { title: string; message: string; timeoutMs: number },
   ): Promise<'allow' | 'deny' | 'timeout'>;
-  notify(ctx: { runId: string; workflowId: string }, title: string, body: string): void;
+  /**
+   * `kind`: how the cloud files it. A run that failed, was blocked or timed out is `failed` (the
+   * high-priority "Workflow failed" category); everything else is a workflow message.
+   */
+  notify(
+    ctx: { runId: string; workflowId: string },
+    title: string,
+    body: string,
+    kind?: 'message' | 'failed' | 'succeeded',
+  ): void;
   progress(p: { runId: string; workflowId: string; stepId?: string; status: RunStatus; text?: string }): void;
   adapters: ReadonlyMap<string, AgentAdapter>;
   /** Per-run MCP servers for an agent step (Pocket Agent bridges bound to this run's token). */
@@ -253,6 +262,7 @@ export class WorkflowRunner {
           { runId, workflowId },
           status === 'succeeded' ? `${def.name}: done` : `${def.name}: ${status.replace('_', ' ')}`,
           failureCode ? `Reason: ${failureCode.replace(/_/g, ' ')}` : '',
+          status === 'succeeded' ? 'succeeded' : 'failed',
         );
       await store.pruneRuns(workflowId, def.memory.keepLastRuns).catch(() => undefined);
       return { runId, status, ...(failureCode ? { failureCode } : {}), retryable };

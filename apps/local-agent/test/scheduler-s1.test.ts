@@ -24,7 +24,7 @@ function harness(over: Partial<RunnerDeps> = {}) {
   const store = new WorkflowStore(home);
   const changes: StoreChange[] = [];
   store.onChange = (c) => changes.push(c);
-  const notes: Array<{ title: string; body: string }> = [];
+  const notes: Array<{ title: string; body: string; kind?: string }> = [];
   const calls: Array<{ integration: string; tool: string; args: Record<string, JsonValue> }> = [];
   let agentRuns = 0;
   const spyAdapter: AgentAdapter = {
@@ -44,7 +44,7 @@ function harness(over: Partial<RunnerDeps> = {}) {
       return { ok: true, output: { count: 3, threads: ['a', 'b', 'c'] } };
     },
     askUser: async () => 'allow',
-    notify: (_c, title, body) => notes.push({ title, body }),
+    notify: (_c, title, body, kind) => notes.push({ title, body, ...(kind ? { kind } : {}) }),
     progress: () => undefined,
     adapters: new Map([['claude-code', spyAdapter]]),
     runServers: async () => ({ servers: [], release: () => undefined }),
@@ -80,6 +80,19 @@ describe('S1: deterministic workflow', () => {
       'run.ended',
     ]);
     expect((await h.store.snapshot(res.runId))!.revHash).toBe(rev.hash);
+  });
+
+  it('a failed run is notified as a failure (the high-priority category), a notify step as a message', async () => {
+    const h = harness({ callTool: async () => ({ ok: false, output: null, error: 'boom' }) });
+    const rev = await approved(h.store, definition());
+    const res = await h.runner.run(rev.workflowId, { kind: 'manual' });
+    expect(res.status).toBe('failed');
+    expect(h.notes.at(-1)).toMatchObject({ kind: 'failed', body: 'Reason: step failed' });
+    const ok = harness();
+    const r2 = await approved(ok.store, definition({ notify: { onSuccess: true, onFailure: true } }));
+    await ok.runner.run(r2.workflowId, { kind: 'manual' });
+    expect(ok.notes[0]).toEqual({ title: 'Inbox', body: '3 unread' });
+    expect(ok.notes.at(-1)).toMatchObject({ kind: 'succeeded' });
   });
 
   it('editing mid-run leaves the run on its revision', async () => {

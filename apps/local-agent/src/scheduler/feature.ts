@@ -80,7 +80,7 @@ export class WorkflowsFeature {
           { kind: 'step', message: req.message, timeoutMs: req.timeoutMs, title: req.title },
           ctx.signal,
         ),
-      notify: (c, title, body) => this.notify(c, 'message', title, body),
+      notify: (c, title, body, kind = 'message') => this.notify(c, kind, title, body),
       progress: (p) => {
         if (this.onServer) this.deps.send(createEvent('workflow.run.progress', p));
       },

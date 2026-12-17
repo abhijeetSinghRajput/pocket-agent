@@ -389,10 +389,14 @@ export class WorkflowsFeature {
         // Re-check the revision against its hash right before it becomes active.
         if (kind === 'approve') await store.revision(request.workflowId, request.rev);
         await store.applyDecision(request.workflowId, r.states, r.activeRev);
+        // The schedule starts now: record it before answering, so a PC that sleeps right after an
+        // approval still catches up (live-test finding 2026-12-17; the next tick was up to 30 s away).
+        if (kind === 'approve') await this.scheduler.tick();
         return { ok: true, eligibleRev: eligibleRev(r.states, r.activeRev) };
       }
       case 'setEnabled':
         await store.updateMeta(request.workflowId, { enabled: request.enabled });
+        await this.scheduler.tick();
         return { ok: true };
       case 'delete':
         // A running execution is not cancelled by deleting (plan §3); cancel is its own action.

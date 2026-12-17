@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -116,6 +116,35 @@ describe('final review fixes: run approvals', () => {
     const files = (await readdir(home, { recursive: true, withFileTypes: true })).filter((d) => d.isFile());
     for (const d of files)
       expect(await readFile(path.join(d.parentPath, d.name), 'utf8')).not.toContain('boss@example.com');
+  });
+
+  it('approving records the schedule at once, so a PC that sleeps right after still catches up', async () => {
+    const { f } = feature();
+    const store = new WorkflowStore(home);
+    const c = await store.createRevision({
+      definition: definition({ trigger: { kind: 'cron', expr: '0 9 * * *', tz: 'UTC' }, catchUp: 'once' }),
+      origin: { kind: 'pc' },
+    });
+    if (!c.ok) throw new Error('create failed');
+    const r = c.revision;
+    await f.handle(
+      createEvent('workflow.request', {
+        requestId: crypto.randomUUID(),
+        by: { userId: 'u1' },
+        request: {
+          op: 'approveRevision',
+          workflowId: r.workflowId,
+          rev: r.rev,
+          revHash: r.hash,
+          policyHash: r.policyHash,
+        },
+      }) as BackendToAgent,
+    );
+    // No scheduler tick has run (the feature was never started): the approval itself saved it.
+    const state = JSON.parse(await readFile(path.join(home, 'workflows', 'scheduler-state.json'), 'utf8'));
+    const entry = (state.workflows ?? state)[r.workflowId];
+    expect(entry).toMatchObject({ rev: r.rev });
+    expect(Date.now() - new Date(entry.lastCheckedAt).getTime()).toBeLessThan(10_000);
   });
 
   it('a server without workflows gets no workflow frames (they would drop the link)', async () => {

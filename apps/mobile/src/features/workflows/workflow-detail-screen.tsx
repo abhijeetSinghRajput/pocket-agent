@@ -13,7 +13,7 @@ import type { WorkflowDefinition, WorkflowDraftView } from '@pocket-agent/protoc
 import { useRouter } from 'expo-router';
 import { ChevronRight, Pencil, Play, Trash2, Workflow } from 'lucide-react-native';
 import { useRef, useState, type ComponentRef } from 'react';
-import { RefreshControl, ScrollView, View } from 'react-native';
+import { RefreshControl, ScrollView, useWindowDimensions, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { enter, exit, layout } from '@/lib/motion';
@@ -32,7 +32,8 @@ import {
   useWorkflowRuns,
   workflowRequest,
 } from '@/lib/workflows';
-import { Badge, Button, buzz, Card, Divider, Press, T } from '@/ui/core';
+import { Badge, Button, buzz, Card, Divider, Press, T, thud } from '@/ui/core';
+import { JumpPill } from '@/ui/jump-pill';
 import { EmptyState, Notice, Roll, Skeleton } from '@/ui/feedback';
 import { Toggle } from '@/ui/form';
 import { NavBar } from '@/ui/screen';
@@ -252,7 +253,9 @@ export function WorkflowDetailScreen({ workflowId }: { workflowId: string }) {
   const insets = useSafeAreaInsets();
   // The ready notice takes you down to the Revisions section (like Profile's update notice).
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
-  const [revisionsY, setRevisionsY] = useState(0);
+  const [revisionsY, setRevisionsY] = useState<number | null>(null);
+  const [scrollY, setScrollY] = useState(0);
+  const { height } = useWindowDimensions();
   const { c } = useTheme();
   const router = useRouter();
   const toast = useToast();
@@ -384,6 +387,8 @@ export function WorkflowDetailScreen({ workflowId }: { workflowId: string }) {
       <NavBar title={w.name} />
       <ScrollView
         ref={scroll}
+        onScroll={(e) => setScrollY(e.nativeEvent.contentOffset.y)}
+        scrollEventThrottle={64}
         contentContainerStyle={{ padding: 16, gap: 22, paddingBottom: insets.bottom + 32 }}
         refreshControl={
           <RefreshControl
@@ -474,22 +479,6 @@ export function WorkflowDetailScreen({ workflowId }: { workflowId: string }) {
           </Card>
         </Animated.View>
 
-        {eligible && (
-          <Animated.View entering={enter.pop} exiting={exit.fade}>
-            <Press
-              accessibilityRole="button"
-              accessibilityLabel={`Revision ${eligible.rev} is ready; approve to activate`}
-              // Like Profile's update notice: it takes you down to the revision, where you review it.
-              onPress={() => scroll.current?.scrollTo({ y: Math.max(0, revisionsY - 12), animated: true })}
-              scale={0.98}
-            >
-              <Notice tone="primary">
-                Revision {eligible.rev} is ready to approve. Tap to see it in Revisions.
-              </Notice>
-            </Press>
-          </Animated.View>
-        )}
-
         {shown && (
           <Section
             title={w.activeRev !== null ? 'What it does' : `What it will do (revision ${shown.rev})`}
@@ -574,6 +563,18 @@ export function WorkflowDetailScreen({ workflowId }: { workflowId: string }) {
           )}
         </Section>
       </ScrollView>
+      {/* Like Profile's "Update waiting": while the revision to approve is further down, a pill takes you there. */}
+      {eligible && revisionsY !== null && revisionsY > scrollY + height - 220 && (
+        <JumpPill
+          label={`Revision ${eligible.rev} waits for approval`}
+          accessibilityLabel={`Revision ${eligible.rev} waits for approval. Go to it`}
+          testID="revision-waiting"
+          onPress={() => {
+            thud();
+            scroll.current?.scrollTo({ y: Math.max(0, revisionsY - 12), animated: true });
+          }}
+        />
+      )}
 
       <ApprovalSheet
         open={!!reviewing}

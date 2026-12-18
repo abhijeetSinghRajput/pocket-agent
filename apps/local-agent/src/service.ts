@@ -86,6 +86,7 @@ import { WORKFLOWS_FEATURE } from '@pocket-agent/protocol';
 import { allowedFolder } from './folder-access.js';
 import type { WorkflowsFeature } from './scheduler/feature.js';
 import { createWorkflows, UNVERIFIED_AGENTS } from './scheduler/wiring.js';
+import { InflightCommands } from './inflight-commands.js';
 import { WorkflowChatTools } from './scheduler/chat-tools.js';
 import { claudeWorkflowAdapter } from './scheduler/adapters/claude.js';
 
@@ -193,6 +194,8 @@ export class AgentService {
   private folderRoots: Array<{ name: string; path: string }> = [];
   /** Set from the dashboard (config.update), on by default. Only matters for sessions the user started. */
   private awayMode = true;
+  private inflight!: InflightCommands;
+  private replayedInflight = false;
   /** Models Claude Code offers on this PC (read once after start). */
   private models: ModelOption[] = [];
   readonly approvals = new ApprovalBroker();
@@ -224,8 +227,13 @@ export class AgentService {
       },
     );
     // Command status reports travel through the same reliable outbox as session events.
-    const ack: FullAck = (commandId, status, extra = {}) =>
+    // Chat messages received but not yet handed to the agent, kept on disk across restarts (inflight-commands.ts).
+    const inflight = new InflightCommands(opts.home);
+    this.inflight = inflight;
+    const ack: FullAck = (commandId, status, extra = {}) => {
+      inflight.settle(commandId, status);
       this.enqueue(createEvent('command.ack', { commandId, status, ...extra }));
+    };
     this.managed = new ManagedSessions(this.registry, opts.query, opts.log, ack, Date.now, {
       broker: this.approvals,
       enabled: () => this.policy.remoteApproval,
@@ -623,6 +631,17 @@ export class AgentService {
     });
     this.link.on('message', (msg) => {
       if (msg.eventType === 'server.features') {
+        // Back online after a restart: messages the last run took but never handed over are handled now.
+        if (!this.replayedInflight) {
+          this.replayedInflight = true;
+          const left = this.inflight.takeLeftovers();
+          if (left.length)
+            opts.log('info', `${left.length} message(s) from before the restart: delivering them now`);
+          for (const m of left) {
+            this.inflight.add(m);
+            void this.router.handle(m);
+          }
+        }
         this.integrationsOnServer = msg.payload.features.includes(INTEGRATIONS_FEATURE);
         this.integrationsV2 = msg.payload.features.includes(INTEGRATIONS_V2_FEATURE);
         this.chatGrantsOnServer = msg.payload.features.includes(CHAT_GRANTS_FEATURE);
@@ -646,7 +665,10 @@ export class AgentService {
         return;
       }
       if (msg.eventType === 'ack') this.outbox.ack(msg.payload.ackEventId);
-      if (msg.eventType === 'command.execute') void this.router.handle(msg);
+      if (msg.eventType === 'command.execute') {
+        this.inflight.add(msg);
+        void this.router.handle(msg);
+      }
       if (msg.eventType === 'folder.list') {
         // Answered straight away and never stored: a lost answer is just asked again.
         const { requestId, path: folder } = msg.payload;

@@ -19,7 +19,7 @@ export function Linked({ text }: { text: string }): ReactNode {
           tap();
           void Linking.openURL(p.href!).catch(() => undefined);
         }}
-        style={{ fontFamily: fonts.medium, color: c.primary, textDecorationLine: 'underline' }}
+        style={{ fontFamily: fonts.medium, color: c.link, textDecorationLine: 'underline' }}
       >
         {p.text}
       </Text>

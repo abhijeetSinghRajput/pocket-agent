@@ -190,7 +190,7 @@ function inline(tokens: Token[] | undefined, c: Colors, prefix: string, mark: Ma
               fontFamily: fonts.mono,
               fontSize: 13.5,
               backgroundColor: c.codeInline,
-              color: url ? c.primary : c.foreground,
+              color: url ? c.link : c.foreground,
               borderRadius: 4,
               ...(url ? { textDecorationLine: 'underline' as const } : {}),
             }}
@@ -207,7 +207,7 @@ function inline(tokens: Token[] | undefined, c: Colors, prefix: string, mark: Ma
             key={key}
             accessibilityRole="link"
             onPress={() => openLink(link.href)}
-            style={{ fontFamily: fonts.medium, color: c.primary, textDecorationLine: 'underline' }}
+            style={{ fontFamily: fonts.medium, color: c.link, textDecorationLine: 'underline' }}
           >
             {inline(link.tokens, c, `${key}.`, mark)}
           </Text>,

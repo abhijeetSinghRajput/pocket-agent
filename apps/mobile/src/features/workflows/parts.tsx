@@ -35,6 +35,7 @@ import { CodeBlock } from '@/ui/code-block';
 import { Badge, Card, Divider, Dot, Press, T, type TextVariant, type Tone } from '@/ui/core';
 import { Notice, Roll } from '@/ui/feedback';
 import { Fold } from '@/ui/fold';
+import { Linked } from '@/ui/linked-text';
 import { ConnectorIcon } from '../integrations/connector-icon';
 import { AgentLogo } from '../sessions/badges';
 
@@ -271,9 +272,12 @@ export function Hi({
   // Plain text: the key parts are no longer marked (owner, 2026-12-18).
   return (
     <T variant={variant} tone={tone} style={style} {...lines}>
-      {splitRich(text)
-        .map((p) => p.text)
-        .join('')}
+      {/* Web addresses in it are tappable, in the link blue. */}
+      <Linked
+        text={splitRich(text)
+          .map((p) => p.text)
+          .join('')}
+      />
     </T>
   );
 }

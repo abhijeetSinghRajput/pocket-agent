@@ -119,8 +119,6 @@ export function Sheet({
         <KeyboardAvoidingView behavior="padding">
           <Animated.View
             accessibilityViewIsModal
-            // Touches on the panel's own background stay on the panel.
-            onStartShouldSetResponder={() => true}
             style={[
               {
                 backgroundColor: c.popover,

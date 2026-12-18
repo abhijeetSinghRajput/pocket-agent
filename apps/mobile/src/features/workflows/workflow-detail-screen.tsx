@@ -1,5 +1,4 @@
 import {
-  agentName,
   freshness,
   isOpenDraft,
   REVISION_STATUS_TEXT,
@@ -9,12 +8,11 @@ import {
   type RevisionView,
   type RunView,
   type WorkflowListItem,
-  workflowAgentLabel,
 } from '@pocket-agent/core';
 import type { WorkflowDefinition, WorkflowDraftView } from '@pocket-agent/protocol';
 import { useRouter } from 'expo-router';
 import { ChevronRight, Pencil, Play, Trash2, Workflow } from 'lucide-react-native';
-import { useState } from 'react';
+import { useRef, useState, type ComponentRef } from 'react';
 import { RefreshControl, ScrollView, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -53,6 +51,7 @@ import {
   Section,
   stamp,
   WorkflowOverview,
+  AgentLabel,
 } from './parts';
 
 /** One revision in the history: its state, who decided, and the decisions it offers. */
@@ -251,6 +250,9 @@ function useOlderRuns(workflowId: string, first: RunView[]) {
  */
 export function WorkflowDetailScreen({ workflowId }: { workflowId: string }) {
   const insets = useSafeAreaInsets();
+  // The ready notice takes you down to the Revisions section (like Profile's update notice).
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const [revisionsY, setRevisionsY] = useState(0);
   const { c } = useTheme();
   const router = useRouter();
   const toast = useToast();
@@ -381,6 +383,7 @@ export function WorkflowDetailScreen({ workflowId }: { workflowId: string }) {
     <View style={{ flex: 1, backgroundColor: c.background }}>
       <NavBar title={w.name} />
       <ScrollView
+        ref={scroll}
         contentContainerStyle={{ padding: 16, gap: 22, paddingBottom: insets.bottom + 32 }}
         refreshControl={
           <RefreshControl
@@ -397,7 +400,7 @@ export function WorkflowDetailScreen({ workflowId }: { workflowId: string }) {
 
         <Animated.View entering={enter.rise(0)}>
           <Card style={{ padding: 16, gap: 10 }}>
-            <InfoRow label="Agent" value={workflowAgentLabel(w.agentId, agentName)} />
+            <InfoRow label="Agent" value={<AgentLabel agentId={w.agentId} />} />
             <InfoRow
               label="Active"
               value={w.activeRev !== null ? `Revision ${w.activeRev}` : 'No approved revision yet'}
@@ -476,11 +479,12 @@ export function WorkflowDetailScreen({ workflowId }: { workflowId: string }) {
             <Press
               accessibilityRole="button"
               accessibilityLabel={`Revision ${eligible.rev} is ready; approve to activate`}
-              onPress={() => setReviewing(eligible)}
+              // Like Profile's update notice: it takes you down to the revision, where you review it.
+              onPress={() => scroll.current?.scrollTo({ y: Math.max(0, revisionsY - 12), animated: true })}
               scale={0.98}
             >
               <Notice tone="primary">
-                Revision {eligible.rev} is ready; approve to activate. Tap to review the changes.
+                Revision {eligible.rev} is ready to approve. Tap to see it in Revisions.
               </Notice>
             </Press>
           </Animated.View>
@@ -513,29 +517,31 @@ export function WorkflowDetailScreen({ workflowId }: { workflowId: string }) {
           </Section>
         )}
 
-        <Section title="Revisions" index={2} testID="workflow-revisions">
-          {revisions.map((r, i) => (
-            <RevisionCard
-              key={r.rev}
-              revision={r}
-              workflow={w}
-              online={online}
-              head={r.rev === headRev}
-              busy={busy}
-              index={i}
-              onReview={(rev) => {
-                setSheetError(null);
-                setReviewing(rev);
-              }}
-              onDecide={(op, rev) => decide(op, rev)}
-            />
-          ))}
-          {!revisions.length && (
-            <T variant="small" tone="muted">
-              No revisions synced yet.
-            </T>
-          )}
-        </Section>
+        <View onLayout={(e) => setRevisionsY(e.nativeEvent.layout.y)}>
+          <Section title="Revisions" index={2} testID="workflow-revisions">
+            {revisions.map((r, i) => (
+              <RevisionCard
+                key={r.rev}
+                revision={r}
+                workflow={w}
+                online={online}
+                head={r.rev === headRev}
+                busy={busy}
+                index={i}
+                onReview={(rev) => {
+                  setSheetError(null);
+                  setReviewing(rev);
+                }}
+                onDecide={(op, rev) => decide(op, rev)}
+              />
+            ))}
+            {!revisions.length && (
+              <T variant="small" tone="muted">
+                No revisions synced yet.
+              </T>
+            )}
+          </Section>
+        </View>
 
         <Section title="Runs" index={3} testID="workflow-runs">
           {runs.state.status === 'loading' && <Skeleton height={64} />}

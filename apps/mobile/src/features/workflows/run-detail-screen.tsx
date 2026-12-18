@@ -1,5 +1,4 @@
 import {
-  agentName,
   clockTime,
   failureText,
   freshness,
@@ -35,6 +34,7 @@ import {
   Section,
   stamp,
   useWorkflowApps,
+  AgentLabel,
 } from './parts';
 import { useHighlighted } from './use-highlighted';
 
@@ -225,7 +225,9 @@ export function RunDetailScreen({ workflowId, runId }: { workflowId: string; run
             {r.agent && (
               <InfoRow
                 label="Agent"
-                value={`${agentName(r.agent.id)}${r.agent.model ? ` · ${r.agent.model}` : ''}`}
+                value={
+                  <AgentLabel agentId={r.agent.id} {...(r.agent.model ? { extra: r.agent.model } : {})} />
+                }
               />
             )}
             {usage !== '' && <InfoRow label="Usage" value={usage} />}

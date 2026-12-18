@@ -8,6 +8,7 @@ import {
   NEEDS_PC_ONLINE,
   PERMISSION_TONE_WORDS,
   splitRich,
+  workflowAgentLabel,
   workflowApps,
   workflowOverview,
   type Rich,
@@ -16,6 +17,7 @@ import {
 } from '@pocket-agent/core';
 import type {
   DraftStatus,
+  ProviderId,
   IntegrationMirror,
   RevisionStatus,
   WorkflowDefinition,
@@ -34,6 +36,7 @@ import { Badge, Card, Divider, Dot, Press, T, type TextVariant, type Tone } from
 import { Notice, Roll } from '@/ui/feedback';
 import { Fold } from '@/ui/fold';
 import { ConnectorIcon } from '../integrations/connector-icon';
+import { AgentLogo } from '../sessions/badges';
 
 /**
  * Parts every workflow screen shares. What the words say comes from `@pocket-agent/core`
@@ -140,6 +143,25 @@ export function InfoRow({ label, value, mono }: { label: string; value: ReactNod
       ) : (
         <View style={{ flex: 1 }}>{value}</View>
       )}
+    </View>
+  );
+}
+
+/** The agent that runs a workflow: its logo and its name ("No AI" for a workflow without one). */
+export function AgentLabel({ agentId, extra }: { agentId: string | null | undefined; extra?: string }) {
+  if (!agentId)
+    return (
+      <T variant="small" style={{ flex: 1 }}>
+        {workflowAgentLabel(agentId, agentName)}
+      </T>
+    );
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+      <AgentLogo provider={agentId as ProviderId} size={18} />
+      <T variant="small" selectable style={{ flexShrink: 1 }}>
+        {agentName(agentId)}
+        {extra ? ` · ${extra}` : ''}
+      </T>
     </View>
   );
 }

@@ -97,7 +97,7 @@ function RevisionCard({
           />
         </View>
         <T variant="caption" tone="muted">
-          {r.origin.kind === 'draft' ? 'From a draft' : 'Made on the PC'} · {stamp(r.createdAt)}
+          {r.origin.kind === 'draft' ? 'From a draft' : 'Set up by AI in a chat'} · {stamp(r.createdAt)}
           {r.state?.changedAt && status !== 'pending' ? ` · decided ${stamp(r.state.changedAt)}` : ''}
           {r.state?.supersededByRev ? ` · by revision ${r.state.supersededByRev}` : ''}
         </T>
@@ -493,7 +493,7 @@ export function WorkflowDetailScreen({ workflowId }: { workflowId: string }) {
             testID="workflow-what"
           >
             <Card style={{ padding: 16 }}>
-              <WorkflowOverview definition={shown.definition} />
+              <WorkflowOverview definition={shown.definition} deviceId={w.deviceId} />
             </Card>
           </Section>
         )}

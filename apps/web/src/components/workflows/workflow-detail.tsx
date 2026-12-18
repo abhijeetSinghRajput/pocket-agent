@@ -33,6 +33,7 @@ import {
   Hi,
   JsonBlock,
   Technical,
+  useWorkflowApps,
   WorkflowOverviewCard,
   LoadError,
   Loading,
@@ -121,7 +122,7 @@ function Overview({ detail }: { detail: Detail }) {
   return (
     <Section title={active ? 'What it does' : `What it will do (revision ${shown.rev}, not approved yet)`}>
       <div className="rounded-2xl bg-card px-4 py-1 sm:px-5">
-        <WorkflowOverviewCard definition={shown.definition} />
+        <WorkflowOverviewCard definition={shown.definition} deviceId={detail.workflow.deviceId} />
       </div>
     </Section>
   );
@@ -358,7 +359,7 @@ function RevisionRow({
       </div>
       <p className="text-xs text-muted-foreground">
         {r.createdAt ? `Created ${formatDate(r.createdAt)}` : 'Created'}
-        {r.origin.kind === 'draft' ? ' from a draft' : ' on the PC'}
+        {r.origin.kind === 'draft' ? ' from a draft' : ' by AI in a chat on the PC'}
         {r.state?.changedAt && ` · changed ${timeAgo(r.state.changedAt)}`}
         {r.state?.approval && ` · approved ${formatDate(r.state.approval.approvedAt)}`}
         {r.state?.supersededByRev && ` · replaced by revision ${r.state.supersededByRev}`}
@@ -427,7 +428,8 @@ function DecisionModal({
   const active = activeRevision(detail);
   const changes = decision === 'approve' ? definitionChanges(active?.definition ?? null, rev.definition) : [];
   const warning = decision === 'approve' ? rejectedLineageWarning(detail.revisions, detail.workflow) : null;
-  const words = decision === 'approve' && active ? changeLines(active.definition, rev.definition) : [];
+  const { apps } = useWorkflowApps(detail.workflow.deviceId);
+  const words = decision === 'approve' && active ? changeLines(active.definition, rev.definition, apps) : [];
 
   const submit = async () => {
     setBusy(true);
@@ -508,7 +510,7 @@ function DecisionModal({
               <h3 className="text-sm font-semibold">
                 {active ? `Revision ${rev.rev} in full` : 'What you are approving'}
               </h3>
-              <WorkflowOverviewCard definition={rev.definition} />
+              <WorkflowOverviewCard definition={rev.definition} deviceId={detail.workflow.deviceId} />
             </section>
             <Technical testId="approval-technical">
               <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs" data-testid="approval-hashes">

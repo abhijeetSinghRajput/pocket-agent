@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type { ProviderId } from '@pocket-agent/protocol';
+import { CHAT_TOOL_NAMES } from '../scheduler/chat-tools.js';
 import { CONNECT_SERVER, CONNECTED_SERVER, LIVE_TOOL_AGENTS, SUGGEST_TOOL } from './connect-requests.js';
 import type { McpGateway } from './gateway.js';
 import type { SessionRefs } from './phone-approver.js';
@@ -50,7 +51,13 @@ export interface ChatServers {
 export const BRIDGE_PREFIX = 'pa_';
 export const TERMINAL_SERVER = 'pocket_agent_terminal';
 
-/** A prompt title naming `pocket_agent`'s suggest_connector or a `pa_connected` tool, for a chat that has them. */
+/**
+ * `pocket_agent`'s tools. None needs the chat's own approval: suggest_connector only asks the user, and the workflow
+ * tools only write workflows that wait for the user's approval in the app (and list them).
+ */
+const OWN_TOOLS = [SUGGEST_TOOL, ...CHAT_TOOL_NAMES];
+
+/** A prompt title naming one of `pocket_agent`'s tools or a `pa_connected` tool, for a chat that has them. */
 export function isOwnServerCall(servers: McpServerSpec[], titles: Iterable<string>): boolean {
   const names = new Set(servers.map((s) => s.name));
   for (const raw of titles) {
@@ -67,7 +74,7 @@ export function isOwnServerCall(servers: McpServerSpec[], titles: Iterable<strin
         `${CONNECT_SERVER}__`,
         `${CONNECT_SERVER}_`,
       ])
-        if (t === `${p}${SUGGEST_TOOL}`) return true;
+        for (const tool of OWN_TOOLS) if (t === `${p}${tool}`) return true;
     if (names.has(CONNECTED_SERVER))
       for (const p of [
         `mcp__${CONNECTED_SERVER}__`,

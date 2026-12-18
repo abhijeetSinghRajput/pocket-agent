@@ -6,13 +6,15 @@
  *
  *   tsx test/e2e/workflow-pc.ts --api http://localhost:4000 --device <id> --secret <secret> --home <dir>
  *
- * stdin commands (one per line): `disconnect`, `connect`, `quit`. stdout: JSON lines
+ * stdin commands (one per line): `disconnect`, `connect`, `quit`, `ai-create` (a workflow written the way an AI
+ * chat writes one: the real create_workflow tool, a pending revision made on the PC). stdout: JSON lines
  * ({event: 'connected'|'disconnected'|'features'|'log', …}).
  */
 import { mkdirSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import WebSocket from 'ws';
 import { BackendToAgent, createEvent, deviceAuthHeader, WORKFLOWS_FEATURE } from '@pocket-agent/protocol';
+import { WorkflowChatTools } from '../../src/scheduler/chat-tools.js';
 import { WorkflowsFeature } from '../../src/scheduler/feature.js';
 
 const arg = (n: string) => {
@@ -97,6 +99,25 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   const cmd = line.trim();
   if (cmd === 'disconnect') ws?.close();
   if (cmd === 'connect') connect();
+  if (cmd === 'ai-create') {
+    const tools = new WorkflowChatTools({
+      store: feature.store,
+      allowedPath: async () => true,
+      integrationIds: async () => ['gmail'],
+      toolInfo: async () => ({ exists: true, read: true, sensitive: false, privateWrite: false, tools: [] }),
+      account: () => ({ name: 'Gmail', account: 'e2e@example.com' }),
+      workflowsEnabled: async () => true,
+      timeZone: () => 'UTC',
+    });
+    void tools
+      .call('claude-code', 'create_workflow', {
+        name: 'E2E evening digest',
+        schedule: { type: 'daily', time: '21:00' },
+        task: 'Read my unread mail and tell me what matters.',
+        tools: ['mcp__pa_gmail__search_threads'],
+      })
+      .then((r) => out({ event: 'ai-created', ok: !r.isError, text: r.content[0]!.text.slice(0, 300) }));
+  }
   if (cmd === 'quit') {
     ws?.close();
     void feature.stop().then(() => process.exit(0));

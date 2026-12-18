@@ -23,13 +23,15 @@ afterEach(async () => {
 });
 
 describe('S4: Claude sign-in (D1)', () => {
-  it('allows API keys, cloud providers and gateways; blocks subscriptions', () => {
+  // Owner direction 2026-12-18 (replaces D1): scheduled steps use Claude Code's own existing sign-in, whatever it is.
+  it('uses any existing sign-in: subscription, API key, cloud provider or gateway', () => {
     const d = (a: AccountInfo | undefined) => claudeAuthDecision(a);
     expect(d({ apiProvider: 'firstParty', subscriptionType: 'Claude Max', email: 'x' })).toMatchObject({
-      allowed: false,
+      allowed: true,
       method: 'subscription',
     });
-    expect(d({ apiProvider: 'firstParty', tokenSource: 'claude.ai' })).toMatchObject({ allowed: false });
+    expect(d({ apiProvider: 'firstParty', tokenSource: 'claude.ai' })).toMatchObject({ allowed: true });
+    expect(d({ apiProvider: 'firstParty' })).toMatchObject({ allowed: false });
     expect(d({ apiProvider: 'firstParty', apiKeySource: 'ANTHROPIC_API_KEY' })).toMatchObject({
       allowed: true,
       method: 'apiKey',
@@ -149,7 +151,7 @@ describe('S4: Claude adapter', () => {
     expect(await o.canUseTool('mcp__github__create_issue', {})).toMatchObject({ behavior: 'deny' });
   });
 
-  it('probe: a subscription sign-in is blocked with auth_method_unsupported', async () => {
+  it('probe: a subscription sign-in runs scheduled steps (no extra key)', async () => {
     const sub = claudeWorkflowAdapter({
       query: fakeQuery({ account: { apiProvider: 'firstParty', subscriptionType: 'Claude Max' }, turns: [] })
         .query,
@@ -157,8 +159,7 @@ describe('S4: Claude adapter', () => {
     });
     expect(await sub.probe()).toMatchObject({
       installed: true,
-      unattendedOk: false,
-      reason: 'auth_method_unsupported',
+      unattendedOk: true,
       authMethod: 'subscription',
     });
     const key = claudeWorkflowAdapter({

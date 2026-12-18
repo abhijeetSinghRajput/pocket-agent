@@ -92,7 +92,16 @@ const SUGGEST_DEFINITION = {
   },
 };
 
+/** More tools on `pocket_agent` (the workflow tools from a chat, scheduler/chat-tools.ts). */
+export interface ExtraChatTools {
+  definitions(): readonly object[];
+  handles(name: string): boolean;
+  call(agent: string, name: string, args: Record<string, unknown>): Promise<object>;
+}
+
 export class ConnectRequests {
+  /** Set once the workflow feature exists (it is built after this). */
+  extraTools: ExtraChatTools | null = null;
   private readonly pending = new Map<string, Pending>();
   /** Per chat reference: the connections added to its `pa_connected`, in order, and the list's version. */
   private readonly added = new Map<string, { ids: string[]; version: number }>();
@@ -116,9 +125,18 @@ export class ConnectRequests {
       case 'ping':
         return reply({});
       case 'tools/list':
-        return reply({ tools: [SUGGEST_DEFINITION] });
+        return reply({ tools: [SUGGEST_DEFINITION, ...(this.extraTools?.definitions() ?? [])] });
       case 'tools/call': {
-        if (msg.params?.['name'] !== SUGGEST_TOOL)
+        const called = msg.params?.['name'];
+        if (typeof called === 'string' && called !== SUGGEST_TOOL && this.extraTools?.handles(called))
+          return reply(
+            await this.extraTools.call(
+              agent,
+              called,
+              (msg.params?.['arguments'] ?? {}) as Record<string, unknown>,
+            ),
+          );
+        if (called !== SUGGEST_TOOL)
           return { jsonrpc: '2.0', id: msg.id, error: { code: -32602, message: 'Unknown tool' } };
         const args = (msg.params?.['arguments'] ?? {}) as Record<string, unknown>;
         const need = typeof args['need'] === 'string' ? args['need'].trim().slice(0, 120) : '';

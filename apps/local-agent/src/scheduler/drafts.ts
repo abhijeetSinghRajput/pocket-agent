@@ -6,6 +6,7 @@ import {
   type DraftBody,
   type DraftError,
   type DraftResult,
+  type RevisionOrigin,
 } from '@pocket-agent/protocol';
 import { parseCron, validTimeZone } from './cron.js';
 import { supportedSchema } from './json-schema.js';
@@ -133,11 +134,62 @@ export async function checkDraft(
       });
   }
 
-  // 3. Schema (strict) and structure.
-  const parsed = WorkflowDefinition.safeParse({ ...raw, skills });
-  if (!parsed.success)
-    return done({ ...base, outcome: 'rejected', errors: [...errors, ...zodErrors(parsed.error.issues)] });
+  // 3-4. Schema, structure and policy against this PC.
+  const checked = await validateDefinition(
+    deps,
+    { ...raw, skills },
+    {
+      kind: 'draft',
+      draftId: claim.draftId,
+      draftVersion: claim.version,
+    },
+  );
+  errors.push(...checked.errors);
+  const def = checked.def;
+  // A missing or signed-out agent is not a draft error: it shows at approval and preflight.
+  if (errors.length || !def) return done({ ...base, outcome: 'rejected', errors: errors.slice(0, 100) });
+
+  if (!claim.workflowId) {
+    const names = (await store.listMeta()).map((m) => m.name.toLowerCase());
+    if (names.includes(def.name.toLowerCase()))
+      warnings.push({
+        path: 'name',
+        code: 'name_taken',
+        message: 'Another workflow on this PC has this name.',
+      });
+  }
+
+  // 5. The next immutable revision, pending (activeRev is not touched).
+  const created = await store.createRevision({
+    ...(claim.workflowId ? { workflowId: claim.workflowId } : {}),
+    definition: def,
+    origin: { kind: 'draft', draftId: claim.draftId, draftVersion: claim.version },
+    ...(claim.workflowId ? { expectedHead: claim.baseRev } : {}),
+  });
+  if (!created.ok) return done({ ...base, outcome: 'conflict', currentRev: created.head });
+  return done({
+    ...base,
+    outcome: 'accepted',
+    workflowId: created.revision.workflowId,
+    rev: created.revision.rev,
+    revHash: created.revision.hash,
+    ...(warnings.length ? { warnings } : {}),
+  });
+}
+
+/**
+ * Checks a definition against the schema and this PC (folders, connected apps, schedule, size). Used for drafts
+ * from the app and for workflows an AI writes in a chat: both get exactly the same rules.
+ */
+export async function validateDefinition(
+  deps: Pick<DraftCheckDeps, 'allowedPath' | 'integrationIds'>,
+  raw: unknown,
+  origin: RevisionOrigin,
+): Promise<{ def?: WorkflowDefinition; errors: DraftError[] }> {
+  const parsed = WorkflowDefinition.safeParse(raw);
+  if (!parsed.success) return { errors: zodErrors(parsed.error.issues) };
   const def = parsed.data;
+  const errors: DraftError[] = [];
   errors.push(...checkDefinition(def));
 
   // 4. Policy against this PC: folders, integrations, schedule.
@@ -200,18 +252,20 @@ export async function checkDraft(
         message: `Unknown time zone ${def.trigger.tz}.`,
       });
   }
-  if (def.steps.some((s) => s.kind === 'agent') && def.policy.paths.length === 0)
+  // Folders are needed only for the file tools (pa_workspace); an AI step that works with connected apps alone
+  // (mail, calendar, notes) needs none (docs/workflow-ai-first-plan.md).
+  if (def.policy.tools.some((t) => t.tool.startsWith('pa_workspace.')) && def.policy.paths.length === 0)
     errors.push({
       path: 'policy.paths',
       code: 'paths_required',
-      message: 'An agent step needs at least one folder to work in.',
+      message: 'File tools need at least one folder to work in.',
     });
   // The revision must fit one sync item, or the cloud (and so the phone) could never show or
   // approve it.
   const size = Buffer.byteLength(
     canonicalJson({
       definition: def,
-      origin: { kind: 'draft', draftId: claim.draftId, draftVersion: claim.version },
+      origin,
     }),
     'utf8',
   );
@@ -221,33 +275,5 @@ export async function checkDraft(
       code: 'too_large',
       message: `The workflow is too large (${Math.ceil(size / 1024)} KB; at most ${Math.floor((ITEM_MAX_BYTES - 4096) / 1024)} KB).`,
     });
-  // A missing or signed-out agent is not a draft error: it shows at approval and preflight.
-  if (errors.length) return done({ ...base, outcome: 'rejected', errors: errors.slice(0, 100) });
-
-  if (!claim.workflowId) {
-    const names = (await store.listMeta()).map((m) => m.name.toLowerCase());
-    if (names.includes(def.name.toLowerCase()))
-      warnings.push({
-        path: 'name',
-        code: 'name_taken',
-        message: 'Another workflow on this PC has this name.',
-      });
-  }
-
-  // 5. The next immutable revision, pending (activeRev is not touched).
-  const created = await store.createRevision({
-    ...(claim.workflowId ? { workflowId: claim.workflowId } : {}),
-    definition: def,
-    origin: { kind: 'draft', draftId: claim.draftId, draftVersion: claim.version },
-    ...(claim.workflowId ? { expectedHead: claim.baseRev } : {}),
-  });
-  if (!created.ok) return done({ ...base, outcome: 'conflict', currentRev: created.head });
-  return done({
-    ...base,
-    outcome: 'accepted',
-    workflowId: created.revision.workflowId,
-    rev: created.revision.rev,
-    revHash: created.revision.hash,
-    ...(warnings.length ? { warnings } : {}),
-  });
+  return errors.length ? { errors: errors.slice(0, 100) } : { def, errors: [] };
 }

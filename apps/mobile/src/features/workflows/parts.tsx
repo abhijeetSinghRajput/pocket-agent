@@ -1,18 +1,23 @@
 import {
   agentName,
   clockTime,
+  connectorHandleName,
   dayLabel,
   daysAgo,
   freshness,
   NEEDS_PC_ONLINE,
+  PERMISSION_TONE_WORDS,
   splitRich,
+  workflowApps,
   workflowOverview,
   type Rich,
   type StepKind,
+  type WorkflowApps,
   type WorkflowDevice,
 } from '@pocket-agent/core';
 import type {
   DraftStatus,
+  IntegrationMirror,
   RevisionStatus,
   WorkflowDefinition,
   WorkflowDraftView,
@@ -29,11 +34,13 @@ import {
 import { useState, type ReactNode } from 'react';
 import { View, type StyleProp, type TextStyle } from 'react-native';
 import Animated from 'react-native-reanimated';
+import { useIntegrations } from '@/lib/integrations';
 import { enter } from '@/lib/motion';
 import { alpha, fonts, radius, useTheme } from '@/lib/theme';
 import { CodeBlock } from '@/ui/code-block';
 import { Badge, Card, Divider, Dot, Press, T, type TextVariant, type Tone } from '@/ui/core';
 import { Notice, Roll } from '@/ui/feedback';
+import { ConnectorIcon } from '../integrations/connector-icon';
 
 /**
  * Parts every workflow screen shares. What the words say comes from `@pocket-agent/core`
@@ -248,6 +255,28 @@ export function Hi({
   );
 }
 
+// ───────────── The PC's apps (names and logos, never ids) ─────────────
+
+/** The PC's connected apps, to name them ("Gmail · you@gmail.com") and show their logos. */
+export function useWorkflowApps(deviceId: string): { mirrors: IntegrationMirror[]; apps: WorkflowApps } {
+  const mirrors = useIntegrations(deviceId).state.data?.integrations ?? [];
+  return { mirrors, apps: workflowApps(mirrors) };
+}
+
+/** An app's logo by its integration id; a generic plug when the PC doesn't know it (any more). */
+export function AppIcon({
+  id,
+  mirrors,
+  size = 22,
+}: {
+  id: string;
+  mirrors: readonly IntegrationMirror[];
+  size?: number;
+}) {
+  const m = mirrors.find((x) => x.id === id);
+  return <ConnectorIcon integration={m ?? {}} alias={m ? undefined : connectorHandleName(id)} size={size} />;
+}
+
 const STEP_ICON: Record<StepKind, LucideIcon> = {
   mcp: Plug,
   notify: Bell,
@@ -280,9 +309,17 @@ function Block({ label, children }: { label: string; children: ReactNode }) {
  * A workflow in plain words: when it runs, what it does step by step, and what it may do. Shown on
  * the workflow's screen, in the editor and when approving (never JSON).
  */
-export function WorkflowOverview({ definition }: { definition: WorkflowDefinition }) {
+export function WorkflowOverview({
+  definition,
+  deviceId,
+}: {
+  definition: WorkflowDefinition;
+  /** The PC it runs on: its apps name the steps and permissions. */
+  deviceId: string;
+}) {
   const { c } = useTheme();
-  const o = workflowOverview(definition, definition.agent ? agentName(definition.agent.id) : null);
+  const { mirrors, apps } = useWorkflowApps(deviceId);
+  const o = workflowOverview(definition, definition.agent ? agentName(definition.agent.id) : null, apps);
   return (
     <View style={{ gap: 16 }} testID="workflow-overview">
       <Block label="When it runs">
@@ -304,18 +341,22 @@ export function WorkflowOverview({ definition }: { definition: WorkflowDefinitio
           const Icon = STEP_ICON[s.kind];
           return (
             <View key={s.id} style={{ flexDirection: 'row', gap: 10 }}>
-              <View
-                style={{
-                  width: 26,
-                  height: 26,
-                  borderRadius: radius.sm,
-                  backgroundColor: c.muted,
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <Icon size={14} color={c.mutedForeground} />
-              </View>
+              {s.integration ? (
+                <AppIcon id={s.integration} mirrors={mirrors} size={26} />
+              ) : (
+                <View
+                  style={{
+                    width: 26,
+                    height: 26,
+                    borderRadius: radius.sm,
+                    backgroundColor: c.muted,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <Icon size={14} color={c.mutedForeground} />
+                </View>
+              )}
               <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                 <Hi text={`${i + 1}. ${s.title}`} />
                 {s.detail && (
@@ -331,9 +372,21 @@ export function WorkflowOverview({ definition }: { definition: WorkflowDefinitio
       <Divider />
       <Block label="What it may do">
         {o.permissions.map((p, i) => (
-          <View key={i} style={{ gap: 4, alignItems: 'flex-start' }}>
-            <ToneTag tone={p.tone} />
-            <Hi text={p.text} />
+          <View key={i} style={{ flexDirection: 'row', gap: 10, alignItems: 'flex-start' }}>
+            {p.integration ? (
+              <AppIcon id={p.integration} mirrors={mirrors} size={22} />
+            ) : (
+              <View style={{ width: 22 }} />
+            )}
+            <T variant="small" style={{ flex: 1, minWidth: 0 }}>
+              <Hi text={p.text} />
+              <T
+                variant="small"
+                tone={p.tone === 'allow' ? 'success' : p.tone === 'ask' ? 'warning' : 'muted'}
+              >
+                {` — ${PERMISSION_TONE_WORDS[p.tone]}`}
+              </T>
+            </T>
           </View>
         ))}
         {o.folders.map((f) => (

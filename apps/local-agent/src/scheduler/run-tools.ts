@@ -64,6 +64,15 @@ export function runDecision(
   );
 }
 
+/**
+ * Whether the approved run policy allows exactly this tool (a rule naming it with `allow`, no path pattern) and
+ * the step doesn't narrow it away. Wildcards don't count: the user approved this tool by name.
+ */
+export function explicitAllow(policy: RunPolicy, stepTools: string[] | undefined, ref: string): boolean {
+  if (stepTools && !stepTools.includes(ref)) return false;
+  return policy.tools.some((r) => r.tool === ref && r.decision === 'allow' && r.match === undefined);
+}
+
 /** Combines the PC's integration policy with the run's (the narrower one wins). */
 export function combine(integration: 'allow' | 'ask' | 'off', run: RunDecision): RunDecision {
   if (integration === 'off' || run === 'deny') return 'deny';

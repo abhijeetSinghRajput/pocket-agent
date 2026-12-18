@@ -6,6 +6,7 @@ import {
   logLine,
   permissionLines,
   plainText,
+  appLabel,
   scheduleFormOf,
   scheduleText,
   sensitiveLine,
@@ -13,6 +14,7 @@ import {
   stepSummary,
   triggerOf,
   withStepPermissions,
+  workflowApps,
   workflowOverview,
 } from '../src/workflow-words.js';
 
@@ -88,10 +90,12 @@ describe('a workflow in words', () => {
     expect(plainText(o.schedule)).toBe('Every weekday at 9:00 AM');
     expect(o.zone).toBe('Asia/Kolkata time');
     expect(o.steps.map((s) => plainText(s.title))).toEqual([
-      'Use gmail: search threads',
+      'Use gmail to search threads',
       'Notify you: Inbox',
     ]);
-    expect(o.permissions).toEqual([{ tone: 'allow', text: '**gmail**: search threads' }]);
+    expect(o.permissions).toEqual([
+      { tone: 'allow', text: '**gmail**: search threads', integration: 'gmail' },
+    ]);
     expect(plainText(o.sensitive.text)).toBe('Sending, deleting and sharing: always refused');
     expect(o.notes.map(plainText)).toContain('Tells you when it fails');
     expect(o.steps[1]!.detail).toBe('(count from search) unread');
@@ -99,7 +103,11 @@ describe('a workflow in words', () => {
   it('describes every step kind', () => {
     const t = (s: WorkflowDefinition['steps'][number]) => plainText(stepSummary(s, 'Claude').title);
     expect(t({ kind: 'approval', id: 'a', message: 'Send it?' })).toBe('Ask you before going on');
-    expect(t({ kind: 'agent', id: 'b', prompt: 'Summarise' })).toBe('Claude works on it');
+    expect(t({ kind: 'agent', id: 'b', prompt: 'Summarise  my **unread**\nmail' })).toBe(
+      'AI step (Claude): Summarise my unread mail',
+    );
+    const long = plainText(stepSummary({ kind: 'agent', id: 'b', prompt: 'x'.repeat(400) }).title);
+    expect(long).toBe(`AI step: ${'x'.repeat(139)}…`);
     expect(
       t({ kind: 'condition', id: 'c', path: 'steps.search.output.count', op: 'gt', value: 0, then: 'tell' }),
     ).toBe('If search → count is more than 0');
@@ -111,10 +119,48 @@ describe('a workflow in words', () => {
       tools: [...p.tools, { tool: 'pa_gmail.send_message', decision: 'ask' }],
       commands: [{ argv: ['git', 'status'], decision: 'allow' }],
     });
-    expect(lines[0]).toEqual({ tone: 'ask', text: '**gmail**: send message' });
+    expect(lines[0]).toEqual({ tone: 'ask', text: '**gmail**: send message', integration: 'gmail' });
     expect(lines.at(-1)!.text).toBe('Run the command **git status**');
     expect(sensitiveLine({ ...p, sensitivePreview: 'on' }).tone).toBe('ask');
     expect(sensitiveLine({ ...p, sensitivePreview: 'on', sensitiveTools: 'deny' }).tone).toBe('deny');
+  });
+});
+
+describe('apps by name, never by id', () => {
+  const apps = workflowApps([
+    { id: 'gmail_hm5888xb', name: 'Gmail', google: { signedIn: true, email: 'a@gmail.com' } },
+    {
+      id: 'gmail_x1tn8215',
+      name: 'Gmail',
+      google: null,
+      identity: { display: 'b@gmail.com', kind: 'email', verified: true },
+    },
+    { id: 'notion', name: 'Notion', google: null },
+  ]);
+  it('names each connection with its account', () => {
+    expect(appLabel('gmail_hm5888xb', apps)).toBe('Gmail · a@gmail.com');
+    expect(appLabel('gmail_x1tn8215', apps)).toBe('Gmail · b@gmail.com');
+    expect(appLabel('notion', apps)).toBe('Notion');
+    expect(appLabel('gone_123', apps)).toBe('gone_123');
+  });
+  it('reads steps, permissions, changes and logs as sentences', () => {
+    const d = def({
+      steps: [{ kind: 'mcp', id: 'draft', integration: 'gmail_hm5888xb', tool: 'create_draft', args: {} }],
+      policy: { ...def().policy, tools: [{ tool: 'pa_gmail_hm5888xb.create_draft', decision: 'ask' }] },
+    });
+    const o = workflowOverview(d, null, apps);
+    expect(plainText(o.steps[0]!.title)).toBe('Use Gmail (a@gmail.com) to create draft');
+    expect(o.steps[0]!.integration).toBe('gmail_hm5888xb');
+    expect(plainText(o.permissions[0]!.text)).toBe('Gmail (a@gmail.com): create draft');
+    expect(o.permissions[0]!.integration).toBe('gmail_hm5888xb');
+    const log = logLine('gateway.call', { tool: 'pa_gmail_hm5888xb.create_draft', ran: true }, apps);
+    expect(plainText(log.text)).toBe('Used Gmail (a@gmail.com): create draft');
+    expect(log.integration).toBe('gmail_hm5888xb');
+    expect(
+      plainText(
+        permissionLines({ ...d.policy, tools: [{ tool: 'pa_workspace.*', decision: 'allow' }] })[0]!.text,
+      ),
+    ).toBe('Files on this PC: anything');
   });
 });
 

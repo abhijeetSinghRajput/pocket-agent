@@ -87,7 +87,7 @@ describe('S1: deterministic workflow', () => {
     const rev = await approved(h.store, definition());
     const res = await h.runner.run(rev.workflowId, { kind: 'manual' });
     expect(res.status).toBe('failed');
-    expect(h.notes.at(-1)).toMatchObject({ kind: 'failed', body: 'Reason: step failed' });
+    expect(h.notes.at(-1)).toMatchObject({ kind: 'failed', body: 'Reason: step failed. boom' });
     const ok = harness();
     const r2 = await approved(ok.store, definition({ notify: { onSuccess: true, onFailure: true } }));
     await ok.runner.run(r2.workflowId, { kind: 'manual' });

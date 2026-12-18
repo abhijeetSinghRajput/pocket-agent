@@ -39,7 +39,8 @@ const light = {
   /** Pip, the mascot: the brand orange (its clay light and shade are derived from it). */
   mascot: '#ee6a1b',
   code: '#f6f7f9',
-  overlay: 'rgba(10, 10, 12, 0.45)',
+  /** Behind a sheet: dim enough that the screen under it reads as out of play. */
+  overlay: 'rgba(10, 10, 12, 0.66)',
   hlKeyword: '#cf222e',
   hlString: '#0a3069',
   hlTitle: '#8250df',
@@ -82,7 +83,7 @@ const dark: typeof light = {
   toolLink: '#68b5f5',
   mascot: '#f67f2f',
   code: '#141414',
-  overlay: 'rgba(0, 0, 0, 0.6)',
+  overlay: 'rgba(0, 0, 0, 0.78)',
   hlKeyword: '#ff7b72',
   hlString: '#a5d6ff',
   hlTitle: '#d2a8ff',

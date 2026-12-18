@@ -372,7 +372,7 @@ function Editor({ target }: { target: Target }) {
                 This is what you will be asked to approve after your PC checks the draft.
               </T>
             </View>
-            <WorkflowOverview definition={formDef} />
+            <WorkflowOverview definition={formDef} deviceId={target.deviceId} />
           </Card>
         )}
         {problems.length > 0 && (

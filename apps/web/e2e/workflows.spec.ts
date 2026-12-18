@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import path from 'node:path';
-import { registerViaApi } from './helpers';
+import { API, registerViaApi } from './helpers';
 import { DEFINITION, pairPc, startPc } from './support/workflow-pc';
 
 /**
@@ -36,7 +36,7 @@ test('create, approve, run, go offline, edit offline, reconnect', async ({ page 
     await page.getByTestId('definition-editor').fill(JSON.stringify(DEFINITION, null, 2));
     // The form and the summary follow the JSON.
     await expect(page.getByTestId('wf-name')).toHaveValue(DEFINITION.name);
-    await expect(page.getByTestId('editor-summary')).toContainText('Use gmail: search threads');
+    await expect(page.getByTestId('editor-summary')).toContainText('Use gmail to search threads');
     await page.getByRole('button', { name: 'Save as draft' }).click();
     await expect(page.getByText(/Saved as a draft/)).toBeVisible();
     await shot(page, '02-new-draft-saved');
@@ -58,7 +58,7 @@ test('create, approve, run, go offline, edit offline, reconnect', async ({ page 
     await page.getByRole('button', { name: 'Approve', exact: true }).first().click();
     const dialog = page.getByRole('dialog');
     // In plain words first; the exact hashes are one tap away.
-    await expect(dialog.getByTestId('workflow-overview')).toContainText('Use gmail: search threads');
+    await expect(dialog.getByTestId('workflow-overview')).toContainText('Use gmail to search threads');
     await expect(dialog.getByTestId('workflow-overview')).toContainText('always refused');
     await expect(dialog.getByTestId('approval-fingerprint')).toBeVisible();
     await dialog.getByText('Technical details').click();
@@ -118,6 +118,51 @@ test('create, approve, run, go offline, edit offline, reconnect', async ({ page 
     await expect(page.getByText('Rejected', { exact: true }).first()).toBeVisible({ timeout: 20_000 });
     await expect(page.getByRole('button', { name: 'Restore', exact: true }).first()).toBeVisible();
     await shot(page, '10-rev2-rejected');
+  } finally {
+    pc.cmd('quit');
+    pc.proc.kill();
+  }
+});
+
+// docs/workflow-ai-first-plan.md: a workflow an AI wrote in a chat on the PC reaches the dashboard as a pending
+// revision, with a "Review workflow" notification; it reads in plain words and approves like any other.
+test('a workflow an AI set up in a chat: notified, reviewed, approved', async ({ page }) => {
+  await registerViaApi(page.request, 'AI Workflow User');
+  const { deviceId, deviceSecret } = await pairPc(page);
+  const pc = startPc(deviceId, deviceSecret);
+  try {
+    await pc.waitFor('features');
+    pc.cmd('ai-create');
+    await pc.waitFor('ai-created');
+    expect(pc.lines.find((l) => l['event'] === 'ai-created')).toMatchObject({ ok: true });
+    // The review notification (only for revisions the PC wrote itself).
+    await expect
+      .poll(
+        async () =>
+          JSON.stringify(await (await page.request.get(`${API}/notifications`)).json()).includes(
+            'Review workflow: E2E evening digest',
+          ),
+        { timeout: 30_000 },
+      )
+      .toBe(true);
+    await expect(async () => {
+      await page.goto('/workflows');
+      await expect(page.getByText('E2E evening digest').first()).toBeVisible({ timeout: 2000 });
+    }).toPass({ timeout: 30_000 });
+    await page
+      .getByRole('link', { name: /E2E evening digest/ })
+      .first()
+      .click();
+    await expect(page.getByText(/by AI in a chat on the PC/).first()).toBeVisible();
+    await page.getByRole('button', { name: 'Approve', exact: true }).first().click();
+    const dialog = page.getByRole('dialog');
+    const overview = dialog.getByTestId('workflow-overview');
+    await expect(overview).toContainText('Every day at 9:00 PM');
+    await expect(overview).toContainText('AI step');
+    await expect(overview).not.toContainText('pa_gmail');
+    await shot(page, '09-ai-workflow-approve');
+    await dialog.getByRole('button', { name: 'Approve', exact: true }).click();
+    await expect(page.getByText('Active', { exact: true }).first()).toBeVisible({ timeout: 20_000 });
   } finally {
     pc.cmd('quit');
     pc.proc.kill();

@@ -94,6 +94,20 @@ export async function handleWorkflowEvent(
         );
       // A draft was resolved: the next one may be waiting.
       if (out.draftsChanged.length) await announceDrafts(ctx, device.id);
+      // The PC wrote a new revision itself (an AI created or changed a workflow in a chat): it does nothing until the
+      // user approves it, so tell them there is something to review. Drafts from the app are not announced (the
+      // user just made them). A resync never repeats this: only revisions new to the cloud are listed.
+      for (const r of out.toReview.slice(0, 10))
+        await notify(ctx, {
+          userId: device.userId,
+          category: 'workflow_update',
+          title: `Review workflow: ${r.name}`.slice(0, 120),
+          body: 'An AI set this up on your PC. Nothing runs until you approve it.',
+          link: `/workflows/${r.workflowId}`,
+          dedupeKey: `wf-review:${r.workflowId}:${r.rev}`,
+          subtitle: device.name,
+          group: `workflow:${r.workflowId}`,
+        }).catch((err: unknown) => log.warn({ err }, 'workflow review notification failed'));
       return true;
     }
     case 'workflow.response': {

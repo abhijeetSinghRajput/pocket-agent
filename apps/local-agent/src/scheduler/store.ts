@@ -80,7 +80,7 @@ async function readJson<T>(file: string, schema: z.ZodType<T>): Promise<T | unde
   return schema.parse(JSON.parse(raw));
 }
 
-async function writeJsonAtomic(file: string, value: unknown): Promise<void> {
+export async function writeJsonAtomic(file: string, value: unknown): Promise<void> {
   await mkdir(path.dirname(file), { recursive: true });
   const tmp = `${file}.${randomUUID()}.tmp`;
   await writeFile(tmp, JSON.stringify(value, null, 2) + '\n', 'utf8');
@@ -95,6 +95,16 @@ export class WorkflowStore {
     private readonly home: string,
     private readonly now: () => Date = () => new Date(),
   ) {}
+
+  /**
+   * An empty folder for AI steps that work only with connected apps (no project folder): the agent's working
+   * directory, outside every project. Runs have no file tools there either (they're not offered without paths).
+   */
+  async sandboxDir(): Promise<string> {
+    const dir = path.join(this.home, 'workflow-sandbox');
+    await mkdir(dir, { recursive: true });
+    return dir;
+  }
 
   private wfDir(id: string) {
     return path.join(this.home, 'workflows', id);

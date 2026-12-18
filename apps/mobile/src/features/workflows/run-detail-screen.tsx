@@ -5,9 +5,11 @@ import {
   freshness,
   logLine,
   runStatusText,
+  STEP_KIND_LABEL,
   type RunDetailResponse,
+  type WorkflowApps,
 } from '@pocket-agent/core';
-import { TERMINAL_RUN_STATUSES, type RunStatus } from '@pocket-agent/protocol';
+import { TERMINAL_RUN_STATUSES, type IntegrationMirror, type RunStatus } from '@pocket-agent/protocol';
 import { Square } from 'lucide-react-native';
 import { useState } from 'react';
 import { RefreshControl, ScrollView, View } from 'react-native';
@@ -21,6 +23,7 @@ import { Notice, Roll, Skeleton } from '@/ui/feedback';
 import { NavBar } from '@/ui/screen';
 import { useToast } from '@/ui/toast';
 import {
+  AppIcon,
   FreshnessBanner,
   Hi,
   InfoRow,
@@ -31,6 +34,7 @@ import {
   runTone,
   Section,
   stamp,
+  useWorkflowApps,
 } from './parts';
 
 type Step = RunDetailResponse['steps'][number];
@@ -51,7 +55,7 @@ function StepCard({ step: s, online, index }: { step: Step; online: boolean; ind
           <Badge label={runStatusText(s.status, online)} tone={runTone(s.status)} />
         </View>
         <T variant="caption" tone="muted">
-          {s.kind}
+          {s.kind in STEP_KIND_LABEL ? STEP_KIND_LABEL[s.kind as keyof typeof STEP_KIND_LABEL] : s.kind}
           {s.attempt > 1 ? ` · attempt ${s.attempt}` : ''} · {stamp(s.startedAt)}
           {s.endedAt ? ` → ${stamp(s.endedAt)}` : ''}
         </T>
@@ -66,7 +70,10 @@ function StepCard({ step: s, online, index }: { step: Step; online: boolean; ind
             {s.finalText}
           </T>
         ) : null}
-        {s.output !== null && s.output !== undefined && <JsonBlock value={s.output} maxHeight={220} />}
+        {/* An AI step without a result format keeps its answer as both: show it once. */}
+        {s.output !== null && s.output !== undefined && s.output !== s.finalText && (
+          <JsonBlock value={s.output} maxHeight={220} />
+        )}
       </RowCard>
     </Animated.View>
   );
@@ -75,9 +82,17 @@ function StepCard({ step: s, online, index }: { step: Step; online: boolean; ind
 const LOG_TONE = { muted: 'mutedForeground', ok: 'success', bad: 'destructive', ask: 'warning' } as const;
 
 /** One thing the run did, as a sentence with its time; the raw entry is under "Raw log". */
-function LogLine({ log }: { log: Log }) {
+function LogLine({
+  log,
+  apps,
+  mirrors,
+}: {
+  log: Log;
+  apps?: WorkflowApps | undefined;
+  mirrors: readonly IntegrationMirror[];
+}) {
   const { c } = useTheme();
-  const line = logLine(log.kind, log.data);
+  const line = logLine(log.kind, log.data, apps);
   return (
     <View style={{ flexDirection: 'row', gap: 10, paddingVertical: 7, alignItems: 'flex-start' }}>
       <T variant="caption" tone="muted" style={{ width: 62, marginTop: 1 }}>
@@ -86,9 +101,16 @@ function LogLine({ log }: { log: Log }) {
       <View style={{ marginTop: 7 }}>
         <Dot color={c[LOG_TONE[line.tone]]} size={6} />
       </View>
+      {line.integration && <AppIcon id={line.integration} mirrors={mirrors} size={18} />}
       <Hi text={line.text} tone={line.tone === 'muted' ? 'muted' : 'default'} style={{ flex: 1 }} />
     </View>
   );
+}
+
+/** The PC's apps name the calls (and show their logos) when the PC is known. */
+function NamedLogLines({ logs, deviceId }: { logs: Log[]; deviceId: string }) {
+  const { apps, mirrors } = useWorkflowApps(deviceId);
+  return logs.map((l) => <LogLine key={l.seq} log={l} apps={apps} mirrors={mirrors} />);
 }
 
 /**
@@ -260,9 +282,11 @@ export function RunDetailScreen({ workflowId, runId }: { workflowId: string; run
             </T>
           ) : (
             <Card style={{ paddingHorizontal: 14, paddingVertical: 6 }}>
-              {shownLogs.map((l) => (
-                <LogLine key={l.seq} log={l} />
-              ))}
+              {device ? (
+                <NamedLogLines logs={shownLogs} deviceId={device.deviceId} />
+              ) : (
+                shownLogs.map((l) => <LogLine key={l.seq} log={l} mirrors={[]} />)
+              )}
               <Divider />
               <Technical label="Raw log" testID="run-logs-raw">
                 {shownLogs.map((l) => (

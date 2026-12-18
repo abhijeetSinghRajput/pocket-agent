@@ -59,7 +59,18 @@ const fetchCommand = (id: string) => apiRequest(`/commands/${id}`, CommandRespon
  * starts the chosen agent (Claude Code, or Codex when the PC has it) there on the PC; the chat
  * then opens as the real session.
  */
-export function NewChatScreen({ deviceId, path, name }: { deviceId: string; path: string; name: string }) {
+export function NewChatScreen({
+  deviceId,
+  path,
+  name,
+  prompt,
+}: {
+  deviceId: string;
+  path: string;
+  name: string;
+  /** Text to start with when nothing is typed yet (Workflows → Describe a workflow). */
+  prompt?: string | undefined;
+}) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();
@@ -71,7 +82,7 @@ export function NewChatScreen({ deviceId, path, name }: { deviceId: string; path
   // Which agent: Claude Code, or another the PC reports (Codex, Antigravity) that its PC agent
   // can start. A draft keeps the agent it was typed for (shown on its row in the chat list).
   const [provider, setProvider] = useState<ProviderId>(() => getDraft(draftKey).provider ?? 'claude-code');
-  const [text, setTyped] = useState(() => getDraft(draftKey).text);
+  const [text, setTyped] = useState(() => getDraft(draftKey).text || prompt || '');
   const setText = (next: string) => {
     setTyped(next);
     saveDraft(draftKey, { ...getDraft(draftKey), text: next });

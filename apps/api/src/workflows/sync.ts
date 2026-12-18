@@ -36,6 +36,8 @@ export interface SyncOutcome {
   /** The batch started after a gap: the PC is asked to resync. */
   gap: boolean;
   draftsChanged: Array<{ draftId: string; status: string }>;
+  /** New revisions the PC wrote itself (for example from a chat), pending the user's review. */
+  toReview: Array<{ workflowId: string; rev: number; name: string }>;
 }
 
 const sha = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex');
@@ -178,6 +180,8 @@ async function applyItem(
           createdAt: new Date(r.createdAt),
         },
       });
+      if (r.origin.kind === 'pc')
+        out.toReview.push({ workflowId: r.workflowId, rev: r.rev, name: r.definition.name });
       touched.add(r.workflowId);
       return;
     }
@@ -362,6 +366,7 @@ export async function applySync(
         workflowIds: [],
         gap: false,
         draftsChanged: [],
+        toReview: [],
       };
       const touched = new Set<string>();
       const items = [...payload.items].sort((a, b) => a.seq - b.seq);

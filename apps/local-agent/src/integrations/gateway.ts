@@ -16,6 +16,7 @@ import {
   type IntegrationPreview,
 } from '@pocket-agent/protocol';
 import { buildPreview, emailPreviewGap } from './preview.js';
+import { isPrivateWriteTool, privateWrite } from './private-writes.js';
 import { completeOf, providerFor, type Accounts } from './accounts.js';
 import { GMAIL_MCP_URL } from './catalog.js';
 import {
@@ -60,6 +61,7 @@ import {
   callWorkspace,
   combine,
   runDecision,
+  explicitAllow,
   WORKFLOW_TOOLS,
   WORKSPACE_TOOLS,
   type Asker,
@@ -250,6 +252,15 @@ type JsonRpc = {
   method?: string;
   params?: Record<string, unknown>;
 };
+
+/**
+ * Whether a tool may be a private write at all: only the fixed list in private-writes.ts, and never one the server
+ * calls destructive. Its argument check, not the catalog's "sensitive" mark, decides each call (the catalog marks
+ * Calendar's create_event for its invitations; one without guests sends none). Off still wins (`stored`).
+ */
+function privateWriteEligible(_config: IntegrationConfig, tool: Tool): boolean {
+  return tool.annotations?.destructiveHint !== true;
+}
 
 export class McpGateway {
   private readonly upstreams = new Map<string, Upstream>();
@@ -572,6 +583,51 @@ export class McpGateway {
     }));
   }
 
+  /**
+   * What a workflow may do with a tool, for building a workflow's policy from a chat: whether it exists on this
+   * connection, is recognised as only reading, is sensitive, or can be a private write (private-writes.ts). Lists
+   * the connection's tools if they were never listed. Null for an unknown connection.
+   */
+  async workflowToolInfo(
+    id: string,
+    name: string,
+  ): Promise<{
+    exists: boolean;
+    read: boolean;
+    sensitive: boolean;
+    privateWrite: boolean;
+    tools: string[];
+  } | null> {
+    const config = this.configs.get(id);
+    if (!config || !config.enabled || isPending(config)) return null;
+    let tools: Tool[] = this.upstreams.get(id)?.status().tools ?? [];
+    if (!tools.length)
+      tools = await this.require(id)
+        .upstream.tools()
+        .catch(() => []);
+    const tool = tools.find((t) => t.name === name);
+    const names = tools.map((t) => t.name);
+    if (!tool) return { exists: false, read: false, sensitive: false, privateWrite: false, tools: names };
+    return {
+      exists: true,
+      read: isRecognisedRead(config, tool),
+      sensitive: isSensitive(config, tool),
+      privateWrite: privateWriteEligible(config, tool) && isPrivateWriteTool(providerFor(config), name),
+      tools: names,
+    };
+  }
+
+  /** A connection's display name and account (for workflow summaries): "Gmail", "me@example.com". */
+  workflowAccount(id: string): { name: string; account: string | null } | null {
+    const config = this.configs.get(id);
+    if (!config) return null;
+    const view = this.accountView(id);
+    return {
+      name: view?.providerName ?? config.name,
+      account: view?.identity ?? view?.label ?? config.label ?? null,
+    };
+  }
+
   /** A tool as last listed (no connection); undefined if unknown or never listed. */
   cachedTool(id: string, name: string): Tool | undefined {
     return this.upstreams
@@ -857,14 +913,31 @@ export class McpGateway {
     const ref = `pa_${id}.${name}`;
     const mutating = tool.annotations?.readOnlyHint !== true;
     // The integration's own per-agent setting applies to the workflow's agent too.
-    let decision =
-      entry.integrations.has(id) && (entry.agentId === null || allowsAgent(config, entry.agentId))
-        ? combine(this.policyFor(config, tool), runDecision(entry.ctx.policy, entry.ctx.stepTools, ref))
-        : 'deny';
-    // Unattended runs: anything not recognised as only reading is potentially sensitive and goes
-    // through the same rule (preview or refuse), never run automatically.
+    const permitted =
+      entry.integrations.has(id) && (entry.agentId === null || allowsAgent(config, entry.agentId));
+    const stored = this.policyFor(config, tool);
+    const run = runDecision(entry.ctx.policy, entry.ctx.stepTools, ref);
+    let decision = permitted ? combine(stored, run) : 'deny';
     const recognisedSensitive = isSensitive(config, tool);
-    const sensitive = !isRecognisedRead(config, tool);
+    const recognisedRead = isRecognisedRead(config, tool);
+    // Approved for this workflow (owner decision 2026-12-18): the user approved this exact tool as "without asking"
+    // in this workflow's policy. That stands in for the connection's Ask (never its Off) for a recognised read, and
+    // for a private write whose arguments keep it inside the user's own account (private-writes.ts). Sensitive
+    // tools, other writes and wildcard rules are not covered.
+    let privateWriteOk = false;
+    const approved =
+      permitted && stored !== 'off' && explicitAllow(entry.ctx.policy, entry.ctx.stepTools, ref);
+    if (approved && !recognisedSensitive && recognisedRead) decision = 'allow';
+    else if (approved && !recognisedRead && privateWriteEligible(config, tool)) {
+      const account = this.accountView(id);
+      if (account && privateWrite(account.provider, name, args).ok) {
+        decision = 'allow';
+        privateWriteOk = true;
+      }
+    }
+    // Unattended runs: anything not recognised as only reading (or an approved private write) is potentially
+    // sensitive and goes through the same rule (preview or refuse), never run automatically.
+    const sensitive = !recognisedRead && !privateWriteOk;
     if (decision === 'allow' && sensitive) decision = 'ask';
     const who = `workflow:${entry.agentId ?? 'no-agent'}`;
     // Sensitive tools (owner decision 2026-12-17): asked about only with a preview of what they

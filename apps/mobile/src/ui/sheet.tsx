@@ -12,6 +12,7 @@ import { T, tap } from '@/ui/core';
 /**
  * A panel that rises from the bottom edge over a dimmed screen. It follows the finger when dragged
  * down and leaves the way it came (drag past a third, flick, tap outside, or the back button).
+ * The dimmed screen takes every touch (nothing behind scrolls or reacts) and the panel is solid.
  */
 export function Sheet({
   open,
@@ -101,9 +102,16 @@ export function Sheet({
     >
       {/* A Modal is its own window on Android: gestures inside it need their own root. */}
       <GestureHandlerRootView style={{ flex: 1, justifyContent: 'flex-end' }}>
-        <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: c.overlay }, backdrop]}>
+        {/* Takes every touch outside the panel, even while it fades: a tap closes, a drag does nothing. */}
+        <Animated.View
+          style={[StyleSheet.absoluteFill, { backgroundColor: c.overlay }, backdrop]}
+          onStartShouldSetResponder={() => true}
+          onMoveShouldSetResponder={() => true}
+          onResponderTerminationRequest={() => false}
+        >
           <Pressable
             style={{ flex: 1 }}
+            accessibilityRole="button"
             accessibilityLabel="Close"
             onPress={dismissable ? onClose : undefined}
           />
@@ -111,9 +119,12 @@ export function Sheet({
         <KeyboardAvoidingView behavior="padding">
           <Animated.View
             accessibilityViewIsModal
+            // Touches on the panel's own background stay on the panel.
+            onStartShouldSetResponder={() => true}
             style={[
               {
                 backgroundColor: c.popover,
+                overflow: 'hidden',
                 borderTopLeftRadius: radius.xxl,
                 borderTopRightRadius: radius.xxl,
                 paddingBottom: insets.bottom + 16,

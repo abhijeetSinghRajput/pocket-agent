@@ -303,7 +303,7 @@ function EditorForm({
           <p className="mt-0.5 text-sm text-muted-foreground">
             This is what you will be asked to approve after your PC checks the draft.
           </p>
-          <WorkflowOverviewCard definition={formDef} className="mt-1" />
+          <WorkflowOverviewCard definition={formDef} deviceId={deviceId} className="mt-1" />
         </section>
       )}
       {problems.length > 0 && (

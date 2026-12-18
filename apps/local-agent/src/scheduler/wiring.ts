@@ -15,9 +15,9 @@ import { policyIntegrations, RunRegistry, type Asker, type RunEntry } from './ru
 
 /** Agents not yet allowed to run unattended (plan §2.2, S0 results in §2.3). */
 export const UNVERIFIED_AGENTS: Record<Exclude<ProviderId, 'claude-code'>, string> = {
-  codex: 'Codex is not isolated yet: its command and patch tools could not be turned off for one run (S0).',
+  codex: 'Codex is not isolated yet: its command and patch tools could not be turned off for one run.',
   opencode:
-    'OpenCode is not verified yet: its `execute` tool still exposes built-in tools (S0, pending retest).',
+    'OpenCode is not verified yet: its execute tool still reaches its built-in tools (a retest is pending).',
   copilot: 'Copilot has not passed the isolation test yet.',
   antigravity: 'Antigravity cannot be limited to Pocket Agent tools for one run.',
   cursor: 'Cursor ignores per-session MCP servers (vendor bug), so it cannot be isolated.',

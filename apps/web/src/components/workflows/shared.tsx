@@ -2,15 +2,24 @@
 
 import {
   agentName,
+  connectorHandleName,
   freshness,
+  PERMISSION_TONE_WORDS,
   runStatusText,
   splitRich,
+  workflowApps,
   workflowOverview,
   type Rich,
   type StepKind,
+  type WorkflowApps,
   type WorkflowDevice,
 } from '@pocket-agent/core';
-import { TERMINAL_RUN_STATUSES, type RunStatus, type WorkflowDefinition } from '@pocket-agent/protocol';
+import {
+  TERMINAL_RUN_STATUSES,
+  type IntegrationMirror,
+  type RunStatus,
+  type WorkflowDefinition,
+} from '@pocket-agent/protocol';
 import {
   ArrowLeft,
   Bell,
@@ -22,8 +31,11 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import Link from 'next/link';
-import type { ReactNode } from 'react';
+import { useCallback, type ReactNode } from 'react';
+import { ConnectorIcon } from '@/components/devices/device-integrations';
 import { Badge } from '@/components/ui/badge';
+import { apiRequest } from '@/lib/api';
+import { usePoll } from '@/lib/use-poll';
 import { cn } from '@/lib/utils';
 
 /** "PC online" / "PC offline since 14:02" and "Last synced 14:01": on every workflow screen (plan §5.3). */
@@ -156,6 +168,41 @@ export function Hi({ text, className }: { text: Rich; className?: string }) {
   );
 }
 
+// ───────────── The PC's apps (names and logos, never ids) ─────────────
+
+/** The PC's connected apps (turned-off ones included), to name them and show their logos. */
+export function useWorkflowApps(deviceId: string | null): {
+  mirrors: IntegrationMirror[];
+  apps: WorkflowApps;
+} {
+  const fetcher = useCallback(
+    (signal: AbortSignal) =>
+      deviceId
+        ? (apiRequest(`/devices/${deviceId}/integrations`, null, { signal }) as Promise<{
+            integrations?: IntegrationMirror[];
+          }>)
+        : Promise.resolve({ integrations: [] }),
+    [deviceId],
+  );
+  const q = usePoll(['workflow-form-apps', deviceId], fetcher, 120_000);
+  const mirrors = q.state.data?.integrations ?? [];
+  return { mirrors, apps: workflowApps(mirrors) };
+}
+
+/** An app's logo by its integration id; a generic plug when the PC doesn't know it (any more). */
+export function AppIcon({
+  id,
+  mirrors,
+  size = 20,
+}: {
+  id: string;
+  mirrors: readonly IntegrationMirror[];
+  size?: number;
+}) {
+  const m = mirrors.find((x) => x.id === id);
+  return <ConnectorIcon integration={m ?? {}} alias={m ? undefined : connectorHandleName(id)} size={size} />;
+}
+
 const STEP_ICON: Record<StepKind, LucideIcon> = {
   mcp: Plug,
   notify: Bell,
@@ -167,6 +214,12 @@ const TONE = {
   allow: { label: 'Without asking', className: 'bg-success/12 text-success' },
   ask: { label: 'Asks you first', className: 'bg-warning/15 text-warning' },
   deny: { label: 'Refused', className: 'bg-muted text-muted-foreground' },
+} as const;
+
+const PERMISSION_TONE_CLASS = {
+  allow: 'text-success',
+  ask: 'text-warning',
+  deny: 'text-muted-foreground',
 } as const;
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
@@ -184,12 +237,16 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
  */
 export function WorkflowOverviewCard({
   definition,
+  deviceId,
   className,
 }: {
   definition: WorkflowDefinition;
+  /** The PC it runs on: its apps name the steps and permissions. */
+  deviceId: string | null;
   className?: string;
 }) {
-  const o = workflowOverview(definition, definition.agent ? agentName(definition.agent.id) : null);
+  const { mirrors, apps } = useWorkflowApps(deviceId);
+  const o = workflowOverview(definition, definition.agent ? agentName(definition.agent.id) : null, apps);
   return (
     <dl className={cn('divide-y divide-border/70', className)} data-testid="workflow-overview">
       <Row label="When it runs">
@@ -207,9 +264,15 @@ export function WorkflowOverviewCard({
               const Icon = STEP_ICON[s.kind];
               return (
                 <li key={s.id} className="flex gap-3">
-                  <span className="mt-px grid size-6 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
-                    <Icon className="size-3.5" aria-hidden />
-                  </span>
+                  {s.integration ? (
+                    <span className="mt-px shrink-0">
+                      <AppIcon id={s.integration} mirrors={mirrors} size={24} />
+                    </span>
+                  ) : (
+                    <span className="mt-px grid size-6 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
+                      <Icon className="size-3.5" aria-hidden />
+                    </span>
+                  )}
                   <div className="min-w-0">
                     <p>
                       <span className="mr-1.5 text-muted-foreground tabular-nums">{i + 1}.</span>
@@ -230,11 +293,18 @@ export function WorkflowOverviewCard({
       <Row label="What it may do">
         <ul className="flex flex-col gap-2">
           {o.permissions.map((p, i) => (
-            <li key={i} className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-              <span className={cn('rounded-full px-2 py-0.5 text-xs font-medium', TONE[p.tone].className)}>
-                {TONE[p.tone].label}
-              </span>
-              <Hi text={p.text} />
+            <li key={i} className="flex items-start gap-2.5">
+              {p.integration ? (
+                <AppIcon id={p.integration} mirrors={mirrors} size={20} />
+              ) : (
+                <span className="w-5 shrink-0" aria-hidden />
+              )}
+              <p className="min-w-0 [overflow-wrap:anywhere]">
+                <Hi text={p.text} />
+                <span className={cn('font-medium', PERMISSION_TONE_CLASS[p.tone])}>
+                  {` — ${PERMISSION_TONE_WORDS[p.tone]}`}
+                </span>
+              </p>
             </li>
           ))}
           {o.folders.map((f) => (

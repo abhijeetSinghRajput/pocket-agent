@@ -85,7 +85,8 @@ import { TerminalLauncher } from './terminal-launcher.js';
 import { WORKFLOWS_FEATURE } from '@pocket-agent/protocol';
 import { allowedFolder } from './folder-access.js';
 import type { WorkflowsFeature } from './scheduler/feature.js';
-import { createWorkflows } from './scheduler/wiring.js';
+import { createWorkflows, UNVERIFIED_AGENTS } from './scheduler/wiring.js';
+import { WorkflowChatTools } from './scheduler/chat-tools.js';
 import { claudeWorkflowAdapter } from './scheduler/adapters/claude.js';
 
 export interface ServiceOptions {
@@ -532,6 +533,19 @@ export class AgentService {
       bridge: opts.mcpBridge ?? null,
       agentVersion: opts.agentVersion,
       claude: claudeWorkflowAdapter({ query: opts.query, log: opts.log }),
+    });
+    // Workflows from a chat: create, change and list them on Pocket Agent's own server (approval stays in the app).
+    this.connectRequests.extraTools = new WorkflowChatTools({
+      store: this.workflows.store,
+      allowedPath: async (p) => !!(await allowedFolder(await loadPolicy(opts.home), p)),
+      integrationIds: async (agentId) => this.integrations.integrationIds(agentId ?? undefined),
+      toolInfo: (id, name) => this.integrations.workflowToolInfo(id, name),
+      account: (id) => this.integrations.workflowAccount(id),
+      workflowsEnabled: async () => (await loadPolicy(opts.home)).workflows === true,
+      // The agent that set a workflow up runs it, with its own sign-in. Agents that can't be limited to the
+      // workflow's tools yet keep their workflows, but runs are blocked with the reason (UNVERIFIED_AGENTS).
+      readiness: async (agent) => UNVERIFIED_AGENTS[agent as keyof typeof UNVERIFIED_AGENTS] ?? null,
+      log: opts.log,
     });
     this.shells = new Shells({
       // Live data: sent straight away, never queued (a lost chunk is asked for again).

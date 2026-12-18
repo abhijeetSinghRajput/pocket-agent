@@ -11,16 +11,20 @@ import {
 } from '@pocket-agent/core';
 import type { WorkflowDraftView } from '@pocket-agent/protocol';
 import { useRouter } from 'expo-router';
-import { ChevronRight, FilePen, Plus, ShieldQuestion, Workflow } from 'lucide-react-native';
+import { ChevronRight, FilePen, Plus, ShieldQuestion, Sparkles, Workflow } from 'lucide-react-native';
 import { View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { enter, exit, layout } from '@/lib/motion';
 import { useTheme } from '@/lib/theme';
+import { useDevices } from '@/lib/data';
 import { useDrafts, useWorkflows } from '@/lib/workflows';
 import { Badge, Button, Card, CountBubble, Divider, IconButton, Press, T } from '@/ui/core';
 import { EmptyState, Notice, Skeleton } from '@/ui/feedback';
 import { Screen } from '@/ui/screen';
 import { draftName, draftTone, FreshnessBanner, runTone } from './parts';
+
+/** Starts the chat that writes a workflow; the user finishes the sentence. */
+const DESCRIBE_PROMPT = 'Set up a workflow: ';
 
 function WorkflowRow({
   workflow: w,
@@ -126,6 +130,9 @@ function PcGroup({
 }) {
   const router = useRouter();
   const { online } = freshness(device);
+  // Where the chat starts: the PC's first folder (its home folder, unless the owner limited folders).
+  const pc = useDevices().state.data?.find((d) => d.id === device.deviceId);
+  const place = online && pc?.projects[0] ? pc.projects[0] : null;
   const empty = !workflows.length && !standalone.length;
   return (
     <Animated.View entering={enter.rise(index)} layout={layout} style={{ gap: 10 }} testID="workflow-pc">
@@ -157,18 +164,44 @@ function PcGroup({
       )}
       {empty && !device.removed && (
         <T variant="small" tone="muted" style={{ paddingHorizontal: 4 }}>
-          No workflows yet. A workflow runs on this PC on a schedule, even while the app is closed.
+          No workflows yet. Tell the AI what should happen, like “Every day at 9 PM, read my email, put
+          important dates in my calendar and save notes to Notion”. It sets it up; you approve it; it runs on
+          this PC on its own.
         </T>
       )}
       {!device.removed && (
-        <Button
-          label="New workflow"
-          icon={Plus}
-          variant="outline"
-          size="sm"
-          testID="new-workflow"
-          onPress={() => router.push({ pathname: '/workflows/edit', params: { deviceId: device.deviceId } })}
-        />
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          {/* AI first (docs/workflow-ai-first-plan.md): a chat on this PC writes the workflow; the form is secondary. */}
+          {place && (
+            <Button
+              label="Describe a workflow"
+              icon={Sparkles}
+              size="sm"
+              testID="describe-workflow"
+              onPress={() =>
+                router.push({
+                  pathname: '/new-chat',
+                  params: {
+                    deviceId: device.deviceId,
+                    path: place.path,
+                    name: place.name,
+                    prompt: DESCRIBE_PROMPT,
+                  },
+                })
+              }
+            />
+          )}
+          <Button
+            label={place ? 'Build step by step' : 'New workflow'}
+            icon={Plus}
+            variant="outline"
+            size="sm"
+            testID="new-workflow"
+            onPress={() =>
+              router.push({ pathname: '/workflows/edit', params: { deviceId: device.deviceId } })
+            }
+          />
+        </View>
       )}
     </Animated.View>
   );

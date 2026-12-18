@@ -17,7 +17,13 @@ import { codexAnswer, isCodexApproval, readCodexRequest } from './approvals.js';
 import { AppServerClient, type Transport } from './rpc.js';
 import { codexConfig, type AgentIntegrations, type ChatServers } from '../../integrations/agent-servers.js';
 import { addTokens, reportTurnUsage, type TurnTokens } from '../../sessions/turn-usage.js';
-import { CONNECT_TIP, EMAIL_DRAFT_TIP, LINK_TIP, SHELL_TIP } from '../claude-code/app-context.js';
+import {
+  CONNECT_TIP,
+  EMAIL_DRAFT_TIP,
+  LINK_TIP,
+  SHELL_TIP,
+  WORKFLOW_TIP,
+} from '../claude-code/app-context.js';
 
 /**
  * Chats with Codex that this PC runs for Pocket Agent, through one `codex app-server` process
@@ -49,7 +55,8 @@ export const CODEX_APP_CONTEXT = `The user is talking to you through Pocket Agen
 ${SHELL_TIP}
 ${LINK_TIP}
 ${EMAIL_DRAFT_TIP}
-${CONNECT_TIP}`;
+${CONNECT_TIP}
+${WORKFLOW_TIP}`;
 
 type Json = Record<string, unknown>;
 

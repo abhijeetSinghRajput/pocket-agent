@@ -7,6 +7,7 @@ import {
   logLine,
   NEEDS_PC_ONLINE,
   runStatusText,
+  STEP_KIND_LABEL,
 } from '@pocket-agent/core';
 import { TERMINAL_RUN_STATUSES, type RunStatus } from '@pocket-agent/protocol';
 import { useState, type ReactNode } from 'react';
@@ -15,6 +16,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import {
+  AppIcon,
   BackLink,
   FreshnessBanner,
   Hi,
@@ -24,6 +26,7 @@ import {
   Loading,
   RunStatusBadge,
   Section,
+  useWorkflowApps,
 } from '@/components/workflows/shared';
 import { formatDate } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -55,6 +58,7 @@ export function RunDetail({ workflowId, runId }: { workflowId: string; runId: st
   });
 
   const data = q.state.data;
+  const { apps, mirrors } = useWorkflowApps(data?.device?.deviceId ?? null);
   const back = <BackLink href={routes.workflow(workflowId)}>Workflow</BackLink>;
   if (!data)
     return (
@@ -188,7 +192,11 @@ export function RunDetail({ workflowId, runId }: { workflowId: string; runId: st
               >
                 <div className="flex flex-wrap items-center gap-2">
                   <p className="font-mono text-[13px] font-medium">{s.stepId}</p>
-                  <Badge>{s.kind}</Badge>
+                  <Badge>
+                    {s.kind in STEP_KIND_LABEL
+                      ? STEP_KIND_LABEL[s.kind as keyof typeof STEP_KIND_LABEL]
+                      : s.kind}
+                  </Badge>
                   <RunStatusBadge status={s.status} online={online} />
                   {s.attempt > 1 && (
                     <span className="text-xs text-muted-foreground">attempt {s.attempt}</span>
@@ -214,7 +222,8 @@ export function RunDetail({ workflowId, runId }: { workflowId: string; runId: st
                     <JsonBlock value={s.finalText} className="font-sans text-sm" />
                   </div>
                 )}
-                {s.output !== null && s.output !== undefined && (
+                {/* An AI step without a result format keeps its answer as both: show it once. */}
+                {s.output !== null && s.output !== undefined && s.output !== s.finalText && (
                   <div>
                     <p className="mb-0.5 text-xs text-muted-foreground">Output</p>
                     <JsonBlock value={s.output} />
@@ -233,7 +242,7 @@ export function RunDetail({ workflowId, runId }: { workflowId: string; runId: st
           <div className="rounded-xl bg-card px-4 py-3">
             <ol className="flex flex-col gap-2.5">
               {logs.map((l) => {
-                const line = logLine(l.kind, l.data);
+                const line = logLine(l.kind, l.data, apps);
                 return (
                   <li key={l.seq} className="flex items-baseline gap-3 text-sm" data-testid="run-log">
                     <time className="w-[4.5rem] shrink-0 text-xs text-muted-foreground tabular-nums">
@@ -243,6 +252,11 @@ export function RunDetail({ workflowId, runId }: { workflowId: string; runId: st
                       aria-hidden
                       className={cn('mt-1.5 size-1.5 shrink-0 self-start rounded-full', LOG_DOT[line.tone])}
                     />
+                    {line.integration && (
+                      <span className="self-start">
+                        <AppIcon id={line.integration} mirrors={mirrors} size={18} />
+                      </span>
+                    )}
                     <Hi
                       text={line.text}
                       className={cn(

@@ -1,4 +1,4 @@
-import type { WorkflowDefinition } from '@pocket-agent/protocol';
+import type { IntegrationMirror, WorkflowDefinition } from '@pocket-agent/protocol';
 import { sensitiveToolMode } from '@pocket-agent/protocol';
 
 /**
@@ -188,22 +188,82 @@ export function humanTool(tool: string): string {
       .toLowerCase() || tool
   );
 }
-/** `pa_gmail.search_threads` → { app: 'gmail', action: 'search threads' } (`*` = anything). */
-export function toolParts(ref: string): { app: string; action: string } {
+// ───────────── The PC's apps, by name ─────────────
+
+/** One of the PC's connected apps as the words name it. Its id is never shown when this is known. */
+export interface WorkflowApp {
+  id: string;
+  /** "Gmail" (or "Gmail · Work" when the user labelled it). */
+  name: string;
+  /** The signed-in account ("abhijeet@gmail.com"), so two connections of one app can be told apart. */
+  account: string | null;
+}
+/** The PC's apps by integration id (`workflowApps`). Every helper below works without it (ids then). */
+export type WorkflowApps = ReadonlyMap<string, WorkflowApp>;
+
+type AppMirror = Pick<IntegrationMirror, 'id' | 'name' | 'google'> &
+  Partial<Pick<IntegrationMirror, 'identity'>>;
+
+/** The account a connection is signed in to: its Google email, else the verified email it reports. */
+export function appAccount(m: AppMirror): string | null {
+  const id = m.identity;
+  return m.google?.email ?? id?.email ?? (id?.kind === 'email' && id.display ? id.display : null);
+}
+
+/** The integrations mirror as a lookup for the words below. */
+export function workflowApps(mirrors: readonly AppMirror[] | null | undefined): WorkflowApps {
+  return new Map(
+    (mirrors ?? []).map((m) => [m.id, { id: m.id, name: m.name, account: appAccount(m) }] as const),
+  );
+}
+
+/** "Gmail · abhijeet@gmail.com" (just "Gmail" without an account; the id only when the app is unknown). */
+export function appLabel(id: string, apps?: WorkflowApps): string {
+  const a = apps?.get(id);
+  if (!a) return id;
+  return a.account && !a.name.includes(a.account) ? `${a.name} · ${a.account}` : a.name;
+}
+
+/** `**Gmail** (abhijeet@gmail.com)`: an app inside a sentence. */
+function appRich(id: string, apps?: WorkflowApps): Rich {
+  const a = apps?.get(id);
+  if (!a) return hi(id);
+  return a.account && !a.name.includes(a.account) ? `${hi(a.name)} (${a.account})` : hi(a.name);
+}
+
+/** The integration a tool reference (`pa_<id>.<tool>`) belongs to, or null for the built-in servers. */
+export function toolIntegration(ref: string): string | null {
+  const dot = ref.indexOf('.');
+  const server = dot < 0 ? ref : ref.slice(0, dot);
+  if (server === 'pa_workspace' || server === 'pa_workflow' || !server.startsWith('pa_')) return null;
+  return server.slice(3) || null;
+}
+
+/**
+ * `pa_gmail.search_threads` → { app: 'gmail', action: 'search threads' } (`*` = anything). With the PC's
+ * apps the app is named: { app: 'Gmail · abhijeet@gmail.com', integration: 'gmail_hm5888xb', … }.
+ */
+export function toolParts(
+  ref: string,
+  apps?: WorkflowApps,
+): { app: string; action: string; integration: string | null } {
   const dot = ref.indexOf('.');
   const server = dot < 0 ? ref : ref.slice(0, dot);
   const tool = dot < 0 ? '*' : ref.slice(dot + 1);
+  const integration = toolIntegration(ref);
   const app =
     server === 'pa_workspace'
       ? 'Files on this PC'
       : server === 'pa_workflow'
         ? 'Workflow'
-        : server.replace(/^pa_/, '');
-  return { app, action: tool === '*' ? 'anything' : humanTool(tool) };
+        : integration
+          ? appLabel(integration, apps)
+          : server.replace(/^pa_/, '');
+  return { app, action: tool === '*' ? 'anything' : humanTool(tool), integration };
 }
-const toolRich = (ref: string) => {
-  const p = toolParts(ref);
-  return `${hi(p.app)}: ${p.action}`;
+const toolRich = (ref: string, apps?: WorkflowApps) => {
+  const p = toolParts(ref, apps);
+  return `${p.integration ? appRich(p.integration, apps) : hi(p.app)}: ${p.action}`;
 };
 
 const quote = (s: string, max = 80) => {
@@ -247,17 +307,24 @@ export interface StepSummary {
   title: Rich;
   /** A second, quieter line (the prompt's start, the notification's text). */
   detail: string | null;
+  /** App steps: the integration it uses (for its logo). */
+  integration?: string;
 }
 
-export function stepSummary(step: Step, agentName: string | null = null): StepSummary {
+/** How much of an AI step's prompt a summary shows. */
+const PROMPT_SHOWN = 140;
+
+export function stepSummary(step: Step, agentName: string | null = null, apps?: WorkflowApps): StepSummary {
   const base = { id: step.id, kind: step.kind };
   switch (step.kind) {
     case 'mcp': {
       const keys = Object.keys(step.args);
+      const app = step.integration ? appRich(step.integration, apps) : hi('an app');
       return {
         ...base,
-        title: `Use ${hi(step.integration)}: ${humanTool(step.tool)}`,
+        title: step.tool ? `Use ${app} to ${humanTool(step.tool)}` : `Use ${app}`,
         detail: keys.length ? `With ${keys.slice(0, 4).join(', ')}${keys.length > 4 ? '…' : ''}` : null,
+        ...(step.integration ? { integration: step.integration } : {}),
       };
     }
     case 'notify':
@@ -283,12 +350,15 @@ export function stepSummary(step: Step, agentName: string | null = null): StepSu
         detail: `Then ${then}${other}`,
       };
     }
-    case 'agent':
+    case 'agent': {
+      const prompt = templateWords(step.prompt).split('**').join('').replace(/\s+/g, ' ').trim();
+      const shown = prompt.length > PROMPT_SHOWN ? `${prompt.slice(0, PROMPT_SHOWN - 1)}…` : prompt;
       return {
         ...base,
-        title: `${hi(agentName ?? 'AI agent')} works on it`,
-        detail: quote(step.prompt, 160),
+        title: `${hi('AI step')}${agentName ? ` (${agentName})` : ''}: ${shown || 'no instructions yet'}`,
+        detail: null,
       };
+    }
   }
 }
 
@@ -297,16 +367,27 @@ export function stepSummary(step: Step, agentName: string | null = null): StepSu
 export interface PermissionLine {
   tone: 'allow' | 'ask' | 'deny';
   text: Rich;
+  /** App permissions: the integration it is for (for its logo). */
+  integration?: string;
 }
 
+/** A permission's decision as the end of its sentence: "Gmail: create draft — asks you first". */
+export const PERMISSION_TONE_WORDS: Record<PermissionLine['tone'], string> = {
+  allow: 'without asking',
+  ask: 'asks you first',
+  deny: 'refused',
+};
+
 /** What the run may do, strongest first. Anything not listed is refused. */
-export function permissionLines(policy: Policy): PermissionLine[] {
+export function permissionLines(policy: Policy, apps?: WorkflowApps): PermissionLine[] {
   const out: PermissionLine[] = [];
   for (const rule of policy.tools) {
     const where = rule.match ? ` in ${rule.match}` : '';
+    const integration = toolIntegration(rule.tool);
     out.push({
       tone: rule.decision === 'allow' ? 'allow' : 'ask',
-      text: `${toolRich(rule.tool)}${where}`,
+      text: `${toolRich(rule.tool, apps)}${where}`,
+      ...(integration ? { integration } : {}),
     });
   }
   for (const c of policy.commands)
@@ -351,7 +432,11 @@ export interface WorkflowOverview {
   notes: Rich[];
 }
 
-export function workflowOverview(def: WorkflowDefinition, agentName: string | null = null): WorkflowOverview {
+export function workflowOverview(
+  def: WorkflowDefinition,
+  agentName: string | null = null,
+  apps?: WorkflowApps,
+): WorkflowOverview {
   const notes: Rich[] = [];
   const tells = [def.notify.onSuccess && 'finishes', def.notify.onFailure && 'fails'].filter(Boolean);
   notes.push(
@@ -370,8 +455,8 @@ export function workflowOverview(def: WorkflowDefinition, agentName: string | nu
   return {
     schedule: scheduleText(def.trigger),
     zone: scheduleZone(def.trigger),
-    steps: def.steps.map((s) => stepSummary(s, agentName)),
-    permissions: permissionLines(def.policy),
+    steps: def.steps.map((s) => stepSummary(s, agentName, apps)),
+    permissions: permissionLines(def.policy, apps),
     sensitive: sensitiveLine(def.policy),
     folders: def.policy.paths,
     notes,
@@ -390,7 +475,11 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 /** The differences that matter when approving, each as one before → after line. */
-export function changeLines(from: WorkflowDefinition, to: WorkflowDefinition): ChangeLine[] {
+export function changeLines(
+  from: WorkflowDefinition,
+  to: WorkflowDefinition,
+  apps?: WorkflowApps,
+): ChangeLine[] {
   const out: ChangeLine[] = [];
   if (from.name !== to.name) out.push({ label: 'Name', before: from.name, after: hi(to.name) });
   if (!same(from.trigger, to.trigger))
@@ -420,8 +509,8 @@ export function changeLines(from: WorkflowDefinition, to: WorkflowDefinition): C
   }
   if (!same(from.policy, to.policy)) {
     const key = (l: PermissionLine) => `${l.tone}|${l.text}`;
-    const was = new Set(permissionLines(from.policy).map(key));
-    const now = permissionLines(to.policy);
+    const was = new Set(permissionLines(from.policy, apps).map(key));
+    const now = permissionLines(to.policy, apps);
     const more = now.filter((l) => !was.has(key(l))).length;
     const less = was.size - now.filter((l) => was.has(key(l))).length;
     const parts = [
@@ -452,12 +541,14 @@ export function changeLines(from: WorkflowDefinition, to: WorkflowDefinition): C
 export interface LogLine {
   text: Rich;
   tone: 'muted' | 'ok' | 'bad' | 'ask';
+  /** App calls: the integration it used (for its logo). */
+  integration?: string;
 }
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 const sentence = (code: string) => humanTool(code).replace(/^./, (c) => c.toUpperCase());
 
 /** One entry of a run's log as a sentence. Unknown entries fall back to their kind. */
-export function logLine(kind: string, data: unknown): LogLine {
+export function logLine(kind: string, data: unknown, apps?: WorkflowApps): LogLine {
   const d = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
   const step = str(d['stepId']);
   switch (kind) {
@@ -466,12 +557,15 @@ export function logLine(kind: string, data: unknown): LogLine {
     case 'step.started':
       return { text: `Step ${hi(step)} started`, tone: 'muted' };
     case 'gateway.call': {
-      const tool = toolRich(str(d['tool']));
+      const ref = str(d['tool']);
+      const tool = toolRich(ref, apps);
       const detail = str(d['detail']);
+      const integration = toolIntegration(ref);
+      const app = integration ? { integration } : {};
       if (d['ran'] === true)
         return detail
-          ? { text: `Used ${tool}, but it failed`, tone: 'bad' }
-          : { text: `Used ${tool}`, tone: 'ok' };
+          ? { text: `Used ${tool}, but it failed`, tone: 'bad', ...app }
+          : { text: `Used ${tool}`, tone: 'ok', ...app };
       if (d['decision'] === 'ask')
         return {
           text:
@@ -479,8 +573,13 @@ export function logLine(kind: string, data: unknown): LogLine {
               ? `Asked you about ${tool}: ${hi('no answer in time')}`
               : `Asked you about ${tool}: ${hi('you denied it')}`,
           tone: 'ask',
+          ...app,
         };
-      return { text: `${hi('Refused')} ${plainText(tool)}${detail ? ` (${detail})` : ''}`, tone: 'bad' };
+      return {
+        text: `${hi('Refused')} ${plainText(tool)}${detail ? ` (${detail})` : ''}`,
+        tone: 'bad',
+        ...app,
+      };
     }
     case 'result.reported':
       return { text: 'The AI reported its result', tone: 'ok' };

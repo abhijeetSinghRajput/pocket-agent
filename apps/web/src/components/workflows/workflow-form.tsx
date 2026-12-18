@@ -1,6 +1,8 @@
 'use client';
 
 import {
+  agentName,
+  appLabel,
   DAY_LETTERS,
   freshStepId,
   humanTool,
@@ -16,17 +18,16 @@ import {
   triggerOf,
   withStepPermissions,
   type ScheduleForm,
+  type WorkflowApps,
 } from '@pocket-agent/core';
 import type { IntegrationMirror, WorkflowDefinition } from '@pocket-agent/protocol';
 import { ArrowDown, ArrowUp, Bell, Plug, ShieldQuestion, Trash2 } from 'lucide-react';
-import { useCallback, useId, useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Segmented } from '@/components/ui/segmented';
 import { Switch } from '@/components/ui/switch';
-import { Hi } from '@/components/workflows/shared';
-import { apiRequest } from '@/lib/api';
-import { usePoll } from '@/lib/use-poll';
+import { AppIcon, Hi, useWorkflowApps } from '@/components/workflows/shared';
 import { cn } from '@/lib/utils';
 
 type Step = WorkflowDefinition['steps'][number];
@@ -35,21 +36,6 @@ type AppStep = Extract<Step, { kind: 'mcp' }>;
 const FIELD =
   'h-11 w-full min-w-0 rounded-md border bg-background px-3 text-base shadow-xs outline-none transition-[border-color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/40 disabled:opacity-50 sm:h-10 sm:text-sm';
 const localZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-
-/** The PC's connected apps and their actions, for the step picker (empty while offline or unknown). */
-function useApps(deviceId: string | null) {
-  const fetcher = useCallback(
-    (signal: AbortSignal) =>
-      deviceId
-        ? (apiRequest(`/devices/${deviceId}/integrations`, null, { signal }) as Promise<{
-            integrations?: IntegrationMirror[];
-          }>)
-        : Promise.resolve({ integrations: [] }),
-    [deviceId],
-  );
-  const q = usePoll(['workflow-form-apps', deviceId], fetcher, 120_000);
-  return (q.state.data?.integrations ?? []).filter((i) => i.enabled);
-}
 
 function Group({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
   return (
@@ -96,7 +82,11 @@ export function WorkflowForm({
   deviceId: string | null;
   onChange: (next: WorkflowDefinition) => void;
 }) {
-  const apps = useApps(deviceId);
+  // The PC's apps: turned-on ones for the step picker (empty while offline or unknown); all of them
+  // to name what is shown ("Gmail · you@gmail.com").
+  const { mirrors, apps: names } = useWorkflowApps(deviceId);
+  const apps = mirrors.filter((i) => i.enabled);
+  const agent = def.agent ? agentName(def.agent.id) : null;
   // The schedule fields as typed (a half-typed custom schedule must not snap to another mode).
   const [schedule, setSchedule] = useState<ScheduleForm>(() => scheduleFormOf(def.trigger, localZone()));
   const setWhen = (patch: Partial<ScheduleForm>) => {
@@ -290,7 +280,13 @@ export function WorkflowForm({
                 </span>
               </div>
               {step.kind === 'mcp' && (
-                <AppStepFields step={step} apps={apps} onChange={(s) => setStep(i, s)} />
+                <AppStepFields
+                  names={names}
+                  mirrors={mirrors}
+                  step={step}
+                  apps={apps}
+                  onChange={(s) => setStep(i, s)}
+                />
               )}
               {step.kind === 'notify' && (
                 <div className="flex flex-col gap-3">
@@ -333,9 +329,9 @@ export function WorkflowForm({
               )}
               {(step.kind === 'agent' || step.kind === 'condition') && (
                 <div className="text-sm">
-                  <Hi text={stepSummary(step).title} />
-                  {stepSummary(step).detail && (
-                    <p className="mt-0.5 text-muted-foreground">{stepSummary(step).detail}</p>
+                  <Hi text={stepSummary(step, agent, names).title} />
+                  {stepSummary(step, agent, names).detail && (
+                    <p className="mt-0.5 text-muted-foreground">{stepSummary(step, agent, names).detail}</p>
                   )}
                   <p className="mt-2 text-xs text-muted-foreground">Change this step under Advanced.</p>
                 </div>
@@ -370,32 +366,38 @@ export function WorkflowForm({
           <p className="text-sm text-muted-foreground">Nothing yet. Add an app step and it appears here.</p>
         ) : (
           <ul className="flex flex-col divide-y divide-border/70">
-            {policy.tools.map((rule, i) => (
-              <li key={`${rule.tool}-${i}`} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2.5">
-                <span className="min-w-0 flex-1 basis-full text-sm [overflow-wrap:anywhere] sm:basis-0">
-                  <span className="font-medium">{toolParts(rule.tool).app}</span>
-                  <span className="text-muted-foreground">: {toolParts(rule.tool).action}</span>
-                  {rule.match && <span className="text-muted-foreground"> in {rule.match}</span>}
-                </span>
-                <Segmented<'allow' | 'ask'>
-                  label={`Permission for ${rule.tool}`}
-                  value={rule.decision}
-                  options={[
-                    { value: 'allow', label: 'Without asking' },
-                    { value: 'ask', label: 'Ask me first' },
-                  ]}
-                  onChange={(decision) =>
-                    setPolicy({ tools: policy.tools.map((r, j) => (j === i ? { ...r, decision } : r)) })
-                  }
-                />
-                <IconButton
-                  label={`Remove permission ${rule.tool}`}
-                  onClick={() => setPolicy({ tools: policy.tools.filter((_, j) => j !== i) })}
-                >
-                  <Trash2 />
-                </IconButton>
-              </li>
-            ))}
+            {policy.tools.map((rule, i) => {
+              const part = toolParts(rule.tool, names);
+              return (
+                <li key={`${rule.tool}-${i}`} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2.5">
+                  <span className="flex min-w-0 flex-1 basis-full items-center gap-2.5 text-sm sm:basis-0">
+                    {part.integration && <AppIcon id={part.integration} mirrors={mirrors} size={24} />}
+                    <span className="min-w-0 [overflow-wrap:anywhere]">
+                      <span className="font-medium">{part.app}</span>
+                      <span className="text-muted-foreground">: {part.action}</span>
+                      {rule.match && <span className="text-muted-foreground"> in {rule.match}</span>}
+                    </span>
+                  </span>
+                  <Segmented<'allow' | 'ask'>
+                    label={`Permission for ${part.app}: ${part.action}`}
+                    value={rule.decision}
+                    options={[
+                      { value: 'allow', label: 'Without asking' },
+                      { value: 'ask', label: 'Ask me first' },
+                    ]}
+                    onChange={(decision) =>
+                      setPolicy({ tools: policy.tools.map((r, j) => (j === i ? { ...r, decision } : r)) })
+                    }
+                  />
+                  <IconButton
+                    label={`Remove permission ${part.app}: ${part.action}`}
+                    onClick={() => setPolicy({ tools: policy.tools.filter((_, j) => j !== i) })}
+                  >
+                    <Trash2 />
+                  </IconButton>
+                </li>
+              );
+            })}
           </ul>
         )}
         <div className="flex items-start gap-3 rounded-xl bg-muted/60 p-3.5">
@@ -508,10 +510,14 @@ function IconButton({
 function AppStepFields({
   step,
   apps,
+  names,
+  mirrors,
   onChange,
 }: {
   step: AppStep;
   apps: IntegrationMirror[];
+  names: WorkflowApps;
+  mirrors: IntegrationMirror[];
   onChange: (s: AppStep) => void;
 }) {
   const app = apps.find((a) => a.id === step.integration);
@@ -524,22 +530,29 @@ function AppStepFields({
         <Labeled label="App">
           {(id) =>
             apps.length ? (
-              <select
-                id={id}
-                value={step.integration}
-                onChange={(e) => {
-                  const next = apps.find((a) => a.id === e.target.value);
-                  onChange({ ...step, integration: e.target.value, tool: next?.tools[0]?.name ?? '' });
-                }}
-                className={FIELD}
-              >
-                {!app && <option value={step.integration}>{step.integration || 'Choose an app'}</option>}
-                {apps.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-              </select>
+              <div className="flex items-center gap-2">
+                {step.integration && <AppIcon id={step.integration} mirrors={mirrors} size={28} />}
+                <select
+                  id={id}
+                  value={step.integration}
+                  onChange={(e) => {
+                    const next = apps.find((a) => a.id === e.target.value);
+                    onChange({ ...step, integration: e.target.value, tool: next?.tools[0]?.name ?? '' });
+                  }}
+                  className={cn(FIELD, 'flex-1')}
+                >
+                  {!app && (
+                    <option value={step.integration}>
+                      {step.integration ? appLabel(step.integration, names) : 'Choose an app'}
+                    </option>
+                  )}
+                  {apps.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {appLabel(a.id, names)}
+                    </option>
+                  ))}
+                </select>
+              </div>
             ) : (
               <Input
                 id={id}

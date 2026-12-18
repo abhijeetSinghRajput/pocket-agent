@@ -126,3 +126,59 @@ test('phone: approve, run, PC offline, offline draft', async ({ page }) => {
     pc.proc.kill();
   }
 });
+
+// A workflow an AI set up in a chat on the PC: on the phone it is marked as such and approved in plain words.
+test('phone: approve a workflow an AI set up in a chat', async ({ page }) => {
+  const creds = await registerViaApi(page.request, 'Phone AI User');
+  const { deviceId, deviceSecret } = await pairPc(page);
+  const pc = startPc(deviceId, deviceSecret);
+  try {
+    await pc.waitFor('features');
+    pc.cmd('ai-create');
+    await pc.waitFor('ai-created');
+    await expect
+      .poll(
+        async () =>
+          ((await (await page.request.get(`${API}/workflows`)).json()) as { workflows: unknown[] }).workflows
+            .length,
+        { timeout: 30_000 },
+      )
+      .toBe(1);
+    await page.goto(`${PHONE}/login`);
+    await page.getByTestId('email').fill(creds.email);
+    await page.getByTestId('password').fill(PASSWORD);
+    await page.getByTestId('submit').click();
+    await expect(page.getByTestId('submit')).toHaveCount(0, { timeout: 30_000 });
+    await page.evaluate((u) => {
+      history.pushState({}, '', u);
+      dispatchEvent(new PopStateEvent('popstate'));
+    }, '/devices');
+    await page.getByLabel('Workflows of Scheduler PC').click();
+    await page.getByText('E2E evening digest').filter({ visible: true }).first().click();
+    await expect(
+      page
+        .getByText(/Set up by AI in a chat/)
+        .filter({ visible: true })
+        .first(),
+    ).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.getByRole('button', { name: 'Review and approve' }).first().click();
+    await expect(page.getByText('What you are approving').filter({ visible: true }).first()).toBeVisible();
+    await expect(
+      page
+        .getByText(/AI step/)
+        .filter({ visible: true })
+        .first(),
+    ).toBeVisible();
+    await expect(page.getByText(/pa_gmail/).filter({ visible: true })).toHaveCount(0);
+    await shot(page, '06-ai-workflow-approval');
+    await page.getByTestId('approve-revision').click();
+    await expect(page.getByText('Active', { exact: true }).filter({ visible: true }).first()).toBeVisible({
+      timeout: 20_000,
+    });
+  } finally {
+    pc.cmd('quit');
+    pc.proc.kill();
+  }
+});

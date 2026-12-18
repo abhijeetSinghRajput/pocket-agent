@@ -1,4 +1,7 @@
 import {
+  agentName,
+  appAccount,
+  appLabel,
   DAY_LETTERS,
   freshStepId,
   humanTool,
@@ -13,8 +16,10 @@ import {
   toolParts,
   triggerOf,
   withStepPermissions,
+  workflowApps,
   type ScheduleForm,
   type ScheduleMode,
+  type WorkflowApps,
 } from '@pocket-agent/core';
 import type { IntegrationMirror, WorkflowDefinition } from '@pocket-agent/protocol';
 import { ArrowDown, ArrowUp, Bell, ChevronDown, Plug, ShieldQuestion, Trash2 } from 'lucide-react-native';
@@ -26,7 +31,8 @@ import { FilterChip } from '@/ui/chip';
 import { Button, Card, Divider, IconButton, Press, T } from '@/ui/core';
 import { Field, Segmented, Toggle } from '@/ui/form';
 import { Sheet } from '@/ui/sheet';
-import { Hi } from './parts';
+import { ConnectorIcon } from '../integrations/connector-icon';
+import { AppIcon, Hi } from './parts';
 
 type Step = WorkflowDefinition['steps'][number];
 type AppStep = Extract<Step, { kind: 'mcp' }>;
@@ -63,7 +69,8 @@ function PickRow({
   label: string;
   value: string;
   placeholder: string;
-  options: { value: string; label: string; note?: string }[];
+  /** `selected`: how the field reads once chosen (default: the label); `icon`: a logo before it. */
+  options: { value: string; label: string; note?: string; selected?: string; icon?: ReactNode }[];
   onPick: (value: string) => void;
 }) {
   const { c } = useTheme();
@@ -75,7 +82,7 @@ function PickRow({
       <T variant="smallMedium">{label}</T>
       <Press
         accessibilityRole="button"
-        accessibilityLabel={`${label}: ${current?.label ?? (value || placeholder)}`}
+        accessibilityLabel={`${label}: ${current?.selected ?? current?.label ?? (value || placeholder)}`}
         onPress={() => setOpen(true)}
         scale={0.99}
         style={{
@@ -90,8 +97,9 @@ function PickRow({
           gap: 8,
         }}
       >
+        {current?.icon}
         <T variant="body" tone={current || value ? 'default' : 'muted'} numberOfLines={1} style={{ flex: 1 }}>
-          {current?.label ?? (value || placeholder)}
+          {current?.selected ?? current?.label ?? (value || placeholder)}
         </T>
         <ChevronDown size={18} color={c.mutedForeground} />
       </Press>
@@ -107,19 +115,22 @@ function PickRow({
                   onPick(o.value);
                   setOpen(false);
                 }}
-                style={{ paddingVertical: 12, gap: 2 }}
+                style={{ paddingVertical: 12, flexDirection: 'row', alignItems: 'center', gap: 12 }}
               >
-                <T
-                  variant={o.value === value ? 'bodyMedium' : 'body'}
-                  tone={o.value === value ? 'primary' : 'default'}
-                >
-                  {o.label}
-                </T>
-                {o.note && (
-                  <T variant="caption" tone="muted" numberOfLines={2}>
-                    {o.note}
+                {o.icon}
+                <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                  <T
+                    variant={o.value === value ? 'bodyMedium' : 'body'}
+                    tone={o.value === value ? 'primary' : 'default'}
+                  >
+                    {o.label}
                   </T>
-                )}
+                  {o.note && (
+                    <T variant="caption" tone="muted" numberOfLines={2}>
+                      {o.note}
+                    </T>
+                  )}
+                </View>
               </Press>
             </View>
           ))}
@@ -146,7 +157,11 @@ export function WorkflowForm({
   onChange: (next: WorkflowDefinition) => void;
 }) {
   const { c } = useTheme();
-  const apps = (useIntegrations(deviceId).state.data?.integrations ?? []).filter((i) => i.enabled);
+  const mirrors = useIntegrations(deviceId).state.data?.integrations ?? [];
+  const apps = mirrors.filter((i) => i.enabled);
+  // Names for everything shown ("Gmail · you@gmail.com"), turned-off apps included.
+  const names = workflowApps(mirrors);
+  const agent = def.agent ? agentName(def.agent.id) : null;
   // The schedule fields as typed (a half-typed time must not snap to another mode).
   const [schedule, setSchedule] = useState<ScheduleForm>(() => scheduleFormOf(def.trigger, localZone()));
   const setWhen = (patch: Partial<ScheduleForm>) => {
@@ -317,7 +332,9 @@ export function WorkflowForm({
                 onPress={() => setSteps(def.steps.filter((_, j) => j !== i))}
               />
             </View>
-            {step.kind === 'mcp' && <AppStepFields step={step} apps={apps} onChange={(s) => setStep(i, s)} />}
+            {step.kind === 'mcp' && (
+              <AppStepFields step={step} apps={apps} names={names} onChange={(s) => setStep(i, s)} />
+            )}
             {step.kind === 'notify' && (
               <>
                 <Field
@@ -346,10 +363,10 @@ export function WorkflowForm({
             )}
             {(step.kind === 'agent' || step.kind === 'condition') && (
               <View style={{ gap: 4 }}>
-                <Hi text={stepSummary(step).title} />
-                {stepSummary(step).detail && (
+                <Hi text={stepSummary(step, agent, names).title} />
+                {stepSummary(step, agent, names).detail && (
                   <T variant="caption" tone="muted">
-                    {stepSummary(step).detail}
+                    {stepSummary(step, agent, names).detail}
                   </T>
                 )}
                 <T variant="caption" tone="muted">
@@ -388,34 +405,38 @@ export function WorkflowForm({
             Nothing yet. Add an app step and it appears here.
           </T>
         )}
-        {policy.tools.map((rule, i) => (
-          <View key={`${rule.tool}-${i}`} style={{ gap: 8 }}>
-            {i > 0 && <Divider />}
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <T variant="small" style={{ flex: 1 }}>
-                <T variant="smallMedium">{toolParts(rule.tool).app}</T>: {toolParts(rule.tool).action}
-                {rule.match ? ` in ${rule.match}` : ''}
-              </T>
-              <IconButton
-                icon={Trash2}
-                label={`Remove permission ${rule.tool}`}
-                size={34}
-                onPress={() => setPolicy({ tools: policy.tools.filter((_, j) => j !== i) })}
+        {policy.tools.map((rule, i) => {
+          const part = toolParts(rule.tool, names);
+          return (
+            <View key={`${rule.tool}-${i}`} style={{ gap: 8 }}>
+              {i > 0 && <Divider />}
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                {part.integration && <AppIcon id={part.integration} mirrors={mirrors} size={26} />}
+                <T variant="small" style={{ flex: 1, minWidth: 0 }}>
+                  <T variant="smallMedium">{part.app}</T>: {part.action}
+                  {rule.match ? ` in ${rule.match}` : ''}
+                </T>
+                <IconButton
+                  icon={Trash2}
+                  label={`Remove permission ${part.app}: ${part.action}`}
+                  size={34}
+                  onPress={() => setPolicy({ tools: policy.tools.filter((_, j) => j !== i) })}
+                />
+              </View>
+              <Segmented
+                compact
+                value={rule.decision}
+                options={[
+                  { value: 'allow', label: 'Without asking' },
+                  { value: 'ask', label: 'Ask me first' },
+                ]}
+                onChange={(decision) =>
+                  setPolicy({ tools: policy.tools.map((r, j) => (j === i ? { ...r, decision } : r)) })
+                }
               />
             </View>
-            <Segmented
-              compact
-              value={rule.decision}
-              options={[
-                { value: 'allow', label: 'Without asking' },
-                { value: 'ask', label: 'Ask me first' },
-              ]}
-              onChange={(decision) =>
-                setPolicy({ tools: policy.tools.map((r, j) => (j === i ? { ...r, decision } : r)) })
-              }
-            />
-          </View>
-        ))}
+          );
+        })}
         <Divider />
         <View style={{ flexDirection: 'row', gap: 12, alignItems: 'flex-start' }}>
           <View style={{ flex: 1, gap: 4 }}>
@@ -482,10 +503,12 @@ function ToggleRow({
 function AppStepFields({
   step,
   apps,
+  names,
   onChange,
 }: {
   step: AppStep;
   apps: IntegrationMirror[];
+  names: WorkflowApps;
   onChange: (s: AppStep) => void;
 }) {
   const app = apps.find((a) => a.id === step.integration);
@@ -499,7 +522,16 @@ function AppStepFields({
           label="App"
           value={step.integration}
           placeholder="Choose an app"
-          options={apps.map((a) => ({ value: a.id, label: a.name }))}
+          options={apps.map((a) => {
+            const account = appAccount(a);
+            return {
+              value: a.id,
+              label: a.name,
+              selected: appLabel(a.id, names),
+              icon: <ConnectorIcon integration={a} size={28} />,
+              ...(account ? { note: account } : {}),
+            };
+          })}
           onPick={(id) => {
             const next = apps.find((a) => a.id === id);
             onChange({ ...step, integration: id, tool: next?.tools[0]?.name ?? '' });

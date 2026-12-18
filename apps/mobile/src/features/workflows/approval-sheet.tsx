@@ -12,7 +12,7 @@ import { ScrollView, useWindowDimensions, View } from 'react-native';
 import { Button, Divider, T } from '@/ui/core';
 import { Notice } from '@/ui/feedback';
 import { Sheet } from '@/ui/sheet';
-import { Hi, InfoRow, JsonBlock, NeedsPcOnline, Technical, WorkflowOverview } from './parts';
+import { Hi, InfoRow, JsonBlock, NeedsPcOnline, Technical, useWorkflowApps, WorkflowOverview } from './parts';
 
 export type RevisionDecision = 'approveRevision' | 'rejectRevision' | 'discardRevision';
 
@@ -44,6 +44,7 @@ export function ApprovalSheet({
   onDecide: (op: RevisionDecision, rev: RevisionView) => void;
 }) {
   const { height } = useWindowDimensions();
+  const { apps } = useWorkflowApps(workflow.deviceId);
   // The revision stays on the sheet while it leaves.
   const [shown, setShown] = useState<RevisionView | null>(revision);
   if (revision && revision !== shown) setShown(revision);
@@ -52,7 +53,7 @@ export function ApprovalSheet({
   const changes = r ? definitionChanges(active?.definition ?? null, r.definition) : [];
   const warning = rejectedLineageWarning(revisions, workflow);
   const can = r ? revisionActions(r, workflow, online) : null;
-  const words = r && active ? changeLines(active.definition, r.definition) : [];
+  const words = r && active ? changeLines(active.definition, r.definition, apps) : [];
   const working = busy !== null;
 
   return (
@@ -97,7 +98,7 @@ export function ApprovalSheet({
                 </View>
               )}
               <T variant="smallMedium">{active ? `Revision ${r.rev} in full` : 'What you are approving'}</T>
-              <WorkflowOverview definition={r.definition} />
+              <WorkflowOverview definition={r.definition} deviceId={workflow.deviceId} />
               <Technical testID="approval-technical">
                 <InfoRow label="Revision" value={String(r.rev)} />
                 <InfoRow label="Content hash" value={r.hash} mono />

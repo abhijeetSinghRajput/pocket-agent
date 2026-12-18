@@ -50,6 +50,16 @@ if (process.env.FIXTURE_EMAIL === '1')
     description: 'Sends an email',
     inputSchema: { type: 'object', properties: { to: { type: 'string' }, subject: { type: 'string' } } },
   });
+// FIXTURE_CALENDAR=1: a Calendar-like create_event (for the private-write tests).
+if (process.env.FIXTURE_CALENDAR === '1')
+  tools.push({
+    name: 'create_event',
+    description: 'Creates an event',
+    inputSchema: {
+      type: 'object',
+      properties: { summary: { type: 'string' }, attendees: { type: 'array' } },
+    },
+  });
 process.stderr.write('fixture server started\n');
 
 const waiting = new Map();

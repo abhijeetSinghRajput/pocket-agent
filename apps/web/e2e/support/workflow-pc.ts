@@ -39,7 +39,7 @@ export const DEFINITION = {
 export interface Pc {
   proc: ChildProcess;
   lines: Array<Record<string, unknown>>;
-  cmd(c: 'connect' | 'disconnect' | 'quit'): void;
+  cmd(c: 'connect' | 'disconnect' | 'quit' | 'ai-create'): void;
   waitFor(event: string, n?: number): Promise<void>;
 }
 

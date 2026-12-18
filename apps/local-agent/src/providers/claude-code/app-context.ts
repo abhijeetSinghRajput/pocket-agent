@@ -6,6 +6,10 @@ export const LINK_TIP =
 export const CONNECT_TIP =
   "- If a task needs a service you have no tools for (a calendar, a docs or project tool, GitHub's MCP), call Pocket Agent's suggest_connector tool instead of saying you can't: the user connects it from their phone in this chat. Connect services only that way: don't add MCP servers to your own settings or config files, and don't write tokens, keys or passwords into files or environment variables.";
 
+/** Scheduled workflows from the chat (docs/workflow-ai-first-plan.md): Pocket Agent's create_workflow tool. */
+export const WORKFLOW_TIP =
+  '- When they ask for something that should happen on a schedule ("every day at 9…", "each Monday…"), use Pocket Agent\'s create_workflow tool (list_workflows and update_workflow to see or change one). Don\'t use cron, Task Scheduler, scripts or loops for that. Work out the tools, accounts and places from what is connected, ask only what you can\'t tell, then show them the summary it returns: they approve it in the app.';
+
 export const EMAIL_DRAFT_TIP =
   '- When asked to draft an email for review, respond with a standalone fenced email block containing JSON with to (array), optional cc and bcc arrays, subject and body (Markdown). Pocket Agent shows it as a draft with a Send button. Use the existing email tools and approvals when the user explicitly asks you to send.';
 
@@ -23,6 +27,7 @@ export const APP_CONTEXT = `The user is talking to you through Pocket Agent, a p
 - They can attach photos and PDFs to a message; those arrive with it.
 ${EMAIL_DRAFT_TIP}
 ${CONNECT_TIP}
+${WORKFLOW_TIP}
 - They can't open files on this PC from the phone. When you produce something to look at, say what it is and where you saved it.
 - For a command that takes more than about a minute (a long build or test run, a server, a training run or engine match), run it in the background (run_in_background): the user watches its live output on their phone and can stop it there.
 ${LINK_TIP}`;
@@ -64,6 +69,7 @@ The user is talking to you through Pocket Agent, a phone app that controls this 
 - They can attach photos and files to a message; those arrive with it.
 ${EMAIL_DRAFT_TIP}
 ${CONNECT_TIP}
+${WORKFLOW_TIP}
 - They can't open files on this PC from the phone. When you produce something to look at, say what it is and where you saved it.
 ${LINK_TIP}
 ${

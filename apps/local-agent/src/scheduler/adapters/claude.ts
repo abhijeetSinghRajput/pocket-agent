@@ -34,27 +34,30 @@ const THIRD_PARTY = new Set([
 ]);
 const API_KEY_SOURCES = new Set(['ANTHROPIC_API_KEY', 'apiKeyHelper', '/login managed key']);
 
-/** D1 applied to what the SDK reports about the sign-in. */
+/**
+ * How Claude Code is signed in, as the SDK reports it. A scheduled run uses Claude Code's own existing sign-in,
+ * whatever it is (subscription, API key, cloud provider): Pocket Agent never adds another AI account or key
+ * (owner direction 2026-12-18, replacing D1). Only a missing or unreadable sign-in blocks a run.
+ */
 export function claudeAuthDecision(a: AccountInfo | undefined): {
   allowed: boolean;
   method: string;
   detail?: string;
 } {
   if (!a)
-    return { allowed: false, method: 'unknown', detail: 'Could not read how Claude Code is signed in.' };
-  if (a.apiProvider && THIRD_PARTY.has(a.apiProvider)) return { allowed: true, method: a.apiProvider };
-  if (a.subscriptionType)
     return {
       allowed: false,
-      method: 'subscription',
-      detail:
-        'Claude Code is signed in with a Claude subscription. Scheduled workflows need an API key, Bedrock, Vertex AI, Foundry or a gateway set up in Claude Code (decision D1).',
+      method: 'unknown',
+      detail: 'Could not read how Claude Code is signed in. Open Claude Code on the PC and sign in.',
     };
+  if (a.apiProvider && THIRD_PARTY.has(a.apiProvider)) return { allowed: true, method: a.apiProvider };
   if (a.apiKeySource && API_KEY_SOURCES.has(a.apiKeySource)) return { allowed: true, method: 'apiKey' };
+  if (a.subscriptionType) return { allowed: true, method: 'subscription' };
+  if (a.tokenSource) return { allowed: true, method: 'oauth' };
   return {
     allowed: false,
-    method: a.tokenSource ? 'oauth' : 'unknown',
-    detail: 'Claude Code is not signed in with an API key or a cloud provider (decision D1).',
+    method: 'unknown',
+    detail: 'Claude Code does not seem to be signed in on this PC. Open Claude Code and sign in.',
   };
 }
 

@@ -9,7 +9,7 @@ import {
   type WorkflowListItem,
   workflowAgentLabel,
 } from '@pocket-agent/core';
-import type { WorkflowDraftView } from '@pocket-agent/protocol';
+import type { ProviderId, WorkflowDraftView } from '@pocket-agent/protocol';
 import { useRouter } from 'expo-router';
 import { ChevronRight, ClipboardCheck, FilePen, Plus, Workflow } from 'lucide-react-native';
 import { RefreshControl, ScrollView, View } from 'react-native';
@@ -22,6 +22,7 @@ import { useDrafts, useWorkflows } from '@/lib/workflows';
 import { Badge, Button, Card, CountBubble, Divider, IconButton, Press, T } from '@/ui/core';
 import { EmptyState, Notice, Skeleton } from '@/ui/feedback';
 import { NavBar } from '@/ui/screen';
+import { AgentLogo } from '../sessions/badges';
 import { draftName, draftTone, FreshnessBanner, runTone } from './parts';
 
 /** Starts the chat that writes a workflow; the user finishes the sentence. */
@@ -55,9 +56,12 @@ function WorkflowRow({
         <T variant="bodyMedium" numberOfLines={1}>
           {w.name}
         </T>
-        <T variant="small" tone="muted" numberOfLines={1}>
-          {lines.join(' · ')}
-        </T>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          {w.agentId && <AgentLogo provider={w.agentId as ProviderId} size={16} />}
+          <T variant="small" tone="muted" numberOfLines={1} style={{ flexShrink: 1 }}>
+            {lines.join(' · ')}
+          </T>
+        </View>
         {w.lastRunStatus && (
           <T variant="caption" numberOfLines={1} tone={runTone(w.lastRunStatus)}>
             Last run: {runStatusText(w.lastRunStatus, online)}

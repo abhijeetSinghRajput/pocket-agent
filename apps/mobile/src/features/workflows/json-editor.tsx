@@ -1,18 +1,15 @@
-import { useState } from 'react';
-import { ScrollView, Text, TextInput, View } from 'react-native';
+import { TextInput } from 'react-native';
 import { fonts, radius, useTheme } from '@/lib/theme';
 import { useHighlighted } from './use-highlighted';
 
-const SIZE = 13.5;
-const LINE = 20;
+const SIZE = 13;
+const LINE = 19;
 const PAD = 12;
-/** Width of one character of the mono font at SIZE (close enough to size the no-wrap layer). */
-const CHAR = SIZE * 0.62;
 
 /**
- * The workflow's JSON, editable, coloured like code in the chat, with line numbers. The coloured text sits
- * under a transparent text field (same font, size and lines), so typing shows in colour. Lines don't wrap:
- * long ones scroll sideways, which keeps every line next to its number.
+ * The workflow's JSON, editable and coloured like code in the chat. The coloured runs are the text
+ * field's own children (one layer: no see-through field over a coloured copy, which Android drew as
+ * dark, misaligned ghost text). Long lines wrap, so a long prompt reads without scrolling sideways.
  */
 export function JsonEditor({
   value,
@@ -31,87 +28,38 @@ export function JsonEditor({
   testID?: string;
 }) {
   const { c } = useTheme();
-  const [boxWidth, setBoxWidth] = useState(0);
-  const lines = value.split('\n');
-  const longest = lines.reduce((m, l) => Math.max(m, l.length), 0);
-  const gutter = String(lines.length).length * CHAR + 16;
-  const width = Math.max(boxWidth - gutter, longest * CHAR + PAD * 2 + 24);
   const coloured = useHighlighted(value, 'json');
-  const text = {
-    fontFamily: fonts.mono,
-    fontSize: SIZE,
-    lineHeight: LINE,
-    includeFontPadding: false,
-  } as const;
   return (
-    <View
-      onLayout={(e) => setBoxWidth(e.nativeEvent.layout.width)}
+    <TextInput
+      onChangeText={onChangeText}
+      multiline
+      scrollEnabled={false}
+      editable={editable}
+      autoCapitalize="none"
+      autoCorrect={false}
+      spellCheck={false}
+      autoComplete="off"
+      importantForAutofill="no"
+      accessibilityLabel={accessibilityLabel}
+      testID={testID}
+      selectionColor={c.primary}
+      cursorColor={c.primary}
+      textAlignVertical="top"
       style={{
         minHeight: 320,
+        padding: PAD,
         backgroundColor: c.code,
         borderRadius: radius.lg,
         borderWidth: 1.5,
         borderColor: invalid ? c.destructive : c.border,
-        overflow: 'hidden',
-        flexDirection: 'row',
+        color: c.foreground,
+        fontFamily: fonts.mono,
+        fontSize: SIZE,
+        lineHeight: LINE,
+        includeFontPadding: false,
       }}
     >
-      {/* Line numbers. */}
-      <View
-        style={{
-          width: gutter,
-          paddingTop: PAD,
-          paddingBottom: PAD,
-          alignItems: 'flex-end',
-          paddingRight: 8,
-          borderRightWidth: 1,
-          borderRightColor: c.border,
-        }}
-      >
-        {lines.map((_, i) => (
-          <Text key={i} style={[text, { color: c.mutedForeground }]}>
-            {i + 1}
-          </Text>
-        ))}
-      </View>
-      <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator={false}>
-        <View style={{ width, minHeight: 320 }}>
-          <Text style={[text, { color: c.foreground, padding: PAD }]}>
-            {coloured}
-            {/* A last empty line still takes its height. */}
-            {value.endsWith('\n') ? ' ' : ''}
-          </Text>
-          <TextInput
-            value={value}
-            onChangeText={onChangeText}
-            multiline
-            scrollEnabled={false}
-            editable={editable}
-            autoCapitalize="none"
-            autoCorrect={false}
-            spellCheck={false}
-            accessibilityLabel={accessibilityLabel}
-            testID={testID}
-            selectionColor={c.primary}
-            cursorColor={c.primary}
-            style={[
-              text,
-              {
-                position: 'absolute',
-                left: 0,
-                top: 0,
-                right: 0,
-                bottom: 0,
-                padding: PAD,
-                paddingTop: PAD,
-                paddingBottom: PAD,
-                color: 'transparent',
-                textAlignVertical: 'top',
-              },
-            ]}
-          />
-        </View>
-      </ScrollView>
-    </View>
+      {coloured}
+    </TextInput>
   );
 }

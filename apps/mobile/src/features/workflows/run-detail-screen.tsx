@@ -8,7 +8,12 @@ import {
   type RunDetailResponse,
   type WorkflowApps,
 } from '@pocket-agent/core';
-import { TERMINAL_RUN_STATUSES, type IntegrationMirror, type RunStatus } from '@pocket-agent/protocol';
+import {
+  TERMINAL_RUN_STATUSES,
+  type IntegrationMirror,
+  type ProviderId,
+  type RunStatus,
+} from '@pocket-agent/protocol';
 import { Square } from 'lucide-react-native';
 import { useState } from 'react';
 import { RefreshControl, ScrollView, View } from 'react-native';
@@ -37,6 +42,8 @@ import {
   AgentLabel,
 } from './parts';
 import { Markdown } from '@/features/chat/markdown';
+import { AgentLogo } from '@/features/sessions/badges';
+import { CopyIconButton } from '@/ui/copy';
 import { useHighlighted } from './use-highlighted';
 
 type Step = RunDetailResponse['steps'][number];
@@ -54,6 +61,7 @@ function StepCard({ step: s, online, index }: { step: Step; online: boolean; ind
           <T variant="bodyMedium" numberOfLines={1} style={{ flex: 1 }}>
             {s.stepId}
           </T>
+          {s.finalText ? <CopyIconButton value={s.finalText} label="Copy the report" size={32} /> : null}
           <Badge label={runStatusText(s.status, online)} tone={runTone(s.status)} />
         </View>
         <T variant="caption" tone="muted">
@@ -81,14 +89,20 @@ function StepCard({ step: s, online, index }: { step: Step; online: boolean; ind
 const LOG_TONE = { muted: 'mutedForeground', ok: 'success', bad: 'destructive', ask: 'warning' } as const;
 
 /** One thing the run did, as a sentence with its time; the raw entry is under "Raw log". */
+/** Lines the agent itself wrote (its result, its reply, the end of its turn): they get its logo. */
+const AGENT_LOG_KINDS = new Set(['result.reported', 'assistant', 'transport.end']);
+
 function LogLine({
   log,
   apps,
   mirrors,
+  agentId,
 }: {
   log: Log;
   apps?: WorkflowApps | undefined;
   mirrors: readonly IntegrationMirror[];
+  /** The run's agent (its logo on the agent's own lines). */
+  agentId?: string | undefined;
 }) {
   const { c } = useTheme();
   const line = logLine(log.kind, log.data, apps);
@@ -100,16 +114,28 @@ function LogLine({
       <View style={{ marginTop: 7 }}>
         <Dot color={c[LOG_TONE[line.tone]]} size={6} />
       </View>
-      {line.integration && <AppIcon id={line.integration} mirrors={mirrors} size={18} />}
+      {line.integration ? (
+        <AppIcon id={line.integration} mirrors={mirrors} size={18} />
+      ) : agentId && AGENT_LOG_KINDS.has(log.kind) ? (
+        <AgentLogo provider={agentId as ProviderId} size={18} />
+      ) : null}
       <Hi text={line.text} tone={line.tone === 'muted' ? 'muted' : 'default'} style={{ flex: 1 }} />
     </View>
   );
 }
 
 /** The PC's apps name the calls (and show their logos) when the PC is known. */
-function NamedLogLines({ logs, deviceId }: { logs: Log[]; deviceId: string }) {
+function NamedLogLines({
+  logs,
+  deviceId,
+  agentId,
+}: {
+  logs: Log[];
+  deviceId: string;
+  agentId?: string | undefined;
+}) {
   const { apps, mirrors } = useWorkflowApps(deviceId);
-  return logs.map((l) => <LogLine key={l.seq} log={l} apps={apps} mirrors={mirrors} />);
+  return logs.map((l) => <LogLine key={l.seq} log={l} apps={apps} mirrors={mirrors} agentId={agentId} />);
 }
 
 /**
@@ -284,9 +310,9 @@ export function RunDetailScreen({ workflowId, runId }: { workflowId: string; run
           ) : (
             <Card style={{ paddingHorizontal: 14, paddingVertical: 6 }}>
               {device ? (
-                <NamedLogLines logs={shownLogs} deviceId={device.deviceId} />
+                <NamedLogLines logs={shownLogs} deviceId={device.deviceId} agentId={r.agent?.id} />
               ) : (
-                shownLogs.map((l) => <LogLine key={l.seq} log={l} mirrors={[]} />)
+                shownLogs.map((l) => <LogLine key={l.seq} log={l} mirrors={[]} agentId={r.agent?.id} />)
               )}
               <Divider />
               <Technical label="Raw log" testID="run-logs-raw">

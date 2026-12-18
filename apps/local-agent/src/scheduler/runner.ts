@@ -271,7 +271,7 @@ export class WorkflowRunner {
         this.deps.notify(
           { runId, workflowId },
           status === 'succeeded' ? `${def.name}: done` : `${def.name}: ${status.replace('_', ' ')}`,
-          (status === 'succeeded' ? (said ?? '') : why).slice(0, 1000),
+          plainText(status === 'succeeded' ? (said ?? '') : why).slice(0, 1000),
           status === 'succeeded' ? 'succeeded' : 'failed',
         );
       }
@@ -761,4 +761,16 @@ export class WorkflowRunner {
       );
     return parts.join('\n\n');
   }
+}
+
+/** A notification shows plain text: Markdown marks in an AI's report (bold, headings, code, links) are dropped. */
+export function plainText(md: string): string {
+  return md
+    .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '$1 ($2)')
+    .replace(/(\*\*|__)(.+?)\1/g, '$2')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^(\s*)[-*+]\s+/gm, '$1• ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }

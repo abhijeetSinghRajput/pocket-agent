@@ -399,3 +399,14 @@ describe("the agent's own sign-in (owner direction 2026-12-18)", () => {
     expect(agents.sort()).toEqual(['claude-code', 'claude-code', 'codex']);
   });
 });
+
+describe('run notifications are plain text', () => {
+  it('drops Markdown marks from the AI report', async () => {
+    const { plainText } = await import('../src/scheduler/runner.js');
+    expect(
+      plainText(
+        'I read 12 emails.\n\n- **Emails read:** 12 from `Updates`.\n  - see [page](https://x.y/p)\n## Done',
+      ),
+    ).toBe('I read 12 emails.\n\n• Emails read: 12 from Updates.\n  • see page (https://x.y/p)\nDone');
+  });
+});

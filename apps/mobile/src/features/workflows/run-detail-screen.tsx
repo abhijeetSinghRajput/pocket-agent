@@ -36,6 +36,7 @@ import {
   useWorkflowApps,
   AgentLabel,
 } from './parts';
+import { Markdown } from '@/features/chat/markdown';
 import { useHighlighted } from './use-highlighted';
 
 type Step = RunDetailResponse['steps'][number];
@@ -66,11 +67,8 @@ function StepCard({ step: s, online, index }: { step: Step; online: boolean; ind
             {s.failureDetail ? ` ${s.failureDetail}` : ''}
           </T>
         )}
-        {s.finalText ? (
-          <T variant="small" selectable>
-            {s.finalText}
-          </T>
-        ) : null}
+        {/* The AI's report is Markdown (bold, lists, links): shown as the chat shows a reply. */}
+        {s.finalText ? <Markdown text={s.finalText} contained /> : null}
         {/* An AI step without a result format keeps its answer as both: show it once. */}
         {s.output !== null && s.output !== undefined && s.output !== s.finalText && (
           <JsonBlock value={s.output} maxHeight={220} />

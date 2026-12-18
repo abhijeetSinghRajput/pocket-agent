@@ -97,7 +97,9 @@ export function useApprovals(scope: 'pending' | 'all' = 'pending') {
       apiRequest(`/approvals?status=${scope}`, ApprovalListResponse, { signal }).then((r) => r.approvals),
     [scope],
   );
-  const poll = usePoll(['approvals', scope], fetcher, 30_000);
+  // Kept polling even while live: a live update that is missed (or that races the fetch it triggers) must not
+  // leave Claude's question or a permission request unanswerable until the app restarts (phone test 2026-12-18).
+  const poll = usePoll(['approvals', scope], fetcher, 30_000, 30_000);
   useLiveRefresh(
     () => void poll.refresh(),
     (e) => e.eventType === 'approval.created' || e.eventType === 'approval.updated',

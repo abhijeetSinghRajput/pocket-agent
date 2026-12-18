@@ -464,6 +464,16 @@ export function ChatScreen({ id, focus }: { id: string; focus?: string }) {
 
   // The question being asked is shown below, not also in the conversation.
   const asking = !!question;
+  // Claude is asking (its question shows) but its answer sheet hasn't arrived yet: check again every few seconds
+  // instead of waiting for the next live update, so the sheet opens without restarting the app (phone, 2026-12-18).
+  const unanswerable = !asking && items.some((i) => i.kind === 'question' && i.state === 'running');
+  const refreshApprovals = approvals.refresh;
+  useEffect(() => {
+    if (!unanswerable) return;
+    void refreshApprovals();
+    const t = setInterval(() => void refreshApprovals(), 3_000);
+    return () => clearInterval(t);
+  }, [unanswerable, refreshApprovals]);
   // Claude is asking, or needs permission: that takes the message box's place until decided.
   const panel = asking || permissions.length > 0;
   // The question or request folded down into its bar (by its id: a new one opens unfolded).

@@ -44,13 +44,22 @@ export type PollState<T> =
  * events call `refresh()`; only when the live connection is down does it poll every `intervalMs`.
  * Keeps the last good data when a refresh fails and reports the error alongside it.
  */
-export function usePoll<T>(key: QueryKey, fetcher: (signal: AbortSignal) => Promise<T>, intervalMs: number) {
+export function usePoll<T>(
+  key: QueryKey,
+  fetcher: (signal: AbortSignal) => Promise<T>,
+  intervalMs: number,
+  /**
+   * Also poll this often while live updates are connected (default: not at all). For lists where a missed live
+   * update leaves the user stuck (a question from Claude that never opens), as a safety net.
+   */
+  whileLiveMs?: number,
+) {
   const live = useLiveState() === 'live';
   const client = useQueryClient();
   const q = useQuery({
     queryKey: key,
     queryFn: ({ signal }) => fetcher(signal),
-    refetchInterval: live ? false : intervalMs,
+    refetchInterval: live ? (whileLiveMs ?? false) : intervalMs,
   });
 
   const keyJson = JSON.stringify(key);

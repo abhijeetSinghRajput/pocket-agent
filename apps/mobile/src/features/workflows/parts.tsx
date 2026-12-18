@@ -29,7 +29,7 @@ import { View, type StyleProp, type TextProps, type TextStyle } from 'react-nati
 import Animated from 'react-native-reanimated';
 import { useIntegrations } from '@/lib/integrations';
 import { enter } from '@/lib/motion';
-import { alpha, fonts, radius, useTheme } from '@/lib/theme';
+import { radius, useTheme } from '@/lib/theme';
 import { useHighlighted } from './use-highlighted';
 import { CodeBlock } from '@/ui/code-block';
 import { Badge, Card, Divider, Dot, Press, T, type TextVariant, type Tone } from '@/ui/core';
@@ -255,7 +255,7 @@ export function draftName(d: WorkflowDraftView): string {
 
 // ───────────── Plain words (packages/core workflow-words) ─────────────
 
-/** Text whose `**key parts**` are highlighted, so the one thing that matters in a line stands out. */
+/** Text written with `**key parts**` (from the shared words), shown as plain text. */
 export function Hi({
   text,
   variant = 'small',
@@ -268,22 +268,12 @@ export function Hi({
   tone?: Tone;
   style?: StyleProp<TextStyle>;
 } & Pick<TextProps, 'numberOfLines' | 'onTextLayout'>) {
-  const { c } = useTheme();
+  // Plain text: the key parts are no longer marked (owner, 2026-12-18).
   return (
     <T variant={variant} tone={tone} style={style} {...lines}>
-      {splitRich(text).map((p, i) =>
-        p.strong ? (
-          <T
-            key={i}
-            variant={variant}
-            style={{ fontFamily: fonts.medium, color: c.foreground, backgroundColor: alpha(c.primary, 0.16) }}
-          >
-            {` ${p.text} `}
-          </T>
-        ) : (
-          p.text
-        ),
-      )}
+      {splitRich(text)
+        .map((p) => p.text)
+        .join('')}
     </T>
   );
 }

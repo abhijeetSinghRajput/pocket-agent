@@ -36,6 +36,7 @@ import {
   stamp,
   useWorkflowApps,
 } from './parts';
+import { useHighlighted } from './use-highlighted';
 
 type Step = RunDetailResponse['steps'][number];
 type Log = RunDetailResponse['logs'][number];
@@ -294,11 +295,7 @@ export function RunDetailScreen({ workflowId, runId }: { workflowId: string; run
                     <T variant="mono" tone="muted" style={{ fontSize: 12 }}>
                       {l.kind}
                     </T>
-                    {Object.keys(l.data).length > 0 && (
-                      <T variant="mono" selectable style={{ fontSize: 12.5, lineHeight: 18 }}>
-                        {JSON.stringify(l.data)}
-                      </T>
-                    )}
+                    {Object.keys(l.data).length > 0 && <LogData data={l.data} />}
                   </View>
                 ))}
               </Technical>
@@ -307,5 +304,16 @@ export function RunDetailScreen({ workflowId, runId }: { workflowId: string; run
         </Section>
       </ScrollView>
     </View>
+  );
+}
+
+/** A log entry's data as one line of JSON, coloured like code in the chat. */
+function LogData({ data }: { data: unknown }) {
+  const text = JSON.stringify(data);
+  const coloured = useHighlighted(text, 'json');
+  return (
+    <T variant="mono" selectable style={{ fontSize: 12.5, lineHeight: 18 }}>
+      {coloured}
+    </T>
   );
 }

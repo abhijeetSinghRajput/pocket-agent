@@ -28,6 +28,7 @@ import Animated from 'react-native-reanimated';
 import { useIntegrations } from '@/lib/integrations';
 import { enter } from '@/lib/motion';
 import { alpha, fonts, radius, useTheme } from '@/lib/theme';
+import { useHighlighted } from './use-highlighted';
 import { CodeBlock } from '@/ui/code-block';
 import { Badge, Card, Divider, Dot, Press, T, type TextVariant, type Tone } from '@/ui/core';
 import { Notice, Roll } from '@/ui/feedback';
@@ -146,8 +147,25 @@ export function InfoRow({ label, value, mono }: { label: string; value: ReactNod
 /** Pretty JSON in a code block (definitions, step outputs, log data). */
 export function JsonBlock({ value, maxHeight = 260 }: { value: unknown; maxHeight?: number }) {
   const text = typeof value === 'string' ? value : (JSON.stringify(value, null, 2) ?? 'null');
-  return <CodeBlock text={text} maxHeight={maxHeight} />;
+  // JSON is coloured like code in the chat; a plain sentence (an AI's answer) stays plain.
+  const coloured = useHighlighted(text, typeof value === 'string' && !looksLikeJson(value) ? null : 'json');
+  return (
+    <CodeBlock text={text} maxHeight={maxHeight}>
+      {coloured}
+    </CodeBlock>
+  );
 }
+
+const looksLikeJson = (s: string) => {
+  const t = s.trim();
+  if (!/^[[{]/.test(t)) return false;
+  try {
+    JSON.parse(t);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 export const runTone = (status: string): Tone =>
   status === 'succeeded'

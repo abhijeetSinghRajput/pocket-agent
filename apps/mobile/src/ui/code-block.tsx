@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { ScrollView, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { fonts, radius, useTheme, type Colors } from '@/lib/theme';
 
@@ -79,8 +80,11 @@ export function CodeBlock({
   maxHeight = 220,
   style,
   testID,
+  children,
 }: {
   text: string;
+  /** What to show instead of the plain text (the same text, coloured). */
+  children?: ReactNode;
   shell?: boolean;
   maxHeight?: number;
   style?: StyleProp<ViewStyle>;
@@ -124,7 +128,7 @@ export function CodeBlock({
           selectable
           style={{ fontFamily: fonts.mono, fontSize: 13.5, lineHeight: 20, color: c.foreground }}
         >
-          {text}
+          {children ?? text}
         </Text>
       </ScrollView>
     </View>

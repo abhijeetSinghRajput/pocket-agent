@@ -69,7 +69,8 @@ function styleFor(classes: string[], c: Colors): TextStyle | null {
   return s;
 }
 
-function renderSpans(spans: Span[], c: Colors, prefix: string): ReactNode[] {
+/** Coloured runs of highlighted code, with the chat's code colours. */
+export function renderSpans(spans: Span[], c: Colors, prefix: string): ReactNode[] {
   return spans.map((s, i) => {
     if (typeof s === 'string') return s;
     const key = `${prefix}${i}`;

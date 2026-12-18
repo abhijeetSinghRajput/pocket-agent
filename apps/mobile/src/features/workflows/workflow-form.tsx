@@ -22,7 +22,16 @@ import {
   type WorkflowApps,
 } from '@pocket-agent/core';
 import type { IntegrationMirror, WorkflowDefinition } from '@pocket-agent/protocol';
-import { ArrowDown, ArrowUp, Bell, ChevronDown, Plug, ShieldQuestion, Trash2 } from 'lucide-react-native';
+import {
+  ArrowDown,
+  ArrowUp,
+  Bell,
+  ChevronDown,
+  Clock,
+  Plug,
+  ShieldQuestion,
+  Trash2,
+} from 'lucide-react-native';
 import { useState, type ReactNode } from 'react';
 import { ScrollView, useWindowDimensions, View } from 'react-native';
 import { useIntegrations } from '@/lib/integrations';
@@ -31,6 +40,8 @@ import { FilterChip } from '@/ui/chip';
 import { Button, Card, Divider, IconButton, Press, T } from '@/ui/core';
 import { Field, Segmented, Toggle } from '@/ui/form';
 import { Sheet } from '@/ui/sheet';
+import { Fold } from '@/ui/fold';
+import { clockWords, TimeSheet } from '@/ui/time-sheet';
 import { ConnectorIcon } from '../integrations/connector-icon';
 import { AppIcon, Hi } from './parts';
 
@@ -223,17 +234,7 @@ export function WorkflowForm({
             />
           ))}
         </View>
-        {timed && (
-          <Field
-            label="At (24-hour time)"
-            value={schedule.time}
-            placeholder="09:00"
-            keyboardType="numbers-and-punctuation"
-            maxLength={5}
-            error={TIME.test(schedule.time) ? null : 'Write the time like 09:00 or 18:30.'}
-            onChangeText={(time) => setWhen({ time })}
-          />
-        )}
+        {timed && <TimeField value={schedule.time} onChange={(time) => setWhen({ time })} />}
         {schedule.mode === 'weekly' && (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
             {DAY_LETTERS.map((d, i) => {
@@ -363,7 +364,13 @@ export function WorkflowForm({
             )}
             {(step.kind === 'agent' || step.kind === 'condition') && (
               <View style={{ gap: 4 }}>
-                <Hi text={stepSummary(step, agent, names).title} />
+                {/* The whole step, folded when long (Show more). */}
+                <Fold
+                  render={(fold) => {
+                    const sum = stepSummary(step, agent, names);
+                    return <Hi text={sum.full ?? sum.title} {...fold} />;
+                  }}
+                />
                 {stepSummary(step, agent, names).detail && (
                   <T variant="caption" tone="muted">
                     {stepSummary(step, agent, names).detail}
@@ -599,5 +606,40 @@ function AppStepFields({
         }}
       />
     </>
+  );
+}
+
+/** The time a schedule runs: shown as a time; tapping it opens the hour and minute wheels. */
+function TimeField({ value, onChange }: { value: string; onChange: (hhmm: string) => void }) {
+  const { c } = useTheme();
+  const [open, setOpen] = useState(false);
+  return (
+    <View style={{ gap: 6 }}>
+      <T variant="smallMedium">At</T>
+      <Press
+        accessibilityRole="button"
+        accessibilityLabel={`Time: ${clockWords(value)}. Change it`}
+        testID="wf-time"
+        onPress={() => setOpen(true)}
+        scale={0.98}
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 10,
+          height: 50,
+          paddingHorizontal: 14,
+          borderRadius: radius.lg,
+          borderWidth: 1.5,
+          borderColor: c.input,
+          backgroundColor: c.card,
+        }}
+      >
+        <Clock size={18} color={c.mutedForeground} />
+        <T variant="body" style={{ flex: 1 }}>
+          {clockWords(value)}
+        </T>
+      </Press>
+      {open && <TimeSheet open={open} value={value} onClose={() => setOpen(false)} onPick={onChange} />}
+    </View>
   );
 }

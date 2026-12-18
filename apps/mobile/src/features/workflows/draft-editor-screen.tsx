@@ -7,13 +7,13 @@ import {
 } from '@pocket-agent/protocol';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
-import { TextInput, View } from 'react-native';
+import { View } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ApiClientError } from '@/lib/api';
 import { enter, exit, layout } from '@/lib/motion';
-import { fonts, radius, useTheme } from '@/lib/theme';
+import { useTheme } from '@/lib/theme';
 import {
   createDraft,
   discardDraft,
@@ -30,6 +30,7 @@ import { Notice, Skeleton } from '@/ui/feedback';
 import { NavBar } from '@/ui/screen';
 import { DraftErrors } from './draft-card';
 import { draftTone, FreshnessBanner, JsonBlock, Technical, WorkflowOverview } from './parts';
+import { JsonEditor } from './json-editor';
 import { WorkflowForm } from './workflow-form';
 
 const SAVED_TEXT =
@@ -386,7 +387,7 @@ function Editor({ target }: { target: Target }) {
         <Technical label="Advanced: edit as JSON" testID="advanced-json">
           <View style={{ gap: 6 }}>
             <T variant="smallMedium">Definition (JSON)</T>
-            <TextInput
+            <JsonEditor
               value={text}
               onChangeText={(t) => {
                 setText(t);
@@ -394,28 +395,10 @@ function Editor({ target }: { target: Target }) {
                 setSaved(false);
                 if (syntax) setSyntax(null);
               }}
-              multiline
               editable={editable || orphaned}
-              autoCapitalize="none"
-              autoCorrect={false}
-              spellCheck={false}
+              invalid={!!syntax}
               accessibilityLabel="Workflow definition (JSON)"
               testID="workflow-definition"
-              selectionColor={c.primary}
-              placeholderTextColor={c.mutedForeground}
-              style={{
-                minHeight: 320,
-                fontFamily: fonts.mono,
-                fontSize: 13.5,
-                lineHeight: 20,
-                color: c.foreground,
-                backgroundColor: c.code,
-                borderRadius: radius.lg,
-                borderWidth: 1.5,
-                borderColor: syntax ? c.destructive : c.border,
-                padding: 12,
-                textAlignVertical: 'top',
-              }}
             />
             {syntax && (
               <T variant="caption" tone="danger" accessibilityLiveRegion="polite">

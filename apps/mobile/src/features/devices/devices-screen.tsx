@@ -118,7 +118,7 @@ function DeviceRow({
               accessibilityLabel={`Workflows of ${device.name}`}
               testID="device-workflows"
               scale={0.98}
-              onPress={() => router.push('/workflows')}
+              onPress={() => router.push({ pathname: '/workflows', params: { deviceId: device.id } })}
               style={{
                 flexDirection: 'row',
                 alignItems: 'center',

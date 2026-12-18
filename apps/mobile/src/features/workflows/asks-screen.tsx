@@ -136,7 +136,6 @@ export function AsksScreen({ askId }: { askId?: string }) {
   return (
     <Screen
       title="Run approvals"
-      subtitle="Workflow runs waiting for your decision"
       back
       tabBar={false}
       onRefresh={() => void Promise.all([asks.refresh(), list.refresh()])}

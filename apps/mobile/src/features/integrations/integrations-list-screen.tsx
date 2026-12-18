@@ -14,7 +14,6 @@ import {
 import { ConnectorIcon } from '@/features/integrations/connector-icon';
 import { CountBadge, Group, RichRow, Tag } from '@/features/integrations/detail-rows';
 import { Banner, Command, StatusDot } from '@/features/integrations/parts';
-import { useDevices } from '@/lib/data';
 import { pinStateFor, useIntegrations, type IntegrationsView } from '@/lib/integrations';
 import { enter } from '@/lib/motion';
 import { useTheme } from '@/lib/theme';
@@ -82,13 +81,10 @@ function KeyBanner({ deviceId, readiness }: { deviceId: string; readiness: SealR
 
 export function IntegrationsListScreen({ deviceId }: { deviceId: string }) {
   const { c } = useTheme();
-  const devices = useDevices();
-  const device = devices.state.data?.find((d) => d.id === deviceId);
   return (
     <View style={{ flex: 1, backgroundColor: c.background }}>
       <NavBar
         title="MCP"
-        subtitle={device?.name ?? 'PC'}
         right={<AddConnectorButton deviceId={deviceId} />}
       />
       <IntegrationsList deviceId={deviceId} />

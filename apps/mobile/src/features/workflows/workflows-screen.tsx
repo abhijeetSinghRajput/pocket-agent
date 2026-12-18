@@ -11,8 +11,9 @@ import {
 } from '@pocket-agent/core';
 import type { WorkflowDraftView } from '@pocket-agent/protocol';
 import { useRouter } from 'expo-router';
-import { ChevronRight, FilePen, Plus, ShieldQuestion, Sparkles, Workflow } from 'lucide-react-native';
-import { View } from 'react-native';
+import { ChevronRight, ClipboardCheck, FilePen, Plus, Workflow } from 'lucide-react-native';
+import { RefreshControl, ScrollView, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated from 'react-native-reanimated';
 import { enter, exit, layout } from '@/lib/motion';
 import { useTheme } from '@/lib/theme';
@@ -20,7 +21,7 @@ import { useDevices } from '@/lib/data';
 import { useDrafts, useWorkflows } from '@/lib/workflows';
 import { Badge, Button, Card, CountBubble, Divider, IconButton, Press, T } from '@/ui/core';
 import { EmptyState, Notice, Skeleton } from '@/ui/feedback';
-import { Screen } from '@/ui/screen';
+import { NavBar } from '@/ui/screen';
 import { draftName, draftTone, FreshnessBanner, runTone } from './parts';
 
 /** Starts the chat that writes a workflow; the user finishes the sentence. */
@@ -175,7 +176,6 @@ function PcGroup({
           {place && (
             <Button
               label="Describe a workflow"
-              icon={Sparkles}
               size="sm"
               testID="describe-workflow"
               onPress={() =>
@@ -214,7 +214,7 @@ function AsksButton({ count }: { count: number }) {
   return (
     <View>
       <IconButton
-        icon={ShieldQuestion}
+        icon={ClipboardCheck}
         label={count ? `Run approvals, ${count} waiting` : 'Run approvals'}
         tone="default"
         filled
@@ -242,8 +242,13 @@ function AsksButton({ count }: { count: number }) {
   );
 }
 
-/** Workflows of every PC, grouped by PC, read from the cloud copy (works with the PC offline). */
-export function WorkflowsScreen() {
+/**
+ * Workflows, grouped by PC, read from the cloud copy (works with the PC offline). Opened from a PC
+ * (Devices → a PC → Workflows): only that PC's workflows.
+ */
+export function WorkflowsScreen({ deviceId }: { deviceId?: string | undefined } = {}) {
+  const { c } = useTheme();
+  const insets = useSafeAreaInsets();
   const list = useWorkflows();
   const open = useDrafts({ open: true });
   const data = list.state.data;
@@ -253,61 +258,64 @@ export function WorkflowsScreen() {
   const standalone = drafts.filter((d) => !d.workflowId || !known.has(d.workflowId));
   const devices = (data?.devices ?? []).filter(
     (d) =>
-      !d.removed ||
-      data!.workflows.some((w) => w.deviceId === d.deviceId) ||
-      standalone.some((s) => s.deviceId === d.deviceId),
+      (!deviceId || d.deviceId === deviceId) &&
+      (!d.removed ||
+        data!.workflows.some((w) => w.deviceId === d.deviceId) ||
+        standalone.some((s) => s.deviceId === d.deviceId)),
   );
 
   return (
-    <Screen
-      title="Workflows"
-      subtitle={
-        data && data.openDrafts > 0
-          ? `${data.openDrafts} open draft${data.openDrafts === 1 ? '' : 's'}`
-          : 'Scheduled work on your PCs'
-      }
-      back
-      tabBar={false}
-      actions={<AsksButton count={data?.pendingAsks ?? 0} />}
-      onRefresh={() => void Promise.all([list.refresh(), open.refresh()])}
-      refreshing={list.refreshing}
-      contentStyle={{ paddingHorizontal: 16, gap: 22 }}
-    >
-      {list.state.status === 'loading' && (
-        <Animated.View exiting={exit.fade} style={{ gap: 10 }} accessibilityState={{ busy: true }}>
-          <Skeleton height={44} />
-          <Skeleton height={120} />
-        </Animated.View>
-      )}
-      {list.state.status === 'error' && (
-        <View style={{ gap: 12 }}>
-          <Notice>{list.state.error}</Notice>
-          <Button label="Try again" variant="outline" size="sm" onPress={() => void list.refresh()} />
-        </View>
-      )}
-      {list.state.status === 'ready' && list.state.error && (
-        <T variant="small" tone="muted" accessibilityLiveRegion="polite">
-          Showing the last known state; refreshing failed: {list.state.error}
-        </T>
-      )}
-      {data && devices.length === 0 && (
-        <EmptyState
-          icon={Workflow}
-          title="No PCs yet"
-          body="Workflows run on a paired PC. Pair one on the Devices tab first."
-        />
-      )}
-      {data &&
-        devices.map((d, i) => (
-          <PcGroup
-            key={d.deviceId}
-            index={i}
-            device={d}
-            workflows={data.workflows.filter((w) => w.deviceId === d.deviceId)}
-            drafts={drafts.filter((x) => x.deviceId === d.deviceId)}
-            standalone={standalone.filter((x) => x.deviceId === d.deviceId)}
+    // The same bar as the PC's MCP page: back, title, the action; no subtitle.
+    <View style={{ flex: 1, backgroundColor: c.background }}>
+      <NavBar title="Workflows" right={<AsksButton count={data?.pendingAsks ?? 0} />} />
+      <ScrollView
+        contentContainerStyle={{ padding: 16, gap: 22, paddingBottom: insets.bottom + 24 }}
+        refreshControl={
+          <RefreshControl
+            refreshing={list.refreshing}
+            onRefresh={() => void Promise.all([list.refresh(), open.refresh()])}
+            tintColor={c.primary}
+            colors={[c.primary]}
+            progressBackgroundColor={c.card}
           />
-        ))}
-    </Screen>
+        }
+      >
+        {list.state.status === 'loading' && (
+          <Animated.View exiting={exit.fade} style={{ gap: 10 }} accessibilityState={{ busy: true }}>
+            <Skeleton height={44} />
+            <Skeleton height={120} />
+          </Animated.View>
+        )}
+        {list.state.status === 'error' && (
+          <View style={{ gap: 12 }}>
+            <Notice>{list.state.error}</Notice>
+            <Button label="Try again" variant="outline" size="sm" onPress={() => void list.refresh()} />
+          </View>
+        )}
+        {list.state.status === 'ready' && list.state.error && (
+          <T variant="small" tone="muted" accessibilityLiveRegion="polite">
+            Showing the last known state; refreshing failed: {list.state.error}
+          </T>
+        )}
+        {data && devices.length === 0 && (
+          <EmptyState
+            icon={Workflow}
+            title="No PCs yet"
+            body="Workflows run on a paired PC. Pair one on the Devices tab first."
+          />
+        )}
+        {data &&
+          devices.map((d, i) => (
+            <PcGroup
+              key={d.deviceId}
+              index={i}
+              device={d}
+              workflows={data.workflows.filter((w) => w.deviceId === d.deviceId)}
+              drafts={drafts.filter((x) => x.deviceId === d.deviceId)}
+              standalone={standalone.filter((x) => x.deviceId === d.deviceId)}
+            />
+          ))}
+      </ScrollView>
+    </View>
   );
 }

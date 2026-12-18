@@ -197,7 +197,6 @@ function Editor({ target }: { target: Target }) {
   const live = useDrafts({ deviceId: target.deviceId }).state.data?.find((d) => d.draftId === draft?.draftId);
   const status = live && draft && live.version >= draft.version ? live : draft;
   const device = list.state.data?.devices.find((d) => d.deviceId === target.deviceId);
-  const pcName = device?.name;
 
   const editable = !draft || EDITABLE_DRAFT_STATUSES.has(draft.status);
   // The form needs a well-formed definition; anything else is fixed in Advanced first.
@@ -255,7 +254,6 @@ function Editor({ target }: { target: Target }) {
     <View style={{ flex: 1, backgroundColor: c.background }}>
       <NavBar
         title={target.title}
-        subtitle={pcName}
         right={
           <Button
             label={saving ? 'Saving…' : orphaned ? 'Save as new' : 'Save'}

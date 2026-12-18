@@ -379,7 +379,7 @@ export function WorkflowDetailScreen({ workflowId }: { workflowId: string }) {
 
   return (
     <View style={{ flex: 1, backgroundColor: c.background }}>
-      <NavBar title={w.name} subtitle={device?.name} />
+      <NavBar title={w.name} />
       <ScrollView
         contentContainerStyle={{ padding: 16, gap: 22, paddingBottom: insets.bottom + 32 }}
         refreshControl={

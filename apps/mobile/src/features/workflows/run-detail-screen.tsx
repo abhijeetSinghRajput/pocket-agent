@@ -179,7 +179,7 @@ export function RunDetailScreen({ workflowId, runId }: { workflowId: string; run
 
   return (
     <View style={{ flex: 1, backgroundColor: c.background }}>
-      <NavBar title={r.workflowName} subtitle={`Run ${stamp(r.startedAt)}`} />
+      <NavBar title={r.workflowName} />
       <ScrollView
         contentContainerStyle={{ padding: 16, gap: 22, paddingBottom: insets.bottom + 32 }}
         refreshControl={

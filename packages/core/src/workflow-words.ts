@@ -309,6 +309,8 @@ export interface StepSummary {
   detail: string | null;
   /** App steps: the integration it uses (for its logo). */
   integration?: string;
+  /** AI steps: the title with the whole prompt (`title` shortens it), for a page with room to fold it. */
+  full?: Rich;
 }
 
 /** How much of an AI step's prompt a summary shows. */
@@ -357,6 +359,7 @@ export function stepSummary(step: Step, agentName: string | null = null, apps?: 
         ...base,
         title: `${hi('AI step')}${agentName ? ` (${agentName})` : ''}: ${shown || 'no instructions yet'}`,
         detail: null,
+        full: `${hi('AI step')}${agentName ? ` (${agentName})` : ''}: ${templateWords(step.prompt).split('**').join('').trim() || 'no instructions yet'}`,
       };
     }
   }

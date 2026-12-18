@@ -11,7 +11,6 @@ import {
   workflowApps,
   workflowOverview,
   type Rich,
-  type StepKind,
   type WorkflowApps,
   type WorkflowDevice,
 } from '@pocket-agent/core';
@@ -22,17 +21,9 @@ import type {
   WorkflowDefinition,
   WorkflowDraftView,
 } from '@pocket-agent/protocol';
-import {
-  Bell,
-  ChevronRight,
-  GitBranch,
-  Plug,
-  ShieldQuestion,
-  Sparkles,
-  type LucideIcon,
-} from 'lucide-react-native';
+import { ChevronRight } from 'lucide-react-native';
 import { useState, type ReactNode } from 'react';
-import { View, type StyleProp, type TextStyle } from 'react-native';
+import { View, type StyleProp, type TextProps, type TextStyle } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { useIntegrations } from '@/lib/integrations';
 import { enter } from '@/lib/motion';
@@ -40,6 +31,7 @@ import { alpha, fonts, radius, useTheme } from '@/lib/theme';
 import { CodeBlock } from '@/ui/code-block';
 import { Badge, Card, Divider, Dot, Press, T, type TextVariant, type Tone } from '@/ui/core';
 import { Notice, Roll } from '@/ui/feedback';
+import { Fold } from '@/ui/fold';
 import { ConnectorIcon } from '../integrations/connector-icon';
 
 /**
@@ -229,15 +221,16 @@ export function Hi({
   variant = 'small',
   tone = 'default',
   style,
+  ...lines
 }: {
   text: Rich;
   variant?: TextVariant;
   tone?: Tone;
   style?: StyleProp<TextStyle>;
-}) {
+} & Pick<TextProps, 'numberOfLines' | 'onTextLayout'>) {
   const { c } = useTheme();
   return (
-    <T variant={variant} tone={tone} style={style}>
+    <T variant={variant} tone={tone} style={style} {...lines}>
       {splitRich(text).map((p, i) =>
         p.strong ? (
           <T
@@ -277,14 +270,6 @@ export function AppIcon({
   return <ConnectorIcon integration={m ?? {}} alias={m ? undefined : connectorHandleName(id)} size={size} />;
 }
 
-const STEP_ICON: Record<StepKind, LucideIcon> = {
-  mcp: Plug,
-  notify: Bell,
-  approval: ShieldQuestion,
-  condition: GitBranch,
-  agent: Sparkles,
-};
-
 function ToneTag({ tone, label }: { tone: 'allow' | 'ask' | 'deny'; label?: string }) {
   return (
     <Badge
@@ -317,7 +302,6 @@ export function WorkflowOverview({
   /** The PC it runs on: its apps name the steps and permissions. */
   deviceId: string;
 }) {
-  const { c } = useTheme();
   const { mirrors, apps } = useWorkflowApps(deviceId);
   const o = workflowOverview(definition, definition.agent ? agentName(definition.agent.id) : null, apps);
   return (
@@ -338,27 +322,17 @@ export function WorkflowOverview({
           </T>
         )}
         {o.steps.map((s, i) => {
-          const Icon = STEP_ICON[s.kind];
           return (
             <View key={s.id} style={{ flexDirection: 'row', gap: 10 }}>
-              {s.integration ? (
-                <AppIcon id={s.integration} mirrors={mirrors} size={26} />
-              ) : (
-                <View
-                  style={{
-                    width: 26,
-                    height: 26,
-                    borderRadius: radius.sm,
-                    backgroundColor: c.muted,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                  }}
-                >
-                  <Icon size={14} color={c.mutedForeground} />
-                </View>
-              )}
+              {/* An app's own logo says what the step uses; other steps need no picture. */}
+              {s.integration ? <AppIcon id={s.integration} mirrors={mirrors} size={26} /> : null}
               <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                <Hi text={`${i + 1}. ${s.title}`} />
+                {s.full ? (
+                  // An AI step's whole instructions, folded when long (Show more).
+                  <Fold render={(fold) => <Hi text={`${i + 1}. ${s.full}`} {...fold} />} />
+                ) : (
+                  <Hi text={`${i + 1}. ${s.title}`} />
+                )}
                 {s.detail && (
                   <T variant="caption" tone="muted">
                     {s.detail}

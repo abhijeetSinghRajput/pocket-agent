@@ -2,7 +2,10 @@ import {
   clockTime,
   failureText,
   freshness,
+  agentName,
   logLine,
+  plainText,
+  type LogLine as LogLineT,
   runStatusText,
   STEP_KIND_LABEL,
   type RunDetailResponse,
@@ -14,15 +17,15 @@ import {
   type ProviderId,
   type RunStatus,
 } from '@pocket-agent/protocol';
-import { Square } from 'lucide-react-native';
+import { Check, ChevronDown, CircleAlert, CircleCheck, CircleX, Square, X } from 'lucide-react-native';
 import { useState } from 'react';
 import { RefreshControl, ScrollView, View } from 'react-native';
-import Animated from 'react-native-reanimated';
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { enter, layout } from '@/lib/motion';
+import { dur, ease, enter, layout } from '@/lib/motion';
 import { useTheme } from '@/lib/theme';
 import { requestErrorText, useRefreshWorkflows, useWorkflowRun, workflowRequest } from '@/lib/workflows';
-import { Badge, Button, buzz, Card, Divider, Dot, T } from '@/ui/core';
+import { Badge, Button, buzz, Card, Divider, Dot, Press, T } from '@/ui/core';
 import { Notice, Roll, Skeleton } from '@/ui/feedback';
 import { GROUP_GAP } from '@/ui/group-tile';
 import { NavBar } from '@/ui/screen';
@@ -30,7 +33,6 @@ import { useToast } from '@/ui/toast';
 import {
   AppIcon,
   FreshnessBanner,
-  Hi,
   InfoRow,
   JsonBlock,
   NeedsPcOnline,
@@ -101,102 +103,147 @@ function StepCard({
   );
 }
 
-const LOG_TONE = { muted: 'mutedForeground', ok: 'success', bad: 'destructive', ask: 'warning' } as const;
-
-/** One thing the run did, as a sentence with its time; the raw entry is under "Raw log". */
-/** Lines the agent itself wrote (its result, its reply, the end of its turn): they get its logo. */
+/** Lines the agent itself wrote (its result, its reply, the end of its turn): grouped under its logo. */
 const AGENT_LOG_KINDS = new Set(['result.reported', 'assistant', 'transport.end']);
 
-/** The width of the timeline's left column (logos, dots and the line between them). */
-const MARK = 22;
+/** The width of the timeline's left column (logos, ticks and the line between them). */
+const MARK = 24;
+
+type Item = { label: string; count: number; tone: LogLineT['tone']; problem: string | null };
+/** One point of the timeline: a moment (run started, run complete…), or an app (or the agent) with what it did. */
+type Node =
+  | {
+      kind: 'event';
+      key: string;
+      text: string;
+      tone: LogLineT['tone'];
+      at: string | null;
+      end: boolean;
+      start: boolean;
+    }
+  | {
+      kind: 'app';
+      key: string;
+      integration: string | null;
+      agent: boolean;
+      name: string;
+      account: string | null;
+      items: Item[];
+    };
+
+const sentenceCase = (s: string) => s.replace(/^./, (x) => x.toUpperCase());
 
 /**
- * One thing the run did, as a point on a timeline: its logo (or a dot) on a vertical line that joins it
- * to the next. An app call reads at a glance: the app, its action as a tag, the account under it.
+ * The run's log as a short timeline: calls one after another to the same app become one point with
+ * each action once and how many times it ran ("Label thread ×7"); the agent's own lines go under
+ * its logo; a step starting or finishing well is left out (failures stay).
  */
-function LogLine({
-  log,
-  apps,
-  mirrors,
-  agentId,
-  last,
-}: {
-  log: Log;
-  apps?: WorkflowApps | undefined;
-  mirrors: readonly IntegrationMirror[];
-  /** The run's agent (its logo on the agent's own lines). */
-  agentId?: string | undefined;
-  /** The last point: no line below it. */
-  last: boolean;
-}) {
+function timeline(logs: Log[], apps: WorkflowApps | undefined, agentId: string | undefined): Node[] {
+  const out: Node[] = [];
+  const agentTitle = agentId ? agentName(agentId) : 'Agent';
+  const add = (
+    key: string,
+    group: Omit<Extract<Node, { kind: 'app' }>, 'items' | 'key' | 'kind'>,
+    item: Item,
+  ) => {
+    const last = out[out.length - 1];
+    const same = last?.kind === 'app' && last.agent === group.agent && last.integration === group.integration;
+    const node = same ? last : { kind: 'app' as const, key, ...group, items: [] };
+    if (!same) out.push(node);
+    const twin = node.items.find((x) => x.label === item.label && x.problem === item.problem);
+    if (twin) twin.count += 1;
+    else node.items.push(item);
+  };
+  for (const l of logs) {
+    const line = logLine(l.kind, l.data, apps);
+    const key = String(l.seq);
+    if (line.call) {
+      add(
+        key,
+        {
+          integration: line.integration ?? null,
+          agent: false,
+          name: line.call.app,
+          account: line.call.account,
+        },
+        { label: sentenceCase(line.call.action), count: 1, tone: line.tone, problem: line.call.problem },
+      );
+    } else if (AGENT_LOG_KINDS.has(l.kind)) {
+      const label = l.kind === 'result.reported' ? 'Reported its result' : plainText(line.text);
+      add(
+        key,
+        { integration: null, agent: true, name: agentTitle, account: null },
+        {
+          label,
+          count: 1,
+          tone: line.tone,
+          problem: null,
+        },
+      );
+    } else if (l.kind === 'step.started' || (l.kind === 'step.ended' && line.tone === 'ok')) {
+      continue;
+    } else {
+      const ok = l.kind === 'run.ended' && line.tone === 'ok';
+      out.push({
+        kind: 'event',
+        key,
+        text: l.kind === 'run.started' ? 'Run started' : ok ? 'Run complete' : plainText(line.text),
+        tone: line.tone,
+        at: l.at ?? null,
+        end: l.kind === 'run.ended',
+        start: l.kind === 'run.started',
+      });
+    }
+  }
+  return out;
+}
+
+/** The line down the left column from a point to the next. */
+function Rail() {
   const { c } = useTheme();
-  const line = logLine(log.kind, log.data, apps);
-  const call = line.call;
-  const mark = line.integration ? (
-    <AppIcon id={line.integration} mirrors={mirrors} size={MARK} />
-  ) : agentId && AGENT_LOG_KINDS.has(log.kind) ? (
-    <AgentLogo provider={agentId as ProviderId} size={MARK} />
-  ) : (
-    <View style={{ width: MARK, height: MARK, alignItems: 'center', justifyContent: 'center' }}>
-      <Dot color={c[LOG_TONE[line.tone]]} size={8} />
-    </View>
+  return (
+    <View
+      style={{
+        flex: 1,
+        width: 1.5,
+        minHeight: 12,
+        marginVertical: 4,
+        borderRadius: 1,
+        backgroundColor: c.border,
+      }}
+    />
   );
+}
+
+function EventPoint({ node, last }: { node: Extract<Node, { kind: 'event' }>; last: boolean }) {
+  const { c } = useTheme();
+  const bad = node.tone === 'bad';
+  // A start gets a tick, the end a filled check (or a cross), anything else a quiet dot.
+  const Icon = bad ? CircleX : node.end ? CircleCheck : node.start ? Check : null;
+  const color = bad ? c.destructive : node.end ? c.success : c.mutedForeground;
   return (
     <View style={{ flexDirection: 'row', gap: 12 }}>
       <View style={{ width: MARK, alignItems: 'center' }}>
-        {mark}
-        {!last && (
-          <View
-            style={{
-              flex: 1,
-              width: 1.5,
-              minHeight: 10,
-              marginVertical: 4,
-              borderRadius: 1,
-              backgroundColor: c.border,
-            }}
-          />
-        )}
-      </View>
-      <View style={{ flex: 1, minWidth: 0, paddingBottom: last ? 0 : 16 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
-          {call ? (
-            <View
-              style={{
-                flex: 1,
-                minWidth: 0,
-                minHeight: MARK,
-                flexDirection: 'row',
-                alignItems: 'center',
-                flexWrap: 'wrap',
-                columnGap: 8,
-                rowGap: 4,
-              }}
-            >
-              <T variant="bodyMedium" numberOfLines={1} style={{ flexShrink: 1 }}>
-                {call.app}
-              </T>
-              <Badge label={call.action} />
-            </View>
+        <View style={{ height: MARK, justifyContent: 'center' }}>
+          {Icon ? (
+            <Icon size={node.end ? 20 : 17} color={color} strokeWidth={node.end ? 2.2 : 2.4} />
           ) : (
-            <Hi
-              text={line.text}
-              tone={line.tone === 'muted' ? 'muted' : 'default'}
-              style={{ flex: 1, marginTop: 1 }}
-            />
+            <Dot color={c.mutedForeground} size={7} />
           )}
-          <T variant="caption" tone="muted" style={{ marginTop: 3 }}>
-            {log.at ? clockTime(log.at) : `#${log.seq}`}
-          </T>
         </View>
-        {call?.account && (
-          <T variant="caption" tone="muted" numberOfLines={1} style={{ marginTop: 2 }}>
-            {call.account}
-          </T>
-        )}
-        {call?.problem && (
-          <T variant="caption" tone={line.tone === 'ask' ? 'warning' : 'danger'} style={{ marginTop: 2 }}>
-            {call.problem}
+        {!last && <Rail />}
+      </View>
+      <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', gap: 8, paddingBottom: last ? 0 : 14 }}>
+        <T
+          variant={node.end ? 'bodyMedium' : 'body'}
+          tone={bad ? 'danger' : node.end ? 'default' : 'muted'}
+          style={{ flex: 1, marginTop: 1 }}
+        >
+          {node.text}
+        </T>
+        {node.at && (
+          <T variant="caption" tone="muted" style={{ marginTop: 4 }}>
+            {clockTime(node.at)}
           </T>
         )}
       </View>
@@ -204,8 +251,122 @@ function LogLine({
   );
 }
 
-/** The PC's apps name the calls (and show their logos) when the PC is known. */
-function NamedLogLines({
+function AppPoint({
+  node,
+  last,
+  mirrors,
+  agentId,
+}: {
+  node: Extract<Node, { kind: 'app' }>;
+  last: boolean;
+  mirrors: readonly IntegrationMirror[];
+  agentId: string | undefined;
+}) {
+  const { c } = useTheme();
+  const [open, setOpen] = useState(true);
+  const turn = useSharedValue(1);
+  const chevron = useAnimatedStyle(() => ({ transform: [{ rotate: `${(turn.value - 1) * 90}deg` }] }));
+  const toggle = () => {
+    turn.set(withTiming(open ? 0 : 1, { duration: dur.quick, easing: ease.out }));
+    setOpen(!open);
+  };
+  const total = node.items.reduce((n, x) => n + x.count, 0);
+  return (
+    <View style={{ flexDirection: 'row', gap: 12 }}>
+      <View style={{ width: MARK, alignItems: 'center' }}>
+        {node.integration ? (
+          <AppIcon id={node.integration} mirrors={mirrors} size={MARK} />
+        ) : node.agent && agentId ? (
+          <AgentLogo provider={agentId as ProviderId} size={MARK} />
+        ) : (
+          <View style={{ height: MARK, justifyContent: 'center' }}>
+            <Dot color={c.mutedForeground} size={8} />
+          </View>
+        )}
+        {!last && <Rail />}
+      </View>
+      <View style={{ flex: 1, minWidth: 0, paddingBottom: last ? 0 : 14 }}>
+        <Press
+          accessibilityRole="button"
+          accessibilityState={{ expanded: open }}
+          accessibilityLabel={`${node.name}${node.account ? `, ${node.account}` : ''}: ${total} ${total === 1 ? 'action' : 'actions'}`}
+          onPress={toggle}
+          scale={0.99}
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: MARK }}
+        >
+          <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
+            <T variant="bodyMedium" numberOfLines={1} style={{ flexShrink: 0 }}>
+              {node.name}
+            </T>
+            {node.account && (
+              <T variant="caption" tone="muted" numberOfLines={1} style={{ flexShrink: 1 }}>
+                {node.account}
+              </T>
+            )}
+          </View>
+          {!open && (
+            <T variant="caption" tone="muted">
+              {total}
+            </T>
+          )}
+          <Animated.View style={chevron}>
+            <ChevronDown size={18} color={c.primary} strokeWidth={2.2} />
+          </Animated.View>
+        </Press>
+        {open && (
+          <View style={{ gap: 6, paddingTop: 6 }}>
+            {node.items.map((x) => {
+              const color =
+                x.tone === 'bad' ? c.destructive : x.tone === 'ask' ? c.warning : c.mutedForeground;
+              const Icon = x.tone === 'bad' ? X : x.tone === 'ask' ? CircleAlert : Check;
+              return (
+                <View key={`${x.label}|${x.problem ?? ''}`} style={{ flexDirection: 'row', gap: 8 }}>
+                  <View style={{ height: 20, justifyContent: 'center' }}>
+                    <Icon size={15} color={color} strokeWidth={2.4} />
+                  </View>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <T variant="small" style={{ lineHeight: 20 }}>
+                      {x.label}
+                      {x.count > 1 && (
+                        <T variant="small" tone="muted">
+                          {'  '}×{x.count}
+                        </T>
+                      )}
+                    </T>
+                    {x.problem && (
+                      <T variant="caption" tone={x.tone === 'ask' ? 'warning' : 'danger'}>
+                        {x.problem}
+                      </T>
+                    )}
+                  </View>
+                </View>
+              );
+            })}
+          </View>
+        )}
+      </View>
+    </View>
+  );
+}
+
+/** The run's log as a timeline; with the PC known, its apps name the calls and show their logos. */
+function Timeline({
+  logs,
+  deviceId,
+  agentId,
+}: {
+  logs: Log[];
+  deviceId: string | null;
+  agentId?: string | undefined;
+}) {
+  return deviceId ? (
+    <NamedTimeline logs={logs} deviceId={deviceId} agentId={agentId} />
+  ) : (
+    <Points logs={logs} mirrors={[]} agentId={agentId} />
+  );
+}
+
+function NamedTimeline({
   logs,
   deviceId,
   agentId,
@@ -215,16 +376,28 @@ function NamedLogLines({
   agentId?: string | undefined;
 }) {
   const { apps, mirrors } = useWorkflowApps(deviceId);
-  return logs.map((l, i) => (
-    <LogLine
-      key={l.seq}
-      log={l}
-      apps={apps}
-      mirrors={mirrors}
-      agentId={agentId}
-      last={i === logs.length - 1}
-    />
-  ));
+  return <Points logs={logs} apps={apps} mirrors={mirrors} agentId={agentId} />;
+}
+
+function Points({
+  logs,
+  apps,
+  mirrors,
+  agentId,
+}: {
+  logs: Log[];
+  apps?: WorkflowApps;
+  mirrors: readonly IntegrationMirror[];
+  agentId?: string | undefined;
+}) {
+  const nodes = timeline(logs, apps, agentId);
+  return nodes.map((n, i) =>
+    n.kind === 'event' ? (
+      <EventPoint key={n.key} node={n} last={i === nodes.length - 1} />
+    ) : (
+      <AppPoint key={n.key} node={n} last={i === nodes.length - 1} mirrors={mirrors} agentId={agentId} />
+    ),
+  );
 }
 
 /**
@@ -406,21 +579,9 @@ export function RunDetailScreen({ workflowId, runId }: { workflowId: string; run
               Nothing recorded yet.
             </T>
           ) : (
-            // A timeline in one card: each entry joined to the next by a line.
-            <Card style={{ padding: 16, gap: 12 }}>
-              {device ? (
-                <NamedLogLines logs={shownLogs} deviceId={device.deviceId} agentId={r.agent?.id} />
-              ) : (
-                shownLogs.map((l, i) => (
-                  <LogLine
-                    key={l.seq}
-                    log={l}
-                    mirrors={[]}
-                    agentId={r.agent?.id}
-                    last={i === shownLogs.length - 1}
-                  />
-                ))
-              )}
+            // A timeline in one card: each point joined to the next by a line.
+            <Card style={{ padding: 16, gap: 14 }}>
+              <Timeline logs={shownLogs} deviceId={device?.deviceId ?? null} agentId={r.agent?.id} />
               <Divider />
               <Technical label="Raw log" testID="run-logs-raw">
                 {shownLogs.map((l) => (

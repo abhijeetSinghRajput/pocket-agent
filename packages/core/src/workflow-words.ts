@@ -311,6 +311,9 @@ export interface StepSummary {
   integration?: string;
   /** AI steps: the title with the whole prompt (`title` shortens it), for a page with room to fold it. */
   full?: Rich;
+  /** AI steps: the heading ("AI step (Claude Code)") and the whole prompt as written (Markdown), to render. */
+  head?: string;
+  prompt?: string;
 }
 
 /** How much of an AI step's prompt a summary shows. */
@@ -360,6 +363,8 @@ export function stepSummary(step: Step, agentName: string | null = null, apps?: 
         title: `${hi('AI step')}${agentName ? ` (${agentName})` : ''}: ${shown || 'no instructions yet'}`,
         detail: null,
         full: `${hi('AI step')}${agentName ? ` (${agentName})` : ''}: ${templateWords(step.prompt).split('**').join('').trim() || 'no instructions yet'}`,
+        head: `AI step${agentName ? ` (${agentName})` : ''}`,
+        prompt: templateWords(step.prompt).trim() || 'No instructions yet.',
       };
     }
   }

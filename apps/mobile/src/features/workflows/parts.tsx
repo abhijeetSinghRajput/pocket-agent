@@ -34,7 +34,8 @@ import { useHighlighted } from './use-highlighted';
 import { CodeBlock } from '@/ui/code-block';
 import { Badge, Divider, Dot, Press, T, type TextVariant, type Tone } from '@/ui/core';
 import { Notice, Roll } from '@/ui/feedback';
-import { Fold } from '@/ui/fold';
+import { Fold, FoldBox } from '@/ui/fold';
+import { Markdown } from '@/features/chat/markdown';
 import { GroupTile } from '@/ui/group-tile';
 import { Linked } from '@/ui/linked-text';
 import { ConnectorIcon } from '../integrations/connector-icon';
@@ -371,8 +372,18 @@ export function WorkflowOverview({
               {/* An app's own logo says what the step uses; other steps need no picture. */}
               {s.integration ? <AppIcon id={s.integration} mirrors={mirrors} size={26} /> : null}
               <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                {s.full ? (
-                  // An AI step's whole instructions, folded when long (Show more).
+                {s.prompt !== undefined ? (
+                  // An AI step: its heading, then its instructions as written (Markdown: headings, lists,
+                  // bold), folded when long (Show more).
+                  <View style={{ gap: 6 }}>
+                    <T variant="smallMedium">
+                      {i + 1}. {s.head}
+                    </T>
+                    <FoldBox>
+                      <Markdown text={s.prompt} contained />
+                    </FoldBox>
+                  </View>
+                ) : s.full ? (
                   <Fold render={(fold) => <Hi text={`${i + 1}. ${s.full}`} {...fold} />} />
                 ) : (
                   <Hi text={`${i + 1}. ${s.title}`} />

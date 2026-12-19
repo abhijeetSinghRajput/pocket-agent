@@ -97,12 +97,15 @@ export function NewChatSheet({
   // What each folder held when it was last listed: going back shows it at once.
   const seen = useRef(new Map<string, FolderListResponse>());
   const here = trail.at(-1);
+  // Naming a new folder: the drawer shows only the name form (short, so it stays above the keyboard).
+  const [naming, setNaming] = useState(false);
 
   // Opening: the PCs as they are now, from the top (or inside the folder it was opened on).
   useEffect(() => {
     if (!open) return;
     const t = setTimeout(() => {
       setTrail(start ? [start] : []);
+      setNaming(false);
       seen.current.clear();
       void refresh();
     }, 0);
@@ -156,6 +159,10 @@ export function NewChatSheet({
       onClose={onClose}
       // Back goes up one folder, like a file browser; at the top it closes.
       onBack={() => {
+        if (naming) {
+          setNaming(false);
+          return true;
+        }
         if (!here) return false;
         setTrail((t) => t.slice(0, -1));
         return true;
@@ -174,7 +181,7 @@ export function NewChatSheet({
               icon={ArrowLeft}
               label="Back"
               tone="default"
-              onPress={() => setTrail((t) => t.slice(0, -1))}
+              onPress={() => (naming ? setNaming(false) : setTrail((t) => t.slice(0, -1)))}
               testID="folder-back"
             />
             <View style={{ flex: 1, minWidth: 0 }}>
@@ -187,134 +194,166 @@ export function NewChatSheet({
             </View>
           </Animated.View>
         )}
-        <View>
-          <ScrollView
-            key={here?.path ?? 'top'}
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
-            style={{ maxHeight: Math.max(260, height * (here ? 0.58 : 0.66)) }}
-            // Room under the last folder, so it can scroll clear of the fade.
-            contentContainerStyle={{ paddingBottom: here ? 24 : 8 }}
-          >
-            {here && (
-              <NewFolder
-                key={`new-${here.path}`}
-                place={here}
-                onCreated={(f) => {
-                  // The new folder joins the list it was made in, then opens (ready for Open in chat).
-                  const key = `${here.deviceId}|${here.path}`;
-                  const was = seen.current.get(key);
-                  if (was)
-                    seen.current.set(key, {
-                      ...was,
-                      folders: [...was.folders, f].sort((a, b) =>
-                        a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }),
-                      ),
-                    });
-                  into(here.deviceId, f);
-                }}
-              />
-            )}
-            {here ? (
-              listing.status === 'loading' ? (
-                <View style={{ gap: 10 }}>
-                  {[0, 1, 2, 3].map((i) => (
-                    <Skeleton key={i} height={44} round={radius.md} />
-                  ))}
-                </View>
-              ) : listing.status === 'error' ? (
-                <Notice>{listing.error}</Notice>
-              ) : listing.data.folders.length === 0 ? (
-                <EmptyState
-                  icon={FolderOpen}
-                  title="No folders inside"
-                  body="Open this folder in a chat, or go back."
-                />
-              ) : (
-                <>
-                  {listing.data.folders.map((f, i) => (
-                    <FolderRow
-                      key={f.path}
-                      folder={f}
-                      index={i}
-                      // Inside a folder: its path is in the header, so each row is just a name.
-                      path={false}
-                      chevron
-                      onPress={() => into(here.deviceId, f)}
-                    />
-                  ))}
-                  {listing.data.truncated && (
-                    <T variant="caption" tone="muted" center style={{ marginTop: 8 }}>
-                      Only the first {listing.data.folders.length} folders are shown.
-                    </T>
-                  )}
-                </>
-              )
-            ) : (
-              <>
-                {devices === null && !state.error && <Skeleton height={112} round={radius.xl} />}
-                {devices === null && state.error && <Notice>{state.error}</Notice>}
-
-                {devices !== null && usable.length === 0 && (
-                  <View testID="no-projects" style={{ gap: 10 }}>
-                    <T variant="smallMedium">
-                      {devices.some((d) => d.status === 'Online')
-                        ? 'Update Pocket Agent on your PC to open any folder from here:'
-                        : 'Your PC is offline. Start Pocket Agent on it, then try again.'}
-                    </T>
-                    {devices.some((d) => d.status === 'Online') && (
-                      <TerminalGuide steps={[{ command: 'pocket-agent update' }]} />
-                    )}
-                  </View>
-                )}
-
-                {recent.length > 0 && (
-                  <View testID="recent-workspaces" style={{ marginBottom: 8 }}>
-                    <T variant="overline" tone="muted" style={{ marginTop: 4, marginBottom: 4 }}>
-                      Recent
-                    </T>
-                    {recent.map((w, i) => (
-                      <FolderRow
-                        key={`${w.deviceId}|${w.path}`}
-                        folder={w}
-                        index={i}
-                        icon="recent"
-                        hint={`Starts a new chat here, on ${w.deviceName}`}
-                        onPress={() => openInChat(w)}
-                      />
-                    ))}
-                  </View>
-                )}
-
-                {usable.map((d) => (
-                  <View key={d.id} style={{ marginBottom: 8 }}>
-                    <WorkspacesHeader device={d} />
-                    {d.projects.map((p, i) => (
-                      <FolderRow key={p.path} folder={p} index={i} chevron onPress={() => into(d.id, p)} />
-                    ))}
-                  </View>
-                ))}
-              </>
-            )}
-          </ScrollView>
-          {here && (
-            // The last folders fade out under the button.
-            <LinearGradient
-              pointerEvents="none"
-              colors={[alpha(c.popover, 0), c.popover]}
-              style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 32 }}
-            />
-          )}
-        </View>
-        {here && (
-          <Button
-            label="Open in chat"
-            size="lg"
-            full
-            onPress={() => openInChat(here)}
-            style={{ borderRadius: radius.full, marginTop: 8 }}
-            testID="open-in-chat"
+        {here && naming ? (
+          <NewFolderForm
+            place={here}
+            onCancel={() => setNaming(false)}
+            onCreated={(f) => {
+              // The new folder joins the list it was made in, then opens (ready for Open in chat).
+              const key = `${here.deviceId}|${here.path}`;
+              const was = seen.current.get(key);
+              if (was)
+                seen.current.set(key, {
+                  ...was,
+                  folders: [...was.folders, f].sort((a, b) =>
+                    a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }),
+                  ),
+                });
+              setNaming(false);
+              into(here.deviceId, f);
+            }}
           />
+        ) : (
+          <>
+            <View>
+              <ScrollView
+                key={here?.path ?? 'top'}
+                keyboardShouldPersistTaps="handled"
+                showsVerticalScrollIndicator={false}
+                style={{ maxHeight: Math.max(260, height * (here ? 0.58 : 0.66)) }}
+                // Room under the last folder, so it can scroll clear of the fade.
+                contentContainerStyle={{ paddingBottom: here ? 24 : 8 }}
+              >
+                {here ? (
+                  listing.status === 'loading' ? (
+                    <View style={{ gap: 10 }}>
+                      {[0, 1, 2, 3].map((i) => (
+                        <Skeleton key={i} height={44} round={radius.md} />
+                      ))}
+                    </View>
+                  ) : listing.status === 'error' ? (
+                    <Notice>{listing.error}</Notice>
+                  ) : listing.data.folders.length === 0 ? (
+                    <EmptyState
+                      icon={FolderOpen}
+                      title="No folders inside"
+                      body="Open this folder in a chat, or go back."
+                    />
+                  ) : (
+                    <>
+                      {listing.data.folders.map((f, i) => (
+                        <FolderRow
+                          key={f.path}
+                          folder={f}
+                          index={i}
+                          // Inside a folder: its path is in the header, so each row is just a name.
+                          path={false}
+                          chevron
+                          onPress={() => into(here.deviceId, f)}
+                        />
+                      ))}
+                      {listing.data.truncated && (
+                        <T variant="caption" tone="muted" center style={{ marginTop: 8 }}>
+                          Only the first {listing.data.folders.length} folders are shown.
+                        </T>
+                      )}
+                    </>
+                  )
+                ) : (
+                  <>
+                    {devices === null && !state.error && <Skeleton height={112} round={radius.xl} />}
+                    {devices === null && state.error && <Notice>{state.error}</Notice>}
+
+                    {devices !== null && usable.length === 0 && (
+                      <View testID="no-projects" style={{ gap: 10 }}>
+                        <T variant="smallMedium">
+                          {devices.some((d) => d.status === 'Online')
+                            ? 'Update Pocket Agent on your PC to open any folder from here:'
+                            : 'Your PC is offline. Start Pocket Agent on it, then try again.'}
+                        </T>
+                        {devices.some((d) => d.status === 'Online') && (
+                          <TerminalGuide steps={[{ command: 'pocket-agent update' }]} />
+                        )}
+                      </View>
+                    )}
+
+                    {recent.length > 0 && (
+                      <View testID="recent-workspaces" style={{ marginBottom: 8 }}>
+                        <T variant="overline" tone="muted" style={{ marginTop: 4, marginBottom: 4 }}>
+                          Recent
+                        </T>
+                        {recent.map((w, i) => (
+                          <FolderRow
+                            key={`${w.deviceId}|${w.path}`}
+                            folder={w}
+                            index={i}
+                            icon="recent"
+                            hint={`Starts a new chat here, on ${w.deviceName}`}
+                            onPress={() => openInChat(w)}
+                          />
+                        ))}
+                      </View>
+                    )}
+
+                    {usable.map((d) => (
+                      <View key={d.id} style={{ marginBottom: 8 }}>
+                        <WorkspacesHeader device={d} />
+                        {d.projects.map((p, i) => (
+                          <FolderRow
+                            key={p.path}
+                            folder={p}
+                            index={i}
+                            chevron
+                            onPress={() => into(d.id, p)}
+                          />
+                        ))}
+                      </View>
+                    ))}
+                  </>
+                )}
+              </ScrollView>
+              {here && (
+                // The last folders fade out under the button.
+                <LinearGradient
+                  pointerEvents="none"
+                  colors={[alpha(c.popover, 0), c.popover]}
+                  style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 32 }}
+                />
+              )}
+            </View>
+            {here && (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 }}>
+                {/* New folder: a round button beside Open in chat, like the chat's action pills. */}
+                <Press
+                  accessibilityRole="button"
+                  accessibilityLabel={`New folder in ${here.name}`}
+                  onPress={() => setNaming(true)}
+                  scale={0.94}
+                  testID="new-folder"
+                  style={{
+                    width: 64,
+                    height: 52,
+                    borderRadius: radius.full,
+                    backgroundColor: c.secondary,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <FolderPlus size={22} color={c.secondaryForeground} strokeWidth={2} />
+                </Press>
+                <View style={{ flex: 1 }}>
+                  <Button
+                    label="Open in chat"
+                    size="lg"
+                    full
+                    onPress={() => openInChat(here)}
+                    style={{ borderRadius: radius.full }}
+                    testID="open-in-chat"
+                  />
+                </View>
+              </View>
+            )}
+          </>
         )}
       </>
     </Sheet>
@@ -403,12 +442,18 @@ export function FolderRow({
 }
 
 /**
- * "New folder" at the top of an opened folder: tap it, type a name, Create. The PC makes the folder
- * inside the one shown (only where the phone may open folders), and it opens.
+ * Naming a new folder, in place of the folder list: the name, then Create. The PC makes the folder inside
+ * the one shown (only where the phone may open folders), and it opens.
  */
-function NewFolder({ place, onCreated }: { place: Place; onCreated: (f: Folder) => void }) {
-  const { c } = useTheme();
-  const [editing, setEditing] = useState(false);
+function NewFolderForm({
+  place,
+  onCreated,
+  onCancel,
+}: {
+  place: Place;
+  onCreated: (f: Folder) => void;
+  onCancel: () => void;
+}) {
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -431,35 +476,11 @@ function NewFolder({ place, onCreated }: { place: Place; onCreated: (f: Folder) 
       setBusy(false);
     }
   }
-  if (!editing)
-    return (
-      <Press
-        accessibilityRole="button"
-        accessibilityLabel={`New folder in ${place.name}`}
-        onPress={() => setEditing(true)}
-        scale={0.985}
-        testID="new-folder"
-        style={{
-          flexDirection: 'row',
-          alignItems: 'center',
-          gap: 14,
-          paddingVertical: 9,
-          paddingHorizontal: 4,
-          borderRadius: radius.md,
-        }}
-      >
-        <View style={{ width: 34, alignItems: 'center' }}>
-          <FolderPlus size={26} color={c.primary} strokeWidth={1.8} />
-        </View>
-        <T variant="bodyMedium" tone="primary">
-          New folder
-        </T>
-      </Press>
-    );
   return (
-    <Animated.View entering={enter.fade} style={{ gap: 10, paddingVertical: 6, marginBottom: 6 }}>
+    <Animated.View entering={enter.fade} style={{ gap: 12, paddingTop: 4 }}>
       <Field
-        label={`New folder in ${place.name}`}
+        label="New folder"
+        hint={`Inside ${place.name}`}
         value={name}
         onChangeText={(t) => {
           setName(t);
@@ -476,25 +497,29 @@ function NewFolder({ place, onCreated }: { place: Place; onCreated: (f: Folder) 
         testID="new-folder-name"
       />
       <View style={{ flexDirection: 'row', gap: 8 }}>
-        <Button
-          label="Cancel"
-          variant="outline"
-          size="sm"
-          disabled={busy}
-          onPress={() => {
-            setEditing(false);
-            setName('');
-            setError(null);
-          }}
-        />
-        <Button
-          label={busy ? 'Creating…' : 'Create'}
-          size="sm"
-          loading={busy}
-          disabled={!name.trim()}
-          testID="new-folder-create"
-          onPress={() => void create()}
-        />
+        <View style={{ flex: 1 }}>
+          <Button
+            label="Cancel"
+            variant="outline"
+            size="lg"
+            full
+            disabled={busy}
+            onPress={onCancel}
+            style={{ borderRadius: radius.full }}
+          />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Button
+            label={busy ? 'Creating…' : 'Create'}
+            size="lg"
+            full
+            loading={busy}
+            disabled={!name.trim()}
+            testID="new-folder-create"
+            onPress={() => void create()}
+            style={{ borderRadius: radius.full }}
+          />
+        </View>
       </View>
     </Animated.View>
   );

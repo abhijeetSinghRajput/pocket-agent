@@ -84,7 +84,15 @@ export function FoldBox({
   return (
     <View>
       <View style={folded ? { maxHeight: height, overflow: 'hidden' } : undefined}>
-        <View onLayout={(e) => setFull(e.nativeEvent.layout.height)}>{children}</View>
+        {/* Measured only while shown whole: folded, it is cut to `height`, and measuring that would unfold it
+            again (it flickered between the two). */}
+        <View
+          onLayout={(e) => {
+            if (!folded) setFull(e.nativeEvent.layout.height);
+          }}
+        >
+          {children}
+        </View>
         {folded && (
           <LinearGradient
             pointerEvents="none"

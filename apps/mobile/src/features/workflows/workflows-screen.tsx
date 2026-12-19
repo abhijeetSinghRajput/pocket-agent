@@ -111,7 +111,9 @@ function WorkflowCard({
   ].filter(Boolean);
   const next = !w.enabled ? 'Turned off' : w.nextRunAt ? sentenceCase(timeAgo(w.nextRunAt)) : 'Not scheduled';
   return (
-    <Animated.View entering={enter.rise(index)} layout={layout}>
+    // No entering of its own: it is inside a section that rises (nested entering animations can stay
+    // invisible on Android).
+    <Animated.View layout={layout}>
       <Press
         accessibilityRole="button"
         accessibilityLabel={`${w.name}, ${state.label}`}
@@ -173,7 +175,9 @@ function DraftCard({ draft, index }: { draft: WorkflowDraftView; index: number }
   const { c } = useTheme();
   const router = useRouter();
   return (
-    <Animated.View entering={enter.rise(index)} layout={layout}>
+    // No entering of its own: it is inside a section that rises (nested entering animations can stay
+    // invisible on Android).
+    <Animated.View layout={layout}>
       <Press
         accessibilityRole="button"
         accessibilityLabel={`Draft: ${draftName(draft)}`}

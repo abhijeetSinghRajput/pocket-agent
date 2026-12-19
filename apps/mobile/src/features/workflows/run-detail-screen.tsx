@@ -68,7 +68,9 @@ function StepCard({
 }) {
   const failure = failureText(s.failureCode);
   return (
-    <Animated.View entering={enter.rise(index)} layout={layout}>
+    // No entering of its own: it is inside a section that rises (nested entering animations can stay
+    // invisible on Android).
+    <Animated.View layout={layout}>
       <RowCard first={first} last={last} testID="workflow-step">
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <T variant="bodyMedium" numberOfLines={1} style={{ flex: 1 }}>

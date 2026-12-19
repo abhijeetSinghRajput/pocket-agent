@@ -4,7 +4,7 @@ import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { ScrollView, useWindowDimensions, View } from 'react-native';
 import Animated from 'react-native-reanimated';
-import { enter, layout } from '@/lib/motion';
+import { layout } from '@/lib/motion';
 import { Badge, Button, T } from '@/ui/core';
 import { Segmented } from '@/ui/form';
 import { Sheet } from '@/ui/sheet';
@@ -73,7 +73,9 @@ export function DraftCard({
   const key = (a: DraftAction) => `${a}:${draft.draftId}`;
   const working = busy !== null;
   return (
-    <Animated.View entering={enter.rise(index)} layout={layout}>
+    // No entering of its own: it is inside a section that rises (nested entering animations can stay
+    // invisible on Android).
+    <Animated.View layout={layout}>
       <RowCard first={first} last={last} testID="workflow-draft">
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <T variant="bodyMedium" numberOfLines={1} style={{ flex: 1 }}>

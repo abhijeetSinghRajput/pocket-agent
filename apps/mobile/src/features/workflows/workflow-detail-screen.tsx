@@ -89,7 +89,9 @@ function RevisionCard({
   const working = busy !== null;
   const offers = can.approve || can.reject || can.discard || can.restore;
   return (
-    <Animated.View entering={enter.rise(index)} layout={layout}>
+    // No entering of its own: it is inside a section that rises (nested entering animations can stay
+    // invisible on Android).
+    <Animated.View layout={layout}>
       <RowCard accent={eligible} first={first} last={last} testID={`revision-${r.rev}`}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <T variant="bodyMedium" style={{ flex: 1 }}>

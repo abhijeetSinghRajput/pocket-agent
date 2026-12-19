@@ -5,7 +5,9 @@ import { useState } from 'react';
 import { ScrollView, useWindowDimensions, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { layout } from '@/lib/motion';
-import { Badge, Button, T } from '@/ui/core';
+import { Button, T, toneColor, type Tone } from '@/ui/core';
+import { useTheme } from '@/lib/theme';
+import { Check, Clock, LoaderCircle, TriangleAlert, X, type LucideIcon } from 'lucide-react-native';
 import { Segmented } from '@/ui/form';
 import { Sheet } from '@/ui/sheet';
 import { draftName, draftTone, JsonBlock, RowCard, stamp } from './parts';
@@ -77,21 +79,18 @@ export function DraftCard({
     // invisible on Android).
     <Animated.View layout={layout}>
       <RowCard first={first} last={last} testID="workflow-draft">
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <T variant="bodyMedium" numberOfLines={1} style={{ flex: 1 }}>
-            {draftName(draft)}
-          </T>
-        </View>
-        <Badge label={draftStatusText(draft, revisions)} tone={draftTone(s)} dot pulse={s === 'claimed'} />
-        <T variant="caption" tone="muted">
-          {draft.baseRev ? `Edit of revision ${draft.baseRev}` : 'New workflow'} · saved{' '}
+        <T variant="bodyMedium" numberOfLines={1} style={{ fontSize: 17 }}>
+          {draftName(draft)}
+        </T>
+        <DraftStatusLine
+          text={draftStatusText(draft, revisions)}
+          tone={draftTone(s)}
+          busy={s === 'claimed'}
+        />
+        <T variant="small" tone="muted">
+          {draft.baseRev ? `Edited from revision ${draft.baseRev}` : 'New workflow'} · Saved{' '}
           {stamp(draft.submittedAt)}
         </T>
-        {s === 'accepted' && draft.result?.rev && (
-          <T variant="small" tone="muted">
-            Became revision {draft.result.rev}.
-          </T>
-        )}
         {s === 'conflict' && (
           <T variant="small">
             Based on revision {draft.baseRev ?? '?'}; revision {draft.result?.currentRev ?? '?'} now exists.
@@ -165,6 +164,48 @@ export function DraftCard({
         }}
       />
     </Animated.View>
+  );
+}
+
+const STATUS_ICON: Partial<Record<Tone, LucideIcon>> = {
+  success: Check,
+  danger: X,
+  warning: TriangleAlert,
+  primary: Clock,
+};
+
+/**
+ * A draft's status as one line: an icon and the status word in its colour, then what it means in
+ * muted words ("✓ Accepted · Revision 3 active").
+ */
+function DraftStatusLine({ text, tone, busy }: { text: string; tone: Tone; busy: boolean }) {
+  const { c } = useTheme();
+  const cut = text.indexOf(': ');
+  const word = cut < 0 ? text : text.slice(0, cut);
+  const rest =
+    cut < 0
+      ? null
+      : text
+          .slice(cut + 2)
+          .replace(' approved and active', ' active')
+          .replace(/^./, (x) => x.toUpperCase());
+  const Icon = busy ? LoaderCircle : STATUS_ICON[tone];
+  return (
+    <View
+      accessible
+      accessibilityLabel={text}
+      style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}
+    >
+      {Icon && <Icon size={17} color={toneColor(c, tone)} strokeWidth={2.6} />}
+      <T variant="bodyMedium" tone={tone}>
+        {word}
+      </T>
+      {rest && (
+        <T variant="body" tone="muted" style={{ flexShrink: 1 }}>
+          · {rest}
+        </T>
+      )}
+    </View>
   );
 }
 

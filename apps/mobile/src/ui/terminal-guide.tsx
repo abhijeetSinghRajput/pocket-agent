@@ -19,7 +19,7 @@ const AFTER_COMMAND_MS = 420;
 const AFTER_OUTPUT_MS = 520;
 
 /** A terminal is one dark surface in both themes (as on the web): its own small palette. */
-const TERM = {
+export const TERM = {
   bg: '#17171a',
   text: '#f1f1f3',
   dim: 'rgba(255, 255, 255, 0.6)',

@@ -686,9 +686,11 @@ describe('Client ID Metadata Document when registration is refused (Vercel, 2026
     expect(url.searchParams.get('client_id')).toBe(METADATA);
     expect(url.searchParams.get('redirect_uri')).toBe(CB);
     expect((await vault.getRegistration('https://auth.example.com'))?.clientId).toBe(METADATA);
-    const before = n.calls.length;
+    // Kept: the next sign-in registers nothing (it only reads the server's metadata for its scopes).
+    const registers = () => n.calls.filter((c) => c.url.endsWith('/register')).length;
+    const before = registers();
     await codes.start('vercel', CODE, { state, pendingRequestId: randomUUID(), redirectUri: CB });
-    expect(n.calls.length).toBe(before);
+    expect(registers()).toBe(before);
   });
 
   it('a server without CIMD still says it refused, and nothing is stored', async () => {
@@ -709,10 +711,36 @@ describe('Client ID Metadata Document when registration is refused (Vercel, 2026
   });
 });
 
+describe('code flow scopes', () => {
+  const meta = (scopes: string[], grants?: string[]) =>
+    fakeNet({
+      'https://auth.example.com/.well-known/oauth-authorization-server': () =>
+        Response.json({
+          issuer: 'https://auth.example.com',
+          scopes_supported: scopes,
+          ...(grants ? { grant_types_supported: grants } : {}),
+        }),
+    });
+  it('adds offline_access when the server offers it, so a refresh token is issued (Vercel, Firecrawl)', async () => {
+    const vault = Vault.inHome(await home(), testProtector);
+    const offered = new CodeSignIns(vault, meta(['openid', 'offline_access']).fetch);
+    expect(await offered.scopesFor({ ...CODE, scopes: ['openid'] })).toEqual(['openid', 'offline_access']);
+    const notOffered = new CodeSignIns(vault, meta(['openid']).fetch);
+    expect(await notOffered.scopesFor({ ...CODE, scopes: ['openid'] })).toEqual(['openid']);
+    const noRefresh = new CodeSignIns(
+      vault,
+      meta(['openid', 'offline_access'], ['authorization_code']).fetch,
+    );
+    expect(await noRefresh.scopesFor({ ...CODE, scopes: ['openid'] })).toEqual(['openid']);
+    // An empty request keeps the server's default set.
+    expect(await offered.scopesFor({ ...CODE, scopes: [] })).toEqual([]);
+  });
+});
+
 // ---------------------------------------------------------------- refresh, revocation, storage
 
 describe('tokens: refresh and revocation (plan §7)', () => {
-  async function setup(tokens: Record<string, unknown>, answer: () => Response) {
+  async function setup(tokens: Record<string, unknown>, answer: () => Response | Promise<Response>) {
     const vault = Vault.inHome(await home(), testProtector);
     await vault.setOAuthTokens('github', {
       clientId: 'Ov23liGmlD0bNsXESjNp',
@@ -774,6 +802,45 @@ describe('tokens: refresh and revocation (plan §7)', () => {
     );
     await expect(e.src.accessToken()).rejects.toThrow(/expired/);
     expect(e.refreshes()).toBe(0);
+  });
+
+  it('two token sources of one integration share one refresh (a rotating refresh token is spent once)', async () => {
+    const s = await setup({ expiresAt: 10_000_000, refreshToken: 'r1' }, () =>
+      Response.json({ access_token: 'new', refresh_token: 'r2', expires_in: 28800 }),
+    );
+    const other = new OAuthTokenSource(s.vault, 'github', GH, s.net.fetch, () => 10_000_000);
+    const all = await Promise.all([s.src.accessToken(), other.accessToken()]);
+    expect(all).toEqual(['new', 'new']);
+    expect(s.refreshes()).toBe(1);
+  });
+
+  it('refused because another process already rotated the refresh token: uses what it saved, stays signed in', async () => {
+    const other: { vault?: Vault } = {};
+    const s = await setup({ expiresAt: 10_000_000, refreshToken: 'r1' }, async () => {
+      await other.vault!.setOAuthTokens('github', {
+        accessToken: 'theirs',
+        refreshToken: 'r9',
+        expiresAt: 10_000_000 + 3_600_000,
+        clientId: 'Ov23liGmlD0bNsXESjNp',
+        obtainedAt: 'x',
+      });
+      return Response.json({ error: 'invalid_grant' }, { status: 400 });
+    });
+    other.vault = s.vault;
+    expect(await s.src.accessToken()).toBe('theirs');
+    expect(s.src.lostSignIn).toBe(false);
+  });
+
+  it('a busy or failing token endpoint does not sign the PC out', async () => {
+    for (const answer of [
+      () => new Response('down', { status: 503 }),
+      () => Response.json({ error: 'temporarily_unavailable' }, { status: 400 }),
+    ]) {
+      const s = await setup({ expiresAt: 10_000_000, refreshToken: 'r1' }, answer);
+      await expect(s.src.accessToken()).rejects.toThrow(/could not refresh/);
+      expect(s.src.lostSignIn).toBe(false);
+      expect((await s.vault.getOAuthTokens('github'))?.refreshToken).toBe('r1');
+    }
   });
 
   it('revocation: RFC 7009 when offered; GitHub (none offered) → false, caller deletes locally', async () => {

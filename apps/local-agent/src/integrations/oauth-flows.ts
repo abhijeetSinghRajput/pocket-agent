@@ -414,6 +414,24 @@ export class CodeSignIns {
     return j['client_id'];
   }
 
+  /**
+   * The scopes to ask for: the integration's, plus `offline_access` when the authorization server lists it and
+   * can refresh. Without it some servers (Vercel, Firecrawl) issue no refresh token, so the PC was signed out
+   * as soon as the access token expired. Only added to a non-empty request (an empty one gets the server's
+   * default set, which `offline_access` alone could narrow).
+   */
+  async scopesFor(settings: OAuthSettings): Promise<string[]> {
+    const scopes = settings.scopes;
+    if (!scopes.length || scopes.includes('offline_access')) return scopes;
+    const meta = await discoverAuthorizationServer(this.fetchFn, settings.issuer).catch(() => null);
+    const listed = meta?.['scopes_supported'];
+    const grants = meta?.['grant_types_supported'];
+    const refreshes = !Array.isArray(grants) || grants.includes('refresh_token');
+    return Array.isArray(listed) && listed.includes('offline_access') && refreshes
+      ? [...scopes, 'offline_access']
+      : scopes;
+  }
+
   async start(
     integrationId: string,
     settings: OAuthSettings,
@@ -432,7 +450,8 @@ export class CodeSignIns {
     url.searchParams.set('code_challenge', b64url(createHash('sha256').update(verifier).digest()));
     url.searchParams.set('code_challenge_method', 'S256');
     if (settings.resource) url.searchParams.set('resource', settings.resource);
-    if (settings.scopes.length) url.searchParams.set('scope', settings.scopes.join(' '));
+    const scopes = await this.scopesFor(settings);
+    if (scopes.length) url.searchParams.set('scope', scopes.join(' '));
     this.pending.set(integrationId, { verifier, clientId, createdAt: this.now(), ...given });
     return url.toString();
   }
@@ -495,8 +514,21 @@ export class CodeSignIns {
  * callers share it), the rotated refresh token saved atomically with the new access token. A refused refresh
  * means the user must sign in again (NeedsAuthError); it is not retried in a loop.
  */
+/**
+ * Refreshes in flight, by integration: shared by every token source of this process (the gateway's, an account
+ * check's), so a rotating refresh token is never spent twice at once (the second use would sign the PC out).
+ */
+const inflight = new Map<string, Promise<string>>();
+
+/** Token endpoint errors that mean the sign-in itself is gone (RFC 6749 §5.2); anything else may pass. */
+const SIGNED_OUT_ERRORS = new Set([
+  'invalid_grant',
+  'bad_refresh_token',
+  'invalid_token',
+  'unauthorized_client',
+]);
+
 export class OAuthTokenSource {
-  private refreshing: Promise<string> | null = null;
   lostSignIn = false;
 
   constructor(
@@ -521,16 +553,26 @@ export class OAuthTokenSource {
   }
 
   refresh(): Promise<string> {
-    this.refreshing ??= this.doRefresh().finally(() => {
-      this.refreshing = null;
-    });
-    return this.refreshing;
+    let p = inflight.get(this.id);
+    if (!p) {
+      p = this.doRefresh().finally(() => inflight.delete(this.id));
+      inflight.set(this.id, p);
+    }
+    return p.then(
+      (token) => {
+        this.lostSignIn = false;
+        return token;
+      },
+      (err: unknown) => {
+        if (err instanceof NeedsAuthError) this.lostSignIn = true;
+        throw err;
+      },
+    );
   }
 
-  private async doRefresh(): Promise<string> {
+  private async doRefresh(retried = false): Promise<string> {
     const t = await this.vault.getOAuthTokens(this.id);
     if (!t?.refreshToken || (t.refreshExpiresAt && t.refreshExpiresAt <= this.now())) {
-      this.lostSignIn = true;
       throw new NeedsAuthError('the sign-in expired');
     }
     const auth = clientAuth(await this.vault.getRegistration(this.settings.issuer), t.clientId);
@@ -546,18 +588,24 @@ export class OAuthTokenSource {
       },
       auth.headers,
     );
-    if (
-      json['error'] === 'invalid_grant' ||
-      json['error'] === 'bad_refresh_token' ||
-      status === 400 ||
-      status === 401
-    ) {
-      this.lostSignIn = true;
+    const error = typeof json['error'] === 'string' ? json['error'] : null;
+    const refused = status === 401 || (error ? SIGNED_OUT_ERRORS.has(error) : status === 400);
+    if (refused) {
+      // Another process (or an older copy of this one) may have refreshed meanwhile, rotating the refresh token
+      // we sent: use what it saved instead of signing out.
+      const now = await this.vault.getOAuthTokens(this.id);
+      if (now?.refreshToken && now.refreshToken !== t.refreshToken) {
+        if (!now.expiresAt || now.expiresAt - REFRESH_MARGIN_MS > this.now()) return now.accessToken;
+        if (!retried) return this.doRefresh(true);
+      }
       throw new NeedsAuthError('the service signed this PC out');
+    }
+    if (status !== 200) {
+      // A busy or failing server (429, 5xx, a 400 such as temporarily_unavailable): the sign-in is still good.
+      throw new Error(`the service could not refresh the sign-in (${error ?? `HTTP ${status}`})`);
     }
     const next = tokensFrom(json, t.clientId, this.now(), t);
     await this.vault.setOAuthTokens(this.id, next);
-    this.lostSignIn = false;
     return next.accessToken;
   }
 }

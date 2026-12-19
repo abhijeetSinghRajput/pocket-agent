@@ -71,14 +71,17 @@ export function UpdateRequired() {
 
 // ───────────── The example being typed ─────────────
 
-/** The example, in pieces: words, and the apps' logos just before their names. */
-const PIECES: ({ text: string } | { app: string })[] = [
+/**
+ * The example, in pieces: words, and the apps' logos just before their names. The logos are the
+ * MCP connectors' own, built into the app (matched by template or address, no download).
+ */
+const PIECES: ({ text: string } | { app: { template?: string; url?: string } })[] = [
   { text: 'Every day at 9:00 AM, read my ' },
-  { app: 'Gmail' },
+  { app: { template: 'gmail' } },
   { text: ' emails, apply a label, add important dates to ' },
-  { app: 'Google Calendar' },
+  { app: { template: 'google_calendar' } },
   { text: ' Calendar, and create a summary note in ' },
-  { app: 'Notion' },
+  { app: { url: 'https://mcp.notion.com/mcp' } },
   { text: ' Notion.' },
 ];
 /** A logo counts as one typed character. */
@@ -148,7 +151,7 @@ function DemoComposer() {
       return (
         // A logo sits in the line, like a word.
         <View key={i} style={{ width: 22, height: 18, paddingHorizontal: 2, transform: [{ translateY: 3 }] }}>
-          <ConnectorIcon integration={{}} alias={p.app} size={18} />
+          <ConnectorIcon integration={p.app} size={18} />
         </View>
       );
     return <Fragment key={i}>{p.text.slice(0, room)}</Fragment>;

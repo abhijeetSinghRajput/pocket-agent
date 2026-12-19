@@ -12,7 +12,7 @@ import {
   ChevronRight,
   Folder as FolderIcon,
   FolderOpen,
-  FolderPlus,
+  Plus,
   History,
   Info,
 } from 'lucide-react-native';
@@ -28,6 +28,9 @@ import { Field } from '@/ui/form';
 import { EmptyState, Notice, Skeleton } from '@/ui/feedback';
 import { Sheet } from '@/ui/sheet';
 import { TerminalGuide } from '@/ui/terminal-guide';
+
+/** The corners where the pill's two buttons meet (their outer ends are fully round). */
+const INNER = 8;
 
 type Folder = { name: string; path: string };
 /** A folder being browsed, on one PC. */
@@ -322,8 +325,9 @@ export function NewChatSheet({
               )}
             </View>
             {here && (
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 }}>
-                {/* New folder: a round button beside Open in chat, like the chat's action pills. */}
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, marginTop: 8 }}>
+                {/* New folder and Open in chat as one pill, like the chat's action buttons: round at its two
+                    ends, barely round where they meet. */}
                 <Press
                   accessibilityRole="button"
                   accessibilityLabel={`New folder in ${here.name}`}
@@ -333,13 +337,22 @@ export function NewChatSheet({
                   style={{
                     width: 64,
                     height: 52,
-                    borderRadius: radius.full,
+                    borderTopLeftRadius: radius.full,
+                    borderBottomLeftRadius: radius.full,
+                    borderTopRightRadius: INNER,
+                    borderBottomRightRadius: INNER,
                     backgroundColor: c.secondary,
                     alignItems: 'center',
                     justifyContent: 'center',
                   }}
                 >
-                  <FolderPlus size={22} color={c.secondaryForeground} strokeWidth={2} />
+                  {/* The drawer's own yellow folder, with a plus on it. */}
+                  <View style={{ alignItems: 'center', justifyContent: 'center' }}>
+                    <FolderIcon size={30} color={c.warning} fill={c.warning} strokeWidth={1.2} />
+                    <View style={{ position: 'absolute', top: 9 }}>
+                      <Plus size={14} color={c.popover} strokeWidth={3.2} />
+                    </View>
+                  </View>
                 </Press>
                 <View style={{ flex: 1 }}>
                   <Button
@@ -347,7 +360,12 @@ export function NewChatSheet({
                     size="lg"
                     full
                     onPress={() => openInChat(here)}
-                    style={{ borderRadius: radius.full }}
+                    style={{
+                      borderTopRightRadius: radius.full,
+                      borderBottomRightRadius: radius.full,
+                      borderTopLeftRadius: INNER,
+                      borderBottomLeftRadius: INNER,
+                    }}
                     testID="open-in-chat"
                   />
                 </View>

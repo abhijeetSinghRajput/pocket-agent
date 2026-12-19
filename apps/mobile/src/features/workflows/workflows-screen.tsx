@@ -123,22 +123,21 @@ function WorkflowCard({
       >
         <Card style={{ padding: 16, gap: 12 }}>
           <View style={{ gap: 6 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-              <T variant="bodyMedium" numberOfLines={1} style={{ flex: 1, fontSize: 17 }}>
-                {w.name}
+            {/* The name gets the whole first line; its state sits at the end of the second. */}
+            <T variant="bodyMedium" numberOfLines={1} style={{ fontSize: 17 }}>
+              {w.name}
+            </T>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              {w.agentId && <AgentLogo provider={w.agentId as ProviderId} size={16} />}
+              <T variant="small" tone="muted" numberOfLines={1} style={{ flex: 1 }}>
+                {meta.join(' · ')}
               </T>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginLeft: 6 }}>
                 <Dot color={toneColor(c, state.tone)} size={7} />
                 <T variant="smallMedium" tone={state.tone}>
                   {state.label}
                 </T>
               </View>
-            </View>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              {w.agentId && <AgentLogo provider={w.agentId as ProviderId} size={16} />}
-              <T variant="small" tone="muted" numberOfLines={1} style={{ flexShrink: 1 }}>
-                {meta.join(' · ')}
-              </T>
             </View>
           </View>
           <Divider />

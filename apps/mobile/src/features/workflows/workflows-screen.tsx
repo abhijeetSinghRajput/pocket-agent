@@ -19,7 +19,8 @@ import { enter, exit, layout } from '@/lib/motion';
 import { useTheme } from '@/lib/theme';
 import { useDevices } from '@/lib/data';
 import { useDrafts, useWorkflows } from '@/lib/workflows';
-import { Badge, Button, Card, CountBubble, Divider, IconButton, Press, T } from '@/ui/core';
+import { Badge, Button, CountBubble, IconButton, Press, T } from '@/ui/core';
+import { GROUP_GAP, GroupTile } from '@/ui/group-tile';
 import { EmptyState, Notice, Skeleton } from '@/ui/feedback';
 import { NavBar } from '@/ui/screen';
 import { AgentLogo } from '../sessions/badges';
@@ -139,33 +140,39 @@ function PcGroup({
   const pc = useDevices().state.data?.find((d) => d.id === device.deviceId);
   const place = online && pc?.projects[0] ? pc.projects[0] : null;
   const empty = !workflows.length && !standalone.length;
+  const rows = workflows.length + standalone.length;
   return (
     <Animated.View entering={enter.rise(index)} layout={layout} style={{ gap: 10 }} testID="workflow-pc">
       <FreshnessBanner device={device} name={device.name} />
       {(!empty || device.removed) && (
-        <Card style={{ overflow: 'hidden' }}>
+        // A grouped list, as on the MCP page: each row its own tile, round at the group's two ends.
+        <View style={{ gap: GROUP_GAP }}>
           {workflows.map((w, i) => (
-            <View key={w.workflowId}>
-              {i > 0 && <Divider inset={14} />}
+            <GroupTile key={w.workflowId} first={i === 0} last={i === rows - 1}>
               <WorkflowRow
                 workflow={w}
                 online={online}
                 drafts={drafts.filter((d) => d.workflowId === w.workflowId).length}
               />
-            </View>
+            </GroupTile>
           ))}
           {standalone.map((d, i) => (
-            <View key={d.draftId}>
-              {(i > 0 || workflows.length > 0) && <Divider inset={14} />}
+            <GroupTile
+              key={d.draftId}
+              first={workflows.length + i === 0}
+              last={workflows.length + i === rows - 1}
+            >
               <DraftRow draft={d} />
-            </View>
+            </GroupTile>
           ))}
           {empty && (
-            <T variant="small" tone="muted" style={{ padding: 14 }}>
-              No workflows on this PC.
-            </T>
+            <GroupTile first last>
+              <T variant="small" tone="muted" style={{ padding: 14 }}>
+                No workflows on this PC.
+              </T>
+            </GroupTile>
           )}
-        </Card>
+        </View>
       )}
       {empty && !device.removed && (
         <T variant="small" tone="muted" style={{ paddingHorizontal: 4 }}>

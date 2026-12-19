@@ -12,7 +12,8 @@ import { apiRequest } from '@/lib/api';
 import { useDevices } from '@/lib/data';
 import { enter, exit, layout } from '@/lib/motion';
 import { radius, useTheme } from '@/lib/theme';
-import { Button, Card, Divider, IconTile, Press, T, buzz, thud } from '@/ui/core';
+import { Button, Card, IconTile, Press, T, buzz, thud } from '@/ui/core';
+import { GROUP_GAP, GroupTile } from '@/ui/group-tile';
 import { EmptyState, Notice, Skeleton } from '@/ui/feedback';
 import { Field } from '@/ui/form';
 import { Screen } from '@/ui/screen';
@@ -48,126 +49,133 @@ function DeviceRow({
       accessibilityLabel={`${device.name}, ${device.status}`}
       style={{ opacity: revoked ? 0.6 : 1 }}
     >
-      <Card style={{ overflow: 'hidden' }}>
-        <Press
-          accessibilityRole="button"
-          accessibilityLabel={device.name}
-          accessibilityHint={revoked ? undefined : 'Long-press to rename'}
-          accessibilityActions={revoked ? undefined : [{ name: 'longpress', label: 'Rename' }]}
-          onAccessibilityAction={() => onRename(device)}
-          disabled={revoked}
-          onLongPress={() => {
-            thud();
-            onRename(device);
-          }}
-          delayLongPress={350}
-          haptic={false}
-          scale={0.98}
-          testID="device-card"
-          style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }}
-        >
-          <IconTile icon={Icon} tone="muted" />
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <T variant="bodyMedium" numberOfLines={1}>
-              {device.name}
-            </T>
-            <T variant="small" tone="muted" numberOfLines={1}>
-              {label} · Agent {device.agentVersion}
-            </T>
-          </View>
-          <View style={{ alignItems: 'flex-end', gap: 4, flexShrink: 0 }}>
-            <DeviceStatusBadge status={device.status} />
-            <T variant="caption" tone="muted">
-              {seen}
-            </T>
-          </View>
-        </Press>
+      {/* A grouped list, as on the MCP page: each part its own tile, round at the group's two ends. */}
+      <View style={{ gap: GROUP_GAP }}>
+        <GroupTile first last={revoked}>
+          <Press
+            accessibilityRole="button"
+            accessibilityLabel={device.name}
+            accessibilityHint={revoked ? undefined : 'Long-press to rename'}
+            accessibilityActions={revoked ? undefined : [{ name: 'longpress', label: 'Rename' }]}
+            onAccessibilityAction={() => onRename(device)}
+            disabled={revoked}
+            onLongPress={() => {
+              thud();
+              onRename(device);
+            }}
+            delayLongPress={350}
+            haptic={false}
+            scale={0.98}
+            testID="device-card"
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }}
+          >
+            <IconTile icon={Icon} tone="muted" />
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <T variant="bodyMedium" numberOfLines={1}>
+                {device.name}
+              </T>
+              <T variant="small" tone="muted" numberOfLines={1}>
+                {label} · Agent {device.agentVersion}
+              </T>
+            </View>
+            <View style={{ alignItems: 'flex-end', gap: 4, flexShrink: 0 }}>
+              <DeviceStatusBadge status={device.status} />
+              <T variant="caption" tone="muted">
+                {seen}
+              </T>
+            </View>
+          </Press>
+        </GroupTile>
         {!revoked && (
           <>
-            <Divider />
-            <View style={{ paddingHorizontal: 16, paddingVertical: 12 }}>
-              {/* Remounts when the server value changes (e.g. switched from the PC). */}
-              <AwayMode key={String(device.awayMode)} device={device} />
-            </View>
-            <Divider />
-            <Press
-              accessibilityRole="button"
-              accessibilityLabel={`MCP of ${device.name}`}
-              testID="device-integrations"
-              scale={0.98}
-              onPress={() =>
-                router.push({ pathname: '/devices/[id]/integrations', params: { id: device.id } })
-              }
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 10,
-                paddingHorizontal: 16,
-                paddingVertical: 12,
-              }}
-            >
-              <Plug size={18} color={c.mutedForeground} />
-              <T variant="body" style={{ flex: 1 }}>
-                MCP
-              </T>
-              <ChevronRight size={18} color={c.mutedForeground} />
-            </Press>
-            <Divider />
-            <Press
-              accessibilityRole="button"
-              accessibilityLabel={`Workflows of ${device.name}`}
-              testID="device-workflows"
-              scale={0.98}
-              onPress={() => router.push({ pathname: '/workflows', params: { deviceId: device.id } })}
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 10,
-                paddingHorizontal: 16,
-                paddingVertical: 12,
-              }}
-            >
-              <Workflow size={18} color={c.mutedForeground} />
-              <T variant="body" style={{ flex: 1 }}>
-                Workflows
-              </T>
-              <ChevronRight size={18} color={c.mutedForeground} />
-            </Press>
-            <Divider />
-            <View
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 12,
-                paddingLeft: 16,
-                paddingRight: 8,
-                paddingVertical: 6,
-              }}
-            >
-              <T variant="caption" tone="muted">
-                Paired {formatDate(device.createdAt)}
-              </T>
+            <GroupTile first={false} last={false}>
+              <View style={{ paddingHorizontal: 16, paddingVertical: 12 }}>
+                {/* Remounts when the server value changes (e.g. switched from the PC). */}
+                <AwayMode key={String(device.awayMode)} device={device} />
+              </View>
+            </GroupTile>
+            <GroupTile first={false} last={false}>
               <Press
                 accessibilityRole="button"
-                accessibilityLabel={`Revoke ${device.name}`}
-                onPress={() => onRevoke(device)}
-                scale={0.94}
+                accessibilityLabel={`MCP of ${device.name}`}
+                testID="device-integrations"
+                scale={0.98}
+                onPress={() =>
+                  router.push({ pathname: '/devices/[id]/integrations', params: { id: device.id } })
+                }
                 style={{
-                  height: 36,
-                  paddingHorizontal: 12,
-                  borderRadius: radius.md,
-                  justifyContent: 'center',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 10,
+                  paddingHorizontal: 16,
+                  paddingVertical: 12,
                 }}
               >
-                <T variant="smallMedium" style={{ color: c.destructive }}>
-                  Revoke
+                <Plug size={18} color={c.mutedForeground} />
+                <T variant="body" style={{ flex: 1 }}>
+                  MCP
                 </T>
+                <ChevronRight size={18} color={c.mutedForeground} />
               </Press>
-            </View>
+            </GroupTile>
+            <GroupTile first={false} last={false}>
+              <Press
+                accessibilityRole="button"
+                accessibilityLabel={`Workflows of ${device.name}`}
+                testID="device-workflows"
+                scale={0.98}
+                onPress={() => router.push({ pathname: '/workflows', params: { deviceId: device.id } })}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 10,
+                  paddingHorizontal: 16,
+                  paddingVertical: 12,
+                }}
+              >
+                <Workflow size={18} color={c.mutedForeground} />
+                <T variant="body" style={{ flex: 1 }}>
+                  Workflows
+                </T>
+                <ChevronRight size={18} color={c.mutedForeground} />
+              </Press>
+            </GroupTile>
+            <GroupTile first={false} last>
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 12,
+                  paddingLeft: 16,
+                  paddingRight: 8,
+                  paddingVertical: 6,
+                }}
+              >
+                <T variant="caption" tone="muted">
+                  Paired {formatDate(device.createdAt)}
+                </T>
+                <Press
+                  accessibilityRole="button"
+                  accessibilityLabel={`Revoke ${device.name}`}
+                  onPress={() => onRevoke(device)}
+                  scale={0.94}
+                  style={{
+                    height: 36,
+                    paddingHorizontal: 12,
+                    borderRadius: radius.md,
+                    justifyContent: 'center',
+                  }}
+                >
+                  <T variant="smallMedium" style={{ color: c.destructive }}>
+                    Revoke
+                  </T>
+                </Press>
+              </View>
+            </GroupTile>
           </>
         )}
-      </Card>
+      </View>
     </Animated.View>
   );
 }
@@ -344,7 +352,6 @@ export function DevicesScreen() {
   return (
     <Screen
       title="Devices"
-      subtitle="Computers running the Pocket Agent Local Agent."
       actions={
         <Button
           label="Add device"
@@ -386,7 +393,7 @@ export function DevicesScreen() {
       )}
 
       {state.status === 'ready' && sorted.length > 0 && (
-        <View accessibilityLabel="Devices" style={{ gap: 12 }}>
+        <View accessibilityLabel="Devices" style={{ gap: 20 }}>
           {sorted.map((d, i) => (
             <DeviceRow key={d.id} device={d} index={i} onRevoke={setRevoking} onRename={setRenaming} />
           ))}

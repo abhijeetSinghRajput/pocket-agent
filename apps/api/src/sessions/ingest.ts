@@ -23,6 +23,7 @@ type SessionEvent = Exclude<
       | 'command.ack'
       | 'approval.decision.ack'
       | 'folder.listed'
+      | 'folder.created'
       | 'agents.read.result'
       | 'command.withdrawn'
       | 'integrations.snapshot'

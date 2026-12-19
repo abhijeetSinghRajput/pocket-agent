@@ -1,5 +1,10 @@
 import { recentWorkspaces } from '@pocket-agent/core';
-import { FolderListResponse, type DeviceDto } from '@pocket-agent/protocol';
+import {
+  FolderCreateResponse,
+  FolderListResponse,
+  folderNameProblem,
+  type DeviceDto,
+} from '@pocket-agent/protocol';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import {
@@ -7,6 +12,7 @@ import {
   ChevronRight,
   Folder as FolderIcon,
   FolderOpen,
+  FolderPlus,
   History,
   Info,
 } from 'lucide-react-native';
@@ -17,7 +23,8 @@ import { apiRequest } from '@/lib/api';
 import { useDevices, useSessions } from '@/lib/data';
 import { enter, exit } from '@/lib/motion';
 import { alpha, fonts, radius, useTheme } from '@/lib/theme';
-import { Button, IconButton, Press, T } from '@/ui/core';
+import { Button, buzz, IconButton, Press, T } from '@/ui/core';
+import { Field } from '@/ui/form';
 import { EmptyState, Notice, Skeleton } from '@/ui/feedback';
 import { Sheet } from '@/ui/sheet';
 import { TerminalGuide } from '@/ui/terminal-guide';
@@ -189,6 +196,25 @@ export function NewChatSheet({
             // Room under the last folder, so it can scroll clear of the fade.
             contentContainerStyle={{ paddingBottom: here ? 24 : 8 }}
           >
+            {here && (
+              <NewFolder
+                key={`new-${here.path}`}
+                place={here}
+                onCreated={(f) => {
+                  // The new folder joins the list it was made in, then opens (ready for Open in chat).
+                  const key = `${here.deviceId}|${here.path}`;
+                  const was = seen.current.get(key);
+                  if (was)
+                    seen.current.set(key, {
+                      ...was,
+                      folders: [...was.folders, f].sort((a, b) =>
+                        a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }),
+                      ),
+                    });
+                  into(here.deviceId, f);
+                }}
+              />
+            )}
             {here ? (
               listing.status === 'loading' ? (
                 <View style={{ gap: 10 }}>
@@ -372,6 +398,104 @@ export function FolderRow({
         </View>
         {chevron && <ChevronRight size={18} color={c.mutedForeground} strokeWidth={2} />}
       </Press>
+    </Animated.View>
+  );
+}
+
+/**
+ * "New folder" at the top of an opened folder: tap it, type a name, Create. The PC makes the folder
+ * inside the one shown (only where the phone may open folders), and it opens.
+ */
+function NewFolder({ place, onCreated }: { place: Place; onCreated: (f: Folder) => void }) {
+  const { c } = useTheme();
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  async function create() {
+    if (busy) return;
+    const problem = folderNameProblem(name);
+    if (problem) return setError(problem);
+    setBusy(true);
+    try {
+      const { folder } = await apiRequest(`/devices/${place.deviceId}/folders`, FolderCreateResponse, {
+        method: 'POST',
+        body: { path: place.path, name: name.trim() },
+      });
+      buzz(true);
+      onCreated(folder);
+    } catch (err) {
+      buzz(false);
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (!editing)
+    return (
+      <Press
+        accessibilityRole="button"
+        accessibilityLabel={`New folder in ${place.name}`}
+        onPress={() => setEditing(true)}
+        scale={0.985}
+        testID="new-folder"
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 14,
+          paddingVertical: 9,
+          paddingHorizontal: 4,
+          borderRadius: radius.md,
+        }}
+      >
+        <View style={{ width: 34, alignItems: 'center' }}>
+          <FolderPlus size={26} color={c.primary} strokeWidth={1.8} />
+        </View>
+        <T variant="bodyMedium" tone="primary">
+          New folder
+        </T>
+      </Press>
+    );
+  return (
+    <Animated.View entering={enter.fade} style={{ gap: 10, paddingVertical: 6, marginBottom: 6 }}>
+      <Field
+        label={`New folder in ${place.name}`}
+        value={name}
+        onChangeText={(t) => {
+          setName(t);
+          setError(null);
+        }}
+        error={error}
+        placeholder="Folder name"
+        autoFocus
+        autoCapitalize="none"
+        autoCorrect={false}
+        maxLength={255}
+        returnKeyType="done"
+        onSubmitEditing={() => void create()}
+        testID="new-folder-name"
+      />
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        <Button
+          label="Cancel"
+          variant="outline"
+          size="sm"
+          disabled={busy}
+          onPress={() => {
+            setEditing(false);
+            setName('');
+            setError(null);
+          }}
+        />
+        <Button
+          label={busy ? 'Creating…' : 'Create'}
+          size="sm"
+          loading={busy}
+          disabled={!name.trim()}
+          testID="new-folder-create"
+          onPress={() => void create()}
+        />
+      </View>
     </Animated.View>
   );
 }

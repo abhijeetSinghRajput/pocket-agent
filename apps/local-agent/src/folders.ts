@@ -1,5 +1,5 @@
-import { FOLDER_LIST_MAX } from '@pocket-agent/protocol';
-import { readdir } from 'node:fs/promises';
+import { FOLDER_LIST_MAX, folderNameProblem } from '@pocket-agent/protocol';
+import { mkdir, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { allowedFolder, isBlockedFolder, type FolderEnv } from './folder-access.js';
 import type { Policy } from './policy.js';
@@ -39,4 +39,35 @@ export async function listFolders(policy: Policy, folder: string, env?: FolderEn
     folders: names.slice(0, FOLDER_LIST_MAX).map((name) => ({ name, path: path.join(allowed.path, name) })),
     truncated: names.length > FOLDER_LIST_MAX,
   };
+}
+
+/**
+ * Makes a new, empty folder `name` directly inside `folder`, from the app's New chat drawer. Only inside a
+ * folder the phone may use (the same check as listing), only a plain name (no path, nothing hidden or that
+ * Windows refuses), never over something already there.
+ */
+export async function createFolder(
+  policy: Policy,
+  folder: string,
+  name: string,
+  env?: FolderEnv,
+): Promise<{ folder?: { name: string; path: string }; error?: string }> {
+  const clean = name.trim();
+  if (folderNameProblem(clean)) return { error: 'invalid_name' };
+  const allowed = await allowedFolder(policy, folder, env);
+  if (!allowed) return { error: 'project_not_allowed' };
+  const target = path.join(allowed.path, clean);
+  // A name that resolves elsewhere (it can't, after the check above) is refused all the same.
+  if (path.dirname(target) !== path.resolve(allowed.path)) return { error: 'invalid_name' };
+  if (policy.folderAccess === 'all' && isBlockedFolder(target, env)) return { error: 'project_not_allowed' };
+  try {
+    await mkdir(target);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return {
+      error:
+        code === 'EEXIST' ? 'folder_exists' : code === 'ENOENT' ? 'folder_not_found' : 'folder_not_created',
+    };
+  }
+  return { folder: { name: clean, path: target } };
 }

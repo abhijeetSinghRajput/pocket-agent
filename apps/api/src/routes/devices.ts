@@ -2,6 +2,9 @@ import {
   BackendToAgent,
   createEvent,
   FOLDERS_MIN_AGENT_VERSION,
+  FOLDER_CREATE_MIN_AGENT_VERSION,
+  FolderCreateRequest,
+  folderNameProblem,
   isWithinFolder,
   PAIRING_CODE_TTL_MS,
   ClaudeUsage,
@@ -38,6 +41,9 @@ const FOLDER_ERRORS: Record<string, string> = {
   project_not_allowed: 'That folder is not on this PC’s project list.',
   folder_not_found: 'That folder is no longer on your PC.',
   folder_unreadable: 'Your PC could not open that folder.',
+  folder_exists: 'A folder with that name is already there.',
+  invalid_name: 'That name can’t be used for a folder.',
+  folder_not_created: 'Your PC could not make that folder.',
 };
 
 export function toDeviceDto(d: Device): DeviceDto {
@@ -136,7 +142,9 @@ export async function deviceRoutes(app: FastifyInstance, ctx: AppContext & { bus
     if (!params.success) return reply.code(404).send({ error: 'not_found' });
     const body = RenameDeviceRequest.safeParse(req.body);
     if (!body.success)
-      return reply.code(400).send({ error: 'invalid_request', message: 'Enter a name (up to 100 characters).' });
+      return reply
+        .code(400)
+        .send({ error: 'invalid_request', message: 'Enter a name (up to 100 characters).' });
     const userId = req.user!.id;
     const device = await ctx.prisma.device.findFirst({ where: { id: params.data.id, userId } });
     if (!device) return reply.code(404).send({ error: 'not_found' });
@@ -254,6 +262,71 @@ export async function deviceRoutes(app: FastifyInstance, ctx: AppContext & { bus
       );
     return { path: query.data.path, folders: answer.folders, truncated: answer.truncated };
   });
+
+  /**
+   * Makes a new, empty folder `name` directly inside `path` (an allowed project, or a folder inside one)
+   * on this PC, from the New chat drawer. The PC checks the place and the name again, whatever was asked.
+   */
+  app.post(
+    '/devices/:id/folders',
+    { preHandler: [trusted, user], config: limit(ctx, 20) },
+    async (req, reply) => {
+      const params = DeviceIdParam.safeParse(req.params);
+      if (!params.success) return reply.code(404).send({ error: 'not_found' });
+      const fail = (code: number, error: string, message: string) =>
+        reply.code(code).send({ error, message });
+      const body = FolderCreateRequest.safeParse(req.body);
+      if (!body.success) return fail(400, 'invalid_request', 'Which folder, and what name?');
+      const problem = folderNameProblem(body.data.name);
+      if (problem) return fail(400, 'invalid_name', problem);
+      const device = await ctx.prisma.device.findFirst({
+        where: { id: params.data.id, userId: req.user!.id },
+      });
+      if (!device) return reply.code(404).send({ error: 'not_found' });
+      if (device.revokedAt) return fail(409, 'device_revoked', 'This device was revoked.');
+      if (!toDeviceDto(device).projects.some((p) => isWithinFolder(body.data.path, p.path)))
+        return fail(400, 'project_not_allowed', FOLDER_ERRORS.project_not_allowed!);
+      if (versionBelow(device.agentVersion, FOLDER_CREATE_MIN_AGENT_VERSION))
+        return fail(
+          409,
+          'agent_outdated',
+          `Making folders needs Pocket Agent ${FOLDER_CREATE_MIN_AGENT_VERSION} or newer on the PC. Run \`pocket-agent update\` there.`,
+        );
+      if (!(await pcOnline(ctx, device)))
+        return fail(409, 'device_offline', 'Your PC is offline. Start Pocket Agent on it.');
+
+      const requestId = crypto.randomUUID();
+      const frame = BackendToAgent.parse(
+        createEvent(
+          'folder.create',
+          { requestId, path: body.data.path, name: body.data.name.trim() },
+          { deviceId: device.id },
+        ),
+      );
+      const answer = await askPc<{ folder?: { name: string; path: string }; error?: string }>(
+        ctx,
+        device.id,
+        requestId,
+        frame,
+      );
+      if (!answer) return fail(504, 'pc_no_answer', PC_NO_ANSWER);
+      if (answer.error || !answer.folder)
+        return fail(
+          answer.error === 'project_not_allowed' || answer.error === 'invalid_name' ? 400 : 409,
+          answer.error ?? 'folder_not_created',
+          FOLDER_ERRORS[answer.error ?? 'folder_not_created'] ?? FOLDER_ERRORS.folder_not_created!,
+        );
+      await audit(ctx.prisma, {
+        userId: req.user!.id,
+        actorType: 'user',
+        actorId: req.user!.id,
+        action: 'device.folder_created',
+        targetType: 'device',
+        targetId: device.id,
+      });
+      return { folder: answer.folder };
+    },
+  );
 }
 
 /** Endpoints called by the Local Agent (no browser cookies; device credentials or a pairing code). */

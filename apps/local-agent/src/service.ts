@@ -16,7 +16,7 @@ import { CommandRouter, type FullAck } from './command-router.js';
 import { runInstaller, type InstallResult } from './installers.js';
 import { isHelperSession } from './providers/claude-code/helper-sessions.js';
 import { folderRoots } from './folder-access.js';
-import { listFolders } from './folders.js';
+import { createFolder, listFolders } from './folders.js';
 import { IngestServer } from './ingest-server.js';
 import { McpGateway } from './integrations/gateway.js';
 import type { IntegrationStore } from './integrations/store.js';
@@ -674,6 +674,13 @@ export class AgentService {
         const { requestId, path: folder } = msg.payload;
         void listFolders(this.policy, folder).then((r) =>
           this.link.send(createEvent('folder.listed', { requestId, ...r })),
+        );
+      }
+      if (msg.eventType === 'folder.create') {
+        // Answered straight away and never stored: the app shows the result, or asks again.
+        const { requestId, path: folder, name } = msg.payload;
+        void createFolder(this.policy, folder, name).then((r) =>
+          this.link.send(createEvent('folder.created', { requestId, ...r })),
         );
       }
       if (msg.eventType === 'shell.read') {

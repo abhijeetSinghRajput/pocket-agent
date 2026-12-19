@@ -443,6 +443,7 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
 
         if (
           msg.eventType === 'folder.listed' ||
+          msg.eventType === 'folder.created' ||
           msg.eventType === 'agents.read.result' ||
           msg.eventType === 'command.withdrawn' ||
           msg.eventType === 'shell.read.result' ||

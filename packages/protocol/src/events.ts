@@ -397,6 +397,15 @@ export const FolderListed = defineEvent(
     error: z.string().max(100).optional(),
   }),
 );
+/** The answer to `folder.create`: the folder made, or why not (folder_exists, invalid_name, …). */
+export const FolderCreated = defineEvent(
+  'folder.created',
+  z.object({
+    requestId: z.uuid(),
+    folder: z.object({ name: z.string().max(260), path: z.string().max(1024) }).optional(),
+    error: z.string().max(100).optional(),
+  }),
+);
 export const ApprovalDecisionAck = defineEvent(
   'approval.decision.ack',
   z.object({ approvalId: z.uuid(), result: z.enum(['applied', 'stale']) }),
@@ -476,6 +485,7 @@ export const AgentToBackend = z.discriminatedUnion('eventType', [
   DeviceSettings,
   ApprovalDecisionAck,
   FolderListed,
+  FolderCreated,
   AgentsReadResult,
   CommandWithdrawn,
   IntegrationsSnapshot,
@@ -620,6 +630,14 @@ export const FolderList = defineEvent(
   z.object({ requestId: z.uuid(), path: z.string().min(1).max(1024) }),
 );
 /**
+ * Asks the PC to make a new, empty folder `name` directly inside `path` (an allowed folder; the PC
+ * checks both). Answered with `folder.created`; nothing is stored, so it is never re-sent.
+ */
+export const FolderCreate = defineEvent(
+  'folder.create',
+  z.object({ requestId: z.uuid(), path: z.string().min(1).max(1024), name: z.string().min(1).max(255) }),
+);
+/**
  * Asks the PC for the sub-agents of the session named in the envelope, and the transcript of the
  * one started by `toolUseId`. Answered with `agents.read.result`; nothing is stored or re-sent.
  */
@@ -669,6 +687,7 @@ export const BackendToAgent = z.discriminatedUnion('eventType', [
   DeviceRevoke,
   ConfigUpdate,
   FolderList,
+  FolderCreate,
   AgentsRead,
   CommandWithdraw,
   Ack,

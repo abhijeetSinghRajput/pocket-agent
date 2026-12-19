@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { listFolders } from '../src/folders.js';
+import { createFolder, listFolders } from '../src/folders.js';
 import type { Policy } from '../src/policy.js';
 
 function workspace() {
@@ -63,5 +63,27 @@ describe('listFolders', () => {
     }
     const r = await listFolders(policyFor(root), root);
     expect(r.folders.map((f) => f.name)).not.toContain('link');
+  });
+});
+
+describe('createFolder', () => {
+  it('makes an empty folder inside an allowed folder, and refuses one already there', async () => {
+    const root = workspace();
+    const r = await createFolder(policyFor(root), path.join(root, 'nested'), ' New app ');
+    expect(r).toEqual({ folder: { name: 'New app', path: path.join(root, 'nested', 'New app') } });
+    expect(
+      (await listFolders(policyFor(root), path.join(root, 'nested'))).folders.map((f) => f.name),
+    ).toContain('New app');
+    expect((await createFolder(policyFor(root), path.join(root, 'nested'), 'New app')).error).toBe(
+      'folder_exists',
+    );
+  });
+
+  it('refuses paths, hidden and Windows-reserved names, and places outside the allowed folders', async () => {
+    const root = workspace();
+    const policy = policyFor(path.join(root, 'nested'));
+    for (const name of ['../escape', 'a/b', 'a\\b', '..', '.hidden', 'CON', 'bad?', 'trailing.'])
+      expect((await createFolder(policy, path.join(root, 'nested'), name)).error).toBe('invalid_name');
+    expect((await createFolder(policy, root, 'x')).error).toBe('project_not_allowed');
   });
 });

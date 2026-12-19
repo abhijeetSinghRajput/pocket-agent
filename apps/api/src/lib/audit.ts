@@ -18,6 +18,7 @@ export type AuditAction =
   | 'approval.applied'
   | 'device.away_mode'
   | 'device.renamed'
+  | 'device.folder_created'
   // MCP integrations (Milestone 4): names and switches only, never values or secrets.
   | 'integration.added'
   | 'integration.changed'

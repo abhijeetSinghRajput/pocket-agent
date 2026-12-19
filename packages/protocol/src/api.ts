@@ -179,6 +179,37 @@ export const FolderListResponse = z.object({
 });
 export type FolderListResponse = z.infer<typeof FolderListResponse>;
 
+/** `POST /devices/:id/folders`: make a new folder `name` directly inside `path` on that PC. */
+export const FolderCreateRequest = z.object({
+  path: z.string().trim().min(1).max(1024),
+  name: z.string().trim().min(1).max(255),
+});
+export type FolderCreateRequest = z.infer<typeof FolderCreateRequest>;
+export const FolderCreateResponse = z.object({ folder: z.object({ name: z.string(), path: z.string() }) });
+export type FolderCreateResponse = z.infer<typeof FolderCreateResponse>;
+/** First Local Agent version that can make a folder from the app. */
+export const FOLDER_CREATE_MIN_AGENT_VERSION = '3.15.4';
+
+const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\..*)?$/i;
+/**
+ * Why `name` can't be a new folder's name, in words (null: it can). The same rule on the phone, the
+ * server and the PC: one plain name (no slashes, not "." or ".."), nothing Windows refuses (<>:"|?*,
+ * control characters, a trailing dot or space, CON, NUL…), not hidden (a leading dot: the app never
+ * shows those).
+ */
+export function folderNameProblem(name: string): string | null {
+  const n = name.trim();
+  if (!n) return 'Enter a name.';
+  if (n.length > 255) return 'That name is too long.';
+  if (n === '.' || n === '..' || /[\\/]/.test(n)) return 'Use a name, not a path.';
+  // eslint-disable-next-line no-control-regex
+  if (/[<>:"|?*\u0000-\u001f]/.test(n)) return 'A folder name can’t contain < > : " | ? *';
+  if (n.startsWith('.')) return 'A name starting with a dot makes a hidden folder.';
+  if (/[. ]$/.test(n)) return 'A folder name can’t end with a dot or a space.';
+  if (WINDOWS_RESERVED.test(n)) return 'Windows keeps that name for itself.';
+  return null;
+}
+
 /** First Local Agent version that can list the folders inside a project (browsing from the app). */
 export const FOLDERS_MIN_AGENT_VERSION = '0.1.7';
 

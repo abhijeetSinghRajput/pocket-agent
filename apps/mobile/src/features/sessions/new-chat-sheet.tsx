@@ -12,7 +12,7 @@ import {
   ChevronRight,
   Folder as FolderIcon,
   FolderOpen,
-  Plus,
+  FolderPlus,
   History,
   Info,
 } from 'lucide-react-native';
@@ -30,7 +30,7 @@ import { Sheet } from '@/ui/sheet';
 import { TerminalGuide } from '@/ui/terminal-guide';
 
 /** The corners where the pill's two buttons meet (their outer ends are fully round). */
-const INNER = 8;
+const INNER = 14;
 
 type Folder = { name: string; path: string };
 /** A folder being browsed, on one PC. */
@@ -325,7 +325,7 @@ export function NewChatSheet({
               )}
             </View>
             {here && (
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, marginTop: 8 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 8 }}>
                 {/* New folder and Open in chat as one pill, like the chat's action buttons: round at its two
                     ends, barely round where they meet. */}
                 <Press
@@ -346,13 +346,7 @@ export function NewChatSheet({
                     justifyContent: 'center',
                   }}
                 >
-                  {/* The drawer's own yellow folder, with a plus on it. */}
-                  <View style={{ alignItems: 'center', justifyContent: 'center' }}>
-                    <FolderIcon size={30} color={c.warning} fill={c.warning} strokeWidth={1.2} />
-                    <View style={{ position: 'absolute', top: 9 }}>
-                      <Plus size={14} color={c.popover} strokeWidth={3.2} />
-                    </View>
-                  </View>
+                  <FolderPlus size={22} color={c.foreground} strokeWidth={1.8} />
                 </Press>
                 <View style={{ flex: 1 }}>
                   <Button

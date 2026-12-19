@@ -33,6 +33,7 @@ import {
   workflowRequest,
 } from '@/lib/workflows';
 import { Badge, Button, buzz, Card, Divider, Press, T, thud } from '@/ui/core';
+import { GROUP_GAP, GroupTile } from '@/ui/group-tile';
 import { JumpPill } from '@/ui/jump-pill';
 import { EmptyState, Notice, Roll, Skeleton } from '@/ui/feedback';
 import { Toggle } from '@/ui/form';
@@ -65,6 +66,8 @@ function RevisionCard({
   onReview,
   onDecide,
   index,
+  first,
+  last,
 }: {
   revision: RevisionView;
   workflow: WorkflowListItem;
@@ -74,6 +77,8 @@ function RevisionCard({
   onReview: (r: RevisionView) => void;
   onDecide: (op: 'restoreRevision' | 'rejectRevision' | 'discardRevision', r: RevisionView) => void;
   index: number;
+  first: boolean;
+  last: boolean;
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -85,7 +90,7 @@ function RevisionCard({
   const offers = can.approve || can.reject || can.discard || can.restore;
   return (
     <Animated.View entering={enter.rise(index)} layout={layout}>
-      <RowCard accent={eligible} testID={`revision-${r.rev}`}>
+      <RowCard accent={eligible} first={first} last={last} testID={`revision-${r.rev}`}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <T variant="bodyMedium" style={{ flex: 1 }}>
             Revision {r.rev}
@@ -493,37 +498,45 @@ export function WorkflowDetailScreen({ workflowId }: { workflowId: string }) {
 
         {(openDrafts.length > 0 || closedDrafts.length > 0) && (
           <Section title="Drafts" index={1} testID="workflow-drafts">
-            {[...openDrafts, ...closedDrafts].map((d, i) => (
-              <DraftCard
-                key={d.draftId}
-                draft={d}
-                revisions={revisions}
-                index={i}
-                busy={busy}
-                onAction={onDraft}
-              />
-            ))}
+            <View style={{ gap: GROUP_GAP }}>
+              {[...openDrafts, ...closedDrafts].map((d, i, all) => (
+                <DraftCard
+                  key={d.draftId}
+                  first={i === 0}
+                  last={i === all.length - 1}
+                  draft={d}
+                  revisions={revisions}
+                  index={i}
+                  busy={busy}
+                  onAction={onDraft}
+                />
+              ))}
+            </View>
           </Section>
         )}
 
         <View onLayout={(e) => setRevisionsY(e.nativeEvent.layout.y)}>
           <Section title="Revisions" index={2} testID="workflow-revisions">
-            {revisions.map((r, i) => (
-              <RevisionCard
-                key={r.rev}
-                revision={r}
-                workflow={w}
-                online={online}
-                head={r.rev === headRev}
-                busy={busy}
-                index={i}
-                onReview={(rev) => {
-                  setSheetError(null);
-                  setReviewing(rev);
-                }}
-                onDecide={(op, rev) => decide(op, rev)}
-              />
-            ))}
+            <View style={{ gap: GROUP_GAP }}>
+              {revisions.map((r, i) => (
+                <RevisionCard
+                  key={r.rev}
+                  first={i === 0}
+                  last={i === revisions.length - 1}
+                  revision={r}
+                  workflow={w}
+                  online={online}
+                  head={r.rev === headRev}
+                  busy={busy}
+                  index={i}
+                  onReview={(rev) => {
+                    setSheetError(null);
+                    setReviewing(rev);
+                  }}
+                  onDecide={(op, rev) => decide(op, rev)}
+                />
+              ))}
+            </View>
             {!revisions.length && (
               <T variant="small" tone="muted">
                 No revisions synced yet.
@@ -541,14 +554,13 @@ export function WorkflowDetailScreen({ workflowId }: { workflowId: string }) {
             </T>
           )}
           {older.all.length > 0 && (
-            <Card style={{ overflow: 'hidden' }}>
+            <View style={{ gap: GROUP_GAP }}>
               {older.all.map((r, i) => (
-                <View key={r.runId}>
-                  {i > 0 && <Divider inset={14} />}
+                <GroupTile key={r.runId} first={i === 0} last={i === older.all.length - 1}>
                   <RunRow run={r} workflowId={workflowId} online={online} />
-                </View>
+                </GroupTile>
               ))}
-            </Card>
+            </View>
           )}
           {older.more && (
             <Button

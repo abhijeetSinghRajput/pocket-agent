@@ -53,10 +53,15 @@ export function DraftCard({
   index,
   busy,
   onAction,
+  first = true,
+  last = true,
 }: {
   draft: WorkflowDraftView;
   revisions: RevisionView[];
   index: number;
+  /** In a grouped list: round only at the group's ends. */
+  first?: boolean;
+  last?: boolean;
   busy: string | null;
   onAction: (action: DraftAction, draft: WorkflowDraftView) => void;
 }) {
@@ -69,7 +74,7 @@ export function DraftCard({
   const working = busy !== null;
   return (
     <Animated.View entering={enter.rise(index)} layout={layout}>
-      <RowCard testID="workflow-draft">
+      <RowCard first={first} last={last} testID="workflow-draft">
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <T variant="bodyMedium" numberOfLines={1} style={{ flex: 1 }}>
             {draftName(draft)}

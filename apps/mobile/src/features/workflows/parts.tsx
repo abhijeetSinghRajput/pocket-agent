@@ -32,9 +32,10 @@ import { enter } from '@/lib/motion';
 import { radius, useTheme } from '@/lib/theme';
 import { useHighlighted } from './use-highlighted';
 import { CodeBlock } from '@/ui/code-block';
-import { Badge, Card, Divider, Dot, Press, T, type TextVariant, type Tone } from '@/ui/core';
+import { Badge, Divider, Dot, Press, T, type TextVariant, type Tone } from '@/ui/core';
 import { Notice, Roll } from '@/ui/feedback';
 import { Fold } from '@/ui/fold';
+import { GroupTile } from '@/ui/group-tile';
 import { Linked } from '@/ui/linked-text';
 import { ConnectorIcon } from '../integrations/connector-icon';
 import { AgentLogo } from '../sessions/badges';
@@ -231,18 +232,27 @@ export function stamp(iso: string | null): string {
 export function RowCard({
   children,
   accent,
+  first = true,
+  last = true,
   testID,
 }: {
   children: ReactNode;
   accent?: boolean;
+  /** In a grouped list (as on the MCP page): round only at the group's two ends. Alone: round all round. */
+  first?: boolean;
+  last?: boolean;
   testID?: string;
 }) {
   const { c } = useTheme();
   return (
     <View testID={testID}>
-      <Card style={[{ padding: 14, gap: 8 }, accent && { borderWidth: 1.5, borderColor: c.primary }]}>
+      <GroupTile
+        first={first}
+        last={last}
+        style={[{ padding: 14, gap: 8 }, accent && { borderWidth: 1.5, borderColor: c.primary }]}
+      >
         {children}
-      </Card>
+      </GroupTile>
     </View>
   );
 }

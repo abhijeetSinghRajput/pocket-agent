@@ -156,6 +156,7 @@ describe('apps by name, never by id', () => {
     const log = logLine('gateway.call', { tool: 'pa_gmail_hm5888xb.create_draft', ran: true }, apps);
     expect(plainText(log.text)).toBe('Used Gmail (a@gmail.com): create draft');
     expect(log.integration).toBe('gmail_hm5888xb');
+    expect(log.call).toEqual({ app: 'Gmail', action: 'create draft', account: 'a@gmail.com', problem: null });
     expect(
       plainText(
         permissionLines({ ...d.policy, tools: [{ tool: 'pa_workspace.*', decision: 'allow' }] })[0]!.text,

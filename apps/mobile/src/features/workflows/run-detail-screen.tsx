@@ -24,6 +24,7 @@ import { useTheme } from '@/lib/theme';
 import { requestErrorText, useRefreshWorkflows, useWorkflowRun, workflowRequest } from '@/lib/workflows';
 import { Badge, Button, buzz, Card, Divider, Dot, T } from '@/ui/core';
 import { Notice, Roll, Skeleton } from '@/ui/feedback';
+import { GROUP_GAP, GroupTile } from '@/ui/group-tile';
 import { NavBar } from '@/ui/screen';
 import { useToast } from '@/ui/toast';
 import {
@@ -52,11 +53,23 @@ type Log = RunDetailResponse['logs'][number];
 /** The newest logs first shown; the rest on demand (a run can have thousands). */
 const LOGS_SHOWN = 100;
 
-function StepCard({ step: s, online, index }: { step: Step; online: boolean; index: number }) {
+function StepCard({
+  step: s,
+  online,
+  index,
+  first,
+  last,
+}: {
+  step: Step;
+  online: boolean;
+  index: number;
+  first: boolean;
+  last: boolean;
+}) {
   const failure = failureText(s.failureCode);
   return (
     <Animated.View entering={enter.rise(index)} layout={layout}>
-      <RowCard testID="workflow-step">
+      <RowCard first={first} last={last} testID="workflow-step">
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <T variant="bodyMedium" numberOfLines={1} style={{ flex: 1 }}>
             {s.stepId}
@@ -97,30 +110,70 @@ function LogLine({
   apps,
   mirrors,
   agentId,
+  first,
+  last,
 }: {
   log: Log;
   apps?: WorkflowApps | undefined;
   mirrors: readonly IntegrationMirror[];
   /** The run's agent (its logo on the agent's own lines). */
   agentId?: string | undefined;
+  first: boolean;
+  last: boolean;
 }) {
   const { c } = useTheme();
   const line = logLine(log.kind, log.data, apps);
-  return (
-    <View style={{ flexDirection: 'row', gap: 10, paddingVertical: 7, alignItems: 'flex-start' }}>
-      <T variant="caption" tone="muted" style={{ width: 62, marginTop: 1 }}>
-        {log.at ? clockTime(log.at) : `#${log.seq}`}
-      </T>
-      <View style={{ marginTop: 7 }}>
-        <Dot color={c[LOG_TONE[line.tone]]} size={6} />
-      </View>
-      {line.integration ? (
-        <AppIcon id={line.integration} mirrors={mirrors} size={18} />
-      ) : agentId && AGENT_LOG_KINDS.has(log.kind) ? (
-        <AgentLogo provider={agentId as ProviderId} size={18} />
-      ) : null}
-      <Hi text={line.text} tone={line.tone === 'muted' ? 'muted' : 'default'} style={{ flex: 1 }} />
+  const call = line.call;
+  const mark = line.integration ? (
+    <AppIcon id={line.integration} mirrors={mirrors} size={22} />
+  ) : agentId && AGENT_LOG_KINDS.has(log.kind) ? (
+    <AgentLogo provider={agentId as ProviderId} size={22} />
+  ) : (
+    // No logo: the tone as a dot, centred where a logo would be.
+    <View style={{ width: 22, height: 20, alignItems: 'center', justifyContent: 'center' }}>
+      <Dot color={c[LOG_TONE[line.tone]]} size={7} />
     </View>
+  );
+  return (
+    <GroupTile first={first} last={last}>
+      <View
+        style={{
+          flexDirection: 'row',
+          gap: 12,
+          paddingHorizontal: 14,
+          paddingVertical: call ? 11 : 10,
+          alignItems: 'flex-start',
+        }}
+      >
+        <View style={{ marginTop: call ? 1 : 0 }}>{mark}</View>
+        {call ? (
+          // An app call at a glance: the app and the action as a tag; the account (and any problem) under it.
+          <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <T variant="bodyMedium" numberOfLines={1} style={{ flexShrink: 1 }}>
+                {call.app}
+              </T>
+              <Badge label={call.action} />
+            </View>
+            {call.account && (
+              <T variant="caption" tone="muted" numberOfLines={1}>
+                {call.account}
+              </T>
+            )}
+            {call.problem && (
+              <T variant="caption" tone={line.tone === 'ask' ? 'warning' : 'danger'}>
+                {call.problem}
+              </T>
+            )}
+          </View>
+        ) : (
+          <Hi text={line.text} tone={line.tone === 'muted' ? 'muted' : 'default'} style={{ flex: 1 }} />
+        )}
+        <T variant="caption" tone="muted" style={{ marginTop: call ? 2 : 1 }}>
+          {log.at ? clockTime(log.at) : `#${log.seq}`}
+        </T>
+      </View>
+    </GroupTile>
   );
 }
 
@@ -135,7 +188,17 @@ function NamedLogLines({
   agentId?: string | undefined;
 }) {
   const { apps, mirrors } = useWorkflowApps(deviceId);
-  return logs.map((l) => <LogLine key={l.seq} log={l} apps={apps} mirrors={mirrors} agentId={agentId} />);
+  return logs.map((l, i) => (
+    <LogLine
+      key={l.seq}
+      log={l}
+      apps={apps}
+      mirrors={mirrors}
+      agentId={agentId}
+      first={i === 0}
+      last={false}
+    />
+  ));
 }
 
 /**
@@ -284,9 +347,18 @@ export function RunDetailScreen({ workflowId, runId }: { workflowId: string; run
               No steps synced yet.
             </T>
           )}
-          {steps.map((s, i) => (
-            <StepCard key={`${s.stepId}:${s.attempt}`} step={s} online={online} index={i} />
-          ))}
+          <View style={{ gap: GROUP_GAP }}>
+            {steps.map((s, i) => (
+              <StepCard
+                key={`${s.stepId}:${s.attempt}`}
+                step={s}
+                online={online}
+                index={i}
+                first={i === 0}
+                last={i === steps.length - 1}
+              />
+            ))}
+          </View>
         </Section>
 
         <Section
@@ -308,24 +380,35 @@ export function RunDetailScreen({ workflowId, runId }: { workflowId: string; run
               Nothing recorded yet.
             </T>
           ) : (
-            <Card style={{ paddingHorizontal: 14, paddingVertical: 6 }}>
+            // A grouped list, as on the MCP page: one tile per entry, the raw log as the last.
+            <View style={{ gap: GROUP_GAP }}>
               {device ? (
                 <NamedLogLines logs={shownLogs} deviceId={device.deviceId} agentId={r.agent?.id} />
               ) : (
-                shownLogs.map((l) => <LogLine key={l.seq} log={l} mirrors={[]} agentId={r.agent?.id} />)
+                shownLogs.map((l, i) => (
+                  <LogLine
+                    key={l.seq}
+                    log={l}
+                    mirrors={[]}
+                    agentId={r.agent?.id}
+                    first={i === 0}
+                    last={false}
+                  />
+                ))
               )}
-              <Divider />
-              <Technical label="Raw log" testID="run-logs-raw">
-                {shownLogs.map((l) => (
-                  <View key={l.seq} style={{ gap: 2 }}>
-                    <T variant="mono" tone="muted" style={{ fontSize: 12 }}>
-                      {l.kind}
-                    </T>
-                    {Object.keys(l.data).length > 0 && <LogData data={l.data} />}
-                  </View>
-                ))}
-              </Technical>
-            </Card>
+              <GroupTile first={false} last style={{ paddingHorizontal: 14, paddingVertical: 6 }}>
+                <Technical label="Raw log" testID="run-logs-raw">
+                  {shownLogs.map((l) => (
+                    <View key={l.seq} style={{ gap: 2 }}>
+                      <T variant="mono" tone="muted" style={{ fontSize: 12 }}>
+                        {l.kind}
+                      </T>
+                      {Object.keys(l.data).length > 0 && <LogData data={l.data} />}
+                    </View>
+                  ))}
+                </Technical>
+              </GroupTile>
+            </View>
           )}
         </Section>
       </ScrollView>

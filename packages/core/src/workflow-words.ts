@@ -546,6 +546,11 @@ export interface LogLine {
   tone: 'muted' | 'ok' | 'bad' | 'ask';
   /** App calls: the integration it used (for its logo). */
   integration?: string;
+  /**
+   * App calls, in parts, so an app can show them at a glance: the app ("Gmail"), the action as a tag
+   * ("search threads"), the account under it, and what went wrong (null when it simply ran).
+   */
+  call?: { app: string; action: string; account: string | null; problem: string | null };
 }
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 const sentence = (code: string) => humanTool(code).replace(/^./, (c) => c.toUpperCase());
@@ -564,11 +569,21 @@ export function logLine(kind: string, data: unknown, apps?: WorkflowApps): LogLi
       const tool = toolRich(ref, apps);
       const detail = str(d['detail']);
       const integration = toolIntegration(ref);
+      const parts = toolParts(ref, apps);
+      const known = integration ? apps?.get(integration) : undefined;
+      const call = (problem: string | null) => ({
+        call: {
+          app: known?.name ?? parts.app,
+          action: parts.action,
+          account: known?.account && !known.name.includes(known.account) ? known.account : null,
+          problem,
+        },
+      });
       const app = integration ? { integration } : {};
       if (d['ran'] === true)
         return detail
-          ? { text: `Used ${tool}, but it failed`, tone: 'bad', ...app }
-          : { text: `Used ${tool}`, tone: 'ok', ...app };
+          ? { text: `Used ${tool}, but it failed`, tone: 'bad', ...app, ...call('Failed') }
+          : { text: `Used ${tool}`, tone: 'ok', ...app, ...call(null) };
       if (d['decision'] === 'ask')
         return {
           text:
@@ -577,11 +592,13 @@ export function logLine(kind: string, data: unknown, apps?: WorkflowApps): LogLi
               : `Asked you about ${tool}: ${hi('you denied it')}`,
           tone: 'ask',
           ...app,
+          ...call(detail === 'timeout' ? 'Asked you: no answer in time' : 'Asked you: you denied it'),
         };
       return {
         text: `${hi('Refused')} ${plainText(tool)}${detail ? ` (${detail})` : ''}`,
         tone: 'bad',
         ...app,
+        ...call(`Refused${detail ? `: ${detail}` : ''}`),
       };
     }
     case 'result.reported':

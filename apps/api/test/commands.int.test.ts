@@ -88,11 +88,16 @@ describe('instructions', () => {
     for (const status of ['Delivered', 'Accepted', 'Executing', 'Completed']) {
       await s.agent.send(ackCmd(command.id, status));
       expect((await dbCommand(command.id)).status).toBe(status);
-      await tab.next(
+      const ev = await tab.next(
         (m) =>
           m['eventType'] === 'command.status.changed' &&
           (m['payload'] as { status: string }).status === status,
       );
+      // What changed rides along (apps apply it in place), never the message text.
+      const p = ev['payload'] as Record<string, unknown>;
+      expect(p['deliveredAt']).toEqual(expect.any(String));
+      expect(p).toHaveProperty('completedAt');
+      expect(p).not.toHaveProperty('text');
     }
     const done = await dbCommand(command.id);
     expect(done.deliveredAt).not.toBeNull();

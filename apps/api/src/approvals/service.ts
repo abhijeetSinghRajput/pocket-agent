@@ -76,6 +76,13 @@ async function markApprovalNotificationRead(db: Db, a: Pick<Approval, 'id' | 'us
     .catch(() => undefined);
 }
 
+/** A new approval as the live event carries it: whole, unless it is big (a long tool input), then the app fetches. */
+export const APPROVAL_EVENT_MAX = 16 * 1024;
+export function approvalForEvent(a: ApprovalRow): { approval: ApprovalDto } | Record<string, never> {
+  const dto = toApprovalDto(a);
+  return JSON.stringify(dto).length <= APPROVAL_EVENT_MAX ? { approval: dto } : {};
+}
+
 async function notifyApproval(ctx: Services, a: Approval, kind: 'approval.created' | 'approval.updated') {
   const extra = { deviceId: a.deviceId, sessionId: a.sessionId };
   if (kind === 'approval.updated' && a.status !== 'Pending') {

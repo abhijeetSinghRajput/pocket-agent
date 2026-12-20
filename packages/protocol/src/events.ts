@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { IntegrationPreview, QuestionAnswers } from './approvals.js';
+import { ApprovalDto, IntegrationPreview, QuestionAnswers } from './approvals.js';
 import {
   IntegrationRequestPayload,
   IntegrationResultPayload,
@@ -722,9 +722,26 @@ export const AgentEventCreated = defineEvent(
 );
 export const CommandStatusChanged = defineEvent(
   'command.status.changed',
-  z.object({ commandId: z.uuid(), status: CommandStatus }),
+  z.object({
+    commandId: z.uuid(),
+    status: CommandStatus,
+    /**
+     * What else changed with the status (servers from 2026-12-20), so an app that has the command applies it in
+     * place instead of fetching the list again. Never the message text: the app has it already.
+     */
+    error: z.string().max(2000).nullable().optional(),
+    deliveredAt: z.iso.datetime({ offset: true }).nullable().optional(),
+    completedAt: z.iso.datetime({ offset: true }).nullable().optional(),
+  }),
 );
-export const ApprovalCreated = defineEvent('approval.created', z.object({ approvalId: z.uuid() }));
+export const ApprovalCreated = defineEvent(
+  'approval.created',
+  z.object({
+    approvalId: z.uuid(),
+    /** The whole request (servers from 2026-12-20; left out when it is large): the app adds it without a fetch. */
+    approval: ApprovalDto.optional(),
+  }),
+);
 export const ApprovalUpdated = defineEvent(
   'approval.updated',
   z.object({ approvalId: z.uuid(), status: ApprovalStatus }),

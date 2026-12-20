@@ -95,7 +95,9 @@ describe('remote approvals', () => {
       provider: 'claude-code',
       decision: null,
     });
-    await tab.next((m) => m['eventType'] === 'approval.created');
+    const created = await tab.next((m) => m['eventType'] === 'approval.created');
+    // The whole request rides along, so apps add it without fetching.
+    expect((created['payload'] as { approval?: unknown }).approval).toEqual(approval);
 
     const res = await decide(s.cookie, approval!.id, 'allow');
     expect(res.statusCode).toBe(200);

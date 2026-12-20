@@ -2,6 +2,7 @@
 
 import {
   agentName,
+  applyCommandChange,
   canConfigureLive,
   canInstruct,
   capabilityRows,
@@ -13,6 +14,8 @@ import {
   modesFor,
   modelLock,
   resumeBlocker,
+  withNewerCommandChanges,
+  type CommandChange,
 } from '@pocket-agent/core';
 import {
   CommandListResponse,
@@ -23,11 +26,13 @@ import {
   CODEX_MODES_AGENT_VERSION,
   versionBelow,
   type AgentSessionDto,
+  type CommandDto,
   type DeviceDto,
   type ModelOption,
 } from '@pocket-agent/protocol';
 import { ArrowUp, Check, ChevronDown, CircleStop, Hand, Lock, Plus, Power, Square, Zap } from 'lucide-react';
 import { DropdownMenu } from 'radix-ui';
+import { useQueryClient } from '@tanstack/react-query';
 import { DraftFiles } from '@/components/agents/attachments';
 import { DropOverlay, useDraftFiles, useFileDrop } from '@/components/agents/draft-files';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
@@ -35,22 +40,42 @@ import { Button } from '@/components/ui/button';
 import { Modal } from '@/components/ui/dialog';
 import { apiRequest } from '@/lib/api';
 import { commandError } from '@/lib/commands';
-import { useLiveRefresh } from '@/lib/live';
+import { useLiveEvents, useLiveRefresh } from '@/lib/live';
 import { usePoll } from '@/lib/use-poll';
 import { cn } from '@/lib/utils';
 
-/** Commands sent to one session (newest first), refreshed live. */
+/** Command changes heard live, by id (bounded): a fetch that started before one can't undo it. */
+const heardCommands = new Map<string, CommandChange>();
+
+/** Messages sent to a chat from Pocket Agent, with their delivery status. */
 export function useCommands(sessionId: string) {
+  const client = useQueryClient();
   const fetcher = useCallback(
     (signal: AbortSignal) =>
-      apiRequest(`/sessions/${sessionId}/commands`, CommandListResponse, { signal }).then((r) => r.commands),
+      apiRequest(`/sessions/${sessionId}/commands`, CommandListResponse, { signal }).then((r) =>
+        withNewerCommandChanges(r.commands, heardCommands),
+      ),
     [sessionId],
   );
   const poll = usePoll(['commands', sessionId], fetcher, 30_000);
+  // A status change carries what else changed: applied in place, no request. Fetched only for a command not in the
+  // list yet, an older server's event, or after a reconnect.
   useLiveRefresh(
     () => void poll.refresh(),
-    (e) => e.eventType === 'command.status.changed' && e.sessionId === sessionId,
+    () => false,
   );
+  useLiveEvents((e) => {
+    if (e.eventType !== 'command.status.changed' || e.sessionId !== sessionId) return;
+    heardCommands.set(e.payload.commandId, e.payload);
+    if (heardCommands.size > 300) heardCommands.delete(heardCommands.keys().next().value!);
+    let applied = false;
+    client.setQueryData<CommandDto[]>(['commands', sessionId], (list) => {
+      const r = applyCommandChange(list, e.payload);
+      applied = r.applied;
+      return r.list;
+    });
+    if (!applied) void poll.refresh();
+  });
   return poll;
 }
 

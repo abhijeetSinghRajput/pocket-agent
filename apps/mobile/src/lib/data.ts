@@ -10,8 +10,15 @@ import {
   WorkerListResponse,
   type AgentEventDto,
   type ApprovalDto,
+  type CommandDto,
   type BackendToWeb,
 } from '@pocket-agent/protocol';
+import {
+  addApproval,
+  applyCommandChange,
+  withNewerCommandChanges,
+  type CommandChange,
+} from '@pocket-agent/core';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiRequest } from '@/lib/api';
@@ -76,18 +83,38 @@ export function useSession(id: string) {
   return poll;
 }
 
+/** Command changes heard live, by id (bounded): a fetch that started before one can't undo it. */
+const heardCommands = new Map<string, CommandChange>();
+
 /** Messages sent to a chat from Pocket Agent, with their delivery status. */
 export function useCommands(sessionId: string) {
+  const client = useQueryClient();
   const fetcher = useCallback(
     (signal: AbortSignal) =>
-      apiRequest(`/sessions/${sessionId}/commands`, CommandListResponse, { signal }).then((r) => r.commands),
+      apiRequest(`/sessions/${sessionId}/commands`, CommandListResponse, { signal }).then((r) =>
+        withNewerCommandChanges(r.commands, heardCommands),
+      ),
     [sessionId],
   );
   const poll = usePoll(['commands', sessionId], fetcher, 5_000);
+  // A status change carries what else changed: applied in place, no request. Fetched only for a command not in the
+  // list yet, an older server's event, or after a reconnect.
   useLiveRefresh(
     () => void poll.refresh(),
-    (e) => e.eventType === 'command.status.changed' && e.sessionId === sessionId,
+    () => false,
   );
+  useLiveEvents((e) => {
+    if (e.eventType !== 'command.status.changed' || e.sessionId !== sessionId) return;
+    heardCommands.set(e.payload.commandId, e.payload);
+    if (heardCommands.size > 300) heardCommands.delete(heardCommands.keys().next().value!);
+    let applied = false;
+    client.setQueryData<CommandDto[]>(['commands', sessionId], (list) => {
+      const r = applyCommandChange(list, e.payload);
+      applied = r.applied;
+      return r.list;
+    });
+    if (!applied) void poll.refresh();
+  });
   return poll;
 }
 
@@ -110,12 +137,19 @@ export function useApprovals(scope: 'pending' | 'all' = 'pending') {
   // Kept polling even while live: a live update that is missed (or that races the fetch it triggers) must not
   // leave Claude's question or a permission request unanswerable until the app restarts (phone test 2026-12-18).
   const poll = usePoll(['approvals', scope], fetcher, 5_000, 30_000);
-  // A new request needs its details: fetch. A decision carries all it changes: applied in place, no request.
+  // New requests and decisions carry what they change: applied in place, no request. Fetched only for a request
+  // too large to send whole, an older server's event, or after a reconnect.
   useLiveRefresh(
     () => void poll.refresh(),
-    (e) => e.eventType === 'approval.created',
+    (e) => e.eventType === 'approval.created' && !e.payload.approval,
   );
   useLiveEvents((e) => {
+    if (e.eventType === 'approval.created' && e.payload.approval) {
+      const a = e.payload.approval;
+      if (decided.has(a.id) || (scope === 'pending' && a.status !== 'Pending')) return;
+      client.setQueryData<ApprovalDto[]>(['approvals', scope], (list) => addApproval(list, a));
+      return;
+    }
     if (e.eventType !== 'approval.updated') return;
     const { approvalId, status } = e.payload;
     if (status === 'Pending') return void poll.refresh();

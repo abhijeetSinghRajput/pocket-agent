@@ -86,7 +86,14 @@ async function notifyCommand(ctx: Services, c: Command): Promise<void> {
     c.userId,
     createEvent(
       'command.status.changed',
-      { commandId: c.id, status: c.status },
+      {
+        commandId: c.id,
+        status: c.status,
+        // What changed with it, so apps update the command in place (never its text: they have it).
+        error: c.error ? c.error.slice(0, 2000) : null,
+        deliveredAt: c.deliveredAt?.toISOString() ?? null,
+        completedAt: c.completedAt?.toISOString() ?? null,
+      },
       { deviceId: c.deviceId, ...(c.sessionId ? { sessionId: c.sessionId } : {}) },
     ),
   );

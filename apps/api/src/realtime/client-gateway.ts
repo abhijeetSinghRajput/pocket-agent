@@ -7,6 +7,8 @@ import { randomToken, sha256 } from '../lib/crypto.js';
 import { CHANNELS, type Bus } from './bus.js';
 
 const PING_INTERVAL_MS = 25_000;
+/** Sent with each ping; apps treat a long silence as a dead connection. */
+export const KEEPALIVE = '{"keepalive":true}';
 /** A WebSocket ticket is single-use and short-lived. */
 export const WS_TICKET_TTL_S = 60;
 
@@ -125,6 +127,9 @@ export async function clientGateway(app: FastifyInstance, ctx: AppContext & { bu
         if (!alive) return socket.terminate();
         alive = false;
         socket.ping();
+        // Apps can't see protocol pings: a tiny frame they can, so a phone notices a connection that died
+        // silently (it reconnects and polls meanwhile). Not an event: older apps ignore it.
+        socket.send(KEEPALIVE);
       }, PING_INTERVAL_MS);
 
       // Browsers don't send anything meaningful; ignore input rather than parse it.

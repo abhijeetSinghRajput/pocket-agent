@@ -330,7 +330,7 @@ export async function deviceRoutes(app: FastifyInstance, ctx: AppContext & { bus
 }
 
 /** Endpoints called by the Local Agent (no browser cookies; device credentials or a pairing code). */
-export async function agentRoutes(app: FastifyInstance, ctx: AppContext): Promise<void> {
+export async function agentRoutes(app: FastifyInstance, ctx: AppContext & { bus: Bus }): Promise<void> {
   app.post('/devices/pair', { config: limit(ctx, 10) }, async (req, reply) => {
     const parsed = PairDeviceRequest.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: 'invalid_request' });
@@ -375,6 +375,16 @@ export async function agentRoutes(app: FastifyInstance, ctx: AppContext): Promis
       return device;
     });
     if (!result) return reply.code(400).send(invalid);
+    // The phone waiting on the pairing screen hears it at once (it only polls while not live).
+    await notifyUser(
+      ctx.bus,
+      result.userId,
+      createEvent(
+        'device.status.changed',
+        { status: result.status, lastHeartbeatAt: null },
+        { deviceId: result.id },
+      ),
+    ).catch(() => undefined);
     return reply.code(201).send({ deviceId: result.id, deviceSecret: secret });
   });
 

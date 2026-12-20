@@ -16,6 +16,11 @@ import { apiBaseUrl, ApiClientError, apiRequest } from '@/lib/api';
 
 const WsTicket = z.object({ ticket: z.string().min(1) });
 
+/** The server sends a keepalive every 25 s; this long without any frame means the connection died silently. */
+const SILENT_MS = 70_000;
+/** How many recent event ids are kept to drop a repeat (a reconnect or a second API instance can resend one). */
+const SEEN_MAX = 300;
+
 /**
  * Live-updates endpoint. NEXT_PUBLIC_WS_URL is set when the API is reached through a proxy path
  * (e.g. NEXT_PUBLIC_API_URL=/api on Vercel), since WebSockets go straight to the API host.
@@ -55,6 +60,11 @@ export function LiveProvider({ children }: { children: ReactNode }) {
     let retry: ReturnType<typeof setTimeout> | undefined;
     let disposed = false;
     const url = liveUrl();
+    // When the last frame arrived, and whether this server sends keepalives (an older one doesn't: then a quiet
+    // connection is not a dead one).
+    let lastFrame = 0;
+    let keepalives = false;
+    const seen = new Set<string>();
     const scheduleRetry = () => {
       setState('reconnecting');
       const delay = Math.min(30_000, 1000 * 2 ** attempt++) * (0.5 + Math.random() / 2);
@@ -75,14 +85,27 @@ export function LiveProvider({ children }: { children: ReactNode }) {
       ws = new WebSocket(`${url}?ticket=${encodeURIComponent(ticket)}`);
       ws.onopen = () => {
         attempt = 0;
+        lastFrame = Date.now();
+        keepalives = false;
         setState('live');
         // Anything may have changed while we were away.
         listeners.current.forEach((l) => l(null));
       };
       ws.onmessage = (m) => {
+        lastFrame = Date.now();
         try {
-          const parsed = BackendToWeb.safeParse(JSON.parse(String(m.data)));
-          if (parsed.success) listeners.current.forEach((l) => l(parsed.data));
+          const raw: unknown = JSON.parse(String(m.data));
+          if (raw && typeof raw === 'object' && 'keepalive' in raw) {
+            keepalives = true;
+            return;
+          }
+          const parsed = BackendToWeb.safeParse(raw);
+          if (!parsed.success) return;
+          // The same event twice (a resend after a reconnect) is handled once.
+          if (seen.has(parsed.data.eventId)) return;
+          seen.add(parsed.data.eventId);
+          if (seen.size > SEEN_MAX) seen.delete(seen.values().next().value!);
+          listeners.current.forEach((l) => l(parsed.data));
         } catch {
           /* ignore malformed frames */
         }
@@ -92,9 +115,16 @@ export function LiveProvider({ children }: { children: ReactNode }) {
         scheduleRetry();
       };
     };
+    // A connection that died without closing (sleep, a network switch) would leave the tab "live" with nothing
+    // arriving and no polling: past SILENT_MS of silence it is closed, and onclose reconnects.
+    const watchdog = setInterval(() => {
+      if (!ws || !keepalives || ws.readyState !== WebSocket.OPEN) return;
+      if (Date.now() - lastFrame >= SILENT_MS) ws.close();
+    }, 15_000);
     void connect();
     return () => {
       disposed = true;
+      clearInterval(watchdog);
       clearTimeout(retry);
       ws?.close();
     };

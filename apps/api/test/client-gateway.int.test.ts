@@ -50,8 +50,15 @@ describe('/ws/client', () => {
     await Promise.all([aliceTab.opened, bobTab.opened]);
 
     const d = await pairDevice(t, alice.cookie);
+    // Pairing itself is live: the phone waiting on the pairing screen hears of the new PC at once.
+    const paired = await aliceTab.next((m) => m['eventType'] === 'device.status.changed');
+    expect(paired).toMatchObject({ deviceId: d.deviceId });
     const agent = await connectAgent(t, d);
-    const online = await aliceTab.next((m) => m['eventType'] === 'device.status.changed');
+    const online = await aliceTab.next(
+      (m) =>
+        m['eventType'] === 'device.status.changed' &&
+        (m['payload'] as { status: string }).status === 'Online',
+    );
     expect(online).toMatchObject({ deviceId: d.deviceId, payload: { status: 'Online' } });
 
     const ext = `sess-${randomUUID()}`;

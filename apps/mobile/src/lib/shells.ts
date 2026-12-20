@@ -49,7 +49,7 @@ export function useRunningShellSessions(devices: DeviceDto[] | null) {
       },
       staleTime: 0,
       retry: false,
-      refetchInterval: live ? false : 15_000,
+      refetchInterval: live ? false : 4_000,
     })),
   });
   useLiveRefresh(
@@ -79,7 +79,7 @@ export function useShells(deviceId: string, owner: ShellOwner) {
       ),
     staleTime: 0,
     retry: false,
-    refetchInterval: live ? false : 15_000,
+    refetchInterval: live ? false : 4_000,
   });
   useLiveRefresh(
     () => {

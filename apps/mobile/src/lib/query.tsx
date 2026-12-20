@@ -47,7 +47,8 @@ export type PollState<T> =
 export function usePoll<T>(
   key: QueryKey,
   fetcher: (signal: AbortSignal) => Promise<T>,
-  intervalMs: number,
+  /** Fallback polling while not live; `false`: never (loaded when shown, refreshed after a change). */
+  intervalMs: number | false,
   /**
    * Also poll this often while live updates are connected (default: not at all). For lists where a missed live
    * update leaves the user stuck (a question from Claude that never opens), as a safety net.

@@ -5,6 +5,7 @@ import { ChatHistoryPage } from '@pocket-agent/protocol';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { ApiClientError, apiRequest } from '@/lib/api';
+import { useLiveState } from '@/lib/live';
 
 const enabled = process.env.NEXT_PUBLIC_PROJECTED_CHAT_HISTORY === 'true';
 
@@ -15,6 +16,8 @@ export function useProjectedHistory(id: string) {
   const loading = useRef(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // While live, the chat's live events refresh it (refreshHead); it polls only while preparing or not live.
+  const live = useLiveState() === 'live';
   const query = useQuery({
     queryKey: key,
     enabled,
@@ -31,7 +34,7 @@ export function useProjectedHistory(id: string) {
     },
     refetchInterval: (value) => {
       if (value.state.data?.status === 'preparing') return 1500;
-      return value.state.data?.status === 'ready' && !loading.current ? 5000 : false;
+      return value.state.data?.status === 'ready' && !loading.current && !live ? 5000 : false;
     },
     staleTime: 0,
   });

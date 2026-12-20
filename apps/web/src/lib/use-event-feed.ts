@@ -3,6 +3,7 @@
 import { EventPage, type AgentEventDto } from '@pocket-agent/protocol';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiRequest } from '@/lib/api';
+import { useLiveState } from '@/lib/live';
 
 /** The API's largest page. */
 const PAGE = 100;
@@ -76,12 +77,15 @@ export function useEventFeed(path: string, enabled = true) {
   useEffect(() => {
     if (!enabled) return;
     const first = setTimeout(() => void refreshHead(), 0);
-    const poll = setInterval(() => document.visibilityState === 'visible' && void refreshHead(), 30_000);
-    return () => {
-      clearTimeout(first);
-      clearInterval(poll);
-    };
+    return () => clearTimeout(first);
   }, [enabled, refreshHead]);
+  // While live, the chat's live events refresh it; only without them does the open chat check every 5 s.
+  const live = useLiveState() === 'live';
+  useEffect(() => {
+    if (!enabled || live) return;
+    const poll = setInterval(() => document.visibilityState === 'visible' && void refreshHead(), 5_000);
+    return () => clearInterval(poll);
+  }, [enabled, live, refreshHead]);
 
   // The oldest event loaded so far: anything older isn't on screen yet (see the chat's commands).
   const oldestAt = events.length ? events[events.length - 1]!.createdAt : null;

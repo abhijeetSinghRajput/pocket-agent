@@ -68,7 +68,12 @@ function useDevice(deviceId: string): DeviceDto | undefined {
     (signal: AbortSignal) => apiRequest('/devices', DeviceListResponse, { signal }).then((r) => r.devices),
     [],
   );
-  const { state } = usePoll(['devices'], fetcher, 60_000);
+  const { state, refresh } = usePoll(['devices'], fetcher, 60_000);
+  // Live, it doesn't poll: the PC's status (and its models) refresh when it changes.
+  useLiveRefresh(
+    () => void refresh(),
+    (e) => e.eventType === 'device.status.changed',
+  );
   return state.data?.find((d) => d.id === deviceId);
 }
 

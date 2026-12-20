@@ -48,7 +48,7 @@ export function PairRequest({ id, onDone }: { id: string; onDone?: () => void })
       ),
     [id],
   );
-  const { state, refresh } = usePoll(['pairing', id], fetcher, 3000);
+  const { state, refresh } = usePoll(['pairing', id], fetcher, 3000, 3000);
   const [busy, setBusy] = useState<'approve' | 'decline' | null>(null);
   const [error, setError] = useState<string | null>(null);
 

@@ -1,6 +1,7 @@
 import { DeviceListResponse, PairingCodeResponse, type DeviceDto } from '@pocket-agent/protocol';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiRequest } from '@/lib/api';
+import { useLiveEvents, useLiveState } from '@/lib/live';
 
 export type PairingStep =
   | { kind: 'creating' }
@@ -56,6 +57,49 @@ export function usePairing({
   // While waiting: tick the countdown and watch for the new device. An expired code still waits,
   // since the PC can also pair by its QR code.
   const waiting = step.kind === 'code' || step.kind === 'expired';
+  // Paired but not online yet: follow that device until its background service connects.
+  const pairedId = step.kind === 'paired' && step.device.status !== 'Online' ? step.device.id : null;
+  const checking = useRef(false);
+  // One look at the PCs: a new one means paired; the paired one coming online moves the step on.
+  const check = useCallback(async () => {
+    if (checking.current) return; // never two at once
+    checking.current = true;
+    try {
+      const { devices } = await apiRequest('/devices', DeviceListResponse);
+      if (pairedId) {
+        const d = devices.find((x) => x.id === pairedId);
+        if (d && d.status !== 'Offline') setStep({ kind: 'paired', device: d });
+        return;
+      }
+      const fresh = devices.find((d) => !known.current.has(d.id) && d.status !== 'Revoked');
+      if (fresh) {
+        setStep({ kind: 'paired', device: fresh });
+        onPairedRef.current?.(fresh);
+      }
+    } catch {
+      /* keep waiting; transient errors are fine here */
+    } finally {
+      checking.current = false;
+    }
+  }, [pairedId]);
+  const watching = active && (waiting || !!pairedId);
+  // Live: the server says when a PC pairs or comes online, so the step moves at once.
+  useLiveEvents((e) => {
+    if (watching && e.eventType === 'device.status.changed') void check();
+  });
+  // Not live: look every 2 s instead.
+  const live = useLiveState() === 'live';
+  useEffect(() => {
+    // Back to live (or live from the start): one look catches anything missed meanwhile.
+    if (watching && live) {
+      const t = setTimeout(() => void check(), 0);
+      return () => clearTimeout(t);
+    }
+    if (!watching) return;
+    const watch = setInterval(() => void check(), 2000);
+    return () => clearInterval(watch);
+  }, [watching, live, check]);
+  // The countdown.
   useEffect(() => {
     if (!active || !waiting) return;
     const tick = setInterval(() => {
@@ -64,39 +108,8 @@ export function usePairing({
         s.kind === 'code' && Date.now() >= s.expiresAt ? { kind: 'expired', code: s.code } : s,
       );
     }, 1000);
-    const watch = setInterval(async () => {
-      try {
-        const { devices } = await apiRequest('/devices', DeviceListResponse);
-        const fresh = devices.find((d) => !known.current.has(d.id) && d.status !== 'Revoked');
-        if (fresh) {
-          setStep({ kind: 'paired', device: fresh });
-          onPairedRef.current?.(fresh);
-        }
-      } catch {
-        /* keep waiting; transient errors are fine here */
-      }
-    }, 2000);
-    return () => {
-      clearInterval(tick);
-      clearInterval(watch);
-    };
+    return () => clearInterval(tick);
   }, [active, waiting]);
-
-  // Paired but not online yet: follow that device until its background service connects.
-  const pairedId = step.kind === 'paired' && step.device.status !== 'Online' ? step.device.id : null;
-  useEffect(() => {
-    if (!active || !pairedId) return;
-    const watch = setInterval(async () => {
-      try {
-        const { devices } = await apiRequest('/devices', DeviceListResponse);
-        const d = devices.find((x) => x.id === pairedId);
-        if (d && d.status !== 'Offline') setStep({ kind: 'paired', device: d });
-      } catch {
-        /* keep waiting */
-      }
-    }, 2000);
-    return () => clearInterval(watch);
-  }, [active, pairedId]);
 
   return { step, now, regenerate };
 }

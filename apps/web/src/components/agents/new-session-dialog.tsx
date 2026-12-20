@@ -15,6 +15,7 @@ import { Modal } from '@/components/ui/dialog';
 import { TerminalGuide } from '@/components/ui/terminal-guide';
 import { apiRequest } from '@/lib/api';
 import { routes } from '@/lib/nav';
+import { useLiveRefresh } from '@/lib/live';
 import { usePoll } from '@/lib/use-poll';
 import { cn } from '@/lib/utils';
 
@@ -33,7 +34,13 @@ export function useDevices() {
     (signal: AbortSignal) => apiRequest('/devices', DeviceListResponse, { signal }).then((r) => r.devices),
     [],
   );
-  return usePoll(['devices'], fetcher, 60_000);
+  const poll = usePoll(['devices'], fetcher, 60_000);
+  // Live, it doesn't poll: a PC going on or offline refreshes it.
+  useLiveRefresh(
+    () => void poll.refresh(),
+    (e) => e.eventType === 'device.status.changed',
+  );
+  return poll;
 }
 
 function useAllSessions() {
@@ -42,7 +49,15 @@ function useAllSessions() {
       apiRequest('/sessions?scope=all', SessionListResponse, { signal }).then((r) => r.sessions),
     [],
   );
-  return usePoll(['sessions', 'all'], fetcher, 30_000);
+  const poll = usePoll(['sessions', 'all'], fetcher, 30_000);
+  useLiveRefresh(
+    () => void poll.refresh(),
+    (e) =>
+      e.eventType === 'agent.status.changed' ||
+      e.eventType === 'device.status.changed' ||
+      (e.eventType === 'agent.event.created' && e.payload.eventType.startsWith('agent.session.')),
+  );
+  return poll;
 }
 
 const backButton =

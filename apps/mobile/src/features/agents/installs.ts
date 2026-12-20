@@ -3,7 +3,7 @@ import { CommandResponse, type ProviderId } from '@pocket-agent/protocol';
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { newId } from '@/features/chat/upload';
 import { ApiClientError, apiRequest } from '@/lib/api';
-import { useLiveEvents } from '@/lib/live';
+import { useLiveEvents, useLiveState } from '@/lib/live';
 import { buzz, thud } from '@/ui/core';
 import { useToast } from '@/ui/toast';
 
@@ -70,13 +70,22 @@ export function useInstalls() {
     for (const [key, id] of running) if (id === e.payload.commandId) void check(key, id);
   });
   const busy = running.size > 0;
+  // Live command events say when an install moves on; polling only covers a dropped connection.
+  const live = useLiveState() === 'live';
   useEffect(() => {
     if (!busy) return;
+    // Back to live: one look catches a step missed while the connection was down.
+    if (live) {
+      const t = setTimeout(() => {
+        for (const [key, id] of running) void check(key, id);
+      }, 0);
+      return () => clearTimeout(t);
+    }
     const t = setInterval(() => {
       for (const [key, id] of running) void check(key, id);
     }, POLL_MS);
     return () => clearInterval(t);
-  }, [busy, check]);
+  }, [busy, live, check]);
 
   const install = useCallback(
     async (deviceId: string, provider: ProviderId) => {

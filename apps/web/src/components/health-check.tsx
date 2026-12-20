@@ -69,7 +69,7 @@ function ThisDeviceRow() {
     (signal: AbortSignal) => apiRequest('/notification-settings', NotificationSettingsDto, { signal }),
     [],
   );
-  const { state: settings, refresh } = usePoll(['notification-settings'], fetcher, 5 * 60_000);
+  const { state: settings, refresh } = usePoll(['notification-settings'], fetcher, false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   if (!status || !settings.data) return null;

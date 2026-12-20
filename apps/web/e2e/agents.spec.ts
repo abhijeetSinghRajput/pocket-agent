@@ -74,12 +74,14 @@ test('a Claude Code session streams into the dashboard live, survives a reconnec
   await expect(page.getByLabel('Send an instruction')).toBeDisabled();
   await expect(page.getByTestId('delivery-hint')).toContainText('pocket-agent instructions enable');
   const timeline = page.getByTestId('timeline');
-  await expect(timeline).toContainText('Permission requested: Bash');
+  // A permission is part of its run's row (c8f9dd3, 648c53c), not a line of its own.
+  await expect(timeline).toContainText('Ran 1 command');
   await expect(timeline).toContainText('echo pocket-agent-poc');
 
   relay(env, hooks['PostToolUse']!);
   relay(env, hooks['Stop']!);
-  await expect(timeline).toContainText('Answered on the PC', { timeout: 10_000 });
+  // The run ends with Claude's reply (a permission answered on the PC is part of the run, not a line).
+  await expect(timeline).toContainText('The command ran and printed', { timeout: 10_000 });
   const activity = timeline.getByTestId('execution-activity');
   await expect(activity).toHaveCount(1);
   await expect(activity).toHaveAttribute('aria-expanded', 'false');
@@ -165,8 +167,11 @@ test('sessions found without hooks are shown as status-only, never as controllab
   await page.goto('/chat');
   const card = page.getByTestId('session-card').filter({ hasText: 'vs-code-project' });
   await expect(card).toBeVisible({ timeout: 20_000 });
-  await expect(card.getByTestId('session-kind')).toHaveText('VS Code · status only');
   await card.click();
+  // The kind, with its label, is in the chat (the list card shows the session, not its kind).
+  await expect(page.getByTestId('session-kind').filter({ hasText: 'status only' }).first()).toHaveText(
+    'VS Code · status only',
+  );
   const caps = await openSessionInfo(page);
   for (const c of ['Approve permissions remotely', 'Send instructions', 'Stop / interrupt']) {
     await expect(caps.locator(`[data-capability="${c}"]`)).toHaveAttribute('data-state', 'no');

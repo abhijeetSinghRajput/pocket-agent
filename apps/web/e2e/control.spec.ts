@@ -25,6 +25,8 @@ function hook(env: { POCKET_AGENT_HOME: string }, payload: object): string {
   return execFileSync(process.execPath, [RELAY, '--pocket-agent-hook', '--home', env.POCKET_AGENT_HOME], {
     input: JSON.stringify(payload),
     encoding: 'utf8',
+    // As the `relay` helper: run from inside a Pocket Agent chat, the relay would ignore a "managed" session's hooks.
+    env: { ...process.env, POCKET_AGENT_MANAGED_SESSION: undefined, CLAUDE_ENV_FILE: undefined },
   });
 }
 

@@ -39,6 +39,10 @@ export type PollState<T> =
   | { status: 'ready'; data: T; error: string | null }
   | { status: 'error'; data: null; error: string };
 
+/** When a refresh last started a fetch, by query key: refreshes moments apart are one burst (one event). */
+const refreshStarted = new Map<string, number>();
+const SAME_BURST_MS = 100;
+
 /**
  * Cached API data under `key`. While live updates are connected there is no polling at all: live
  * events call `refresh()`; only when the live connection is down does it poll every `intervalMs`.
@@ -70,9 +74,18 @@ export function usePoll<T>(
   const refresh = useCallback(async () => {
     const queryKey = JSON.parse(keyJson) as QueryKey;
     const filters = { queryKey, exact: true };
+    const now = Date.now();
     const running = client.getQueryState(queryKey)?.fetchStatus === 'fetching';
+    // A fetch another refresh started moments ago is for the same event (every screen part holding this list
+    // refreshes on it): join it. One already running from before (a load, a poll, an earlier event) may predate
+    // the change: one more after it.
+    const sameBurst = running && now - (refreshStarted.get(keyJson) ?? 0) < SAME_BURST_MS;
+    if (!running) refreshStarted.set(keyJson, now);
     await client.invalidateQueries(filters, { cancelRefetch: false });
-    if (running) await client.refetchQueries(filters, { cancelRefetch: false });
+    if (running && !sameBurst) {
+      refreshStarted.set(keyJson, Date.now());
+      await client.refetchQueries(filters, { cancelRefetch: false });
+    }
   }, [client, keyJson]);
 
   const state = useMemo<PollState<T>>(() => {

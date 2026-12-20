@@ -59,6 +59,19 @@ export async function publishRevocation(ctx: AppContext, deviceId: string): Prom
   await ctx.redis.publish(redisKey(ctx, CHANNELS.deviceRevoked), deviceId);
 }
 
+/** JSON with object keys sorted (Postgres stores jsonb with its own key order), to compare a value with what is stored. */
+export function canonical(v: unknown): string {
+  return (
+    JSON.stringify(v, (_k, x: unknown) =>
+      x && typeof x === 'object' && !Array.isArray(x)
+        ? Object.fromEntries(
+            Object.entries(x as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)),
+          )
+        : x,
+    ) ?? 'undefined'
+  );
+}
+
 export interface GatewayOptions {
   pingIntervalMs?: number;
   sweepIntervalMs?: number;
@@ -347,25 +360,43 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
         }
 
         if (msg.eventType === 'device.settings') {
-          await ctx.prisma.device.updateMany({
-            where: { id: device.id, revokedAt: null },
-            data: {
-              projects: msg.payload.projects,
-              models: msg.payload.models,
-              // Only sent by PCs that can read it; an older agent leaves the stored value alone.
-              ...(msg.payload.usage !== undefined ? { usage: msg.payload.usage ?? Prisma.DbNull } : {}),
-              ...(msg.payload.health ? { health: msg.payload.health } : {}),
-              // Only PCs from 2.5.0 report other agents; an older one leaves the stored value alone.
-              ...(msg.payload.agents ? { agents: msg.payload.agents } : {}),
-              // PCs from 2.14.0 say which account Claude Code uses; older ones leave it alone.
-              ...(msg.payload.claudeAccount !== undefined
-                ? { claudeAccount: msg.payload.claudeAccount ?? Prisma.DbNull }
-                : {}),
-              observedInstructions: msg.payload.observedInstructions,
-              remoteApprovalEnabled: msg.payload.remoteApproval,
-            },
+          const all = {
+            projects: msg.payload.projects,
+            models: msg.payload.models,
+            // Only sent by PCs that can read it; an older agent leaves the stored value alone.
+            ...(msg.payload.usage !== undefined ? { usage: msg.payload.usage ?? null } : {}),
+            ...(msg.payload.health ? { health: msg.payload.health } : {}),
+            // Only PCs from 2.5.0 report other agents; an older one leaves the stored value alone.
+            ...(msg.payload.agents ? { agents: msg.payload.agents } : {}),
+            // PCs from 2.14.0 say which account Claude Code uses; older ones leave it alone.
+            ...(msg.payload.claudeAccount !== undefined
+              ? { claudeAccount: msg.payload.claudeAccount ?? null }
+              : {}),
+            observedInstructions: msg.payload.observedInstructions,
+            remoteApprovalEnabled: msg.payload.remoteApproval,
+          };
+          // What the PC left out stays as stored (and isn't compared).
+          const data = Object.fromEntries(Object.entries(all).filter(([, v]) => v !== undefined));
+          // A PC resends its settings from several loops, mostly unchanged: only a real change is written and
+          // announced (every open app refetches the PC list on the announcement).
+          const stored = await ctx.prisma.device.findUnique({
+            where: { id: device.id },
+            select: Object.fromEntries(Object.keys(data).map((k) => [k, true])) as Record<string, true>,
           });
-          void deviceChanged(device.id);
+          const changed =
+            !stored ||
+            Object.entries(data).some(
+              ([k, v]) => canonical(v) !== canonical((stored as Record<string, unknown>)[k]),
+            );
+          if (changed) {
+            await ctx.prisma.device.updateMany({
+              where: { id: device.id, revokedAt: null },
+              data: Object.fromEntries(
+                Object.entries(data).map(([k, v]) => [k, v === null ? Prisma.DbNull : v]),
+              ) as Prisma.DeviceUpdateManyMutationInput,
+            });
+            void deviceChanged(device.id);
+          }
           if (msg.payload.focus)
             await notifyUser(
               ctx.bus,

@@ -36,6 +36,9 @@ test('long commands show live for their chat, and Stop ends them', async ({ page
   const deviceId = (
     (await (await page.request.get(`${API}/devices`)).json()) as { devices: Array<{ id: string }> }
   ).devices[0]!.id;
+  // Shells are read and stopped for their owner: the agent and its session (server since 2026-12-08).
+  const owner = `sessionId=${sessionId}&providerId=claude-code`;
+  const ownerJson = JSON.stringify({ providerId: 'claude-code', sessionId });
   const shells = async (q: string) => {
     const r = await page.request.get(`${API}/devices/${deviceId}/shells?${q}`);
     expect(r.status(), await r.text()).toBe(200);
@@ -47,31 +50,30 @@ test('long commands show live for their chat, and Stop ends them', async ({ page
   const started = execFileSync(
     process.execPath,
     [CLI, 'shell', '--detach', '--', `${node} -e "let i=0;setInterval(()=>console.log('tick '+i++),250)"`],
-    { env, cwd: project, encoding: 'utf8' },
+    // Its owner, as Claude Code's shell has it (the relay exports it at SessionStart through CLAUDE_ENV_FILE).
+    { env: { ...env, POCKET_AGENT_SHELL_OWNER: ownerJson }, cwd: project, encoding: 'utf8' },
   );
   const shellId = /Started (sh_[\w-]+)/.exec(started)![1]!;
-  await expect
-    .poll(async () => (await shells(`sessionId=${sessionId}`)).shells.map((s) => s.shellId))
-    .toContain(shellId);
+  await expect.poll(async () => (await shells(owner)).shells.map((s) => s.shellId)).toContain(shellId);
   // Its output, read the way the phone does (watching it).
   await expect
-    .poll(async () => (await shells(`shellId=${shellId}&from=0&watch=1`)).output?.text ?? '')
+    .poll(async () => (await shells(`${owner}&shellId=${shellId}&from=0&watch=1`)).output?.text ?? '')
     .toContain('tick 4');
-  const listed = (await shells(`sessionId=${sessionId}`)).shells.find((s) => s.shellId === shellId)!;
+  const listed = (await shells(owner)).shells.find((s) => s.shellId === shellId)!;
   expect(listed).toMatchObject({ status: 'running', source: 'wrapper', canStop: true });
 
   // Stop from the "phone".
   const stop = await page.request.post(`${API}/devices/${deviceId}/shells/${shellId}/stop`, {
     headers: { origin: WEB },
+    data: { sessionId, providerId: 'claude-code' },
   });
   expect(stop.status(), await stop.text()).toBe(200);
   await expect
-    .poll(
-      async () => (await shells(`sessionId=${sessionId}`)).shells.find((s) => s.shellId === shellId)?.status,
-    )
+    .poll(async () => (await shells(owner)).shells.find((s) => s.shellId === shellId)?.status)
     .toBe('stopped');
   const again = await page.request.post(`${API}/devices/${deviceId}/shells/${shellId}/stop`, {
     headers: { origin: WEB },
+    data: { sessionId, providerId: 'claude-code' },
   });
   expect(again.status()).toBe(409);
 
@@ -80,7 +82,7 @@ test('long commands show live for their chat, and Stop ends them', async ({ page
     process.execPath,
     [CLI, 'shell', '--', `${node} -e "console.log('hello');process.exit(4)"`],
     {
-      env,
+      env: { ...env, POCKET_AGENT_SHELL_OWNER: ownerJson },
       cwd: project,
       encoding: 'utf8',
     },
@@ -104,15 +106,14 @@ test('long commands show live for their chat, and Stop ends them', async ({ page
       tool_response: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'e2etask1' },
     });
     await expect
-      .poll(
-        async () =>
-          (await shells(`sessionId=${sessionId}`)).shells.find((s) => s.source === 'claude')?.command,
-      )
+      .poll(async () => (await shells(owner)).shells.find((s) => s.source === 'claude')?.command)
       .toBe('chanakya-match --games 284');
-    const claude = (await shells(`sessionId=${sessionId}`)).shells.find((s) => s.source === 'claude')!;
+    const claude = (await shells(owner)).shells.find((s) => s.source === 'claude')!;
     appendFileSync(taskFile, 'game 2: 0-1\n');
     await expect
-      .poll(async () => (await shells(`shellId=${claude.shellId}&from=0&watch=1`)).output?.text ?? '')
+      .poll(
+        async () => (await shells(`${owner}&shellId=${claude.shellId}&from=0&watch=1`)).output?.text ?? '',
+      )
       .toBe('game 1: 1-0\ngame 2: 0-1\n');
   } finally {
     rmSync(taskRoot, { recursive: true, force: true });

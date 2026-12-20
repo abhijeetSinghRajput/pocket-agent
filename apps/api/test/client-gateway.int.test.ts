@@ -245,3 +245,39 @@ describe('/ws/client after Redis comes back', () => {
     }
   });
 });
+
+describe('device settings announcements', () => {
+  it('announces a PC only when its settings really change (apps refetch the PC list on it)', async () => {
+    const u = await newUser();
+    const tab = wsClient(clientUrl, browser(u.cookie));
+    await tab.opened;
+    const d = await pairDevice(t, u.cookie);
+    const agent = await connectAgent(t, d);
+    await tab.next(
+      (m) =>
+        m['eventType'] === 'device.status.changed' &&
+        (m['payload'] as { status: string }).status === 'Online',
+    );
+    const settings = (projects: Array<{ name: string; path: string }>) =>
+      createEvent('device.settings', { projects, observedInstructions: false, remoteApproval: true });
+    const announced = () => tab.inbox.filter((m) => m['eventType'] === 'device.status.changed').length;
+
+    await agent.send(settings([{ name: 'work', path: '/home/me/work' }]));
+    await tab.next((m) => m['eventType'] === 'device.status.changed');
+    // Let the connection's own announcements (connect, first heartbeat) settle, then count from here.
+    await new Promise((r) => setTimeout(r, 500));
+    const before = announced();
+    // The same settings again (a PC resends them from several loops): nothing to announce.
+    await agent.send(settings([{ name: 'work', path: '/home/me/work' }]));
+    await agent.send(settings([{ name: 'work', path: '/home/me/work' }]));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(announced()).toBe(before);
+    // A real change is.
+    await agent.send(settings([{ name: 'other', path: '/home/me/other' }]));
+    await tab.next((m) => m['eventType'] === 'device.status.changed');
+    const stored = await t.ctx.prisma.device.findUniqueOrThrow({ where: { id: d.deviceId } });
+    expect(stored.projects).toEqual([{ name: 'other', path: '/home/me/other' }]);
+    agent.ws.close();
+    tab.ws.close();
+  });
+});

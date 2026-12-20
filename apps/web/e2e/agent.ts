@@ -18,8 +18,19 @@ const FIXTURES = path.resolve(
 export function agentEnv(): NodeJS.ProcessEnv & { POCKET_AGENT_HOME: string; CLAUDE_CONFIG_DIR: string } {
   const claudeDir = mkdtempSync(path.join(os.tmpdir(), 'pocket-agent-e2e-claude-'));
   mkdirSync(path.join(claudeDir, 'sessions'));
+  // Never the identity of a Pocket Agent chat this run may itself be inside (its session, its shells' owner).
+  const host = { ...process.env };
+  for (const k of [
+    'POCKET_AGENT_MANAGED_SESSION',
+    'POCKET_AGENT_SHELL_OWNER',
+    'POCKET_AGENT_BACKGROUND',
+    'CLAUDE_ENV_FILE',
+    'CODEX_THREAD_ID',
+    'CODEX_SESSION_ID',
+  ])
+    delete host[k];
   return {
-    ...process.env,
+    ...host,
     POCKET_AGENT_HOME: mkdtempSync(path.join(os.tmpdir(), 'pocket-agent-e2e-')),
     CLAUDE_CONFIG_DIR: claudeDir,
   };

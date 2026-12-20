@@ -42,7 +42,10 @@ async function setAway(page: Page, agent: ReturnType<typeof startAgent>, on: boo
 
 /** Starts the real relay for a hook without waiting (a held PermissionRequest blocks until decided). */
 function relayAsync(env: { POCKET_AGENT_HOME: string }, payload: object) {
-  const child = spawn(process.execPath, [RELAY, '--pocket-agent-hook', '--home', env.POCKET_AGENT_HOME]);
+  // As the `relay` helper: run from inside a Pocket Agent chat, the relay would ignore a "managed" session's hooks.
+  const child = spawn(process.execPath, [RELAY, '--pocket-agent-hook', '--home', env.POCKET_AGENT_HOME], {
+    env: { ...process.env, POCKET_AGENT_MANAGED_SESSION: undefined, CLAUDE_ENV_FILE: undefined },
+  });
   let stdout = '';
   child.stdout.on('data', (d) => (stdout += d));
   const done = new Promise<string>((r) => child.on('exit', () => r(stdout)));

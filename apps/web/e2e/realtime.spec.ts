@@ -150,7 +150,15 @@ test('a newly paired PC appears live; an idle dashboard asks the API for nothing
     record('pairing', {
       pairCommandToScreenMs: shown - t0,
       eventArrivedMs: event ? event.at - t0 : null,
-      requests: w.between(t0, shown).requests.map((r) => r.path),
+      requests: w.between(t0, shown + 2000).requests.map((r) => `${r.path} +${r.at - t0}ms`),
+      events: w
+        .between(t0, shown + 2000)
+        .frames.filter((f) => !f.text.includes('keepalive'))
+        .map((f) => {
+          const e = JSON.parse(f.text) as { eventType: string; eventId: string };
+          return `${e.eventType} ${e.eventId.slice(0, 8)} +${f.at - t0}ms`;
+        }),
+      openSockets: w.sockets.length,
     });
     expect(event).toBeTruthy();
 

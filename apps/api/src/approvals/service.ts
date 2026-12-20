@@ -28,6 +28,22 @@ export async function clearPreviews(db: Db, ids?: string[]): Promise<void> {
     await db.$executeRaw`UPDATE "approvals" SET "requestPayload" = "requestPayload" - 'preview' WHERE "status" <> 'Pending' AND jsonb_exists("requestPayload", 'preview')`;
   }
 }
+/**
+ * Closes a pending approval and drops its preview in one transaction: a closed approval is never seen still holding
+ * the preview (what an email would have said), not even for a moment. True when this call closed it.
+ */
+export async function closePending(
+  ctx: Pick<Services, 'prisma'>,
+  id: string,
+  status: ApprovalStatus,
+): Promise<boolean> {
+  return ctx.prisma.$transaction(async (tx) => {
+    const r = await tx.approval.updateMany({ where: { id, status: 'Pending' }, data: { status } });
+    if (r.count) await clearPreviews(tx, [id]);
+    return r.count > 0;
+  });
+}
+
 export type ApprovalRow = Approval & {
   session: Pick<AgentSession, 'projectName' | 'mode' | 'provider'>;
   device: Pick<Device, 'name'>;
@@ -267,11 +283,7 @@ export async function decideApproval(
 
   const now = ctx.now();
   if (a.expiresAt <= now) {
-    await ctx.prisma.approval.updateMany({
-      where: { id: a.id, status: 'Pending' },
-      data: { status: 'Expired' },
-    });
-    await clearPreviews(ctx.prisma, [a.id]);
+    await closePending(ctx, a.id, 'Expired');
     throw new DecisionError('expired', 'This request expired; Claude Code handled it on the PC.');
   }
   const online =
@@ -348,12 +360,7 @@ export async function applyDecisionAck(
   if (!a || a.deviceId !== device.id || a.status !== 'Pending' || !a.decision) return;
   const status: ApprovalStatus =
     ack.result === 'stale' ? 'Cancelled' : a.decision === 'allow' ? 'Approved' : 'Denied';
-  const r = await ctx.prisma.approval.updateMany({
-    where: { id: a.id, status: 'Pending' },
-    data: { status },
-  });
-  if (r.count) {
-    await clearPreviews(ctx.prisma, [a.id]);
+  if (await closePending(ctx, a.id, status)) {
     await audit(ctx.prisma, {
       userId: a.userId,
       actorType: 'device',
@@ -374,13 +381,8 @@ export async function expireApprovals(ctx: Services): Promise<number> {
   });
   let n = 0;
   for (const a of due) {
-    const r = await ctx.prisma.approval.updateMany({
-      where: { id: a.id, status: 'Pending' },
-      data: { status: 'Expired' },
-    });
-    if (r.count) {
+    if (await closePending(ctx, a.id, 'Expired')) {
       n++;
-      await clearPreviews(ctx.prisma, [a.id]);
       await notifyApproval(ctx, { ...a, status: 'Expired' }, 'approval.updated');
     }
   }

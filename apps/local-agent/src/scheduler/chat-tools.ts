@@ -1,6 +1,8 @@
+import path from 'node:path';
 import {
   headRev,
   ProviderId,
+  type ArgvPattern,
   type DraftError,
   type RunPolicy,
   type ToolRule,
@@ -89,9 +91,20 @@ const SPEC_PROPERTIES = {
   tools: {
     type: 'array',
     description:
-      'Every tool the run needs, as you see it in this chat (e.g. "mcp__pa_gmail_ab12__search_threads" or "pa_gmail_ab12.search_threads"). Only Pocket Agent connections (pa_…). Pocket Agent decides which ones run without asking.',
+      'Every app tool the run needs, as you see it in this chat (e.g. "mcp__pa_gmail_ab12__search_threads" or "pa_gmail_ab12.search_threads"). Only Pocket Agent connections (pa_…). Pocket Agent decides which ones run without asking. Leave it empty when the run only works with files and commands.',
     items: { type: 'string' },
-    minItems: 1,
+  },
+  folders: {
+    type: 'array',
+    description:
+      'Folders on this PC the run works in (absolute paths), when the task reads or writes files there. The run gets file tools (read, list, search, write, edit) inside these folders only. Without folders the run has no file access at all.',
+    items: { type: 'string' },
+  },
+  commands: {
+    type: 'array',
+    description:
+      'Programs the run may start inside its first folder, each as an argv pattern: exact words, "*" for any one argument, "..." last for any further arguments. E.g. ["python", "run.py", "..."] lets it run `python run.py <anything>`. A script must be named (no `python -c`, no shells like cmd or powershell). Needs folders.',
+    items: { type: 'array', items: { type: 'string' }, minItems: 1 },
   },
   agent: {
     type: 'string',
@@ -118,7 +131,7 @@ export const CHAT_TOOL_DEFINITIONS = [
     inputSchema: {
       type: 'object',
       properties: SPEC_PROPERTIES,
-      required: ['name', 'schedule', 'task', 'tools'],
+      required: ['name', 'schedule', 'task'],
       additionalProperties: false,
     },
   },
@@ -130,7 +143,7 @@ export const CHAT_TOOL_DEFINITIONS = [
     inputSchema: {
       type: 'object',
       properties: { workflowId: { type: 'string' }, ...SPEC_PROPERTIES },
-      required: ['workflowId', 'name', 'schedule', 'task', 'tools'],
+      required: ['workflowId', 'name', 'schedule', 'task'],
       additionalProperties: false,
     },
   },
@@ -156,7 +169,9 @@ interface Spec {
     timezone?: string;
   };
   task: string;
-  tools: string[];
+  tools?: string[];
+  folders?: string[];
+  commands?: string[][];
   notifyWhenDone?: boolean;
   runIfMissed?: boolean;
 }
@@ -284,8 +299,11 @@ export class WorkflowChatTools {
     if (!name) errors.push('name is needed.');
     if (!task) errors.push('task is needed: the instructions the AI follows on each run.');
     if (!spec.schedule || typeof spec.schedule !== 'object') errors.push('schedule is needed.');
-    if (!Array.isArray(spec.tools) || !spec.tools.length)
-      errors.push('tools is needed: every tool the run uses.');
+    const toolList = Array.isArray(spec.tools) ? spec.tools : [];
+    const folderList = Array.isArray(spec.folders) ? spec.folders : [];
+    const commandList = Array.isArray(spec.commands) ? spec.commands : [];
+    if (!toolList.length && !folderList.length)
+      errors.push('tools (or folders) is needed: everything the run uses.');
     if (errors.length) return { errors };
 
     const tz =
@@ -301,15 +319,16 @@ export class WorkflowChatTools {
     const seen = new Set<string>();
     const notes: string[] = [];
     let anyAsk = false;
-    for (const raw of spec.tools.slice(0, 60)) {
+    for (const raw of toolList.slice(0, 60)) {
       if (typeof raw !== 'string') continue;
       const parsed = parseToolName(raw);
       if (!parsed) {
         errors.push(`"${raw}" is not a Pocket Agent connection tool (pa_<connection>.<tool>).`);
         continue;
       }
-      if (parsed.id === 'workspace' || parsed.id === 'workflow') {
-        errors.push(`"${raw}": file and workflow tools can't be added from a chat yet.`);
+      if (parsed.id === 'workspace') continue; // file tools come with `folders`
+      if (parsed.id === 'workflow') {
+        errors.push(`"${raw}": workflow tools can't be added from a chat.`);
         continue;
       }
       const ref = `pa_${parsed.id}.${parsed.tool}`;
@@ -349,13 +368,44 @@ export class WorkflowChatTools {
         notes.push(`${ref} changes data: each use will ask the user with a preview.`);
       rules.push({ tool: ref as ToolRule['tool'], decision });
     }
+    // Folders: the run's own file tools, inside them only (checked again on every call).
+    const paths: string[] = [];
+    for (const raw of folderList.slice(0, 8)) {
+      const p = typeof raw === 'string' ? raw.trim() : '';
+      if (!p || !path.isAbsolute(p)) {
+        errors.push(`folders: "${String(raw)}" must be an absolute path.`);
+        continue;
+      }
+      if (!(await this.deps.allowedPath(p))) {
+        errors.push(`folders: ${p} is not a folder the phone may use on this PC.`);
+        continue;
+      }
+      if (!paths.includes(p)) paths.push(p);
+    }
+    const commands: ArgvPattern[] = [];
+    for (const raw of commandList.slice(0, 20)) {
+      const problem = commandProblem(raw);
+      if (problem) errors.push(`commands: ${problem}`);
+      else commands.push({ argv: raw.map((a) => a.trim()), decision: 'allow' });
+    }
+    if (commands.length && !paths.length) errors.push('commands need folders: they run in the first folder.');
     if (errors.length) return { errors };
-    if (!rules.length) return { errors: ['tools is needed: every tool the run uses.'] };
+    if (!rules.length && !paths.length)
+      return { errors: ['tools (or folders) is needed: everything the run uses.'] };
+    if (paths.length) {
+      for (const tool of ['read', 'list', 'search', 'write', 'edit'])
+        rules.push({ tool: `pa_workspace.${tool}` as ToolRule['tool'], decision: 'allow' });
+      notes.push(`It works in ${paths.join(', ')}: it can read and change files there, nowhere else.`);
+    }
+    if (commands.length) {
+      rules.push({ tool: 'pa_workspace.run_command' as ToolRule['tool'], decision: 'allow' });
+      notes.push(`It may run only: ${commands.map((c) => c.argv.join(' ')).join('; ')}.`);
+    }
 
     const policy: RunPolicy = {
-      paths: [],
+      paths,
       tools: rules,
-      commands: [],
+      commands,
       onAskTimeout: 'deny',
       askTimeoutMin: 30,
       sensitiveTools: 'ask',
@@ -471,7 +521,7 @@ export class WorkflowChatTools {
       const groups = new Map<string, string[]>();
       for (const r of def.policy.tools.filter((t) => t.decision === decision)) {
         const p = parseToolName(r.tool);
-        if (!p) continue;
+        if (!p || p.id === 'workspace') continue; // folders and commands have their own lines
         const list = groups.get(p.id) ?? [];
         list.push(p.tool.replace(/^notion-/, '').replace(/[-_]+/g, ' '));
         groups.set(p.id, list);
@@ -486,6 +536,12 @@ export class WorkflowChatTools {
       ...ai.map(
         (s) => `• What the AI does: ${s.prompt.length > 600 ? `${s.prompt.slice(0, 600)}…` : s.prompt}`,
       ),
+      ...(def.policy.paths.length
+        ? [`• Works in: ${def.policy.paths.join(', ')} (reads and changes files there only).`]
+        : []),
+      ...(def.policy.commands.length
+        ? [`• May run: ${def.policy.commands.map((c) => c.argv.join(' ')).join('; ')}.`]
+        : []),
       ...(free.length ? [`• Without asking: ${free.join('; ')}.`] : []),
       ...(asks.length ? [`• Asks you first, with a preview: ${asks.join('; ')}.`] : []),
       '• Never without asking: sending, sharing, deleting, or invitations.',
@@ -526,6 +582,57 @@ export class WorkflowChatTools {
     }
     return out.length ? out.join('\n\n') : 'No workflows on this PC yet.';
   }
+}
+
+/** Programs that would run any code given to them: never allowed from a chat. */
+const SHELLS = new Set([
+  'cmd',
+  'powershell',
+  'pwsh',
+  'bash',
+  'sh',
+  'zsh',
+  'fish',
+  'wsl',
+  'env',
+  'sudo',
+  'runas',
+]);
+/** Interpreters: allowed only with a named script (not -c / -e code, not any file). */
+const INTERPRETERS = new Set([
+  'python',
+  'python3',
+  'py',
+  'node',
+  'deno',
+  'bun',
+  'ruby',
+  'perl',
+  'php',
+  'pythonw',
+]);
+
+/** Why an argv pattern from a chat can't be allowed (null: it can). */
+export function commandProblem(raw: unknown): string | null {
+  if (!Array.isArray(raw) || !raw.length || !raw.every((a) => typeof a === 'string' && a.trim()))
+    return 'each command is a list of words, e.g. ["python", "run.py", "..."].';
+  const argv = (raw as string[]).map((a) => a.trim());
+  const shown = argv.join(' ');
+  if (argv.length > 30 || argv.some((a) => a.length > 200)) return `${shown}: too long.`;
+  if (argv.slice(0, -1).includes('...')) return `${shown}: "..." may only come last.`;
+  const program = argv[0]!;
+  if (program === '*' || program === '...') return `${shown}: name the program.`;
+  const base = path
+    .basename(program)
+    .toLowerCase()
+    .replace(/\.(exe|cmd|bat|ps1)$/, '');
+  if (SHELLS.has(base)) return `${shown}: shells can't be allowed (they run anything).`;
+  if (INTERPRETERS.has(base)) {
+    const script = argv[1];
+    if (!script || script === '*' || script === '...' || script.startsWith('-'))
+      return `${shown}: name the script it runs (e.g. ["${program}", "run.py", "..."]).`;
+  }
+  return null;
 }
 
 function formatErrors(errors: DraftError[]): string {

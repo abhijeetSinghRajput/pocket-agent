@@ -11,6 +11,7 @@ import { Vault } from '../src/integrations/vault.js';
 import { claudeAuthDecision } from '../src/scheduler/adapters/claude.js';
 import {
   MAX_PENDING_FROM_CHAT,
+  commandProblem,
   parseToolName,
   scheduleText,
   WorkflowChatTools,
@@ -408,5 +409,71 @@ describe('run notifications are plain text', () => {
         'I read 12 emails.\n\n- **Emails read:** 12 from `Updates`.\n  - see [page](https://x.y/p)\n## Done',
       ),
     ).toBe('I read 12 emails.\n\n• Emails read: 12 from Updates.\n  • see page (https://x.y/p)\nDone');
+  });
+});
+
+describe('workflows from a chat: folders and commands', () => {
+  const WORK = path.win32.join('C:/', 'work');
+  const JOBS = path.win32.join(WORK, 'jobs');
+  it('gives a run its folder, file tools and named commands; the summary says so', async () => {
+    const home = await tmp();
+    const store = new WorkflowStore(home);
+    const t = new WorkflowChatTools({
+      store,
+      allowedPath: async (p) => p.startsWith(WORK),
+      integrationIds: async () => [],
+      toolInfo: async () => null,
+      account: () => null,
+      workflowsEnabled: async () => true,
+      timeZone: () => 'Asia/Kolkata',
+    });
+    const r = await t.call('claude-code', 'create_workflow', {
+      name: 'Job hunt',
+      schedule: { type: 'daily', time: '08:00' },
+      task: 'Follow prompts/morning.md.',
+      folders: [JOBS],
+      commands: [['python', 'run.py', '...']],
+    });
+    expect(r.isError).toBeUndefined();
+    expect(textOf(r)).toContain('Works in: C:');
+    expect(textOf(r)).toContain('May run: python run.py ...');
+    const [meta] = await store.listMeta();
+    const def = (await store.revisions(meta!.workflowId))[0]!.definition;
+    expect(def.policy.paths).toEqual([JOBS]);
+    expect(def.policy.commands).toEqual([{ argv: ['python', 'run.py', '...'], decision: 'allow' }]);
+    expect(def.policy.tools.map((x) => x.tool)).toEqual([
+      'pa_workspace.read',
+      'pa_workspace.list',
+      'pa_workspace.search',
+      'pa_workspace.write',
+      'pa_workspace.edit',
+      'pa_workspace.run_command',
+    ]);
+
+    const refused = await t.call('claude-code', 'create_workflow', {
+      name: 'Bad',
+      schedule: { type: 'daily', time: '08:00' },
+      task: 'x',
+      folders: [path.win32.join('C:/', 'elsewhere'), 'relative'],
+      commands: [
+        ['powershell', '...'],
+        ['python', '-c', '...'],
+        ['python', '...'],
+      ],
+    });
+    expect(refused.isError).toBe(true);
+    const why = textOf(refused);
+    expect(why).toContain('not a folder the phone may use');
+    expect(why).toContain('must be an absolute path');
+    expect(why).toContain("shells can't be allowed");
+    expect(why.match(/name the script/g)?.length).toBe(2);
+  });
+
+  it('commands need a folder', () => {
+    expect(commandProblem(['python', 'run.py', '...'])).toBeNull();
+    expect(commandProblem(['git', 'status'])).toBeNull();
+    expect(commandProblem(['cmd.exe', '/c', 'dir'])).toContain('shells');
+    expect(commandProblem(['node', '-e', '...'])).toContain('name the script');
+    expect(commandProblem(['...', 'x'])).toContain('"..." may only come last');
   });
 });

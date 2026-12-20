@@ -744,7 +744,12 @@ export const ApprovalCreated = defineEvent(
 );
 export const ApprovalUpdated = defineEvent(
   'approval.updated',
-  z.object({ approvalId: z.uuid(), status: ApprovalStatus }),
+  z.object({
+    approvalId: z.uuid(),
+    status: ApprovalStatus,
+    /** The approval as it now is (servers from 2026-12-20; left out when large): applied in place, no fetch. */
+    approval: ApprovalDto.optional(),
+  }),
 );
 /** A folder on a PC the phone should show (see `device.settings` `focus`). Not stored. */
 /** A PC's integrations changed (the app reloads them). */

@@ -93,7 +93,16 @@ async function notifyApproval(ctx: Services, a: Approval, kind: 'approval.create
     a.userId,
     kind === 'approval.created'
       ? createEvent('approval.created', { approvalId: a.id }, extra)
-      : createEvent('approval.updated', { approvalId: a.id, status: a.status }, extra),
+      : createEvent(
+          'approval.updated',
+          // Whole when the row came with its session and device (a decision): apps apply it without a fetch.
+          {
+            approvalId: a.id,
+            status: a.status,
+            ...('session' in a && 'device' in a ? approvalForEvent(a as ApprovalRow) : {}),
+          },
+          extra,
+        ),
   );
 }
 

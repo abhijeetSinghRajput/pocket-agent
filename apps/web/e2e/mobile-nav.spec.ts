@@ -26,7 +26,7 @@ test.describe('mobile navigation', () => {
       .getByTestId('bottom-nav')
       .locator('a, button')
       .evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
-    expect(heights.length).toBe(5); // Chats, Agents, Alerts, Devices, profile
+    expect(heights.length).toBe(6); // Chats, Agents, Alerts, Devices, Workflows, profile
     for (const h of heights) expect(h).toBeGreaterThanOrEqual(44);
   });
 

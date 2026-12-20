@@ -274,7 +274,8 @@ export function ApprovalCard({
   plain = false,
 }: {
   approval: ApprovalDto;
-  onDecided: () => void;
+  /** After a decision, with the approval as the server now has it. */
+  onDecided: (approval: ApprovalDto) => void;
   plain?: boolean;
 }) {
   const left = useCountdown(approval.expiresAt);
@@ -292,12 +293,12 @@ export function ApprovalCard({
     setForSession(extra['remember'] === true);
     setError(null);
     try {
-      await apiRequest(`/approvals/${approval.id}/decision`, ApprovalResponse, {
+      const res = await apiRequest(`/approvals/${approval.id}/decision`, ApprovalResponse, {
         method: 'POST',
         body: { decision, ...extra },
       });
       setSent(decision);
-      onDecided();
+      onDecided(res.approval);
     } catch (err) {
       setError((err as Error).message);
     } finally {

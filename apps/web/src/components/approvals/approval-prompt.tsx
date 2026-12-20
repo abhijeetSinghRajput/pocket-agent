@@ -8,7 +8,7 @@ import { ApprovalCard, ApprovalMeta, approvalTitle } from '@/components/approval
 import { Button } from '@/components/ui/button';
 import { Modal } from '@/components/ui/dialog';
 import { openChatId, routes } from '@/lib/nav';
-import { useApprovals } from '@/lib/use-approvals';
+import { useApprovalCache, useApprovals } from '@/lib/use-approvals';
 
 /**
  * A permission request pops up wherever you are. Inside that session's chat it is asked inline
@@ -20,7 +20,8 @@ import { useApprovals } from '@/lib/use-approvals';
  */
 export function ApprovalPrompt() {
   const pathname = usePathname();
-  const { state, refresh } = useApprovals('pending');
+  const { state } = useApprovals('pending');
+  const applyDecided = useApprovalCache();
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
   const chatId = openChatId(pathname);
   const onApprovalsPage = pathname === '/approvals';
@@ -53,9 +54,10 @@ export function ApprovalPrompt() {
             key={next.id}
             approval={next}
             plain
-            onDecided={() => {
+            onDecided={(decided) => {
               dismiss(next.id);
-              void refresh();
+              // The answer is the approval as it now is: no fetch.
+              applyDecided(decided);
             }}
           />
           <div className="mt-3 grid grid-cols-2 gap-2">

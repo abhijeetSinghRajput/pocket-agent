@@ -9,15 +9,14 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { TerminalGuide } from '@/components/ui/terminal-guide';
 import { timeAgo } from '@/lib/format';
-import { useApprovals } from '@/lib/use-approvals';
+import { useApprovalCache, useApprovals } from '@/lib/use-approvals';
 
 export function ApprovalsView() {
   const pending = useApprovals('pending');
   const history = useApprovals('all');
-  const refreshAll = () => {
-    void pending.refresh();
-    void history.refresh();
-  };
+  // The decision's answer is the approval as it now is: both lists take it, no fetch (the PC applying it comes as
+  // a live event).
+  const applyDecided = useApprovalCache();
   const open = pending.state.data ?? [];
   const recent = (history.state.data ?? []).filter((a) => a.status !== 'Pending' || a.decision);
 
@@ -79,7 +78,7 @@ export function ApprovalsView() {
       {open.length > 0 && (
         <div className="stagger grid gap-3 md:grid-cols-2" aria-label="Pending approvals" data-enter-new="">
           {open.map((a) => (
-            <ApprovalCard key={a.id} approval={a} onDecided={refreshAll} />
+            <ApprovalCard key={a.id} approval={a} onDecided={applyDecided} />
           ))}
         </div>
       )}

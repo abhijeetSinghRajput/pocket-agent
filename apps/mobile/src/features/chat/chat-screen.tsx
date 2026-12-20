@@ -601,8 +601,12 @@ export function ChatScreen({ id, focus }: { id: string; focus?: string }) {
     void commands.refresh();
   };
   const decided = () => {
-    void approvals.refresh();
-    changed();
+    // Live, the decision's own events (the approval, then the PC applying it) refresh what changed; fetching here
+    // too only doubled the requests. Not live: fetch now.
+    if (!liveNow) {
+      void approvals.refresh();
+      changed();
+    }
     // Answered: back to the newest message, like after sending one (the sheet leaves, the answer
     // and Claude's next steps arrive below).
     setJump((j) => j + 1);

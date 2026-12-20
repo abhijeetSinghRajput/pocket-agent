@@ -9,7 +9,10 @@ export const AUTH_FILE = 'e2e/.auth/user.json';
  * Running them alongside 8 parallel browsers starved this Windows dev machine and made unrelated
  * tests time out, so they run in their own phase after the UI suite, two at a time.
  */
-const AGENT_SPECS = /(agents|pairing|control|approvals|shells)\.spec\.ts/;
+const AGENT_SPECS = /(agents|pairing|control|approvals|shells|realtime)\.spec\.ts/;
+
+/** The UI phase leaves out the agent specs and the workflow scheduler specs (their own config and ports). */
+const UI_IGNORE = [AGENT_SPECS, /workflows\.spec\.ts/];
 
 const desktop = { ...devices['Desktop Chrome'], storageState: AUTH_FILE };
 const mobile = { ...devices['Pixel 7'], storageState: AUTH_FILE };
@@ -30,14 +33,14 @@ export default defineConfig({
   projects: [
     { name: 'setup', testMatch: /.*\.setup\.ts/ },
     // Phase 1: UI behaviour on three form factors.
-    { name: 'desktop', use: desktop, dependencies: ['setup'], testIgnore: AGENT_SPECS },
-    { name: 'mobile', use: mobile, dependencies: ['setup'], testIgnore: AGENT_SPECS },
+    { name: 'desktop', use: desktop, dependencies: ['setup'], testIgnore: UI_IGNORE },
+    { name: 'mobile', use: mobile, dependencies: ['setup'], testIgnore: UI_IGNORE },
     {
       name: 'mobile-narrow',
       // Narrowest common phone width, emulated in Chromium.
       use: { ...mobile, viewport: { width: 360, height: 740 } },
       dependencies: ['setup'],
-      testIgnore: AGENT_SPECS,
+      testIgnore: UI_IGNORE,
     },
     // Phase 2: full stack with real Local Agent processes.
     {

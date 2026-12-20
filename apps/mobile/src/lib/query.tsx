@@ -64,14 +64,16 @@ export function usePoll<T>(
   });
 
   const keyJson = JSON.stringify(key);
-  const refresh = useCallback(
-    () =>
-      client.invalidateQueries(
-        { queryKey: JSON.parse(keyJson) as QueryKey, exact: true },
-        { cancelRefetch: false },
-      ),
-    [client, keyJson],
-  );
+  // Several components refreshing the same key at once share one request. A refresh asked while a fetch is already
+  // running (one that may have started before the change it is for) fetches once more when that one ends, so a live
+  // event or a reconnect is never answered with older data.
+  const refresh = useCallback(async () => {
+    const queryKey = JSON.parse(keyJson) as QueryKey;
+    const filters = { queryKey, exact: true };
+    const running = client.getQueryState(queryKey)?.fetchStatus === 'fetching';
+    await client.invalidateQueries(filters, { cancelRefetch: false });
+    if (running) await client.refetchQueries(filters, { cancelRefetch: false });
+  }, [client, keyJson]);
 
   const state = useMemo<PollState<T>>(() => {
     if (q.data !== undefined) {

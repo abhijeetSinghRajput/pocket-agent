@@ -282,7 +282,10 @@ describe('flagged projected chat history', () => {
       'ambiguous',
       rawBlock.events[1]?.id,
     ]);
-    expect(projectedChatItems(c.id, history, []).at(-1)?.kind).toBe('permission');
+    // A tool's permission is part of its run (648c53c): no row of its own, answered on the phone's sheet.
+    const pending = projectedChatItems(c.id, history, []);
+    expect(pending.at(-1)?.kind).toBe('activity');
+    expect(pending.some((item) => item.kind === 'permission')).toBe(false);
     expect(await t.ctx.prisma.approval.count({ where: { sessionId: c.id, status: 'Pending' } })).toBe(1);
     await t.ctx.prisma.approval.update({
       where: { sessionId_requestId: { sessionId: c.id, requestId: 'permission' } },
@@ -291,9 +294,9 @@ describe('flagged projected chat history', () => {
     await c.send('agent.permission.resolved', { requestId: 'permission', outcome: 'remote' });
     await replayNextChatProjection(t.ctx, { incremental: true, sessionId: c.id });
     const updated = await ready(c.id);
-    expect(projectedChatItems(c.id, updated, [])).toContainEqual(
-      expect.objectContaining({ kind: 'permission', decision: 'deny' }),
-    );
+    const answered = projectedChatItems(c.id, updated, []);
+    expect(answered.at(-1)?.kind).toBe('activity');
+    expect(answered.some((item) => item.kind === 'permission')).toBe(false);
     const stranger = await createUserWithSession(t.ctx);
     try {
       expect((await get(`/sessions/${c.id}/messages`, { cookie: stranger.cookie })).statusCode).toBe(404);
@@ -354,7 +357,12 @@ describe('flagged projected chat history', () => {
       output: 'npm notice\n+ @scope/pkg@1.2.3\nhttps://www.npmjs.com/package/@scope/pkg',
     });
     await c.send('agent.tool.started', { toolName: 'Bash', toolUseId: 'bg', input: '{"command":"pnpm build"}' });
-    await c.send('agent.tool.completed', { toolName: 'Bash', toolUseId: 'bg', input: '{}', output: '' });
+    await c.send('agent.tool.completed', {
+      toolName: 'Bash',
+      toolUseId: 'bg',
+      input: '{}',
+      output: 'Command running in background with ID: bg',
+    });
     await c.reply('Published; the build runs in the background.');
     await c.send('agent.worker.updated', { toolUseId: 'bg', status: 'failed' });
     await replayNextChatProjection(t.ctx, { sessionId: c.id });

@@ -48,7 +48,8 @@ describe('compact execution activity', () => {
     expect(executionIndicator(activity)?.phase).toBe(phase);
   });
 
-  it('closes the current row at a permission and keeps later results in a new row', () => {
+  // A tool's permission is part of its run (c8f9dd3, 648c53c): the row only pauses while it waits.
+  it('keeps one row through a permission and adds later results to it', () => {
     const read = ev(1, 'agent.tool.started', { toolUseId: 'read', toolName: 'Read' });
     const shell = ev(2, 'agent.tool.started', { toolUseId: 'shell', toolName: 'Bash' });
     const ask = ev(3, 'agent.permission.requested', { requestId: 'ask', toolName: 'Edit' });
@@ -60,11 +61,9 @@ describe('compact execution activity', () => {
     const activity = events.map((_, index) => activityFor(...events.slice(0, index + 1)));
     expect(new Set(activity.map((row) => row.key))).toEqual(new Set([`activity-${read.id}`]));
     expect(activity.map((row) => executionIndicator(row)?.phase)).toEqual([
-      'searching', 'running', undefined, undefined, undefined, undefined, undefined,
+      'searching', 'running', undefined, undefined, 'searching', undefined, undefined,
     ]);
-    expect(buildChat(events, [], { compact: true }).map((row) => row.kind)).toEqual([
-      'activity', 'permission', 'notice', 'activity',
-    ]);
+    expect(buildChat(events, [], { compact: true }).map((row) => row.kind)).toEqual(['activity']);
   });
 
   it('shows questions without a preceding tool and leaves the question actionable', () => {
@@ -120,7 +119,7 @@ describe('compact execution activity', () => {
     expect(activity?.steps.map((step) => step.kind)).toEqual(['tool']);
     expect(failure).toMatchObject({ state: 'failed', title: 'Ran 1 command' });
     expect(failure?.steps).toContainEqual(expect.objectContaining({ output: 'Command failed' }));
-    expect(after.map((row) => row.kind)).toEqual(['user', 'activity', 'assistant', 'permission', 'activity', 'notice', 'assistant']);
+    expect(after.map((row) => row.kind)).toEqual(['user', 'activity', 'assistant', 'activity', 'notice', 'assistant']);
   });
 });
 

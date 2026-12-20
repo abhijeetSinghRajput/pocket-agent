@@ -9,6 +9,8 @@ import { CHANNELS, type Bus } from './bus.js';
 const PING_INTERVAL_MS = 25_000;
 /** Sent with each ping; apps treat a long silence as a dead connection. */
 export const KEEPALIVE = '{"keepalive":true}';
+/** Sent when events may have been missed (Redis was lost and is back): apps refresh what they show. */
+export const RESYNC = '{"resync":true}';
 /** A WebSocket ticket is single-use and short-lived. */
 export const WS_TICKET_TTL_S = 60;
 
@@ -29,7 +31,10 @@ interface ClientSocket {
  * connects with `?ticket=`. The ticket is bound to that login session and dies after one use or
  * 60 s.
  */
-export async function clientGateway(app: FastifyInstance, ctx: AppContext & { bus: Bus }): Promise<void> {
+export async function clientGateway(
+  app: FastifyInstance,
+  ctx: AppContext & { bus: Bus; pingIntervalMs?: number },
+): Promise<void> {
   const byUser = new Map<string, Set<ClientSocket>>();
   const authed = new WeakMap<FastifyRequest, { userId: string; authSessionId: string }>();
 
@@ -41,6 +46,10 @@ export async function clientGateway(app: FastifyInstance, ctx: AppContext & { bu
     if (!parsed.success) return app.log.error('dropping off-contract browser event');
     const frame = JSON.stringify(parsed.data);
     for (const c of clients) c.socket.send(frame);
+  });
+
+  ctx.bus.onRecovered?.(() => {
+    for (const clients of byUser.values()) for (const c of clients) c.socket.send(RESYNC);
   });
 
   ctx.bus.on(CHANNELS.authSessionEnded, (authSessionId) => {
@@ -130,7 +139,7 @@ export async function clientGateway(app: FastifyInstance, ctx: AppContext & { bu
         // Apps can't see protocol pings: a tiny frame they can, so a phone notices a connection that died
         // silently (it reconnects and polls meanwhile). Not an event: older apps ignore it.
         socket.send(KEEPALIVE);
-      }, PING_INTERVAL_MS);
+      }, ctx.pingIntervalMs ?? PING_INTERVAL_MS);
 
       // Browsers don't send anything meaningful; ignore input rather than parse it.
       socket.on('message', () => undefined);

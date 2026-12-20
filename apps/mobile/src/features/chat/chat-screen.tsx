@@ -53,7 +53,7 @@ import { SessionAvatar } from '@/features/sessions/badges';
 import { markRead, useApprovals, useCommands, useDevices, useEventFeed, useSession } from '@/lib/data';
 import { useProjectedHistory } from '@/lib/projected-history';
 import { chatLink } from '@/lib/links';
-import { foreground, useLiveConnection, useLiveEvents, useLiveRefresh } from '@/lib/live';
+import { foreground, useLiveConnection, useLiveEvents, useLiveRefresh, useLiveState } from '@/lib/live';
 import { useReplyDraft } from '@/features/chat/reply-draft';
 import { dur, ease, enter } from '@/lib/motion';
 import { dismissChatNotifications } from '@/lib/push';
@@ -295,15 +295,24 @@ export function ChatScreen({ id, focus }: { id: string; focus?: string }) {
   const { state, refresh } = useSession(id);
   // What cards in the chat act on (connecting on its PC) and come back to: one value per chat and PC.
   const placeDevice = state.data?.deviceId;
-  const place = useMemo(() => (placeDevice ? { chatId: id, deviceId: placeDevice } : null), [id, placeDevice]);
+  const place = useMemo(
+    () => (placeDevice ? { chatId: id, deviceId: placeDevice } : null),
+    [id, placeDevice],
+  );
   const projected = useProjectedHistory(id);
   const legacy = useEventFeed(`/sessions/${id}/events`, projected.useLegacy);
-  const feed = projected.useLegacy ? legacy : {
-    events: projected.data?.context ?? [], status: projected.data ? 'ready' : 'loading',
-    error: projected.error, hasMore: Boolean(projected.data?.nextCursor),
-    oldestAt: projected.data?.messages.at(-1)?.at, loadingMore: projected.loadingMore,
-    loadMore: projected.loadMore, refreshHead: projected.refreshHead,
-  };
+  const feed = projected.useLegacy
+    ? legacy
+    : {
+        events: projected.data?.context ?? [],
+        status: projected.data ? 'ready' : 'loading',
+        error: projected.error,
+        hasMore: Boolean(projected.data?.nextCursor),
+        oldestAt: projected.data?.messages.at(-1)?.at,
+        loadingMore: projected.loadingMore,
+        loadMore: projected.loadMore,
+        refreshHead: projected.refreshHead,
+      };
   useHeaderInStep(id, feed.events, state.data?.status);
   const approvals = useApprovals('pending');
   // A question from Claude waiting for this chat (the first one, if several).
@@ -409,11 +418,23 @@ export function ChatScreen({ id, focus }: { id: string; focus?: string }) {
       ...(w.files.length ? { attachments: w.files } : {}),
       local: w.error ? 'failed' : 'waiting',
     }));
-    const history = projected.data ? projectedChatItems(id, projected.data, sent) : buildChat(feed.events, sent, { compact: true });
+    const history = projected.data
+      ? projectedChatItems(id, projected.data, sent)
+      : buildChat(feed.events, sent, { compact: true });
     return outbox.rekey([...history, ...held, ...outbox.items(all, history)]);
     // `outbox.items` reads `outbox.outgoing`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, projected.data, feed.events, feed.hasMore, feed.oldestAt, commands.state.data, outbox.outgoing, waiting, hidden]);
+  }, [
+    id,
+    projected.data,
+    feed.events,
+    feed.hasMore,
+    feed.oldestAt,
+    commands.state.data,
+    outbox.outgoing,
+    waiting,
+    hidden,
+  ]);
   // One-tap replies that fit what Claude just said and did.
   const replies = useMemo(() => quickReplies(items), [items]);
 
@@ -468,12 +489,23 @@ export function ChatScreen({ id, focus }: { id: string; focus?: string }) {
   // instead of waiting for the next live update, so the sheet opens without restarting the app (phone, 2026-12-18).
   const unanswerable = !asking && items.some((i) => i.kind === 'question' && i.state === 'running');
   const refreshApprovals = approvals.refresh;
+  // Live, the question's approval.created event refreshes it; two quick looks cover the event and the chat item
+  // racing each other (the approvals' own 30 s safety net covers a missed event). Not live: every 3 s.
+  const liveNow = useLiveState() === 'live';
   useEffect(() => {
     if (!unanswerable) return;
     void refreshApprovals();
+    if (liveNow) {
+      const a = setTimeout(() => void refreshApprovals(), 1_500);
+      const b = setTimeout(() => void refreshApprovals(), 5_000);
+      return () => {
+        clearTimeout(a);
+        clearTimeout(b);
+      };
+    }
     const t = setInterval(() => void refreshApprovals(), 3_000);
     return () => clearInterval(t);
-  }, [unanswerable, refreshApprovals]);
+  }, [unanswerable, refreshApprovals, liveNow]);
   // Claude is asking, or needs permission: that takes the message box's place until decided.
   const panel = asking || permissions.length > 0;
   // The question or request folded down into its bar (by its id: a new one opens unfolded).
@@ -629,43 +661,53 @@ export function ChatScreen({ id, focus }: { id: string; focus?: string }) {
           ) : (
             <AgentName.Provider value={agentName(state.data?.provider)}>
               <ChatConnectorsProvider deviceId={s.deviceId}>
-              <ChatPlace.Provider value={place}>
-              <WaitingReason.Provider value={waitingReason}>
-                <RetryContext.Provider value={retry}>
-                  <EditContext.Provider value={editWaiting}>
-                    <ChatMessages
-                      items={shown}
-                      search={
-                        searching
-                          ? {
-                              query,
-                              matches: matchSet,
-                              current: shownMatch >= 0 ? matches[shownMatch]! : null,
-                            }
-                          : undefined
-                      }
-                      typing={typingKind(s)}
-                      bottomInset={dock}
-                      jumpKey={jump}
-                      focusKey={focus}
-                      onOlder={projected.data && feed.hasMore && !feed.loadingMore && !feed.error ? feed.loadMore : undefined}
-                      header={
-                        feed.hasMore && (!projected.data || feed.loadingMore || feed.error) ? (
-                          <Button
-                            label={feed.loadingMore ? 'Loading…' : projected.error && projected.data ? 'Retry older messages' : 'Load older messages'}
-                            variant="outline"
-                            size="sm"
-                            disabled={feed.loadingMore}
-                            onPress={() => void feed.loadMore()}
-                            style={{ alignSelf: 'center', borderRadius: radius.full, marginVertical: 8 }}
-                          />
-                        ) : undefined
-                      }
-                    />
-                  </EditContext.Provider>
-                </RetryContext.Provider>
-              </WaitingReason.Provider>
-              </ChatPlace.Provider>
+                <ChatPlace.Provider value={place}>
+                  <WaitingReason.Provider value={waitingReason}>
+                    <RetryContext.Provider value={retry}>
+                      <EditContext.Provider value={editWaiting}>
+                        <ChatMessages
+                          items={shown}
+                          search={
+                            searching
+                              ? {
+                                  query,
+                                  matches: matchSet,
+                                  current: shownMatch >= 0 ? matches[shownMatch]! : null,
+                                }
+                              : undefined
+                          }
+                          typing={typingKind(s)}
+                          bottomInset={dock}
+                          jumpKey={jump}
+                          focusKey={focus}
+                          onOlder={
+                            projected.data && feed.hasMore && !feed.loadingMore && !feed.error
+                              ? feed.loadMore
+                              : undefined
+                          }
+                          header={
+                            feed.hasMore && (!projected.data || feed.loadingMore || feed.error) ? (
+                              <Button
+                                label={
+                                  feed.loadingMore
+                                    ? 'Loading…'
+                                    : projected.error && projected.data
+                                      ? 'Retry older messages'
+                                      : 'Load older messages'
+                                }
+                                variant="outline"
+                                size="sm"
+                                disabled={feed.loadingMore}
+                                onPress={() => void feed.loadMore()}
+                                style={{ alignSelf: 'center', borderRadius: radius.full, marginVertical: 8 }}
+                              />
+                            ) : undefined
+                          }
+                        />
+                      </EditContext.Provider>
+                    </RetryContext.Provider>
+                  </WaitingReason.Provider>
+                </ChatPlace.Provider>
               </ChatConnectorsProvider>
             </AgentName.Provider>
           )}

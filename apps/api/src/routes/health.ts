@@ -6,6 +6,8 @@ export type Probe = () => Promise<unknown>;
 
 export interface HealthDeps {
   version: string;
+  /** The deployed commit (Render sets RENDER_GIT_COMMIT). */
+  commit?: string;
   probes: { database: Probe; redis: Probe };
   /** Per-probe timeout so a hung dependency cannot hang the health check. */
   timeoutMs?: number;
@@ -48,6 +50,7 @@ export async function healthRoutes(app: FastifyInstance, deps: HealthDeps): Prom
       status: ok ? 'ok' : 'degraded',
       service: 'pocket-agent-api',
       version: deps.version,
+      ...(deps.commit ? { commit: deps.commit.slice(0, 12) } : {}),
       uptimeSeconds: Math.round(process.uptime()),
       checks: { database, redis },
     };

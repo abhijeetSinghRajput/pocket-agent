@@ -4,10 +4,11 @@ import { PairingRequestResponse, type PairingRequestDto } from '@pocket-agent/pr
 import { Laptop } from 'lucide-react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { apiRequest } from '@/lib/api';
+import { useLiveRefresh } from '@/lib/live';
 import { usePoll } from '@/lib/use-poll';
 
 const PLATFORM: Record<string, string> = { windows: 'Windows', macos: 'macOS', linux: 'Linux' };
@@ -48,7 +49,19 @@ export function PairRequest({ id, onDone }: { id: string; onDone?: () => void })
       ),
     [id],
   );
-  const { state, refresh } = usePoll(['pairing', id], fetcher, 3000, 3000);
+  const { state, refresh } = usePoll(['pairing', id], fetcher, 3000);
+  // Live: the PC collecting its credentials (a new device) says "paired" at once; without live it looks every 3 s.
+  useLiveRefresh(
+    () => void refresh(),
+    (e) => e.eventType === 'device.status.changed',
+  );
+  // A waiting request expires by the clock, not by an event: look again just after it does.
+  const pendingUntil = state.data?.status === 'pending' ? state.data.expiresAt : null;
+  useEffect(() => {
+    if (!pendingUntil) return;
+    const t = setTimeout(() => void refresh(), Math.max(0, Date.parse(pendingUntil) - Date.now()) + 500);
+    return () => clearTimeout(t);
+  }, [pendingUntil, refresh]);
   const [busy, setBusy] = useState<'approve' | 'decline' | null>(null);
   const [error, setError] = useState<string | null>(null);
 

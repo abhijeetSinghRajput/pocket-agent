@@ -99,6 +99,11 @@ export function LiveProvider({ children }: { children: ReactNode }) {
             keepalives = true;
             return;
           }
+          // The server lost events (its Redis was down): refresh everything, as after a reconnect.
+          if (raw && typeof raw === 'object' && 'resync' in raw) {
+            listeners.current.forEach((l) => l(null));
+            return;
+          }
           const parsed = BackendToWeb.safeParse(raw);
           if (!parsed.success) return;
           // The same event twice (a resend after a reconnect) is handled once.

@@ -18,14 +18,41 @@ type Channel = (typeof CHANNELS)[keyof typeof CHANNELS];
 export interface Bus {
   publish(channel: Channel, payload: string): Promise<void>;
   on(channel: Channel, handler: (payload: string) => void): void;
+  /**
+   * Called when the subscription comes back after Redis was lost: anything published meanwhile was missed, so
+   * whoever relays events should tell its clients to catch up.
+   */
+  onRecovered?(handler: () => void): void;
   close(): Promise<void>;
 }
 
 export function createBus(ctx: AppContext, log: FastifyBaseLogger): Bus {
   // A dedicated connection is required for SUBSCRIBE. ioredis re-subscribes after reconnects.
-  const sub = ctx.redis.duplicate({ enableOfflineQueue: true, lazyConnect: false });
+  // Named, so it can be found in CLIENT LIST (and a test can drop just this instance's subscriber).
+  const sub = ctx.redis.duplicate({
+    enableOfflineQueue: true,
+    lazyConnect: false,
+    connectionName: redisKey(ctx, 'bus').replace(/[^\w:.-]/g, '_'),
+  });
   sub.on('error', (err) => log.warn({ err: err.message }, 'bus subscriber error'));
   const handlers = new Map<string, Array<(payload: string) => void>>();
+  const recovered: Array<() => void> = [];
+  // The first `ready` is the start; each later one is a reconnect (ioredis then re-subscribes by itself).
+  let readyOnce = false;
+  sub.on('ready', () => {
+    if (!readyOnce) {
+      readyOnce = true;
+      return;
+    }
+    log.warn('bus subscriber reconnected: asking clients to catch up');
+    for (const h of recovered) {
+      try {
+        h();
+      } catch (err) {
+        log.error({ err }, 'bus recovery handler failed');
+      }
+    }
+  });
 
   sub.on('message', (channel: string, payload: string) => {
     for (const h of handlers.get(channel) ?? []) {
@@ -48,6 +75,9 @@ export function createBus(ctx: AppContext, log: FastifyBaseLogger): Bus {
         void sub.subscribe(key).catch(() => undefined);
       }
       handlers.get(key)!.push(handler);
+    },
+    onRecovered(handler) {
+      recovered.push(handler);
     },
     async close() {
       await sub.quit().catch(() => undefined);

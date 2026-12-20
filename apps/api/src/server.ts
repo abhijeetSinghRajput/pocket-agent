@@ -41,6 +41,7 @@ async function main(): Promise<void> {
     },
     health: {
       version,
+      ...(process.env.RENDER_GIT_COMMIT ? { commit: process.env.RENDER_GIT_COMMIT } : {}),
       probes: {
         database: () => prisma.$queryRaw`SELECT 1`,
         redis: () => redis.ping(),

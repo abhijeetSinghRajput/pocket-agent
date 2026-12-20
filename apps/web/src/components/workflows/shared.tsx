@@ -35,6 +35,7 @@ import { useCallback, type ReactNode } from 'react';
 import { ConnectorIcon } from '@/components/devices/device-integrations';
 import { Badge } from '@/components/ui/badge';
 import { apiRequest } from '@/lib/api';
+import { useLiveRefresh } from '@/lib/live';
 import { usePoll } from '@/lib/use-poll';
 import { cn } from '@/lib/utils';
 
@@ -184,7 +185,14 @@ export function useWorkflowApps(deviceId: string | null): {
         : Promise.resolve({ integrations: [] }),
     [deviceId],
   );
+  // Not polled while live: a change to the PC's integrations (a new connection, a sign-in) refreshes it.
   const q = usePoll(['workflow-form-apps', deviceId], fetcher, 120_000);
+  useLiveRefresh(
+    () => void q.refresh(),
+    (e) =>
+      (e.eventType === 'integrations.changed' && e.payload.deviceId === deviceId) ||
+      e.eventType === 'device.status.changed',
+  );
   const mirrors = q.state.data?.integrations ?? [];
   return { mirrors, apps: workflowApps(mirrors) };
 }

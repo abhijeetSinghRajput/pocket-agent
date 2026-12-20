@@ -111,17 +111,23 @@ describe('/ws/client', () => {
     const status = await tab.next((m) => m['eventType'] === 'agent.status.changed');
     const before = await t.ctx.prisma.agentEvent.count({ where: { sessionId: String(status['sessionId']) } });
 
-    agent.ws.send(JSON.stringify(createEvent('agent.output.draft', { text: 'Working on' }, { sessionId: ext })));
+    agent.ws.send(
+      JSON.stringify(createEvent('agent.output.draft', { text: 'Working on' }, { sessionId: ext })),
+    );
     const draft = await tab.next((m) => m['eventType'] === 'agent.output.draft');
     expect(draft).toMatchObject({ sessionId: status['sessionId'], payload: { text: 'Working on' } });
     // A clear always goes through, even right after an update.
     agent.ws.send(JSON.stringify(createEvent('agent.output.draft', { text: '' }, { sessionId: ext })));
-    expect(await tab.next((m) => m['eventType'] === 'agent.output.draft')).toMatchObject({ payload: { text: '' } });
+    expect(await tab.next((m) => m['eventType'] === 'agent.output.draft')).toMatchObject({
+      payload: { text: '' },
+    });
     // A chat this PC doesn't have: dropped.
     agent.ws.send(JSON.stringify(createEvent('agent.output.draft', { text: 'x' }, { sessionId: 'nope' })));
 
     await new Promise((r) => setTimeout(r, 200));
-    expect(await t.ctx.prisma.agentEvent.count({ where: { sessionId: String(status['sessionId']) } })).toBe(before);
+    expect(await t.ctx.prisma.agentEvent.count({ where: { sessionId: String(status['sessionId']) } })).toBe(
+      before,
+    );
     expect(tab.inbox.filter((m) => m['eventType'] === 'agent.output.draft')).toEqual([]);
     agent.ws.close();
     tab.ws.close();
@@ -192,5 +198,50 @@ describe('/ws/client', () => {
         'HTTP 401',
       );
     });
+  });
+});
+
+describe('/ws/client keepalive', () => {
+  it('sends a keepalive frame apps can see with each ping', async () => {
+    const fast = await startTestApp({ pingIntervalMs: 200 });
+    try {
+      const u = await createUserWithSession(fast.ctx);
+      users.push(u.user.id);
+      const tab = wsClient(fast.wsUrl.replace('/ws/agent', '/ws/client'), browser(u.cookie));
+      await tab.opened;
+      expect(await tab.next((m) => m['keepalive'] === true, 3000)).toEqual({ keepalive: true });
+      tab.ws.close();
+    } finally {
+      await fast.close();
+    }
+  });
+});
+
+describe('/ws/client after Redis comes back', () => {
+  it('tells open apps to catch up (events published meanwhile were lost)', async () => {
+    const own = await startTestApp();
+    try {
+      const u = await createUserWithSession(own.ctx);
+      users.push(u.user.id);
+      const tab = wsClient(own.wsUrl.replace('/ws/agent', '/ws/client'), browser(u.cookie));
+      await tab.opened;
+      // Drop this app's subscriber (as a Redis restart would); ioredis reconnects and re-subscribes. Only this
+      // app's: other test files run their own apps at the same time.
+      const name = `${own.ctx.env.REDIS_KEY_PREFIX}bus`.replace(/[^\w:.-]/g, '_');
+      const list = String(await own.ctx.redis.call('CLIENT', 'LIST', 'TYPE', 'pubsub'));
+      const mine = list
+        .split('\n')
+        .filter((line) => line.includes(` name=${name} `))
+        .map((line) => /id=(\d+)/.exec(line)![1]!);
+      expect(mine.length).toBe(1);
+      await own.ctx.redis.call('CLIENT', 'KILL', 'ID', mine[0]!);
+      expect(await tab.next((m) => m['resync'] === true, 8000)).toEqual({ resync: true });
+      // Live events flow again afterwards.
+      await pairDevice(own, u.cookie);
+      await tab.next((m) => m['eventType'] === 'device.status.changed', 8000);
+      tab.ws.close();
+    } finally {
+      await own.close();
+    }
   });
 });

@@ -1,4 +1,5 @@
 import {
+  createEvent,
   CreatePairingRequest,
   PAIRING_REQUEST_TTL_MS,
   PollPairingRequest,
@@ -10,6 +11,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { requireTrustedOrigin, requireUser } from '../auth/session.js';
 import { limit, type AppContext } from '../context.js';
+import { notifyUser, type Bus } from '../realtime/bus.js';
 import type { PairingRequest } from '../generated/prisma/client.js';
 import { audit } from '../lib/audit.js';
 import { generatePairingCode, randomToken, sha256 } from '../lib/crypto.js';
@@ -46,7 +48,10 @@ function toDto(r: PairingRequest, now: Date): PairingRequestDto {
 }
 
 /** The PC's side: no credentials yet, so only the poll token proves who is asking. */
-export async function pairingAgentRoutes(app: FastifyInstance, ctx: AppContext): Promise<void> {
+export async function pairingAgentRoutes(
+  app: FastifyInstance,
+  ctx: AppContext & { bus: Bus },
+): Promise<void> {
   app.post('/devices/pair/requests', { config: limit(ctx, 10) }, async (req, reply) => {
     const parsed = CreatePairingRequest.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: 'invalid_request' });
@@ -125,6 +130,16 @@ export async function pairingAgentRoutes(app: FastifyInstance, ctx: AppContext):
     });
     if (!device)
       return reply.code(410).send({ error: 'pairing_used', message: 'This pairing was already used.' });
+    // The approval page (and Devices) hear at once that the PC collected its credentials.
+    await notifyUser(
+      ctx.bus,
+      device.userId,
+      createEvent(
+        'device.status.changed',
+        { status: device.status, lastHeartbeatAt: null },
+        { deviceId: device.id },
+      ),
+    ).catch(() => undefined);
     const res: PairDeviceResponse = { deviceId: device.id, deviceSecret: secret };
     return reply.code(201).send(res);
   });

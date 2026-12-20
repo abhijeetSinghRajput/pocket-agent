@@ -12,6 +12,8 @@ export const HealthResponse = z.object({
   status: z.enum(['ok', 'degraded']),
   service: z.literal('pocket-agent-api'),
   version: z.string(),
+  /** The git commit this server was built from (when the host says), to check what is deployed. */
+  commit: z.string().max(64).optional(),
   uptimeSeconds: z.number().nonnegative(),
   checks: z.object({ database: DependencyHealth, redis: DependencyHealth }),
 });

@@ -28,6 +28,12 @@ import { buzz, CountBubble, Divider, Press, T, tap } from '@/ui/core';
 import { Notice } from '@/ui/feedback';
 import { Linked } from '@/ui/linked-text';
 import { Pip } from '@/ui/pip';
+import {
+  clearQuestionDraft,
+  loadQuestionDraft,
+  questionDraftNow,
+  saveQuestionDraft,
+} from '@/lib/question-drafts';
 import { rememberAnswers } from './answered';
 import { AnswerButtons, BigButton, CountdownInline, OptionMark, SentNote, sheetIn } from './parts';
 import {
@@ -301,7 +307,26 @@ export function QuestionSheet({
   const { height } = useWindowDimensions();
   const left = useCountdown(approval.expiresAt);
   const expired = left <= 0;
-  const [picks, setPicks] = useState<Record<string, Pick>>({});
+  // Kept on the phone until answered: leaving the chat keeps what was picked and typed, like a draft.
+  const [picks, setPicksState] = useState<Record<string, Pick>>(
+    () => questionDraftNow<Record<string, Pick>>(approval.id) ?? {},
+  );
+  const setPicks = (next: (prev: Record<string, Pick>) => Record<string, Pick>) =>
+    setPicksState((prev) => {
+      const value = next(prev);
+      saveQuestionDraft(approval.id, value);
+      return value;
+    });
+  useEffect(() => {
+    let live = true;
+    void loadQuestionDraft<Record<string, Pick>>(approval.id).then((saved) => {
+      // Only into an untouched sheet: a pick made while it was being read wins.
+      if (live && saved) setPicksState((prev) => (Object.keys(prev).length ? prev : saved));
+    });
+    return () => {
+      live = false;
+    };
+  }, [approval.id]);
   const [busy, setBusy] = useState<Decision | null>(null);
   const [sent, setSent] = useState<Decision | null>(approval.decision);
   const [error, setError] = useState<string | null>(null);
@@ -327,6 +352,7 @@ export function QuestionSheet({
       buzz(true);
       // The chat's question card shows these at once (the PC reports them a few seconds later).
       if (decision === 'allow') rememberAnswers(approval.requestId, answers);
+      clearQuestionDraft(approval.id);
       setSent(decision);
       onDone();
     } catch (err) {

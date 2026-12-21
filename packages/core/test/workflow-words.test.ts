@@ -195,6 +195,15 @@ describe('a run in words', () => {
       t('gateway.call', { tool: 'pa_gmail.send_message', ran: false, decision: 'ask', detail: 'deny' }),
     ).toBe('Asked you about gmail: send message: you denied it');
     expect(logLine('gateway.call', { tool: 'pa_x.y', ran: false, decision: 'deny' }).tone).toBe('bad');
+    // The PC's file tools note what they did; that is not a failure. A non-zero exit is.
+    const ran = (detail: string) =>
+      logLine('gateway.call', { tool: 'pa_workspace.run_command', ran: true, decision: 'allow', detail })
+        .tone;
+    expect(ran('python (allowed command 1) → exit 0')).toBe('ok');
+    expect(ran('notes/today.md (120 bytes)')).toBe('ok');
+    expect(ran('python (allowed command 1) → exit 2')).toBe('bad');
+    expect(ran('tool error')).toBe('bad');
+    expect(ran('failed')).toBe('bad');
     expect(t('step.ended', { stepId: 'send', status: 'failed', failureCode: 'step_failed' })).toBe(
       'Step send failed: step failed',
     );

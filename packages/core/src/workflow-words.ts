@@ -560,6 +560,18 @@ export interface LogLine {
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 const sentence = (code: string) => humanTool(code).replace(/^./, (c) => c.toUpperCase());
 
+/**
+ * Whether a call that ran failed, from its journal detail. Integration calls note only failures
+ * ("failed", "tool error"); the PC's file tools always note what they did ("notes.md (120 bytes)"),
+ * and a command its exit code ("python → exit 0"): only a non-zero exit is a failure.
+ */
+export function callFailed(detail: string): boolean {
+  if (!detail) return false;
+  if (detail === 'failed' || detail === 'tool error') return true;
+  const exit = /→ exit (-?\d+|null)$/.exec(detail);
+  return !!exit && exit[1] !== '0';
+}
+
 /** One entry of a run's log as a sentence. Unknown entries fall back to their kind. */
 export function logLine(kind: string, data: unknown, apps?: WorkflowApps): LogLine {
   const d = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
@@ -586,7 +598,7 @@ export function logLine(kind: string, data: unknown, apps?: WorkflowApps): LogLi
       });
       const app = integration ? { integration } : {};
       if (d['ran'] === true)
-        return detail
+        return callFailed(detail)
           ? { text: `Used ${tool}, but it failed`, tone: 'bad', ...app, ...call('Failed') }
           : { text: `Used ${tool}`, tone: 'ok', ...app, ...call(null) };
       if (d['decision'] === 'ask')

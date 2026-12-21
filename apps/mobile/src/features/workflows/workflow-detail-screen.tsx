@@ -3,6 +3,7 @@ import {
   isOpenDraft,
   REVISION_STATUS_TEXT,
   revisionActions,
+  RUN_ISSUE_TEXT,
   runStatusText,
   timeAgo,
   type RevisionView,
@@ -380,6 +381,7 @@ export function WorkflowDetailScreen({ workflowId }: { workflowId: string }) {
   }
 
   const { workflow: w, revisions, drafts, device } = data!;
+  const issue = w.lastRunStatus === 'succeeded' ? w.lastRunIssue : null;
   const headRev = headRevision(revisions)?.rev;
   const eligible = revisions.find((r) => r.rev === w.eligibleRev) ?? null;
   // In plain words: the active revision, or the newest one while nothing is approved yet.
@@ -423,15 +425,20 @@ export function WorkflowDetailScreen({ workflowId }: { workflowId: string }) {
               value={
                 w.lastRunStatus ? (
                   <Roll
-                    text={`${runStatusText(w.lastRunStatus, online)}${w.lastRunAt ? ` · ${timeAgo(w.lastRunAt)}` : ''}`}
+                    text={`${issue ? RUN_ISSUE_TEXT : runStatusText(w.lastRunStatus, online)}${w.lastRunAt ? ` · ${timeAgo(w.lastRunAt)}` : ''}`}
                     variant="small"
-                    tone={runTone(w.lastRunStatus)}
+                    tone={issue ? 'warning' : runTone(w.lastRunStatus)}
                   />
                 ) : (
                   'Never'
                 )
               }
             />
+            {issue && (
+              <T variant="small" tone="muted" testID="workflow-last-run-issue">
+                {issue}
+              </T>
+            )}
             <Divider />
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
               <T variant="bodyMedium" style={{ flex: 1 }}>

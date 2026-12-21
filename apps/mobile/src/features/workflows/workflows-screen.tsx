@@ -3,27 +3,15 @@ import {
   DRAFT_STATUS_TEXT,
   freshness,
   isOpenDraft,
-  runStatusText,
-  timeAgo,
+  runInProgress,
+  runningFirst,
   type WorkflowDevice,
   type WorkflowListItem,
   workflowAgentLabel,
 } from '@pocket-agent/core';
 import type { ProviderId, WorkflowDraftView } from '@pocket-agent/protocol';
 import { useRouter } from 'expo-router';
-import {
-  ChevronRight,
-  CircleAlert,
-  CircleCheck,
-  CircleDashed,
-  CircleX,
-  ClipboardCheck,
-  FilePen,
-  LoaderCircle,
-  Workflow,
-  type LucideIcon,
-} from 'lucide-react-native';
-import type { ReactNode } from 'react';
+import { ChevronRight, ClipboardCheck, FilePen, Workflow } from 'lucide-react-native';
 import { RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated from 'react-native-reanimated';
@@ -39,55 +27,31 @@ import {
   Dot,
   IconButton,
   Press,
+  Spinner,
   T,
   toneColor,
   type Tone,
 } from '@/ui/core';
-import { EmptyState, Notice, Skeleton } from '@/ui/feedback';
+import { EmptyState, Notice, Roll, Skeleton } from '@/ui/feedback';
 import { NavBar } from '@/ui/screen';
 import { AgentLogo } from '../sessions/badges';
-import { draftName, draftTone, runTone } from './parts';
+import { draftName, draftTone } from './parts';
+import { RunTimeline } from './run-timeline';
 import { CreateActions, UpdateRequired, WorkflowOnboarding } from './workflow-onboarding';
 
 /** Starts the chat that writes a workflow; the user finishes the sentence. */
 const DESCRIBE_PROMPT = 'Set up a workflow: ';
 
-/** A run's status as an icon in its colour: done, failed, waiting, stopped, going. */
-const RUN_ICON: Record<Tone, LucideIcon> = {
-  success: CircleCheck,
-  danger: CircleX,
-  warning: CircleAlert,
-  muted: CircleDashed,
-  primary: LoaderCircle,
-  default: CircleDashed,
-  inverse: CircleDashed,
-};
-
-/** Where a workflow stands, in one word and a colour. */
-function workflowState(w: WorkflowListItem): { label: string; tone: Tone } {
+/** Where a workflow stands, in one word and a colour; `spin` while a run is under way. */
+function workflowState(w: WorkflowListItem, online: boolean): { label: string; tone: Tone; spin?: boolean } {
   if (w.eligibleRev !== null) return { label: 'Needs approval', tone: 'warning' };
+  if (online && runInProgress(w.lastRunStatus)) return { label: 'Running', tone: 'primary', spin: true };
   if (w.activeRev === null) return { label: 'Not active', tone: 'muted' };
   if (!w.enabled) return { label: 'Off', tone: 'muted' };
   return { label: 'Active', tone: 'success' };
 }
 
-const sentenceCase = (s: string) => s.replace(/^./, (x) => x.toUpperCase());
-
-/** A label and its value, the labels lined up in one column. */
-function Fact({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 22 }}>
-      <T variant="small" tone="muted" style={{ width: 76 }}>
-        {label}
-      </T>
-      <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-        {children}
-      </View>
-    </View>
-  );
-}
-
-/** One workflow as a card: name and state, its agent and revision, then its last and next run. */
+/** One workflow as a card: name and state, its agent and revision, then its last and next run on a line. */
 function WorkflowCard({
   workflow: w,
   online,
@@ -101,15 +65,12 @@ function WorkflowCard({
 }) {
   const { c } = useTheme();
   const router = useRouter();
-  const state = workflowState(w);
-  const runTone_ = w.lastRunStatus ? runTone(w.lastRunStatus) : 'muted';
-  const RunIcon = RUN_ICON[runTone_];
+  const state = workflowState(w, online);
   const meta = [
     workflowAgentLabel(w.agentId, agentName),
     w.activeRev !== null ? `Revision ${w.activeRev}` : null,
     drafts ? (drafts === 1 ? '1 draft' : `${drafts} drafts`) : null,
   ].filter(Boolean);
-  const next = !w.enabled ? 'Turned off' : w.nextRunAt ? sentenceCase(timeAgo(w.nextRunAt)) : 'Not scheduled';
   return (
     // No entering of its own: it is inside a section that rises (nested entering animations can stay
     // invisible on Android).
@@ -133,36 +94,28 @@ function WorkflowCard({
                 {meta.join(' · ')}
               </T>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginLeft: 6 }}>
-                <Dot color={toneColor(c, state.tone)} size={7} />
-                <T variant="smallMedium" tone={state.tone}>
-                  {state.label}
-                </T>
+                {state.spin ? (
+                  <View style={{ width: 7, height: 7, alignItems: 'center', justifyContent: 'center' }}>
+                    <View style={{ transform: [{ scale: 0.6 }] }}>
+                      <Spinner tone={state.tone} />
+                    </View>
+                  </View>
+                ) : (
+                  <Dot color={toneColor(c, state.tone)} size={7} />
+                )}
+                <Roll text={state.label} variant="smallMedium" tone={state.tone} />
               </View>
             </View>
           </View>
           <Divider />
-          <View style={{ gap: 8 }}>
-            <Fact label="Last run">
-              {w.lastRunStatus ? (
-                <>
-                  <RunIcon size={16} color={toneColor(c, runTone_)} strokeWidth={2.2} />
-                  <T variant="small" tone={runTone_} numberOfLines={1} style={{ flexShrink: 1 }}>
-                    {runStatusText(w.lastRunStatus, online)}
-                    {w.lastRunAt ? ` · ${timeAgo(w.lastRunAt)}` : ''}
-                  </T>
-                </>
-              ) : (
-                <T variant="small" tone="muted">
-                  Not yet
-                </T>
-              )}
-            </Fact>
-            <Fact label="Next run">
-              <T variant="small" tone={w.enabled && w.nextRunAt ? 'default' : 'muted'} numberOfLines={1}>
-                {next}
-              </T>
-            </Fact>
-          </View>
+          <RunTimeline
+            lastRunStatus={w.lastRunStatus}
+            lastRunAt={w.lastRunAt}
+            nextRunAt={w.nextRunAt}
+            enabled={w.enabled}
+            online={online}
+            issue={w.lastRunIssue}
+          />
         </Card>
       </Press>
     </Animated.View>
@@ -250,7 +203,7 @@ function PcGroup({
     <Animated.View entering={enter.rise(index)} layout={layout} style={{ gap: 12 }} testID="workflow-pc">
       <PcStatus device={device} />
       {!device.supportsWorkflows && !device.removed && <UpdateRequired />}
-      {workflows.map((w, i) => (
+      {runningFirst(workflows).map((w, i) => (
         <WorkflowCard
           key={w.workflowId}
           workflow={w}

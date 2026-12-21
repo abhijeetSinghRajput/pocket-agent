@@ -163,6 +163,8 @@ describe('S2: cloud copy', () => {
           revHash: rev.hash,
           trigger: { kind: 'manual' },
           status: 'succeeded',
+          failureCode: 'policy_denied',
+          failureDetail: 'Some actions were not allowed or not approved: pa_notion.notion-update-page.',
           startedAt: started,
           endedAt: started,
         },
@@ -199,10 +201,13 @@ describe('S2: cloud copy', () => {
     expect(body.devices[0]).toMatchObject({ online: false, supportsWorkflows: true });
     expect(body.devices[0].lastSyncedAt).toBeTruthy();
     expect(body.workflows).toHaveLength(1);
+    // A run that finished with refused actions shows as an issue on the workflow.
+    expect(body.workflows[0].lastRunIssue).toMatch(/notion-update-page/);
     const detail = (
       await app.app.inject({ method: 'GET', url: `/workflows/${wf}`, headers: t.headers })
     ).json();
     expect(detail.revisions[0]).toMatchObject({ rev: 1, hash: rev.hash, state: { status: 'pending' } });
+    expect(detail.workflow.lastRunIssue).toMatch(/notion-update-page/);
     const runs = (
       await app.app.inject({ method: 'GET', url: `/workflows/${wf}/runs`, headers: t.headers })
     ).json();

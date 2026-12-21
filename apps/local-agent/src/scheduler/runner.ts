@@ -110,6 +110,15 @@ const SYSTEM_PROMPT = [
   'When the step asks for a result, call pa_workflow.report_result exactly once at the end with the result object.',
 ].join('\n');
 
+/** "Not allowed: pa_notion.notion-update-page ×4." for the calls a run was refused; null when none. */
+export function refusedSummary(calls: ReadonlyArray<{ tool: string; ran: boolean }>): string | null {
+  const counts = new Map<string, number>();
+  for (const c of calls) if (!c.ran) counts.set(c.tool, (counts.get(c.tool) ?? 0) + 1);
+  if (!counts.size) return null;
+  const list = [...counts].map(([t, n]) => (n > 1 ? `${t} ×${n}` : t)).join(', ');
+  return `Some actions were not allowed or not approved: ${list}.`;
+}
+
 export class WorkflowRunner {
   private readonly active = new Map<string, AbortController>();
   private readonly now: () => Date;
@@ -235,6 +244,9 @@ export class WorkflowRunner {
     };
     await store.putRun(record);
     await journal('run.started', { rev: revision.rev, revHash: revision.hash, trigger: trigger.kind });
+    // The workflow shows its run as going (the phone's card, sorted first) until it ends; a restart
+    // in between marks it failed (recoverInterrupted).
+    await store.updateMeta(workflowId, { lastRunAt: startedAt, lastRunStatus: 'preflight' });
     this.deps.progress({ runId, workflowId, status: 'preflight' });
 
     const finish = async (
@@ -270,8 +282,15 @@ export class WorkflowRunner {
           : '';
         this.deps.notify(
           { runId, workflowId },
-          status === 'succeeded' ? `${def.name}: done` : `${def.name}: ${status.replace('_', ' ')}`,
-          plainText(status === 'succeeded' ? (said ?? '') : why).slice(0, 1000),
+          status !== 'succeeded'
+            ? `${def.name}: ${status.replace('_', ' ')}`
+            : failureCode
+              ? `${def.name}: done, with problems`
+              : `${def.name}: done`,
+          plainText(status !== 'succeeded' ? why : [detail, said].filter(Boolean).join('\n\n')).slice(
+            0,
+            1000,
+          ),
           status === 'succeeded' ? 'succeeded' : 'failed',
         );
       }
@@ -373,9 +392,10 @@ export class WorkflowRunner {
     await store.countRunOnDay(workflowId, today);
     record.status = 'running';
     await store.putRun(record);
+    await store.updateMeta(workflowId, { lastRunStatus: 'running' });
     this.deps.progress({ runId, workflowId, status: 'running' });
     const outputs: StepOutputs = {};
-    const calls: Array<{ mutating: boolean; ran: boolean }> = [];
+    const calls: Array<{ tool: string; mutating: boolean; ran: boolean }> = [];
     try {
       let i = 0;
       while (i < def.steps.length) {
@@ -423,6 +443,9 @@ export class WorkflowRunner {
           reason === 'timeout' ? 'timed_out' : 'cancelled',
           reason === 'timeout' ? 'timeout' : 'cancelled',
         );
+      // Succeeded, but the AI was refused some actions: the run says so instead of looking clean.
+      const refused = refusedSummary(calls);
+      if (refused) return await finish('succeeded', 'policy_denied', refused);
       return await finish('succeeded');
     } finally {
       clearTimeout(runTimer);
@@ -458,7 +481,7 @@ export class WorkflowRunner {
       workflowId: string;
       adapter: AgentAdapter | undefined;
       outputs: StepOutputs;
-      calls: Array<{ mutating: boolean; ran: boolean }>;
+      calls: Array<{ tool: string; mutating: boolean; ran: boolean }>;
       signal: AbortSignal;
       journal: (kind: WorkflowLogEntry['kind'], data: Record<string, JsonValue>) => Promise<void>;
     },
@@ -501,7 +524,7 @@ export class WorkflowRunner {
       ...(step.kind === 'agent' && step.tools ? { stepTools: step.tools } : {}),
       signal: stepCtl.signal,
       recordCall: (call) => {
-        c.calls.push({ mutating: call.mutating, ran: call.ran });
+        c.calls.push({ tool: call.tool, mutating: call.mutating, ran: call.ran });
         void c.journal('gateway.call', {
           stepId: step.id,
           tool: call.tool,

@@ -6,6 +6,7 @@ import {
   freshness,
   workflowAgentLabel,
   type WorkflowListItem,
+  runningFirst,
 } from '@pocket-agent/core';
 import { WORKFLOWS_AGENT_VERSION, type WorkflowDraftView } from '@pocket-agent/protocol';
 import { ChevronRight, Plus, ShieldAlert, Workflow } from 'lucide-react';
@@ -110,7 +111,7 @@ export function WorkflowsView() {
                     <p className="px-4 py-4 text-sm text-muted-foreground">No workflows on this PC yet.</p>
                   ) : (
                     <ul className="divide-y">
-                      {workflows.map((w) => (
+                      {runningFirst(workflows).map((w) => (
                         <WorkflowRow key={w.workflowId} w={w} online={online} />
                       ))}
                     </ul>
@@ -154,7 +155,9 @@ function WorkflowRow({ w, online }: { w: WorkflowListItem; online: boolean }) {
             {w.lastRunAt && (
               <span className="inline-flex items-center gap-1.5">
                 Last run {timeAgo(w.lastRunAt)}
-                {w.lastRunStatus && <RunStatusBadge status={w.lastRunStatus} online={online} />}
+                {w.lastRunStatus && (
+                  <RunStatusBadge status={w.lastRunStatus} online={online} issue={w.lastRunIssue} />
+                )}
               </span>
             )}
             {!w.lastRunAt && <span>No runs yet</span>}

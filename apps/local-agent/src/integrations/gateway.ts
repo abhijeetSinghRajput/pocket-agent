@@ -15,7 +15,7 @@ import {
   type IntegrationMirror,
   type IntegrationPreview,
 } from '@pocket-agent/protocol';
-import { buildPreview, emailPreviewGap } from './preview.js';
+import { buildPreview, emailPreviewGap, notionPreviewGap } from './preview.js';
 import { isPrivateWriteTool, privateWrite } from './private-writes.js';
 import { completeOf, providerFor, type Accounts } from './accounts.js';
 import { GMAIL_MCP_URL } from './catalog.js';
@@ -867,7 +867,7 @@ export class McpGateway {
     name: string,
     args: Record<string, unknown>,
   ): { preview: IntegrationPreview } | { gap: string } {
-    const gap = config.template === 'gmail' ? emailPreviewGap(name, args) : null;
+    const gap = config.template === 'gmail' ? emailPreviewGap(name, args) : notionPreviewGap(name, args);
     if (gap) return { gap };
     const account = this.accountView(id);
     const preview = buildPreview({

@@ -41,6 +41,8 @@ export interface WorkflowListItem {
   nextRunAt: string | null;
   lastRunAt: string | null;
   lastRunStatus: string | null;
+  /** The newest run finished but some of its actions were refused (absent from older servers). */
+  lastRunIssue?: string | null;
   updatedAt: string | null;
   syncedAt: string | null;
 }
@@ -201,6 +203,20 @@ export function failureText(code: string | null | undefined): string | null {
  * What a run's status says on screen. A run that was still going when the PC went offline is
  * never shown as running now (plan §5.3).
  */
+/** A run under way (starting, running, waiting for approval or to retry): not ended, not just planned. */
+export function runInProgress(status: string | null | undefined): boolean {
+  return !!status && status !== 'scheduled' && !TERMINAL_RUN_STATUSES.has(status as RunStatus);
+}
+
+/** Workflows with a run under way first; each group keeps its order. */
+export function runningFirst<T extends { lastRunStatus: string | null }>(workflows: T[]): T[] {
+  const going = workflows.filter((w) => runInProgress(w.lastRunStatus));
+  return going.length ? [...going, ...workflows.filter((w) => !runInProgress(w.lastRunStatus))] : workflows;
+}
+
+/** A run that finished but was refused some actions: its label. */
+export const RUN_ISSUE_TEXT = 'Done, with problems';
+
 export function runStatusText(status: string, online: boolean): string {
   if (!TERMINAL_RUN_STATUSES.has(status as RunStatus) && !online)
     return `${RUN_LABELS[status] ?? status} when last synced`;

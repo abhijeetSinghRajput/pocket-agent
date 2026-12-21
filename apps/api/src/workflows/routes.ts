@@ -79,6 +79,25 @@ export async function workflowRoutes(app: FastifyInstance, ctx: NotifyServices):
 
   // ───────────── Reads (cloud copy) ─────────────
 
+  /**
+   * What went wrong in a run that still finished (the PC sends it as a succeeded run with a failure
+   * code: some actions were refused), per workflow, from each one's newest run. Absent when clean.
+   */
+  const lastRunIssues = async (ids: string[]): Promise<Map<string, string>> => {
+    if (!ids.length) return new Map();
+    const runs = await ctx.prisma.workflowRun.findMany({
+      where: { workflowId: { in: ids } },
+      orderBy: { startedAt: 'desc' },
+      distinct: ['workflowId'],
+      select: { workflowId: true, status: true, failureCode: true, failureDetail: true },
+    });
+    return new Map(
+      runs
+        .filter((r) => r.status === 'succeeded' && r.failureCode)
+        .map((r) => [r.workflowId, r.failureDetail ?? 'Some actions were not allowed.']),
+    );
+  };
+
   app.get('/workflows', { preHandler: user, config: limit(ctx, 120) }, async (req) => {
     const userId = req.user!.id;
     const [devices, workflows, drafts, asks] = await Promise.all([
@@ -89,6 +108,7 @@ export async function workflowRoutes(app: FastifyInstance, ctx: NotifyServices):
       }),
       ctx.prisma.workflowAsk.count({ where: { userId, status: 'Pending' } }),
     ]);
+    const issues = await lastRunIssues(workflows.map((w) => w.id));
     return {
       devices,
       workflows: workflows.map((w) => ({
@@ -103,6 +123,7 @@ export async function workflowRoutes(app: FastifyInstance, ctx: NotifyServices):
         nextRunAt: iso(w.nextRunAt),
         lastRunAt: iso(w.lastRunAt),
         lastRunStatus: w.lastRunStatus,
+        lastRunIssue: issues.get(w.id) ?? null,
         updatedAt: iso(w.pcUpdatedAt),
         syncedAt: iso(w.syncedAt),
       })),
@@ -121,6 +142,7 @@ export async function workflowRoutes(app: FastifyInstance, ctx: NotifyServices):
     });
     if (!w) return reply.code(404).send({ error: 'not_found' });
     const device = (await devicesOf(userId)).find((d) => d.deviceId === w.deviceId);
+    const issues = await lastRunIssues([w.id]);
     const drafts = await ctx.prisma.workflowDraft.findMany({
       where: { userId, workflowId: w.id },
       orderBy: { submittedAt: 'desc' },
@@ -140,6 +162,7 @@ export async function workflowRoutes(app: FastifyInstance, ctx: NotifyServices):
         nextRunAt: iso(w.nextRunAt),
         lastRunAt: iso(w.lastRunAt),
         lastRunStatus: w.lastRunStatus,
+        lastRunIssue: issues.get(w.id) ?? null,
         updatedAt: iso(w.pcUpdatedAt),
         syncedAt: iso(w.syncedAt),
       },

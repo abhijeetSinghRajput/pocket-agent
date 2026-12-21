@@ -5,6 +5,7 @@ import {
   connectorHandleName,
   freshness,
   PERMISSION_TONE_WORDS,
+  RUN_ISSUE_TEXT,
   runStatusText,
   splitRich,
   workflowApps,
@@ -67,7 +68,22 @@ export function FreshnessBanner({
 }
 
 /** A run's status as a badge. Never "running now" while the PC is offline (runStatusText). */
-export function RunStatusBadge({ status, online }: { status: string; online: boolean }) {
+export function RunStatusBadge({
+  status,
+  online,
+  issue,
+}: {
+  status: string;
+  online: boolean;
+  /** The run finished but some of its actions were refused. */
+  issue?: string | null | undefined;
+}) {
+  if (issue && status === 'succeeded')
+    return (
+      <Badge variant="warning" data-testid="run-status" data-status="issue" title={issue}>
+        {RUN_ISSUE_TEXT}
+      </Badge>
+    );
   const terminal = TERMINAL_RUN_STATUSES.has(status as RunStatus);
   const variant =
     status === 'succeeded'

@@ -7,9 +7,10 @@ import {
   SessionListResponse,
   type DeviceDto,
 } from '@pocket-agent/protocol';
-import { ArrowLeft, ChevronRight, Folder as FolderIcon, FolderOpen, History, Info } from 'lucide-react';
+import { ArrowLeft, ChevronRight, FolderOpen, History, Info } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { FolderIcon } from '@/components/agents/folder-icon';
 import { Button } from '@/components/ui/button';
 import { Modal } from '@/components/ui/dialog';
 import { TerminalGuide } from '@/components/ui/terminal-guide';
@@ -351,7 +352,7 @@ export function FolderRow({
   const body = (
     <>
       <span className="relative shrink-0" aria-hidden>
-        <FolderIcon className="size-[34px] fill-warning text-warning" strokeWidth={1.2} />
+        <FolderIcon path={folder.path} />
         {icon === 'recent' && (
           <span className="absolute -right-[3px] bottom-px rounded-full bg-popover p-[1.5px]">
             <History className="size-[13px] text-foreground" strokeWidth={2.4} />

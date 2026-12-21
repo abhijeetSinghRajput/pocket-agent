@@ -2270,12 +2270,6 @@
   padding: 10px 4px;
 }
 
-.pa-f-folder {
-  flex: none;
-  color: #e3a008;
-  fill: #f5b82e;
-}
-
 .pa-f-text {
   flex: 1;
   min-width: 0;

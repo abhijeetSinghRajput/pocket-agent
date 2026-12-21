@@ -1,9 +1,10 @@
 'use client';
 
-import { ArrowLeft, Bot, ChevronRight, Folder, Info, Plus, Search } from 'lucide-react';
+import { ArrowLeft, Bot, ChevronRight, Info, Plus, Search } from 'lucide-react';
 import { Camera, Caret, Collapse, Phone, Prompt, Stage, States, Window, type Act, type Rect } from './kit';
 import type { ProviderId } from '@pocket-agent/protocol';
 import type { ReactNode } from 'react';
+import { FolderIcon } from '@/components/agents/folder-icon';
 import { AgentLogo, AGENT_LOGOS } from '@/components/agents/agent-logos';
 import { useStageLook } from './look';
 import './home.css';
@@ -128,7 +129,9 @@ function FolderRow({
 }) {
   return (
     <div className="pa-f-row" data-target={target}>
-      <Folder className="pa-f-folder" size={34} strokeWidth={1.2} aria-hidden />
+      <span className="shrink-0">
+        <FolderIcon path={path ?? ''} />
+      </span>
       <div className="pa-f-text">
         <div className="pa-f-name">{name}</div>
         {path && <div className="pa-f-path">{path}</div>}

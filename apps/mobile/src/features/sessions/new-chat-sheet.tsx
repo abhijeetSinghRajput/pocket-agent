@@ -7,19 +7,12 @@ import {
 } from '@pocket-agent/protocol';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
-import {
-  ArrowLeft,
-  ChevronRight,
-  Folder as FolderIcon,
-  FolderOpen,
-  FolderPlus,
-  History,
-  Info,
-} from 'lucide-react-native';
+import { ArrowLeft, ChevronRight, FolderOpen, FolderPlus, History, Info } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
 import { ScrollView, useWindowDimensions, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { apiRequest } from '@/lib/api';
+import { FolderIcon } from '@/features/sessions/folder-icon';
 import { useDevices, useSessions } from '@/lib/data';
 import { enter, exit } from '@/lib/motion';
 import { alpha, fonts, radius, useTheme } from '@/lib/theme';
@@ -416,7 +409,7 @@ export function FolderRow({
         }}
       >
         <View>
-          <FolderIcon size={34} color={c.warning} fill={c.warning} strokeWidth={1.2} />
+          <FolderIcon path={folder.path} />
           {icon === 'recent' && (
             <View
               style={{

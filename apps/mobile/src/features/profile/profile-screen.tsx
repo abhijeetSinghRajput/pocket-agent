@@ -1,7 +1,8 @@
 import { formatDate } from '@pocket-agent/core';
 import * as Application from 'expo-application';
 import * as WebBrowser from 'expo-web-browser';
-import { LogOut, Moon, Smartphone, Sun } from 'lucide-react-native';
+import { LogOut, Moon, ShieldCheck, Smartphone, Sun } from 'lucide-react-native';
+import { useRouter } from 'expo-router';
 import { useRef, useState, type ComponentRef } from 'react';
 import { ScrollView, useWindowDimensions, View } from 'react-native';
 import Animated from 'react-native-reanimated';
@@ -14,7 +15,7 @@ import { setThemePreference, useThemePreference, type ThemePreference } from '@/
 import { useAuth, useUser } from '@/lib/auth';
 import { enter } from '@/lib/motion';
 import { useTheme } from '@/lib/theme';
-import { Avatar, Button, Card, Press, T, thud } from '@/ui/core';
+import { Avatar, Button, Card, IconButton, Press, T, thud } from '@/ui/core';
 import { JumpPill } from '@/ui/jump-pill';
 import { Screen, TAB_BAR_HEIGHT } from '@/ui/screen';
 import { Segmented } from '@/ui/form';
@@ -171,6 +172,24 @@ function UpdateWaitingButton({ onPress }: { onPress: () => void }) {
   );
 }
 
+/** Admins only: the users page, from the top right of Profile. */
+function AdminButton() {
+  const user = useUser();
+  const router = useRouter();
+  if (!user.isAdmin) return null;
+  return (
+    <IconButton
+      icon={ShieldCheck}
+      label="Admin: users"
+      tone="primary"
+      filled
+      size={44}
+      testID="open-admin"
+      onPress={() => router.push('/admin')}
+    />
+  );
+}
+
 /** Who is signed in, their Claude plan usage, and the few settings there are. */
 export function ProfileScreen() {
   const version = Application.nativeApplicationVersion;
@@ -191,6 +210,7 @@ export function ProfileScreen() {
   return (
     <Screen
       title="Profile"
+      actions={<AdminButton />}
       contentStyle={{ paddingHorizontal: 16, gap: 12 }}
       scrollRef={scroll}
       onScroll={(e) => setScrollY(e.nativeEvent.contentOffset.y)}

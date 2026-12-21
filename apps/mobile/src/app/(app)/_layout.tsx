@@ -23,6 +23,7 @@ export default function AppLayout() {
           <Stack.Screen name="new-chat" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen name="encryption-check" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen name="alerts" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="admin" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen name="devices/[id]/integrations/index" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen name="devices/[id]/integrations/add" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen

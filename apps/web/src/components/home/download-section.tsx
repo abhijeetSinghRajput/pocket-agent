@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { Download, Globe, RefreshCw, ShieldCheck } from 'lucide-react';
+import { Download, RefreshCw, ShieldCheck, Smartphone } from 'lucide-react';
 import { AppCarousel } from '@/components/home/app-carousel';
 import { buttonVariants } from '@/components/ui/button';
 
@@ -32,11 +32,11 @@ export async function DownloadSection() {
         <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:items-end lg:gap-16">
           <div className="min-w-0">
             <h2 className="display text-5xl leading-[0.9] uppercase sm:text-7xl lg:text-[4.1rem]">
-              Get the Android app
+              Get the app
             </h2>
             <p className="mt-6 max-w-md text-[15px] text-pretty text-muted-foreground">
-              Every chat, question and approval from your PC, with notifications the moment an agent needs you
-              and a home-screen widget for your agents’ limits.
+              Every chat, question and approval from your PC, with notifications the moment an agent needs
+              you. An app on Android, and a web app on your iPhone’s Home Screen.
             </p>
           </div>
           <div className="min-w-0">
@@ -60,16 +60,25 @@ export async function DownloadSection() {
                   className: 'h-12 rounded-xl text-[15px]',
                 })}
               >
-                <Globe className="size-4.5" aria-hidden />
-                Use the web app
+                <Smartphone className="size-4.5" aria-hidden />
+                iPhone (web app)
               </Link>
             </div>
-            {meta && <p className="mt-3 text-xs text-muted-foreground">{meta} · Android 7 or newer</p>}
+            {meta && (
+              <p className="mt-3 text-xs text-muted-foreground">Android: {meta} · Android 7 or newer</p>
+            )}
             <ul className="mt-8 grid gap-3 text-sm text-muted-foreground">
               <li className="flex gap-3">
                 <RefreshCw className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
                 <span className="text-pretty">
                   Install it once. New versions arrive inside the app, signed and checked before they apply.
+                </span>
+              </li>
+              <li className="flex gap-3">
+                <Smartphone className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
+                <span className="text-pretty">
+                  On iPhone, open Pocket Agent in Safari, tap Share, then Add to Home Screen. Notifications
+                  work on iOS 16.4 and newer.
                 </span>
               </li>
               <li className="flex gap-3">

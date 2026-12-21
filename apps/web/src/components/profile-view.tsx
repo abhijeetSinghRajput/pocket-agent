@@ -1,6 +1,7 @@
 'use client';
 
-import { LogOut } from 'lucide-react';
+import { ChevronRight, LogOut, ShieldCheck } from 'lucide-react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { UserAvatar } from '@/components/user-avatar';
@@ -24,6 +25,23 @@ export function ProfileHeader() {
         <p className="mt-1 text-xs text-muted-foreground">Member since {formatDate(user.createdAt)}</p>
       </div>
     </section>
+  );
+}
+
+/** Admins only: the users page. */
+export function AdminLink() {
+  const { state } = useAuth();
+  if (state.status !== 'authenticated' || !state.user.isAdmin) return null;
+  return (
+    <Link
+      href="/admin"
+      className="flex items-center gap-3 rounded-xl bg-card px-4 py-3.5 text-sm font-medium transition-colors hover:bg-muted"
+      data-testid="admin-link"
+    >
+      <ShieldCheck className="size-4 text-primary" aria-hidden />
+      <span className="flex-1">Users (admin)</span>
+      <ChevronRight className="size-4 text-muted-foreground" aria-hidden />
+    </Link>
   );
 }
 

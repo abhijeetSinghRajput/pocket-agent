@@ -38,8 +38,34 @@ export const UserDto = z.object({
   email: z.string(),
   avatarUrl: z.string().nullable().optional(),
   createdAt: z.iso.datetime({ offset: true }),
+  /** Can open the admin page (absent from older servers). */
+  isAdmin: z.boolean().optional(),
 });
 export type UserDto = z.infer<typeof UserDto>;
+
+/** One user on the admin page: who they are, how they sign in, and how much they use. */
+export const AdminUserRow = z.object({
+  id: z.string(),
+  name: z.string(),
+  email: z.string(),
+  avatarUrl: z.string().nullable(),
+  isAdmin: z.boolean(),
+  signIn: z.enum(['google', 'password', 'both']),
+  createdAt: z.iso.datetime({ offset: true }),
+  /** Newest sign-in (an app or browser session starting). */
+  lastSignInAt: z.iso.datetime({ offset: true }).nullable(),
+  /** Newest heartbeat from any of their PCs. */
+  lastSeenAt: z.iso.datetime({ offset: true }).nullable(),
+  activeSessions: z.number().int(),
+  devices: z.number().int(),
+  devicesOnline: z.number().int(),
+  chats: z.number().int(),
+  workflows: z.number().int(),
+});
+export type AdminUserRow = z.infer<typeof AdminUserRow>;
+
+export const AdminUsersResponse = z.object({ users: z.array(AdminUserRow) });
+export type AdminUsersResponse = z.infer<typeof AdminUsersResponse>;
 
 export const MeResponse = z.object({ user: UserDto });
 export type MeResponse = z.infer<typeof MeResponse>;

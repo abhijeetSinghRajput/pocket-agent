@@ -68,8 +68,8 @@ export async function loadUser(ctx: AppContext, req: FastifyRequest): Promise<vo
     include: { user: true },
   });
   if (!session || session.revokedAt || session.expiresAt <= ctx.now()) return;
-  const { id, name, email, createdAt, avatarUrl } = session.user;
-  req.user = { id, name, email, createdAt, avatarUrl, sessionId: session.id };
+  const { id, name, email, createdAt, avatarUrl, isAdmin } = session.user;
+  req.user = { id, name, email, createdAt, avatarUrl, isAdmin, sessionId: session.id };
 }
 
 /** preHandler: 401 unless a valid session (browser cookie or app token) is present. */
@@ -102,6 +102,7 @@ export function toUserDto(u: {
   email: string;
   createdAt: Date;
   avatarUrl?: string | null;
+  isAdmin?: boolean;
 }) {
   return {
     id: u.id,
@@ -109,5 +110,6 @@ export function toUserDto(u: {
     email: u.email,
     avatarUrl: u.avatarUrl ?? null,
     createdAt: u.createdAt.toISOString(),
+    isAdmin: u.isAdmin ?? false,
   };
 }

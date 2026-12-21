@@ -77,6 +77,8 @@ model User {
   updatedAt                    DateTime @updatedAt
   /// Days the cloud keeps workflow run history, logs and outputs (D5; the PC keeps its own copy).
   workflowHistoryRetentionDays Int      @default(90)
+  /// Sees every user on the admin page (GET /admin/users). Set in the database only, never by the API.
+  isAdmin                      Boolean  @default(false)
 
   authSessions         AuthSession[]
   pairingCodes         PairingCode[]

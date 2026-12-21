@@ -19,6 +19,7 @@ import { approvalRoutes } from './routes/approvals.js';
 import { attachmentRoutes } from './routes/attachments.js';
 import { cloudinaryStorage, type AttachmentStorage } from './attachments/storage.js';
 import { authRoutes } from './routes/auth.js';
+import { adminRoutes } from './routes/admin.js';
 import { firebaseGoogleVerifier, type GoogleVerifier } from './auth/firebase.js';
 import { commandRoutes } from './routes/commands.js';
 import { agentRoutes, deviceRoutes } from './routes/devices.js';
@@ -117,6 +118,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     app.addHook('onClose', async () => services.bus.close());
     await app.register(websocket, { options: { maxPayload: MAX_FRAME_BYTES } });
     await app.register(authRoutes, services);
+    await app.register(adminRoutes, services);
     await app.register(deviceRoutes, services);
     await app.register(integrationRoutes, services);
     await app.register(agentRoutes, services);

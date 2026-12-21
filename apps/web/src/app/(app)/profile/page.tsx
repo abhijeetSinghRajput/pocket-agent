@@ -3,7 +3,7 @@ import { ApiStatus } from '@/components/api-status';
 import { ClaudeUsageCard } from '@/components/claude-usage';
 import { HealthCheckCard } from '@/components/health-check';
 import { NotificationSettings } from '@/components/notifications/notification-settings';
-import { ProfileHeader, SignOutButton } from '@/components/profile-view';
+import { AdminLink, ProfileHeader, SignOutButton } from '@/components/profile-view';
 import { ThemeSelector } from '@/components/theme';
 import { SoundToggle } from '@/components/ui/sound';
 
@@ -16,6 +16,7 @@ export default function ProfilePage() {
       <h1 className="sr-only">Profile</h1>
       <div className="stagger flex flex-col gap-3">
         <ProfileHeader />
+        <AdminLink />
         <ClaudeUsageCard />
         <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-card px-4 py-3">
           <h2 className="text-sm font-medium">Theme</h2>

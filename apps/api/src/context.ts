@@ -16,6 +16,7 @@ export interface AuthenticatedUser {
   email: string;
   createdAt: Date;
   avatarUrl: string | null;
+  isAdmin: boolean;
   sessionId: string;
 }
 

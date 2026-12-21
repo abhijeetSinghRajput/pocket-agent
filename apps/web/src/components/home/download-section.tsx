@@ -1,6 +1,6 @@
-import Image from 'next/image';
 import Link from 'next/link';
 import { Download, Globe, RefreshCw, ShieldCheck } from 'lucide-react';
+import { AppCarousel } from '@/components/home/app-carousel';
 import { buttonVariants } from '@/components/ui/button';
 
 /** The Android app's release: the APK and the manifest the app itself checks for updates. */
@@ -23,15 +23,12 @@ async function latestApk(): Promise<Latest | null> {
   }
 }
 
-/** Screenshots from the real app on a phone (public/screens), in the order they are shown. */
-export type Screen = { src: string; alt: string; caption: string; width: number; height: number };
-
-export async function DownloadSection({ screens }: { screens: Screen[] }) {
+export async function DownloadSection() {
   const apk = await latestApk();
   const meta = apk ? `Version ${apk.versionName} · ${Math.round(apk.size / 1_000_000)} MB` : null;
   return (
     <section id="download" className="scroll-mt-20 overflow-hidden border-b">
-      <div className="mx-auto max-w-6xl px-5 py-20 sm:px-8 sm:py-28">
+      <div className="mx-auto max-w-6xl px-5 pt-20 pb-14 sm:px-8 sm:pt-28">
         <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:items-end lg:gap-16">
           <div className="min-w-0">
             <h2 className="display text-5xl leading-[0.9] uppercase sm:text-7xl lg:text-[4.1rem]">
@@ -84,36 +81,9 @@ export async function DownloadSection({ screens }: { screens: Screen[] }) {
             </ul>
           </div>
         </div>
-
-        {screens.length > 0 && (
-          // Phones in a row; on a small screen they scroll sideways.
-          <div
-            className="-mx-5 mt-14 flex snap-x snap-mandatory gap-5 overflow-x-auto px-5 pb-4 sm:-mx-8 sm:px-8 lg:mx-0 lg:grid lg:grid-cols-3 lg:gap-x-10 lg:gap-y-14 lg:overflow-visible lg:px-0"
-            aria-label="Screenshots of the Pocket Agent Android app"
-          >
-            {screens.map((s) => (
-              <figure
-                key={s.src}
-                className="w-[62%] shrink-0 snap-center sm:w-[38%] lg:mx-auto lg:w-full lg:max-w-65"
-              >
-                <div className="overflow-hidden rounded-[1.75rem] border-[5px] border-neutral-900 bg-neutral-900 shadow-[0_24px_48px_-20px_rgba(0,0,0,0.35)]">
-                  <Image
-                    src={s.src}
-                    alt={s.alt}
-                    width={s.width}
-                    height={s.height}
-                    sizes="(min-width: 1024px) 260px, (min-width: 640px) 38vw, 62vw"
-                    className="block h-auto w-full rounded-[1.35rem]"
-                  />
-                </div>
-                <figcaption className="mt-3 text-center text-xs text-muted-foreground">
-                  {s.caption}
-                </figcaption>
-              </figure>
-            ))}
-          </div>
-        )}
       </div>
+      {/* Full width, so the outer phones bend off the edges of the page. */}
+      <AppCarousel className="mb-8 sm:mb-12" />
     </section>
   );
 }

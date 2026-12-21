@@ -1,0 +1,47 @@
+/* The Workflows section: its three parts, the one on the phone lit, and the phone itself. */
+.wf-parts {
+  display: grid;
+  gap: 28px;
+}
+.wf-parts li {
+  display: flex;
+  gap: 16px;
+}
+.wf-parts li > span {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  color: var(--primary);
+  font-size: 14px;
+  font-weight: 600;
+  transition:
+    background-color 0.3s ease,
+    color 0.3s ease;
+}
+.wf-parts li[data-on] > span {
+  background: var(--primary);
+  color: #fff;
+}
+.wf-phone {
+  --k: 0.86;
+  width: calc(360px * var(--k));
+  height: calc(763px * var(--k));
+  margin-inline: auto;
+}
+.wf-phone > div {
+  width: 360px;
+  border-radius: 44px;
+  overflow: hidden;
+  box-shadow: 0 0 0 8px #171717;
+  transform: scale(var(--k));
+  transform-origin: 0 0;
+}
+@media (max-width: 640px) {
+  .wf-phone {
+    --k: 0.8;
+  }
+}

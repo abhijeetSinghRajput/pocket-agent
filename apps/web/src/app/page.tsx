@@ -6,7 +6,7 @@ import { Check } from 'lucide-react';
 import { AgentRow } from '@/components/home/agent-row';
 import { Comparison } from '@/components/home/comparison';
 import { FaqChat } from '@/components/home/faq-chat';
-import { DownloadSection, type Screen } from '@/components/home/download-section';
+import { DownloadSection } from '@/components/home/download-section';
 import { ConnectDemo, NotifyDemo, SteerDemo } from '@/components/home/feature-demos';
 import { HeroDemo } from '@/components/home/hero-demo';
 import { HeroHeadline } from '@/components/home/hero-headline';
@@ -14,6 +14,7 @@ import { RevealItem } from '@/components/home/reveal';
 import { buttonVariants } from '@/components/ui/button';
 import { CopyButton } from '@/components/ui/copy-button';
 import { FolderDemo } from '@/components/home/folder-demo';
+import { WorkflowsSection } from '@/components/home/workflows-section';
 import { WidgetDemo } from '@/components/home/widget-demo';
 import { SoundToggle } from '@/components/ui/sound';
 import { SITE_DESCRIPTION, SITE_NAME, SITE_TITLE, SITE_URL } from '@/lib/site';
@@ -39,52 +40,6 @@ export const metadata: Metadata = {
   twitter: { card: 'summary', title: SITE_TITLE, description: SITE_DESCRIPTION },
   robots: { index: true, follow: true },
 };
-
-/** Screenshots of the Android app, taken on a phone (public/screens). */
-const SCREENS: Screen[] = [
-  {
-    src: '/screens/chats.webp',
-    alt: 'Chats list: every agent chat on your PCs, with its latest message',
-    caption: 'Every chat, one list',
-    width: 540,
-    height: 1144,
-  },
-  {
-    src: '/screens/question.webp',
-    alt: 'A chat where Claude asks whether to publish an update, with the answers to pick from and a timer',
-    caption: 'Answer when it asks',
-    width: 540,
-    height: 1144,
-  },
-  {
-    src: '/screens/agents.webp',
-    alt: 'Agents screen: two PCs, one online with six coding agents ready',
-    caption: 'Your PCs and agents',
-    width: 540,
-    height: 1146,
-  },
-  {
-    src: '/screens/email.webp',
-    alt: 'A chat where the agent read the git history and drafted an email, using the Gmail connector',
-    caption: 'Your tools, in the chat',
-    width: 540,
-    height: 1150,
-  },
-  {
-    src: '/screens/usage.webp',
-    alt: 'Profile screen: Claude session and weekly usage limits',
-    caption: 'Limits at a glance',
-    width: 540,
-    height: 1144,
-  },
-  {
-    src: '/screens/mcp.webp',
-    alt: 'MCP screen: connected tools like Gmail, Calendar and Vercel, and a recommended GitHub connector',
-    caption: 'Tools for your agents',
-    width: 540,
-    height: 1142,
-  },
-];
 
 const STEPS = [
   {
@@ -224,6 +179,9 @@ export default function HomePage() {
             <a href="#how" className="hover:text-foreground">
               How it works
             </a>
+            <a href="#workflows" className="hover:text-foreground">
+              Workflows
+            </a>
             <a href="#download" className="hover:text-foreground">
               Download
             </a>
@@ -288,7 +246,7 @@ export default function HomePage() {
           </div>
         </section>
 
-        <DownloadSection screens={SCREENS} />
+        <DownloadSection />
 
         <section id="how" className="scroll-mt-20 border-b">
           <div className="mx-auto max-w-6xl px-5 py-20 sm:px-8 sm:py-28">
@@ -344,6 +302,8 @@ export default function HomePage() {
             </div>
           </div>
         </section>
+
+        <WorkflowsSection />
 
         <section id="trust" className="scroll-mt-20 border-b">
           <div className="mx-auto max-w-6xl px-5 py-20 sm:px-8 sm:py-28">
@@ -451,7 +411,26 @@ export default function HomePage() {
               Privacy Policy
             </Link>
           </nav>
-          <p>© 2026 Pocket Agent. Not affiliated with Anthropic.</p>
+          <a
+            href="https://mrcodium.netlify.app"
+            target="_blank"
+            rel="noopener"
+            className="group flex items-center gap-3 rounded-full outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          >
+            <Image
+              src="/people/abhijeet.webp"
+              alt=""
+              width={40}
+              height={40}
+              className="size-10 rounded-full object-cover"
+            />
+            <span>
+              Built by{' '}
+              <span className="font-medium text-foreground underline-offset-4 group-hover:underline">
+                Abhijeet Singh Rajput
+              </span>
+            </span>
+          </a>
         </div>
       </footer>
     </div>

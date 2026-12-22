@@ -7,6 +7,7 @@ import {
   autostartCommandRegistered,
   disableAutostart,
   enableAutostart,
+  windowedAutostart,
   type Runner,
 } from '../src/autostart.js';
 import {
@@ -95,10 +96,17 @@ describe('Windows start at sign-in', () => {
     const cmd = autostartCommand(
       String.raw`C:\Program Files\nodejs\node.exe`,
       String.raw`C:\Users\a b\npm\cli.js`,
+      'C:\\WINDOWS\\',
     );
+    // Through a headless console host: node.exe run directly flashes a terminal window at sign-in.
     expect(cmd).toBe(
-      String.raw`"C:\Program Files\nodejs\node.exe" "C:\Users\a b\npm\cli.js" start --background`,
+      String.raw`"C:\WINDOWS\System32\conhost.exe" --headless "C:\Program Files\nodejs\node.exe" "C:\Users\a b\npm\cli.js" start --background`,
     );
+    expect(windowedAutostart(cmd)).toBe(false);
+    expect(
+      windowedAutostart(String.raw`"C:\Program Files\nodejs\node.exe" "C:\x\cli.js" start --background`),
+    ).toBe(true);
+    expect(windowedAutostart(null)).toBe(false);
 
     await enableAutostart(cmd, reg.runner);
     expect(reg.calls[0]!.slice(0, 2)).toEqual([

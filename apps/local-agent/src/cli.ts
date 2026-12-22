@@ -22,6 +22,7 @@ import {
   autostartSupported,
   disableAutostart,
   enableAutostart,
+  windowedAutostart,
 } from './autostart.js';
 import {
   clearPidFileSync,
@@ -243,6 +244,21 @@ async function enableStartAtSignIn(): Promise<boolean> {
   await enableAutostart(autostartCommand(process.execPath, CLI_PATH));
   console.log('Pocket Agent will start automatically when you sign in to Windows.');
   return true;
+}
+
+/**
+ * Start at sign-in turned on by an older version runs node.exe directly, so a terminal window
+ * flashes at every sign-in: rewrite it to the windowless command (only if it is on, never turning it on).
+ */
+async function fixWindowedAutostart(): Promise<void> {
+  if (!autostartSupported() || !stableInstall(setupContext())) return;
+  try {
+    if (!windowedAutostart(await autostartCommandRegistered())) return;
+    await enableAutostart(autostartCommand(process.execPath, CLI_PATH));
+    log('info', 'Start at sign-in now runs without a window.');
+  } catch (e) {
+    log('warn', `Could not update start at sign-in: ${(e as Error).message}`);
+  }
 }
 
 interface ConnectOptions {
@@ -974,6 +990,7 @@ export function buildCli(): Command {
       if (other) fail(`Pocket Agent is already running (PID ${other}). Stop it with: pocket-agent stop`);
       await writePidFile(home);
       process.on('exit', () => clearPidFileSync(home));
+      void fixWindowedAutostart();
       // Load the SDK only when the agent actually runs.
       const { query } = await import('@anthropic-ai/claude-agent-sdk');
       const service = new AgentService({

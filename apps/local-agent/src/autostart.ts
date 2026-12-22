@@ -20,10 +20,23 @@ const run: Runner = (cmd, args) =>
 
 export const autostartSupported = (platform = process.platform) => platform === 'win32';
 
-/** The command Windows runs at sign-in. */
-export function autostartCommand(nodePath: string, cliPath: string): string {
-  return `"${nodePath}" "${cliPath}" start --background`;
+/**
+ * The command Windows runs at sign-in. node.exe is a console program, so Windows would open a
+ * terminal window for it (for the moment it takes to start the hidden agent): a window flashing at
+ * every sign-in. A headless console host runs it with no window at all.
+ */
+export function autostartCommand(
+  nodePath: string,
+  cliPath: string,
+  systemRoot = process.env['SystemRoot'] ?? 'C:\\Windows',
+): string {
+  const conhost = `${systemRoot.replace(/[\\/]+$/, '')}\\System32\\conhost.exe`;
+  return `"${conhost}" --headless "${nodePath}" "${cliPath}" start --background`;
 }
+
+/** An entry written by an older version (node.exe run directly, so its window flashed at sign-in). */
+export const windowedAutostart = (registered: string | null): boolean =>
+  !!registered && !/conhost\.exe"?\s+--headless\b/i.test(registered);
 
 export async function enableAutostart(command: string, runner: Runner = run, name = AUTOSTART_VALUE) {
   const r = await runner('reg', ['add', RUN_KEY, '/v', name, '/t', 'REG_SZ', '/d', command, '/f']);

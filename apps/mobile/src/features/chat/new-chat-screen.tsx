@@ -503,7 +503,12 @@ export function NewChatScreen({
           </View>
         </View>
       </KeyboardAvoidingView>
-      <NewChatSheet open={picking} onClose={() => setPicking(false)} onPick={changeFolder} />
+      <NewChatSheet
+        open={picking}
+        onClose={() => setPicking(false)}
+        onPick={changeFolder}
+        at={{ deviceId, path, name }}
+      />
       <AttachMenu
         open={attachOpen}
         onClose={() => setAttachOpen(false)}

@@ -3,6 +3,7 @@ import {
   FolderCreateResponse,
   FolderListResponse,
   folderNameProblem,
+  isWithinFolder,
   type DeviceDto,
 } from '@pocket-agent/protocol';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -11,7 +12,7 @@ import { ArrowLeft, ChevronRight, FolderOpen, FolderPlus, History, Info } from '
 import { useEffect, useRef, useState } from 'react';
 import { ScrollView, useWindowDimensions, View } from 'react-native';
 import Animated from 'react-native-reanimated';
-import { apiRequest } from '@/lib/api';
+import { ApiClientError, apiRequest } from '@/lib/api';
 import { FolderIcon } from '@/features/sessions/folder-icon';
 import { useDevices, useSessions } from '@/lib/data';
 import { enter, exit } from '@/lib/motion';
@@ -64,6 +65,27 @@ const usableDevices = (all: DeviceDto[] | null) =>
   (all ?? []).filter((d) => d.status === 'Online' && d.projects.length > 0);
 
 /**
+ * The folders from a PC's top folder (home, a drive, an allowed project) down to `at`, outermost
+ * first, so back walks up one parent at a time. Empty when `at` is under none of them.
+ */
+function trailTo(at: Place, devices: DeviceDto[] | null): Place[] {
+  const device = usableDevices(devices).find((d) => d.id === at.deviceId);
+  const root = device?.projects
+    .filter((p) => isWithinFolder(at.path, p.path))
+    .sort((a, b) => b.path.length - a.path.length)[0];
+  if (!root) return [];
+  const sep = at.path.includes('\\') || root.path.includes('\\') ? '\\' : '/';
+  const trail: Place[] = [{ name: root.name, path: root.path, deviceId: at.deviceId }];
+  let cur = root.path;
+  const parts = at.path.slice(root.path.length).split(/[\\/]+/).filter(Boolean);
+  parts.forEach((name, i) => {
+    cur = i === parts.length - 1 ? at.path : cur.endsWith(sep) ? cur + name : cur + sep + name;
+    trail.push({ name, path: cur, deviceId: at.deviceId });
+  });
+  return trail;
+}
+
+/**
  * New chat, like a file browser: each PC's home folder and drives (or, if its owner restricted
  * it, the folders they allowed). Tapping a folder
  * opens it (the folders inside it, asked of the PC live); "Open in chat" opens the folder named in
@@ -74,7 +96,10 @@ export function NewChatSheet({
   onClose,
   start,
   onPick,
+  at,
 }: {
+  /** Open inside this folder with its parents behind it (back goes up one at a time): the chat's folder. */
+  at?: Place;
   open: boolean;
   onClose: () => void;
   /** Picking a folder hands it here instead of opening a new chat (changing a chat's folder). */
@@ -96,17 +121,26 @@ export function NewChatSheet({
   // Naming a new folder: the drawer shows only the name form (short, so it stays above the keyboard).
   const [naming, setNaming] = useState(false);
 
+  const devices = state.data;
+  // Set up once per opening (the PCs may still be loading when it opens at a folder).
+  const placed = useRef(false);
+
   // Opening: the PCs as they are now, from the top (or inside the folder it was opened on).
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      placed.current = false;
+      return;
+    }
+    if (placed.current || (at && devices === null)) return;
     const t = setTimeout(() => {
-      setTrail(start ? [start] : []);
+      placed.current = true;
+      setTrail(at ? trailTo(at, devices) : start ? [start] : []);
       setNaming(false);
       seen.current.clear();
       void refresh();
     }, 0);
     return () => clearTimeout(t);
-  }, [open, refresh, start]);
+  }, [open, refresh, start, at, devices]);
 
   // Opening a folder: ask the PC what is inside it.
   useEffect(() => {
@@ -125,7 +159,14 @@ export function NewChatSheet({
           if (live) setListing({ status: 'ready', data });
         })
         .catch((err: Error) => {
-          if (live && !known) setListing({ status: 'error', error: err.message });
+          if (!live) return;
+          // Gone from the PC (deleted, renamed): show its parent instead, and so on up.
+          if (err instanceof ApiClientError && err.code === 'folder_not_found') {
+            seen.current.delete(key);
+            setTrail((t) => (t.at(-1) === here ? t.slice(0, -1) : t));
+            return;
+          }
+          if (!known) setListing({ status: 'error', error: err.message });
         });
     }, 0);
     return () => {
@@ -134,7 +175,6 @@ export function NewChatSheet({
     };
   }, [here]);
 
-  const devices = state.data;
   const usable = usableDevices(devices);
   // Where you chatted lately: one tap starts a new chat there.
   const recent = recentWorkspaces(sessions ?? [], devices ?? []);

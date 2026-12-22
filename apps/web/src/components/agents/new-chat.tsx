@@ -30,7 +30,7 @@ import { AgentPicker } from '@/components/agents/agent-picker';
 import { DraftFiles } from '@/components/agents/attachments';
 import { AgentName, ChatMessages } from '@/components/agents/chat-messages';
 import { DropOverlay, useDraftFiles, useFileDrop } from '@/components/agents/draft-files';
-import { NewSessionDialog, useDevices } from '@/components/agents/new-session-dialog';
+import { NewSessionDialog, useDevices, type Place } from '@/components/agents/new-session-dialog';
 import { ModelPicker, ModePicker } from '@/components/agents/remote-control';
 import { useMounted } from '@/components/theme';
 import { Button } from '@/components/ui/button';
@@ -230,6 +230,15 @@ function NewChatIn({ deviceId, path, name }: { deviceId: string; path: string; n
     }
   };
 
+  // Change: the folder picker opens at this folder; what is typed comes along to the one picked.
+  const [picking, setPicking] = useState(false);
+  const carry = (place: Place) => {
+    if (place.deviceId === deviceId && place.path === path) return;
+    if (!text.trim()) return;
+    saveNewChatDraft(place.deviceId, place.path, { text, provider });
+    saveNewChatDraft(deviceId, path, { text: '' });
+  };
+
   const status = starting ? 'starting…' : 'new chat';
   const agents: ProviderId[] = ['claude-code', ...others.map((a) => a.provider)];
   const title = `What should ${agentName(agent)} do?`;
@@ -321,6 +330,16 @@ function NewChatIn({ deviceId, path, name }: { deviceId: string; path: string; n
                   >
                     <bdi dir="ltr">{path}</bdi>
                   </span>
+                  <button
+                    type="button"
+                    disabled={starting}
+                    onClick={() => setPicking(true)}
+                    aria-label={`Folder ${path}. Change folder`}
+                    data-testid="change-folder-path"
+                    className="shrink-0 rounded-md px-1 text-sm font-medium text-primary outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-40"
+                  >
+                    Change
+                  </button>
                 </div>
                 {device && (
                   <div className="flex min-w-0 items-center gap-2.5">
@@ -463,6 +482,12 @@ function NewChatIn({ deviceId, path, name }: { deviceId: string; path: string; n
           </div>
         </form>
       </div>
+      <NewSessionDialog
+        open={picking}
+        onOpenChange={setPicking}
+        at={{ deviceId, path, name }}
+        onPick={carry}
+      />
     </section>
   );
 }

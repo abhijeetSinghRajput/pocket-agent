@@ -4,6 +4,7 @@ import { recentWorkspaces } from '@pocket-agent/core';
 import {
   DeviceListResponse,
   FolderListResponse,
+  isWithinFolder,
   SessionListResponse,
   type DeviceDto,
 } from '@pocket-agent/protocol';
@@ -14,7 +15,7 @@ import { FolderIcon } from '@/components/agents/folder-icon';
 import { Button } from '@/components/ui/button';
 import { Modal } from '@/components/ui/dialog';
 import { TerminalGuide } from '@/components/ui/terminal-guide';
-import { apiRequest } from '@/lib/api';
+import { ApiClientError, apiRequest } from '@/lib/api';
 import { routes } from '@/lib/nav';
 import { useLiveRefresh } from '@/lib/live';
 import { usePoll } from '@/lib/use-poll';
@@ -97,6 +98,27 @@ function WorkspacesHeader({ device }: { device: DeviceDto }) {
 const usableDevices = (all: DeviceDto[] | null) =>
   (all ?? []).filter((d) => d.status === 'Online' && d.projects.length > 0);
 
+/**
+ * The folders from a PC's top folder (home, a drive, an allowed project) down to `at`, outermost
+ * first, so back walks up one parent at a time. Empty when `at` is under none of them.
+ */
+function trailTo(at: Place, devices: DeviceDto[] | null): Place[] {
+  const device = usableDevices(devices).find((d) => d.id === at.deviceId);
+  const root = device?.projects
+    .filter((p) => isWithinFolder(at.path, p.path))
+    .sort((a, b) => b.path.length - a.path.length)[0];
+  if (!root) return [];
+  const sep = at.path.includes('\\') || root.path.includes('\\') ? '\\' : '/';
+  const trail: Place[] = [{ name: root.name, path: root.path, deviceId: at.deviceId }];
+  let cur = root.path;
+  const parts = at.path.slice(root.path.length).split(/[\\/]+/).filter(Boolean);
+  parts.forEach((name, i) => {
+    cur = i === parts.length - 1 ? at.path : cur.endsWith(sep) ? cur + name : cur + sep + name;
+    trail.push({ name, path: cur, deviceId: at.deviceId });
+  });
+  return trail;
+}
+
 /** Each row of a list rising in after the one above it. */
 const rise = (index: number) => ({ animationDelay: `${Math.min(index, 10) * 40}ms` });
 
@@ -110,7 +132,13 @@ export function NewSessionDialog({
   open,
   onOpenChange,
   start,
+  at,
+  onPick,
 }: {
+  /** Open inside this folder with its parents behind it (back goes up one at a time): the chat's folder. */
+  at?: Place | undefined;
+  /** Called with the folder picked, just before its new chat opens (to carry what was typed). */
+  onPick?: ((place: Place) => void) | undefined;
   open: boolean;
   onOpenChange: (o: boolean) => void;
   /** Open inside this folder (a workspace picked on the Chats page) instead of at the top. */
@@ -125,16 +153,25 @@ export function NewSessionDialog({
   const seen = useRef(new Map<string, FolderListResponse>());
   const here = trail.at(-1);
 
+  const devices = state.data;
+  // Set up once per opening (the PCs may still be loading when it opens at a folder).
+  const placed = useRef(false);
+
   // Opening: the PCs as they are now, from the top (or inside the folder it was opened on).
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      placed.current = false;
+      return;
+    }
+    if (placed.current || (at && devices === null)) return;
     const t = setTimeout(() => {
-      setTrail(start ? [start] : []);
+      placed.current = true;
+      setTrail(at ? trailTo(at, devices) : start ? [start] : []);
       seen.current.clear();
       void refresh();
     }, 0);
     return () => clearTimeout(t);
-  }, [open, refresh, start]);
+  }, [open, refresh, start, at, devices]);
 
   // Opening a folder: ask the PC what is inside it.
   useEffect(() => {
@@ -153,7 +190,14 @@ export function NewSessionDialog({
           if (live) setListing({ status: 'ready', data });
         })
         .catch((err: Error) => {
-          if (live && !known) setListing({ status: 'error', error: err.message });
+          if (!live) return;
+          // Gone from the PC (deleted, renamed): show its parent instead, and so on up.
+          if (err instanceof ApiClientError && err.code === 'folder_not_found') {
+            seen.current.delete(key);
+            setTrail((t) => (t.at(-1) === here ? t.slice(0, -1) : t));
+            return;
+          }
+          if (!known) setListing({ status: 'error', error: err.message });
         });
     }, 0);
     return () => {
@@ -162,7 +206,6 @@ export function NewSessionDialog({
     };
   }, [here]);
 
-  const devices = state.data;
   const usable = usableDevices(devices);
   // Where you chatted lately: one click starts a new chat there.
   const recent = recentWorkspaces(sessions ?? [], devices ?? []);
@@ -172,6 +215,10 @@ export function NewSessionDialog({
   // A link (not a push after closing): on a phone, closing gives back the dialog's history step,
   // and a link keeps the step it navigates to.
   const close = () => onOpenChange(false);
+  const pick = (place: Place) => {
+    onPick?.(place);
+    close();
+  };
 
   const header = here ? (
     <div key={`head-${here.path}`} className="content-in -my-1.5 -ml-2 flex items-center gap-2">
@@ -276,7 +323,7 @@ export function NewSessionDialog({
                         icon="recent"
                         hint={`Starts a new chat here, on ${w.deviceName}`}
                         href={newChatHref(w)}
-                        onClick={close}
+                        onClick={() => pick(w)}
                       />
                     ))}
                   </section>
@@ -303,7 +350,7 @@ export function NewSessionDialog({
         </div>
         {here && (
           <Button asChild size="lg" className="mt-2 w-full rounded-full">
-            <Link href={newChatHref(here)} onClick={close} data-testid="open-in-chat">
+            <Link href={newChatHref(here)} onClick={() => pick(here)} data-testid="open-in-chat">
               Open in chat
             </Link>
           </Button>

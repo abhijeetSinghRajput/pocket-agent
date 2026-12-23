@@ -3,9 +3,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import {
   browser,
+  connectAgent,
   createUserWithSession,
   deleteUser,
   pairDevice,
+  sessionStarted,
   startTestApp,
   type TestApp,
 } from './helpers.js';
@@ -146,6 +148,28 @@ describe('agent link', () => {
     expect(await status(d.deviceId)).toBe('Revoked'); // not overwritten by Offline
 
     await expect(connect(headers).opened).rejects.toThrow('HTTP 401');
+  });
+
+  it('answers a heartbeat before the events queued ahead of it', async () => {
+    const d = await pairedDevice();
+    const agent = await connectAgent(t, d);
+    const ext = crypto.randomUUID();
+    await agent.send(sessionStarted(ext));
+    const backlog = Array.from({ length: 60 }, (_, i) =>
+      createEvent('agent.output', { role: 'assistant', text: `${i}` }, { sessionId: ext }),
+    );
+    const hb = createEvent('device.heartbeat', { activeSessions: 0 });
+    const acks: string[] = [];
+    agent.ws.on('message', (raw) => {
+      const m = JSON.parse(raw.toString()) as { eventType: string; payload: { ackEventId?: string } };
+      if (m.eventType === 'ack') acks.push(m.payload.ackEventId!);
+    });
+    for (const e of [...backlog, hb]) agent.sendRaw(e);
+    await expect.poll(() => acks.length, { timeout: 15_000 }).toBe(61);
+    expect(acks.indexOf(hb.eventId)).toBeLessThan(30);
+    // The events themselves still go in order.
+    expect(acks.filter((id) => id !== hb.eventId)).toEqual(backlog.map((e) => e.eventId));
+    agent.ws.close();
   });
 
   it('marks devices Offline when heartbeats stop arriving', async () => {

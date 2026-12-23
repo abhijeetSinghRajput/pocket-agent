@@ -493,6 +493,15 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
       // Process frames strictly in order.
       let chain = Promise.resolve();
       socket.on('message', (data, isBinary) => {
+        // A heartbeat never waits behind queued events: a PC uploading a long backlog would look
+        // offline. (Small frames only: an event can quote the word. `handle` still validates it.)
+        const frame = data as Buffer;
+        if (!isBinary && frame.length < 1_024 && frame.includes('"device.heartbeat"')) {
+          track(
+            handle(frame, isBinary).catch((err: unknown) => log.error({ err }, 'heartbeat handling failed')),
+          );
+          return;
+        }
         chain = chain
           .then(() => handle(data as Buffer, isBinary))
           .catch((err: unknown) => log.error({ err }, 'frame handling failed'));

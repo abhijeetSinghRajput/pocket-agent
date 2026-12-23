@@ -83,6 +83,9 @@ const statusChanged = (
     { sessionId: session.id, deviceId: session.deviceId },
   );
 
+/** A shared Atlas cluster slows down under load (a backlog after an outage): wait, don't give up at 5 s. */
+const TX_OPTIONS = { maxWait: 10_000, timeout: 30_000 };
+
 /**
  * Applies one session event from a device. Idempotent: an eventId seen before is a no-op, so the
  * agent can safely replay unacknowledged events after a reconnect. Returns browser notifications.
@@ -251,7 +254,7 @@ export async function ingestSessionEvent(
       }
     }
     return out;
-  });
+  }, TX_OPTIONS);
 }
 
 async function applySnapshot(
@@ -288,7 +291,7 @@ async function applySnapshot(
       }
     }
     return out;
-  });
+  }, TX_OPTIONS);
 }
 
 /** Device link lost: its live sessions can't be observed any more. */

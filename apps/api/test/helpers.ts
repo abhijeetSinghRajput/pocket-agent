@@ -5,7 +5,9 @@ import WebSocket from 'ws';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
 import { loadEnv } from '../src/env.js';
-import { createPrisma, createRedis } from '../src/infra.js';
+import { deleteAgentEvents } from '../src/db/cascade.js';
+import { deviceIdsOf } from '../src/db/lookups.js';
+import { createPrisma, createRedis, pingDatabase } from '../src/infra.js';
 import { hashPassword, randomToken, sha256 } from '../src/lib/crypto.js';
 import type { AppContext } from '../src/context.js';
 import type { GoogleVerifier } from '../src/auth/firebase.js';
@@ -74,7 +76,7 @@ export async function startTestApp(
     disableRateLimits: !opts.rateLimits,
     health: {
       version: 'test',
-      probes: { database: () => prisma.$queryRaw`SELECT 1`, redis: () => redis.ping() },
+      probes: { database: () => pingDatabase(prisma), redis: () => redis.ping() },
     },
   });
   await app.listen({ host: '127.0.0.1', port: 0 });
@@ -132,6 +134,16 @@ export async function pairDevice(t: TestApp, cookie: string) {
 }
 
 export async function deleteUser(ctx: AppContext, userId: string): Promise<void> {
+  // The events first, in bulk: Prisma's own cascade goes row by row (a minute for 20,000 events).
+  const events = await ctx.prisma.agentEvent.findMany({
+    where: { deviceId: { in: await deviceIdsOf(ctx.prisma, userId) } },
+    select: { id: true },
+  });
+  for (let i = 0; i < events.length; i += 5_000)
+    await deleteAgentEvents(
+      ctx.prisma,
+      events.slice(i, i + 5_000).map(({ id }) => id),
+    );
   await ctx.prisma.user.delete({ where: { id: userId } }).catch(() => undefined);
 }
 

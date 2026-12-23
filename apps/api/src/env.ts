@@ -9,7 +9,7 @@ export const EnvSchema = z.object({
   LOG_LEVEL: LogLevel.default('info'),
   DATABASE_URL: z
     .string()
-    .refine((v) => /^postgres(ql)?:\/\//.test(v), 'must be a postgres:// or postgresql:// URL'),
+    .refine((v) => /^mongodb(\+srv)?:\/\//.test(v), 'must be a mongodb:// or mongodb+srv:// URL'),
   REDIS_URL: z.string().refine((v) => /^rediss?:\/\//.test(v), 'must be a redis:// or rediss:// URL'),
   WEB_ORIGINS: z
     .string()
@@ -23,8 +23,8 @@ export const EnvSchema = z.object({
     .pipe(z.array(z.url()).min(1)),
   /** Prefix for every Redis key, so environments/tests can share one Redis safely. */
   REDIS_KEY_PREFIX: z.string().default('pocket-agent:'),
-  /** Agent events older than this are deleted (audit logs are kept). */
-  EVENT_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(30),
+  /** Agent events and notifications older than this are deleted. Archived chats and audit logs are kept. */
+  EVENT_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(7),
   /** Build chat history projections for comparison while clients continue reading the event log. */
   CHAT_PROJECTION_SHADOW_ENABLED: z
     .enum(['true', 'false'])

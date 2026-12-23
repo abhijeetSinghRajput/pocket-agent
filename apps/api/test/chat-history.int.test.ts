@@ -348,7 +348,11 @@ describe('flagged projected chat history', () => {
   it('shows a run’s links and result under its row, and a background task ending', async () => {
     const c = await chat();
     await c.user('Publish it');
-    await c.send('agent.tool.started', { toolName: 'Bash', toolUseId: 'pub', input: '{"command":"npm publish"}' });
+    await c.send('agent.tool.started', {
+      toolName: 'Bash',
+      toolUseId: 'pub',
+      input: '{"command":"npm publish"}',
+    });
     await c.send('agent.output', { role: 'system', text: 'Thought for 2s' });
     await c.send('agent.tool.completed', {
       toolName: 'Bash',
@@ -356,7 +360,11 @@ describe('flagged projected chat history', () => {
       input: '{}',
       output: 'npm notice\n+ @scope/pkg@1.2.3\nhttps://www.npmjs.com/package/@scope/pkg',
     });
-    await c.send('agent.tool.started', { toolName: 'Bash', toolUseId: 'bg', input: '{"command":"pnpm build"}' });
+    await c.send('agent.tool.started', {
+      toolName: 'Bash',
+      toolUseId: 'bg',
+      input: '{"command":"pnpm build"}',
+    });
     await c.send('agent.tool.completed', {
       toolName: 'Bash',
       toolUseId: 'bg',

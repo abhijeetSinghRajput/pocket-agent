@@ -41,6 +41,8 @@ import {
 } from '../commands/service.js';
 import { requireTrustedOrigin, requireUser } from '../auth/session.js';
 import { limit } from '../context.js';
+import { onDevicesOf } from '../db/lookups.js';
+import { rawIds } from '../db/raw.js';
 import { pcOnline } from '../devices/ask-pc.js';
 import { CHANNELS } from '../realtime/bus.js';
 
@@ -116,7 +118,7 @@ export async function commandRoutes(app: FastifyInstance, ctx: Services): Promis
     const p = IdParam.safeParse(req.params);
     if (!p.success) return void reply.code(404).send({ error: 'not_found' });
     const s = await ctx.prisma.agentSession.findFirst({
-      where: { id: p.data.id, device: { userId: req.user!.id } },
+      where: { id: p.data.id, ...(await onDevicesOf(ctx.prisma, req.user!.id)) },
       include: { device: true },
     });
     if (!s) return void reply.code(404).send({ error: 'not_found' });
@@ -336,16 +338,19 @@ export async function commandRoutes(app: FastifyInstance, ctx: Services): Promis
     if (!body) return;
     if (body.outcome === 'connected' && !body.integrationId)
       return bad(reply, 'invalid_request', 'Say which connection was made.', 400);
-    const byRequest = { path: ['requestId'], equals: rid.data };
-    const asked = await ctx.prisma.agentEvent.findFirst({
-      where: { sessionId: s.id, eventType: 'agent.connector.requested', payload: byRequest },
-      select: { payload: true },
-    });
+    // The event of this type whose payload.requestId is this request (a raw query: a payload field).
+    const byRequest = async (eventType: string) => {
+      const [id] = rawIds(
+        await ctx.prisma.agentEvent.findRaw({
+          filter: { sessionId: s.id, eventType, 'payload.requestId': rid.data },
+          options: { limit: 1, projection: { _id: 1 } },
+        }),
+      );
+      return id ? ctx.prisma.agentEvent.findUnique({ where: { id }, select: { payload: true } }) : null;
+    };
+    const asked = await byRequest('agent.connector.requested');
     if (!asked) return reply.code(404).send({ error: 'not_found' });
-    const answered = await ctx.prisma.agentEvent.findFirst({
-      where: { sessionId: s.id, eventType: 'agent.connector.resolved', payload: byRequest },
-      select: { id: true },
-    });
+    const answered = await byRequest('agent.connector.resolved');
     if (answered) return bad(reply, 'already_answered', 'This request was already answered.');
     const expiresAt = (asked.payload as { expiresAt?: unknown } | null)?.expiresAt;
     if (typeof expiresAt === 'string' && Date.parse(expiresAt) < ctx.now().getTime())

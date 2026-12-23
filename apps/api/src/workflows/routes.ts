@@ -11,7 +11,6 @@ import { z } from 'zod';
 import { requireTrustedOrigin, requireUser } from '../auth/session.js';
 import { limit } from '../context.js';
 import { askPc, pcOnline } from '../devices/ask-pc.js';
-import { Prisma } from '../generated/prisma/client.js';
 import { audit } from '../lib/audit.js';
 import type { NotifyServices } from '../notifications/service.js';
 import { notifyUser } from '../realtime/bus.js';
@@ -232,15 +231,15 @@ export async function workflowRoutes(app: FastifyInstance, ctx: NotifyServices):
   app.get('/workflows/runs/:runId', { preHandler: user, config: limit(ctx, 120) }, async (req, reply) => {
     const id = Uuid.safeParse((req.params as { runId: string }).runId);
     if (!id.success) return reply.code(404).send({ error: 'not_found' });
-    const run = await ctx.prisma.workflowRun.findFirst({
-      where: { id: id.data, workflow: { userId: req.user!.id } },
+    const run = await ctx.prisma.workflowRun.findUnique({
+      where: { id: id.data },
       include: {
         steps: { orderBy: { startedAt: 'asc' } },
         logs: { orderBy: { seq: 'asc' }, take: 2000 },
-        workflow: { select: { deviceId: true, name: true } },
+        workflow: { select: { userId: true, deviceId: true, name: true } },
       },
     });
-    if (!run) return reply.code(404).send({ error: 'not_found' });
+    if (run?.workflow.userId !== req.user!.id) return reply.code(404).send({ error: 'not_found' });
     const device = (await devicesOf(req.user!.id)).find((d) => d.deviceId === run.workflow.deviceId);
     return {
       device,
@@ -521,7 +520,7 @@ export async function workflowRoutes(app: FastifyInstance, ctx: NotifyServices):
       const r = await ctx.prisma.workflowAsk.updateMany({
         where: { id: ask.id, status: 'Pending', decision: null },
         // The preview goes with the decision (it's only for deciding).
-        data: { decision: b.data.decision, decidedBy: userId, decidedAt: new Date(), preview: Prisma.DbNull },
+        data: { decision: b.data.decision, decidedBy: userId, decidedAt: new Date(), preview: null },
       });
       if (!r.count) return reply.code(409).send({ error: 'already_decided' });
       await audit(ctx.prisma, {

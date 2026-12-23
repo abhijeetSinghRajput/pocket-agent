@@ -5,7 +5,7 @@
    │  https://<web>.vercel.app            pages, and /api/* → proxied to the API (first-party cookie)
    │  wss://<api>.onrender.com/ws/client  live updates, opened with a one-time ticket
    ▼
- Vercel (Next.js) ──/api/*──▶ Render web service (Fastify API) ──▶ Render Postgres 17
+ Vercel (Next.js) ──/api/*──▶ Render web service (Fastify API) ──▶ MongoDB Atlas
                                      ▲                       └──▶ Render Key Value (Redis)
  Windows PC (Local Agent) ──wss──────┘  device credentials, no cookies
 ```
@@ -33,7 +33,7 @@ Vercel's Hobby plan is enough for the web app. Check current prices on render.co
 4. Go to **pocket-agent-api → Environment → Secret Files → Add**. Name the file `fcm.json` and paste the contents of the Firebase
    service-account JSON. Render mounts it at `/etc/secrets/fcm.json`, which `FCM_SERVICE_ACCOUNT_FILE` already points to.
    Without it, the API still runs, but notifications are in-app only.
-5. Each start runs `prisma migrate deploy` first (it only applies new migrations). Check the API at
+5. Each start runs `prisma db push` first (it creates missing collections and indexes). Check the API at
    `https://pocket-agent-api.onrender.com/health` (your service URL may differ).
 
 ## 2. Web on Vercel

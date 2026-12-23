@@ -13,6 +13,8 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { requireTrustedOrigin, requireUser } from '../auth/session.js';
 import { limit, type AppContext } from '../context.js';
+import { byPosition, findInChunks, onDevicesOf } from '../db/lookups.js';
+import { rawDate, rawIds } from '../db/raw.js';
 import type { AgentEvent, AgentSession, Device, Prisma } from '../generated/prisma/client.js';
 
 const IdParam = z.object({ id: z.uuid() });
@@ -85,7 +87,11 @@ export function toEventDto(e: EventRow): AgentEventDto {
   };
 }
 
-export async function addChatPermissionDecisions(prisma: Pick<AppContext['prisma'], 'approval' | 'auditLog'>, sessionId: string, events: AgentEventDto[]): Promise<void> {
+export async function addChatPermissionDecisions(
+  prisma: Pick<AppContext['prisma'], 'approval' | 'auditLog'>,
+  sessionId: string,
+  events: AgentEventDto[],
+): Promise<void> {
   // The PC reports where the request was answered. The approval records the actual answer.
   const resolved = events.filter(
     (e) =>
@@ -149,7 +155,8 @@ async function eventPage(
       : {}),
   });
   const events = rows.map((r) => toEventDto(r as EventRow));
-  if (typeof where.sessionId === 'string') await addChatPermissionDecisions(ctx.prisma, where.sessionId, events);
+  if (typeof where.sessionId === 'string')
+    await addChatPermissionDecisions(ctx.prisma, where.sessionId, events);
   return {
     events,
     nextCursor: rows.length === limit ? rows[rows.length - 1]!.id : null,
@@ -158,7 +165,7 @@ async function eventPage(
 
 export async function sessionRoutes(app: FastifyInstance, ctx: AppContext): Promise<void> {
   const user = requireUser(ctx);
-  const owned = (userId: string) => ({ device: { userId } });
+  const owned = (userId: string) => onDevicesOf(ctx.prisma, userId);
 
   app.get('/sessions', { preHandler: user }, async (req, reply) => {
     const q = ListQuery.safeParse(req.query ?? {});
@@ -167,7 +174,7 @@ export async function sessionRoutes(app: FastifyInstance, ctx: AppContext): Prom
     }
     const { scope } = q.data;
     const sessions = await ctx.prisma.agentSession.findMany({
-      where: { ...owned(req.user!.id), ...(scope === 'active' ? { endedAt: null } : {}) },
+      where: { ...(await owned(req.user!.id)), ...(scope === 'active' ? { endedAt: null } : {}) },
       include: { device: { select: { name: true } } },
       orderBy: { lastActivityAt: 'desc' },
       take: 200,
@@ -201,7 +208,9 @@ export async function sessionRoutes(app: FastifyInstance, ctx: AppContext): Prom
       const body = OrganizeSessionRequest.safeParse(req.body ?? {});
       if (!body.success)
         return reply.code(400).send({ error: 'invalid_request', message: 'Pin or archive?' });
-      const s = await ctx.prisma.agentSession.findFirst({ where: { id: p.data.id, ...owned(req.user!.id) } });
+      const s = await ctx.prisma.agentSession.findFirst({
+        where: { id: p.data.id, ...(await owned(req.user!.id)) },
+      });
       if (!s) return reply.code(404).send({ error: 'not_found' });
       const now = ctx.now();
       const { pinned, archived } = body.data;
@@ -222,7 +231,7 @@ export async function sessionRoutes(app: FastifyInstance, ctx: AppContext): Prom
     const p = IdParam.safeParse(req.params);
     if (!p.success) return reply.code(404).send({ error: 'not_found' });
     const s = await ctx.prisma.agentSession.findFirst({
-      where: { id: p.data.id, ...owned(req.user!.id) },
+      where: { id: p.data.id, ...(await owned(req.user!.id)) },
       include: { device: { select: { name: true } } },
     });
     if (!s) return reply.code(404).send({ error: 'not_found' });
@@ -233,7 +242,7 @@ export async function sessionRoutes(app: FastifyInstance, ctx: AppContext): Prom
     const p = IdParam.safeParse(req.params);
     if (!p.success) return reply.code(404).send({ error: 'not_found' });
     const s = await ctx.prisma.agentSession.findFirst({
-      where: { id: p.data.id, ...owned(req.user!.id) },
+      where: { id: p.data.id, ...(await owned(req.user!.id)) },
       select: { id: true },
     });
     if (!s) return reply.code(404).send({ error: 'not_found' });
@@ -253,32 +262,35 @@ export async function sessionRoutes(app: FastifyInstance, ctx: AppContext): Prom
     const now = ctx.now().getTime();
     const day = new Date(now - WORKER_WINDOW_MS);
     const sessions = await ctx.prisma.agentSession.findMany({
-      where: { ...owned(req.user!.id), OR: [{ endedAt: null }, { lastActivityAt: { gte: day } }] },
+      where: { ...(await owned(req.user!.id)), OR: [{ endedAt: null }, { lastActivityAt: { gte: day } }] },
       orderBy: { lastActivityAt: 'desc' },
       take: 50,
       include: { device: { select: { name: true } } },
     });
     if (!sessions.length) return { workers: [] };
-    const events = await ctx.prisma.agentEvent.findMany({
-      where: {
-        sessionId: { in: sessions.map((s) => s.id) },
-        createdAt: { gte: new Date(now - 7 * WORKER_WINDOW_MS) },
-        OR: [
+    // Filtering on fields inside the payload needs a raw query; it finds the ids.
+    const matched = await ctx.prisma.agentEvent.findRaw({
+      filter: {
+        sessionId: { $in: sessions.map((s) => s.id) },
+        createdAt: { $gte: rawDate(new Date(now - 7 * WORKER_WINDOW_MS)) },
+        $or: [
           {
-            eventType: { in: ['agent.tool.started', 'agent.tool.completed', 'agent.tool.failed'] },
-            OR: WORKER_TOOL_NAMES.map((name) => ({ payload: { path: ['toolName'], equals: name } })),
+            eventType: { $in: ['agent.tool.started', 'agent.tool.completed', 'agent.tool.failed'] },
+            'payload.toolName': { $in: [...WORKER_TOOL_NAMES] },
           },
           // A background worker reports back through a task notification in the conversation.
-          { eventType: 'agent.output', payload: { path: ['text'], string_contains: '<task-notification>' } },
+          { eventType: 'agent.output', 'payload.text': { $regex: '<task-notification>' } },
           { eventType: 'agent.worker.updated' },
           { eventType: 'agent.session.ended' },
         ],
       },
       // Newest first so the cap drops the oldest, then back to oldest first for buildWorkers.
-      orderBy: { createdAt: 'desc' },
-      take: 5000,
+      options: { sort: { createdAt: -1 }, limit: 5000, projection: { _id: 1 } },
     });
-    events.reverse();
+    const events = await findInChunks(rawIds(matched), (ids) =>
+      ctx.prisma.agentEvent.findMany({ where: { id: { in: ids } } }),
+    );
+    events.sort(byPosition);
     const bySession = new Map<string, AgentEvent[]>();
     for (const e of events) {
       if (!e.sessionId) continue;
@@ -312,19 +324,20 @@ export async function sessionRoutes(app: FastifyInstance, ctx: AppContext): Prom
     if (!q.success) {
       return reply.code(400).send({ error: 'invalid_request', message: q.error.issues[0]?.message });
     }
-    return eventPage(ctx, { session: owned(req.user!.id) }, req.query, true);
+    return eventPage(ctx, { ...(await owned(req.user!.id)), sessionId: { not: null } }, req.query, true);
   });
 
   app.get('/overview', { preHandler: user }, async (req): Promise<OverviewResponse> => {
     const userId = req.user!.id;
+    const mine = await owned(userId);
     const [devices, statuses, recent] = await Promise.all([
       ctx.prisma.device.groupBy({ by: ['status'], where: { userId, revokedAt: null }, _count: true }),
       ctx.prisma.agentSession.groupBy({
         by: ['status'],
-        where: { ...owned(userId), endedAt: null },
+        where: { ...mine, endedAt: null },
         _count: true,
       }),
-      eventPage(ctx, { session: owned(userId) }, { limit: 8 }, true),
+      eventPage(ctx, { ...mine, sessionId: { not: null } }, { limit: 8 }, true),
     ]);
     const count = (s: string) => statuses.find((x) => x.status === s)?._count ?? 0;
     return {

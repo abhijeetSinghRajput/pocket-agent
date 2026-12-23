@@ -2,7 +2,9 @@
   "extends": "@pocket-agent/config/tsconfig.node.json",
   "compilerOptions": {
     "rootDir": ".",
-    "outDir": "dist"
+    "outDir": "dist",
+    // As in tsconfig.build.json: the generated Prisma 6 client can't have declarations emitted.
+    "declaration": false
   },
-  "include": ["src", "test", "vitest.config.ts", "vitest.integration.config.ts", "prisma.config.ts"]
+  "include": ["src", "test", "vitest.config.ts", "vitest.integration.config.ts"]
 }

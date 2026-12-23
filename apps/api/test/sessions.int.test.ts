@@ -7,7 +7,7 @@ import {
 } from '@pocket-agent/protocol';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { pruneEvents } from '../src/jobs/retention.js';
+import { pruneEvents, pruneNotifications } from '../src/jobs/retention.js';
 import {
   browser,
   connectAgent,
@@ -315,6 +315,72 @@ describe('retention', () => {
     expect(await pruneEvents(t.ctx)).toBeGreaterThanOrEqual(1);
     const left = await t.ctx.prisma.agentEvent.findMany({ where: { deviceId: s.deviceId } });
     expect(left.map((e) => e.eventType)).toEqual(['agent.session.started']);
+    s.agent.ws.close();
+  });
+
+  it('keeps every event of an archived chat, and prunes it again once un-archived', async () => {
+    const s = await setup();
+    const day = 86_400_000;
+    const [archived, open] = [sid(), sid()];
+    const days = t.ctx.env.EVENT_RETENTION_DAYS;
+    expect(days).toBe(7);
+    for (const ext of [archived, open]) {
+      await s.agent.send(sessionStarted(ext));
+      for (const age of [400, days + 1, days - 1]) {
+        const e = createEvent('agent.output', { role: 'assistant', text: `${age}` }, { sessionId: ext });
+        e.timestamp = new Date(Date.now() - age * day).toISOString();
+        await s.agent.send(e);
+      }
+    }
+    // An old event that belongs to no chat is pruned too.
+    const loose = await t.ctx.prisma.agentEvent.create({
+      data: {
+        eventId: crypto.randomUUID(),
+        deviceId: s.deviceId,
+        eventType: 'agent.output',
+        payload: {},
+        createdAt: new Date(Date.now() - 40 * day),
+      },
+    });
+    const where = { deviceId_externalSessionId: { deviceId: s.deviceId, externalSessionId: archived } };
+    const { id } = await t.ctx.prisma.agentSession.update({ where, data: { archivedAt: new Date() } });
+    const texts = async (of: string) =>
+      (
+        await t.ctx.prisma.agentEvent.findMany({
+          where: { deviceId: s.deviceId, sessionId: of, eventType: 'agent.output' },
+          orderBy: { createdAt: 'asc' },
+        })
+      ).map((e) => (e.payload as { text: string }).text);
+    const other = await t.ctx.prisma.agentSession.findFirstOrThrow({
+      where: { deviceId: s.deviceId, externalSessionId: open },
+    });
+
+    await pruneEvents(t.ctx);
+    expect(await texts(id)).toEqual(['400', '8', '6']);
+    expect(await texts(other.id)).toEqual(['6']);
+    expect(await t.ctx.prisma.agentEvent.findUnique({ where: { id: loose.id } })).toBeNull();
+
+    await t.ctx.prisma.agentSession.update({ where: { id }, data: { archivedAt: null } });
+    await pruneEvents(t.ctx);
+    expect(await texts(id)).toEqual(['6']);
+    s.agent.ws.close();
+  });
+
+  it('prunes notifications older than the retention window', async () => {
+    const s = await setup();
+    const { userId } = await t.ctx.prisma.device.findUniqueOrThrow({ where: { id: s.deviceId } });
+    const row = (title: string, age: number) => ({
+      userId,
+      type: 'test',
+      priority: 'normal',
+      title,
+      body: '',
+      createdAt: new Date(Date.now() - age * 86_400_000),
+    });
+    await t.ctx.prisma.notification.createMany({ data: [row('old', 8), row('new', 6)] });
+    await pruneNotifications(t.ctx);
+    const left = await t.ctx.prisma.notification.findMany({ where: { userId, type: 'test' } });
+    expect(left.map((n) => n.title)).toEqual(['new']);
     s.agent.ws.close();
   });
 });

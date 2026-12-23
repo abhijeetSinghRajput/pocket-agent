@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { requireTrustedOrigin, requireUser } from '../auth/session.js';
 import { limit } from '../context.js';
+import { rawIds } from '../db/raw.js';
 import { loadSettings, notify, toNotificationDto, type NotifyServices } from '../notifications/service.js';
 
 const PageQuery = z.object({
@@ -57,13 +58,24 @@ export async function notificationRoutes(app: FastifyInstance, ctx: NotifyServic
   app.post('/notifications/read', { preHandler: [trusted, user] }, async (req, reply) => {
     const body = MarkReadRequest.safeParse(req.body ?? {});
     if (!body.success) return reply.code(400).send({ error: 'invalid_request' });
+    const userId = req.user!.id;
+    let ids = body.data.ids;
+    if (body.data.link) {
+      // Matching data.link (a field inside the JSON) needs a raw query; it narrows the ids.
+      ids = rawIds(
+        await ctx.prisma.notification.findRaw({
+          filter: {
+            userId,
+            readAt: null,
+            'data.link': body.data.link,
+            ...(ids ? { _id: { $in: ids } } : {}),
+          },
+          options: { projection: { _id: 1 } },
+        }),
+      );
+    }
     await ctx.prisma.notification.updateMany({
-      where: {
-        userId: req.user!.id,
-        readAt: null,
-        ...(body.data.ids ? { id: { in: body.data.ids } } : {}),
-        ...(body.data.link ? { data: { path: ['link'], equals: body.data.link } } : {}),
-      },
+      where: { userId, readAt: null, ...(ids ? { id: { in: ids } } : {}) },
       data: { readAt: ctx.now() },
     });
     return reply.code(204).send();

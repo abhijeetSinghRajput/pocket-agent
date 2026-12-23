@@ -11,6 +11,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { requireUser } from '../auth/session.js';
 import { limit, type AppContext } from '../context.js';
+import { onDevicesOf } from '../db/lookups.js';
 import { askPc, pcOnline } from '../devices/ask-pc.js';
 import type { Bus } from '../realtime/bus.js';
 import { PC_NO_ANSWER } from './devices.js';
@@ -39,7 +40,7 @@ export async function subagentRoutes(app: FastifyInstance, ctx: AppContext & { b
       const fail = (code: number, error: string, message: string) =>
         reply.code(code).send({ error, message });
       const s = await ctx.prisma.agentSession.findFirst({
-        where: { id: p.data.id, device: { userId: req.user!.id } },
+        where: { id: p.data.id, ...(await onDevicesOf(ctx.prisma, req.user!.id)) },
         include: { device: true },
       });
       if (!s) return reply.code(404).send({ error: 'not_found' });

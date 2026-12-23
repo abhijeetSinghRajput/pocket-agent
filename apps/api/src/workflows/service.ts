@@ -11,7 +11,7 @@ import {
 } from '@pocket-agent/protocol';
 import type { AppContext } from '../context.js';
 import { pcOnline } from '../devices/ask-pc.js';
-import { Prisma, type WorkflowDraft } from '../generated/prisma/client.js';
+import type { WorkflowDraft } from '../generated/prisma/client.js';
 import { audit } from '../lib/audit.js';
 import { CHANNELS, notifyUser, type Bus } from '../realtime/bus.js';
 
@@ -207,7 +207,7 @@ export async function updateDraft(
       body: parsed as object,
       version: { increment: 1 },
       status: 'pending',
-      result: Prisma.DbNull,
+      result: null,
       resolvedAt: null,
       submittedAt: new Date(),
     },

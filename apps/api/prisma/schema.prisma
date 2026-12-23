@@ -1,4 +1,6 @@
-// Pocket Agent data model. Postgres is the source of truth; Redis holds only transient state.
+// Pocket Agent data model. MongoDB is the source of truth; Redis holds only transient state.
+// Applied with `prisma db push` (MongoDB has no migrations), then src/db/indexes.ts adds the
+// indexes Prisma cannot describe (partial unique indexes on nullable fields).
 // Enum values mirror packages/protocol/src/enums.ts (checked by test/schema-sync.test.ts).
 
 generator client {
@@ -7,7 +9,8 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
+  provider = "mongodb"
+  url      = env("DATABASE_URL")
 }
 
 enum Platform {
@@ -63,14 +66,14 @@ enum ActorType {
 }
 
 model User {
-  id                           String   @id @default(uuid(7)) @db.Uuid
+  id                           String   @id @default(uuid(7)) @map("_id")
   name                         String
   /// Stored lower-cased; uniqueness is case-insensitive by construction.
   email                        String   @unique
   /// Null for accounts that only sign in with Google.
   passwordHash                 String?
-  /// Firebase Auth user id of the linked Google account.
-  googleUid                    String?  @unique
+  /// Firebase Auth user id of the linked Google account. Unique when set (partial unique index in src/db/indexes.ts: MongoDB would treat every null as the same value).
+  googleUid                    String?
   /// Google profile photo (https), shown as the avatar.
   avatarUrl                    String?
   createdAt                    DateTime @default(now())
@@ -102,8 +105,8 @@ model User {
 
 /// Browser login session. Only a hash of the cookie token is stored.
 model AuthSession {
-  id        String    @id @default(uuid(7)) @db.Uuid
-  userId    String    @db.Uuid
+  id        String    @id @default(uuid(7)) @map("_id")
+  userId    String
   tokenHash String    @unique
   userAgent String?
   ip        String?
@@ -119,8 +122,8 @@ model AuthSession {
 
 /// Short-lived, single-use code used to pair a PC. Only the hash is stored.
 model PairingCode {
-  id         String    @id @default(uuid(7)) @db.Uuid
-  userId     String    @db.Uuid
+  id         String    @id @default(uuid(7)) @map("_id")
+  userId     String
   /// Not unique: short codes can come round again. Only one *live* code has a given hash.
   codeHash   String
   createdAt  DateTime  @default(now())
@@ -138,7 +141,7 @@ model PairingCode {
 /// the PC (holding the poll token) then collects its credentials once.
 model PairingRequest {
   /// Random (v4): it is in the QR code and the link.
-  id            String    @id @default(uuid(4)) @db.Uuid
+  id            String    @id @default(uuid(4)) @map("_id")
   /// sha256 of the token only the PC has; it alone can collect the credentials.
   pollTokenHash String    @unique
   /// Shown on the PC and on the phone, so you can tell it is the same request.
@@ -149,12 +152,12 @@ model PairingRequest {
   createdAt     DateTime  @default(now())
   expiresAt     DateTime
   /// Who approved it (set on approve).
-  userId        String?   @db.Uuid
+  userId        String?
   approvedAt    DateTime?
   declinedAt    DateTime?
   /// The PC collected its credentials: the request is used up.
   consumedAt    DateTime?
-  deviceId      String?   @db.Uuid
+  deviceId      String?
 
   user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -163,8 +166,8 @@ model PairingRequest {
 }
 
 model Device {
-  id                       String       @id @default(uuid(7)) @db.Uuid
-  userId                   String       @db.Uuid
+  id                       String       @id @default(uuid(7)) @map("_id")
+  userId                   String
   name                     String
   platform                 Platform
   agentVersion             String
@@ -173,7 +176,8 @@ model Device {
   secretHash               String       @unique
   /// Two-phase rotation: a newly issued secret becomes current the first time the agent
   /// authenticates with it; until then the old secret keeps working (no lock-out on a lost response).
-  pendingSecretHash        String?      @unique
+  /// Unique when set (partial unique index in src/db/indexes.ts: MongoDB would treat every null as the same value).
+  pendingSecretHash        String?
   /// Remote approval is opt-in per device (architecture: Approved constraints #3).
   remoteApprovalEnabled    Boolean      @default(false)
   awayMode                 Boolean      @default(true)
@@ -202,9 +206,12 @@ model Device {
   /// to it only after the user verified its fingerprint against the PC's own screen.
   integrationKey           Json?
   integrationKeyVerifiedAt DateTime?
-  integrationKeyVerifiedBy String?      @db.Uuid
+  integrationKeyVerifiedBy String?
   /// Workflow sync (docs/workflow-scheduler-plan.md §5.2): the highest sync seq applied, and when.
   workflowSyncSeq          Int          @default(0)
+  /// Bumped first by every sync batch: the write claims the device for that batch's transaction, so
+  /// batches for one device run one at a time (a concurrent one hits a write conflict and is retried).
+  workflowSyncLock         Int          @default(0)
   workflowsSyncedAt        DateTime?
   lastHeartbeatAt          DateTime?
   revokedAt                DateTime?
@@ -228,8 +235,10 @@ model Device {
 /// A server icon a PC validated and uploaded (Milestone 6): content-addressed, per PC, so an icon is
 /// served only to the owner of a PC that reported it, and goes when that PC is removed.
 model IntegrationIcon {
+  /// MongoDB has no composite primary key: a generated id, and the natural key is unique.
+  id        String   @id @default(uuid(7)) @map("_id")
   sha256    String
-  deviceId  String   @db.Uuid
+  deviceId  String
   /// image/png, image/webp or image/jpeg (checked against the bytes on upload).
   mimeType  String
   size      Int
@@ -238,14 +247,14 @@ model IntegrationIcon {
 
   device Device @relation(fields: [deviceId], references: [id], onDelete: Cascade)
 
-  @@id([sha256, deviceId])
+  @@unique([sha256, deviceId])
   @@index([deviceId])
   @@map("integration_icons")
 }
 
 model AgentSession {
-  id                String      @id @default(uuid(7)) @db.Uuid
-  deviceId          String      @db.Uuid
+  id                String      @id @default(uuid(7)) @map("_id")
+  deviceId          String
   /// Provider id from packages/protocol (e.g. "claude-code").
   provider          String
   mode              SessionMode
@@ -285,12 +294,12 @@ model AgentSession {
 }
 
 /// Append-only activity log of agent events. eventId is the protocol dedupe key.
-/// Retention: payloads older than 30 days are pruned (job added in M3).
+/// Retention: events older than EVENT_RETENTION_DAYS are pruned, except those of archived chats (jobs/retention.ts).
 model AgentEvent {
-  id           String    @id @default(uuid(7)) @db.Uuid
-  eventId      String    @unique @db.Uuid
-  deviceId     String    @db.Uuid
-  sessionId    String?   @db.Uuid
+  id           String    @id @default(uuid(7)) @map("_id")
+  eventId      String    @unique
+  deviceId     String
+  sessionId    String?
   eventType    String
   payload      Json
   createdAt    DateTime  @default(now())
@@ -304,18 +313,19 @@ model AgentEvent {
   projectedTurnEvent     ChatTurnEvent?
   projectedTimelineEntry ChatTimelineEntry?
 
-  @@index([sessionId, createdAt])
+  /// With the id, so paging by (createdAt, id) reads one page instead of sorting the whole chat.
+  @@index([sessionId, createdAt, id])
   @@index([sessionId, chatSequence])
-  @@index([deviceId, createdAt])
+  @@index([deviceId, createdAt, id])
   @@index([createdAt])
   @@map("agent_events")
 }
 
 /// Shadow projection. The ID is the source event's stored ID, so replay preserves it.
 model ChatMessage {
-  id          String   @id @db.Uuid
-  sessionId   String   @db.Uuid
-  turnId      String?  @db.Uuid
+  id          String   @id @map("_id")
+  sessionId   String
+  turnId      String?
   role        String
   text        String
   attachments Json?
@@ -333,8 +343,8 @@ model ChatMessage {
 
 /// A turn starts at a stored prompt or an explicit transition to Running.
 model ChatTurn {
-  id            String    @id @db.Uuid
-  sessionId     String    @db.Uuid
+  id            String    @id @map("_id")
+  sessionId     String
   startedAt     DateTime
   endedAt       DateTime?
   status        String
@@ -356,8 +366,8 @@ model ChatTurn {
 
 /// Tool input/output stays in AgentEvent and is referenced here without copying its payload.
 model ChatTurnEvent {
-  eventId   String   @id @db.Uuid
-  turnId    String   @db.Uuid
+  eventId   String   @id @map("_id")
+  turnId    String
   createdAt DateTime
 
   event AgentEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
@@ -369,7 +379,7 @@ model ChatTurnEvent {
 
 /// One durable, coalesced replay request per session. Revision fences stale worker results.
 model ChatProjectionWork {
-  sessionId       String   @id @db.Uuid
+  sessionId       String   @id @map("_id")
   revision        BigInt   @default(1)
   pending         Boolean  @default(true)
   availableAt     DateTime @default(now())
@@ -386,11 +396,11 @@ model ChatProjectionWork {
 
 /// Canonical chat order, anchored to the stored source event. Activity entries span only a contiguous tool run.
 model ChatTimelineEntry {
-  id        String   @id @db.Uuid
-  sessionId String   @db.Uuid
+  id        String   @id @map("_id")
+  sessionId String
   createdAt DateTime
   kind      String
-  eventIds  String[] @default([]) @db.Uuid
+  eventIds  String[] @default([])
   summary   Json?
 
   source  AgentEvent   @relation(fields: [id], references: [id], onDelete: Cascade)
@@ -401,11 +411,11 @@ model ChatTimelineEntry {
 }
 
 model Command {
-  id             String        @id @default(uuid(7)) @db.Uuid
-  deviceId       String        @db.Uuid
+  id             String        @id @default(uuid(7)) @map("_id")
+  deviceId       String
   /// Null for session.start until the PC reports the new session.
-  sessionId      String?       @db.Uuid
-  userId         String        @db.Uuid
+  sessionId      String?
+  userId         String
   commandType    String
   payload        Json
   status         CommandStatus @default(Pending)
@@ -430,10 +440,10 @@ model Command {
 
 /// A permission request bound to one user, device, session and request (tool_use_id).
 model Approval {
-  id              String         @id @default(uuid(7)) @db.Uuid
-  sessionId       String         @db.Uuid
-  deviceId        String         @db.Uuid
-  userId          String         @db.Uuid
+  id              String         @id @default(uuid(7)) @map("_id")
+  sessionId       String
+  deviceId        String
+  userId          String
   /// Provider request id (Claude Code tool_use_id).
   requestId       String
   toolName        String
@@ -443,7 +453,7 @@ model Approval {
   /// confirms it applied the decision; Cancelled if it arrived too late.
   decision        String?
   decisionMessage String?
-  decidedByUserId String?        @db.Uuid
+  decidedByUserId String?
   createdAt       DateTime       @default(now())
   expiresAt       DateTime
   decidedAt       DateTime?
@@ -459,8 +469,8 @@ model Approval {
 }
 
 model Notification {
-  id          String    @id @default(uuid(7)) @db.Uuid
-  userId      String    @db.Uuid
+  id          String    @id @default(uuid(7)) @map("_id")
+  userId      String
   type        String
   priority    String
   title       String
@@ -477,14 +487,16 @@ model Notification {
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@unique([userId, dedupeKey])
+  /// Unique per user when set (partial unique index in src/db/indexes.ts).
+  @@index([userId, dedupeKey])
   @@index([userId, createdAt])
+  @@index([createdAt])
   @@map("notifications")
 }
 
 model NotificationPreference {
-  id       String  @id @default(uuid(7)) @db.Uuid
-  userId   String  @db.Uuid
+  id       String  @id @default(uuid(7)) @map("_id")
+  userId   String
   category String
   enabled  Boolean @default(true)
 
@@ -496,7 +508,7 @@ model NotificationPreference {
 
 /// Quiet hours (only critical pushes go out; everything is still recorded).
 model NotificationSettings {
-  userId     String  @id @db.Uuid
+  userId     String  @id @map("_id")
   quietStart String?
   quietEnd   String?
   timezone   String  @default("UTC")
@@ -507,8 +519,8 @@ model NotificationSettings {
 }
 
 model PushSubscription {
-  id         String    @id @default(uuid(7)) @db.Uuid
-  userId     String    @db.Uuid
+  id         String    @id @default(uuid(7)) @map("_id")
+  userId     String
   platform   String
   token      String    @unique
   userAgent  String?
@@ -527,10 +539,10 @@ model PushSubscription {
 /// A photo or PDF sent with a message. The file lives in Cloudinary for 30 days; `thumb` (a small
 /// JPEG) stays so the chat can still show a preview afterwards.
 model Attachment {
-  id        String    @id @default(uuid(7)) @db.Uuid
-  userId    String    @db.Uuid
+  id        String    @id @default(uuid(7)) @map("_id")
+  userId    String
   /// The PC that uploaded it (a file attached in the editor); null when sent from the app.
-  deviceId  String?   @db.Uuid
+  deviceId  String?
   name      String
   mime      String
   size      Int
@@ -553,8 +565,8 @@ model Attachment {
 }
 
 model AuditLog {
-  id         String    @id @default(uuid(7)) @db.Uuid
-  userId     String    @db.Uuid
+  id         String    @id @default(uuid(7)) @map("_id")
+  userId     String
   actorType  ActorType
   actorId    String?
   action     String
@@ -577,9 +589,9 @@ model AuditLog {
 
 model Workflow {
   /// The PC's workflow id.
-  id            String    @id @db.Uuid
-  userId        String    @db.Uuid
-  deviceId      String    @db.Uuid
+  id            String    @id @map("_id")
+  userId        String
+  deviceId      String
   name          String
   enabled       Boolean   @default(false)
   activeRev     Int?
@@ -605,7 +617,9 @@ model Workflow {
 
 /// Immutable once synced: a different hash for the same (workflowId, rev) is refused.
 model WorkflowRevision {
-  workflowId String   @db.Uuid
+  /// MongoDB has no composite primary key: a generated id, and the natural key is unique.
+  id         String   @id @default(uuid(7)) @map("_id")
+  workflowId String
   rev        Int
   hash       String
   policyHash String
@@ -615,13 +629,15 @@ model WorkflowRevision {
 
   workflow Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
 
-  @@id([workflowId, rev])
+  @@unique([workflowId, rev])
   @@map("workflow_revisions")
 }
 
 /// Changeable revision metadata (pending/active/previous/rejected/discarded/superseded, approval).
 model RevisionState {
-  workflowId      String   @db.Uuid
+  /// MongoDB has no composite primary key: a generated id, and the natural key is unique.
+  id              String   @id @default(uuid(7)) @map("_id")
+  workflowId      String
   rev             Int
   status          String
   changedAt       DateTime
@@ -632,13 +648,15 @@ model RevisionState {
 
   workflow Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
 
-  @@id([workflowId, rev])
+  @@unique([workflowId, rev])
   @@map("workflow_revision_states")
 }
 
 /// Content-addressed skill files (synced by the PC).
 model SkillBlob {
-  userId    String   @db.Uuid
+  /// MongoDB has no composite primary key: a generated id, and the natural key is unique.
+  id        String   @id @default(uuid(7)) @map("_id")
+  userId    String
   sha256    String
   name      String
   files     Json
@@ -647,14 +665,14 @@ model SkillBlob {
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@id([userId, sha256])
+  @@unique([userId, sha256])
   @@map("workflow_skill_blobs")
 }
 
 model WorkflowRun {
   /// The PC's run id.
-  id            String    @id @db.Uuid
-  workflowId    String    @db.Uuid
+  id            String    @id @map("_id")
+  workflowId    String
   rev           Int
   revHash       String
   trigger       Json
@@ -680,7 +698,9 @@ model WorkflowRun {
 }
 
 model WorkflowRunStep {
-  runId         String    @db.Uuid
+  /// MongoDB has no composite primary key: a generated id, and the natural key is unique.
+  id            String    @id @default(uuid(7)) @map("_id")
+  runId         String
   stepId        String
   attempt       Int
   kind          String
@@ -695,12 +715,14 @@ model WorkflowRunStep {
 
   run WorkflowRun @relation(fields: [runId], references: [id], onDelete: Cascade)
 
-  @@id([runId, stepId, attempt])
+  @@unique([runId, stepId, attempt])
   @@map("workflow_run_steps")
 }
 
 model WorkflowRunLog {
-  runId String   @db.Uuid
+  /// MongoDB has no composite primary key: a generated id, and the natural key is unique.
+  id    String   @id @default(uuid(7)) @map("_id")
+  runId String
   seq   Int
   at    DateTime
   kind  String
@@ -708,18 +730,18 @@ model WorkflowRunLog {
 
   run WorkflowRun @relation(fields: [runId], references: [id], onDelete: Cascade)
 
-  @@id([runId, seq])
+  @@unique([runId, seq])
   @@map("workflow_run_logs")
 }
 
 /// An edit proposed by an app (D4). Only the PC turns it into a revision.
 model WorkflowDraft {
   /// Made by the app, so creating a draft is idempotent.
-  id              String    @id @db.Uuid
-  userId          String    @db.Uuid
-  deviceId        String    @db.Uuid
+  id              String    @id @map("_id")
+  userId          String
+  deviceId        String
   /// Null for a new workflow (the PC assigns the id when it accepts the draft).
-  workflowId      String?   @db.Uuid
+  workflowId      String?
   baseRev         Int?
   baseRevHash     String?
   body            Json
@@ -728,7 +750,7 @@ model WorkflowDraft {
   claimToken      String?
   leaseUntil      DateTime?
   result          Json?
-  supersededBy    String?   @db.Uuid
+  supersededBy    String?
   authorSessionId String?
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
@@ -745,13 +767,13 @@ model WorkflowDraft {
 
 /// A run asking the user (approval step or an `ask` tool call). Never holds tool arguments.
 model WorkflowAsk {
-  id           String    @id @default(uuid(7)) @db.Uuid
-  userId       String    @db.Uuid
-  deviceId     String    @db.Uuid
+  id           String    @id @default(uuid(7)) @map("_id")
+  userId       String
+  deviceId     String
   /// The PC's request id.
-  requestId    String    @db.Uuid
-  runId        String    @db.Uuid
-  workflowId   String    @db.Uuid
+  requestId    String
+  runId        String
+  workflowId   String
   workflowName String
   stepId       String?
   kind         String
@@ -763,7 +785,7 @@ model WorkflowAsk {
   /// Pending | Approved | Denied | Expired | Cancelled
   status       String    @default("Pending")
   decision     String?
-  decidedBy    String?   @db.Uuid
+  decidedBy    String?
   createdAt    DateTime  @default(now())
   expiresAt    DateTime
   decidedAt    DateTime?

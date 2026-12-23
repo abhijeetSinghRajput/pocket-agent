@@ -87,7 +87,7 @@ async function setup(opts: { required?: boolean } = {}) {
   };
   const ctx = {
     env: loadEnv({
-      DATABASE_URL: 'postgresql://test:test@localhost/test',
+      DATABASE_URL: 'mongodb://test:test@localhost/test',
       REDIS_URL: 'redis://localhost',
       WEB_ORIGINS: 'https://app.example.com',
       PUBLIC_API_URL: 'https://api.example.com',

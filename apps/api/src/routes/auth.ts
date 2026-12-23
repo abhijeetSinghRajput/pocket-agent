@@ -132,7 +132,7 @@ export async function authRoutes(
     }
 
     let action: 'user.login' | 'user.google_linked' | 'user.registered' = 'user.login';
-    let user = await ctx.prisma.user.findUnique({ where: { googleUid: id.uid } });
+    let user = await ctx.prisma.user.findFirst({ where: { googleUid: id.uid } });
     if (!user) {
       const byEmail = await ctx.prisma.user.findUnique({ where: { email: id.email } });
       if (byEmail) {

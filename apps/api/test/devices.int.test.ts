@@ -207,7 +207,11 @@ describe('device ownership', () => {
     expect(log).toHaveLength(1);
     expect(log[0]!.metadata).toMatchObject({ to: 'Work laptop' });
 
-    await t.app.inject({ method: 'POST', url: `/devices/${deviceId}/revoke`, headers: browser(alice.cookie) });
+    await t.app.inject({
+      method: 'POST',
+      url: `/devices/${deviceId}/revoke`,
+      headers: browser(alice.cookie),
+    });
     expect((await rename(alice.cookie, 'Again')).statusCode).toBe(409);
   });
 

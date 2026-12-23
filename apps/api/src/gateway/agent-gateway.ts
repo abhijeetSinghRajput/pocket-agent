@@ -391,9 +391,7 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
           if (changed) {
             await ctx.prisma.device.updateMany({
               where: { id: device.id, revokedAt: null },
-              data: Object.fromEntries(
-                Object.entries(data).map(([k, v]) => [k, v === null ? Prisma.DbNull : v]),
-              ) as Prisma.DeviceUpdateManyMutationInput,
+              data: data as Prisma.DeviceUpdateManyMutationInput,
             });
             void deviceChanged(device.id);
           }

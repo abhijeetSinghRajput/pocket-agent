@@ -50,7 +50,7 @@ Audit log entries are written for: register, login, failed login, logout, pairin
 | Cross-site WebSocket hijacking of the dashboard feed | `/ws/client` requires an allow-listed `Origin` plus the session cookie. It's server → browser only and closes when the login session signs out. | `client-gateway.int` |
 | One user seeing another's sessions or live events | All session, event and activity queries are scoped by the owner's devices. Live events are routed per user. | `sessions.int`, `client-gateway.int` |
 | Replayed or forged agent events | `eventId` dedupe, session events must name their session, envelope `deviceId` must match the authenticated device. | `sessions.int`, `gateway.int` |
-| Unbounded data retention | Agent events are pruned after `EVENT_RETENTION_DAYS` (30 by default). Audit logs are kept. | `sessions.int` |
+| Unbounded data retention | Agent events and notifications are pruned after `EVENT_RETENTION_DAYS` (7 by default). Events of archived chats and audit logs are kept. | `sessions.int` |
 | Agent killed by losing its console | stdout/stderr `EPIPE` is ignored, so the agent keeps running when its terminal or parent process goes away. | `console-loss` |
 
 ## Controls added in M4 (remote instructions)

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { EnvError, loadEnv } from '../src/env.js';
 
 const valid = {
-  DATABASE_URL: 'postgresql://u:p@localhost:5432/db',
+  DATABASE_URL: 'mongodb://u:p@localhost:27017/db?replicaSet=rs0',
   REDIS_URL: 'redis://localhost:6379',
   WEB_ORIGINS: 'http://localhost:3000, https://app.example.com',
 };
@@ -18,7 +18,9 @@ describe('loadEnv', () => {
 
   it('runs chat projection only when shadow mode is explicitly enabled', () => {
     expect(loadEnv(valid).CHAT_PROJECTION_SHADOW_ENABLED).toBe(false);
-    expect(loadEnv({ ...valid, CHAT_PROJECTION_SHADOW_ENABLED: 'true' }).CHAT_PROJECTION_SHADOW_ENABLED).toBe(true);
+    expect(loadEnv({ ...valid, CHAT_PROJECTION_SHADOW_ENABLED: 'true' }).CHAT_PROJECTION_SHADOW_ENABLED).toBe(
+      true,
+    );
     expect(() => loadEnv({ ...valid, CHAT_PROJECTION_SHADOW_ENABLED: 'yes' })).toThrow(EnvError);
   });
 

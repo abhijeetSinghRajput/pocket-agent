@@ -32,5 +32,33 @@ services:
       timeout: 3s
       retries: 20
 
+  # MongoDB, the API's database. A single-node replica set, because Prisma needs transactions.
+  # mongod listens on 27018 inside the container too, so the member address the replica set
+  # advertises (127.0.0.1:27018) is the one the host connects to.
+  mongo:
+    image: mongo:8
+    restart: unless-stopped
+    command: ['--replSet', 'rs0', '--bind_ip_all', '--port', '27018', '--wiredTigerCacheSizeGB', '0.5']
+    ports:
+      - '127.0.0.1:${MONGO_PORT:-27018}:27018'
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      # Initiates the replica set on first start; healthy once this node is the primary.
+      test:
+        - CMD
+        - mongosh
+        - --port
+        - '27018'
+        - --quiet
+        - --eval
+        - "try { rs.status() } catch (e) { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: '127.0.0.1:27018' }] }) }; quit(db.hello().isWritablePrimary ? 0 : 1)"
+      interval: 5s
+      timeout: 10s
+      start_period: 30s
+      start_interval: 2s
+      retries: 30
+
 volumes:
   postgres-data:
+  mongo-data:

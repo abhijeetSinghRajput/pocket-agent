@@ -6,6 +6,9 @@ import { z } from 'zod';
 import { requireUser } from '../auth/session.js';
 import type { AppContext } from '../context.js';
 import type { Prisma } from '../generated/prisma/client.js';
+import { byPosition, findInChunks, onDevicesOf } from '../db/lookups.js';
+import { fromRawNumber } from '../db/raw.js';
+import { isUniqueViolation } from '../db/errors.js';
 import { replayNextChatProjection } from '../jobs/chat-projection.js';
 import { addChatPermissionDecisions, toEventDto } from './sessions.js';
 
@@ -43,22 +46,35 @@ const pageQuery = z.object({
 const encode = ({ id, createdAt }: { id: string; createdAt: Date }) => `${createdAt.getTime()}~${id}`;
 const newest = [{ createdAt: 'desc' }, { id: 'desc' }] as const;
 
+/**
+ * Tokens per reply: each turn's last assistant message (not progress) gets the sum of the turn's
+ * agent.turn.usage events. Turns without usage events are left out.
+ */
 async function replyUsage(tx: Prisma.TransactionClient, turnIds: string[]) {
-  if (!turnIds.length) return new Map();
-  const rows = await tx.$queryRaw<{ id: string; input: bigint; output: bigint }[]>`
-    WITH replies AS (
-      SELECT DISTINCT ON ("turnId") "turnId", id FROM chat_messages
-      WHERE "turnId" = ANY(${turnIds}::uuid[]) AND role = 'assistant' AND NOT "isProgress"
-      ORDER BY "turnId", "createdAt" DESC, id DESC
-    )
-    SELECT replies.id, sum((event.payload->>'inputTokens')::bigint)::bigint AS input,
-      sum((event.payload->>'outputTokens')::bigint)::bigint AS output
-    FROM replies JOIN chat_turn_events link ON link."turnId" = replies."turnId"
-      JOIN agent_events event ON event.id = link."eventId"
-    WHERE event."eventType" = 'agent.turn.usage'
-    GROUP BY replies.id
-  `;
-  return new Map(rows.map(({ id, input, output }) => [id, { input: Number(input), output: Number(output) }]));
+  if (!turnIds.length) return new Map<string, { input: number; output: number }>();
+  const tokens = (field: string) => ({
+    $sum: { $convert: { input: `$event.payload.${field}`, to: 'long', onError: null, onNull: null } },
+  });
+  const rows = (await tx.chatMessage.aggregateRaw({
+    pipeline: [
+      { $match: { turnId: { $in: turnIds }, role: 'assistant', isProgress: false } },
+      { $sort: { turnId: 1, createdAt: -1, _id: -1 } },
+      { $group: { _id: '$turnId', reply: { $first: '$_id' } } },
+      // chat_turn_events._id is the linked event's id.
+      { $lookup: { from: 'chat_turn_events', localField: '_id', foreignField: 'turnId', as: 'link' } },
+      { $unwind: '$link' },
+      { $lookup: { from: 'agent_events', localField: 'link._id', foreignField: '_id', as: 'event' } },
+      { $unwind: '$event' },
+      { $match: { 'event.eventType': 'agent.turn.usage' } },
+      { $group: { _id: '$reply', input: tokens('inputTokens'), output: tokens('outputTokens') } },
+    ],
+  })) as unknown as Array<{ _id: string; input: unknown; output: unknown }>;
+  return new Map(
+    rows.map(({ _id, input, output }) => [
+      _id,
+      { input: fromRawNumber(input), output: fromRawNumber(output) },
+    ]),
+  );
 }
 
 function enabled(ctx: AppContext, req: FastifyRequest) {
@@ -72,16 +88,17 @@ function enabled(ctx: AppContext, req: FastifyRequest) {
 
 export async function chatHistoryRoutes(app: FastifyInstance, ctx: AppContext) {
   const user = requireUser(ctx);
+  const ownsSession = async (userId: string, id: string) =>
+    !!(await ctx.prisma.agentSession.findFirst({
+      where: { id, ...(await onDevicesOf(ctx.prisma, userId)) },
+      select: { id: true },
+    }));
   app.get('/sessions/:id/messages', { preHandler: user }, async (req, reply) => {
     const params = sessionParam.safeParse(req.params);
     const query = pageQuery.safeParse(req.query);
     if (!params.success || !query.success) return reply.code(400).send({ error: 'invalid_request' });
     const sessionId = params.data.id;
-    const session = await ctx.prisma.agentSession.findFirst({
-      where: { id: sessionId, device: { userId: req.user!.id } },
-      select: { id: true },
-    });
-    if (!session) return reply.code(404).send({ error: 'not_found' });
+    if (!(await ownsSession(req.user!.id, sessionId))) return reply.code(404).send({ error: 'not_found' });
     if (!enabled(ctx, req)) return { status: 'disabled' };
 
     const { before, from, since } = query.data;
@@ -101,145 +118,143 @@ export async function chatHistoryRoutes(app: FastifyInstance, ctx: AppContext) {
         }).catch(() => undefined);
       }
     }
-    const response = await ctx.prisma.$transaction(
-      async (tx) => {
-        const work = await tx.chatProjectionWork.findUnique({
-          where: { sessionId },
-          select: { appliedRevision: true, timelineReady: true, pending: true },
-        });
-        if (!work) return null;
-        if (!work.timelineReady || !work.appliedRevision)
-          return work.pending ? { status: 'preparing' } : null;
-        const revision = String(work.appliedRevision);
-        const context = before
-          ? []
-          : (
-              await Promise.all(
-                ['agent.grants.updated', 'agent.session.updated', 'agent.session.started'].map((eventType) =>
-                  tx.agentEvent.findFirst({ where: { sessionId, eventType }, orderBy: [...newest] }),
-                ),
-              )
-            ).flatMap((event) => (event ? [toEventDto(event)] : []));
-        if (!before && revision === since) return { status: 'unchanged', context };
-
-        const filters: Prisma.ChatMessageWhereInput[] = [];
-        if (before)
-          filters.push({
-            OR: [
-              { createdAt: { lt: before.createdAt } },
-              { createdAt: before.createdAt, id: { lt: before.id } },
-            ],
-          });
-        if (from)
-          filters.push({
-            OR: [{ createdAt: { gt: from.createdAt } }, { createdAt: from.createdAt, id: { gte: from.id } }],
-          });
-        const rows = await tx.chatMessage.findMany({
-          where: { sessionId, AND: filters },
-          orderBy: [...newest],
-          take: PAGE_SIZE + 1,
-        });
-        const messages = rows.slice(0, PAGE_SIZE);
-        const oldest = messages.at(-1);
-        const ids = [...new Set(messages.flatMap((message) => (message.turnId ? [message.turnId] : [])))];
-        // The message cursor defines the display window, but the timeline table defines ordering.
-        const lower = rows.length > PAGE_SIZE ? oldest : from;
-        const timelineBounds: Prisma.ChatTimelineEntryWhereInput[] = [];
-        if (before)
-          timelineBounds.push({
-            OR: [
-              { createdAt: { lt: before.createdAt } },
-              { createdAt: before.createdAt, id: { lt: before.id } },
-            ],
-          });
-        if (lower)
-          timelineBounds.push({
-            OR: [
-              { createdAt: { gt: lower.createdAt } },
-              { createdAt: lower.createdAt, id: { gte: lower.id } },
-            ],
-          });
-        const entries = await tx.chatTimelineEntry.findMany({
-          where: { sessionId, AND: timelineBounds },
-          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-          select: { id: true, kind: true, createdAt: true, summary: true, eventIds: true },
-        });
-        const boundaryIds = entries.filter((entry) => entry.kind === 'event').map((entry) => entry.id);
-        const summaries = new Map(
-          entries.flatMap((entry) =>
-            entry.kind === 'activity' ? [[entry.id, ChatActivitySummary.parse(entry.summary)] as const] : [],
-          ),
-        );
-        const oldEventIds = entries.flatMap((entry) =>
-          summaries.has(entry.id) && summaries.get(entry.id)?.connectors === undefined ? entry.eventIds : [],
-        );
-        const [usage, records, oldEvents] = await Promise.all([
-          replyUsage(tx, ids),
-          boundaryIds.length ? tx.agentEvent.findMany({ where: { id: { in: boundaryIds }, sessionId } }) : [],
-          oldEventIds.length
-            ? tx.agentEvent.findMany({
-                where: { id: { in: oldEventIds }, sessionId },
-                select: { id: true, payload: true },
-              })
-            : [],
-        ]);
-        const oldToolNames = new Map(
-          oldEvents.map(({ id, payload }) => [
-            id,
-            payload && typeof payload === 'object' && 'toolName' in payload ? payload.toolName : undefined,
-          ]),
-        );
-        const boundaryEvents = records.map(toEventDto);
-        await addChatPermissionDecisions(tx, sessionId, boundaryEvents);
-        const byId = new Map(boundaryEvents.map((event) => [event.id, event]));
-        const timeline = entries.map((entry) => {
-          const { id, kind } = entry;
-          if (kind === 'message') return { id, kind };
-          if (kind === 'event') return { id, kind, event: byId.get(id)! };
-          return {
-            id,
-            kind: 'activity',
-            at: entry.createdAt.toISOString(),
-            summary: {
-              ...summaries.get(id)!,
-              connectors:
-                summaries.get(id)?.connectors ??
-                activityConnectorHandles(entry.eventIds.map((id) => oldToolNames.get(id))),
-            },
-          };
-        });
-        return {
-          status: 'ready',
-          revision,
-          context,
-          timeline,
-          oldestCursor: oldest ? encode(oldest) : null,
-          nextCursor: oldest && rows.length > PAGE_SIZE ? encode(oldest) : null,
-          messages: messages.map((message) => {
-            const attachments = messageAttachments.safeParse(message.attachments);
-            return {
-              id: message.id,
-              at: message.createdAt.toISOString(),
-              role: message.role,
-              text: message.text,
-              tokens: usage.get(message.id),
-              ...(attachments.success ? { attachments: attachments.data } : {}),
-            };
-          }),
-          turns: [],
-        };
-      },
-      { isolationLevel: 'RepeatableRead' },
-    );
-    if (response) return response;
-    // Concurrent first opens share a single backfill job. Queue it outside the snapshot transaction.
-    await ctx.prisma.$transaction(async (tx) => {
-      await tx.chatProjectionWork.updateMany({
-        where: { sessionId, timelineReady: false, pending: false },
-        data: { pending: true, fullReplay: true, revision: { increment: 1 } },
+    // One transaction, so every read sees the same snapshot (a MongoDB transaction always does).
+    const response = await ctx.prisma.$transaction(async (tx) => {
+      const work = await tx.chatProjectionWork.findUnique({
+        where: { sessionId },
+        select: { appliedRevision: true, timelineReady: true, pending: true },
       });
-      await tx.chatProjectionWork.createMany({ data: [{ sessionId }], skipDuplicates: true });
+      if (!work) return null;
+      if (!work.timelineReady || !work.appliedRevision) return work.pending ? { status: 'preparing' } : null;
+      const revision = String(work.appliedRevision);
+      const context = before
+        ? []
+        : (
+            await Promise.all(
+              ['agent.grants.updated', 'agent.session.updated', 'agent.session.started'].map((eventType) =>
+                tx.agentEvent.findFirst({ where: { sessionId, eventType }, orderBy: [...newest] }),
+              ),
+            )
+          ).flatMap((event) => (event ? [toEventDto(event)] : []));
+      if (!before && revision === since) return { status: 'unchanged', context };
+
+      const filters: Prisma.ChatMessageWhereInput[] = [];
+      if (before)
+        filters.push({
+          OR: [
+            { createdAt: { lt: before.createdAt } },
+            { createdAt: before.createdAt, id: { lt: before.id } },
+          ],
+        });
+      if (from)
+        filters.push({
+          OR: [{ createdAt: { gt: from.createdAt } }, { createdAt: from.createdAt, id: { gte: from.id } }],
+        });
+      const rows = await tx.chatMessage.findMany({
+        where: { sessionId, AND: filters },
+        orderBy: [...newest],
+        take: PAGE_SIZE + 1,
+      });
+      const messages = rows.slice(0, PAGE_SIZE);
+      const oldest = messages.at(-1);
+      const ids = [...new Set(messages.flatMap((message) => (message.turnId ? [message.turnId] : [])))];
+      // The message cursor defines the display window, but the timeline table defines ordering.
+      const lower = rows.length > PAGE_SIZE ? oldest : from;
+      const timelineBounds: Prisma.ChatTimelineEntryWhereInput[] = [];
+      if (before)
+        timelineBounds.push({
+          OR: [
+            { createdAt: { lt: before.createdAt } },
+            { createdAt: before.createdAt, id: { lt: before.id } },
+          ],
+        });
+      if (lower)
+        timelineBounds.push({
+          OR: [{ createdAt: { gt: lower.createdAt } }, { createdAt: lower.createdAt, id: { gte: lower.id } }],
+        });
+      const entries = await tx.chatTimelineEntry.findMany({
+        where: { sessionId, AND: timelineBounds },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        select: { id: true, kind: true, createdAt: true, summary: true, eventIds: true },
+      });
+      const boundaryIds = entries.filter((entry) => entry.kind === 'event').map((entry) => entry.id);
+      const summaries = new Map(
+        entries.flatMap((entry) =>
+          entry.kind === 'activity' ? [[entry.id, ChatActivitySummary.parse(entry.summary)] as const] : [],
+        ),
+      );
+      const oldEventIds = entries.flatMap((entry) =>
+        summaries.has(entry.id) && summaries.get(entry.id)?.connectors === undefined ? entry.eventIds : [],
+      );
+      const [usage, records, oldEvents] = await Promise.all([
+        replyUsage(tx, ids),
+        findInChunks(boundaryIds, (chunk) =>
+          tx.agentEvent.findMany({ where: { id: { in: chunk }, sessionId } }),
+        ),
+        findInChunks(oldEventIds, (chunk) =>
+          tx.agentEvent.findMany({
+            where: { id: { in: chunk }, sessionId },
+            select: { id: true, payload: true },
+          }),
+        ),
+      ]);
+      const oldToolNames = new Map(
+        oldEvents.map(({ id, payload }) => [
+          id,
+          payload && typeof payload === 'object' && 'toolName' in payload ? payload.toolName : undefined,
+        ]),
+      );
+      const boundaryEvents = records.map(toEventDto);
+      await addChatPermissionDecisions(tx, sessionId, boundaryEvents);
+      const byId = new Map(boundaryEvents.map((event) => [event.id, event]));
+      const timeline = entries.map((entry) => {
+        const { id, kind } = entry;
+        if (kind === 'message') return { id, kind };
+        if (kind === 'event') return { id, kind, event: byId.get(id)! };
+        return {
+          id,
+          kind: 'activity',
+          at: entry.createdAt.toISOString(),
+          summary: {
+            ...summaries.get(id)!,
+            connectors:
+              summaries.get(id)?.connectors ??
+              activityConnectorHandles(entry.eventIds.map((id) => oldToolNames.get(id))),
+          },
+        };
+      });
+      return {
+        status: 'ready',
+        revision,
+        context,
+        timeline,
+        oldestCursor: oldest ? encode(oldest) : null,
+        nextCursor: oldest && rows.length > PAGE_SIZE ? encode(oldest) : null,
+        messages: messages.map((message) => {
+          const attachments = messageAttachments.safeParse(message.attachments);
+          return {
+            id: message.id,
+            at: message.createdAt.toISOString(),
+            role: message.role,
+            text: message.text,
+            tokens: usage.get(message.id),
+            ...(attachments.success ? { attachments: attachments.data } : {}),
+          };
+        }),
+        turns: [],
+      };
     });
+    if (response) return response;
+    // Concurrent first opens share a single backfill job. Queue it outside the snapshot transaction:
+    // re-queue an idle row, or create one (a concurrent open creating it first is just as good).
+    const requeued = await ctx.prisma.chatProjectionWork.updateMany({
+      where: { sessionId, timelineReady: false, pending: false },
+      data: { pending: true, fullReplay: true, revision: { increment: 1 } },
+    });
+    if (!requeued.count)
+      await ctx.prisma.chatProjectionWork.create({ data: { sessionId } }).catch((err: unknown) => {
+        if (!isUniqueViolation(err)) throw err;
+      });
     return { status: 'preparing' };
   });
 
@@ -249,29 +264,30 @@ export async function chatHistoryRoutes(app: FastifyInstance, ctx: AppContext) {
     if (!params.success || !enabled(ctx, req)) return reply.code(404).send({ error: 'not_found' });
     if (!query.success) return reply.code(400).send({ error: 'invalid_request' });
     const { id: sessionId, blockId } = params.data;
-    const result = await ctx.prisma.$transaction(
-      async (tx) => {
-        const block = await tx.chatTimelineEntry.findFirst({
-          where: { id: blockId, sessionId, kind: 'activity', session: { device: { userId: req.user!.id } } },
-          select: { summary: true, eventIds: true },
-        });
-        if (!block) return null;
-        if (query.data.version && ChatActivitySummary.parse(block.summary).version !== query.data.version)
-          return 'changed';
-        const events = await tx.agentEvent.findMany({
-          where: { sessionId, id: { in: block.eventIds } },
-          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    if (!(await ownsSession(req.user!.id, sessionId))) return reply.code(404).send({ error: 'not_found' });
+    // One snapshot for the block and its events.
+    const result = await ctx.prisma.$transaction(async (tx) => {
+      const block = await tx.chatTimelineEntry.findFirst({
+        where: { id: blockId, sessionId, kind: 'activity' },
+        select: { summary: true, eventIds: true },
+      });
+      if (!block) return null;
+      if (query.data.version && ChatActivitySummary.parse(block.summary).version !== query.data.version)
+        return 'changed';
+      const events = await findInChunks(block.eventIds, (chunk) =>
+        tx.agentEvent.findMany({
+          where: { sessionId, id: { in: chunk } },
           include: { projectedTurnEvent: { select: { turnId: true } } },
-        });
-        return {
-          events: events.map((event) =>
-            separateUncorrelatedToolResult(toEventDto(event), !!event.projectedTurnEvent),
-          ),
-          progressIds: [],
-        };
-      },
-      { isolationLevel: 'RepeatableRead' },
-    );
+        }),
+      );
+      events.sort(byPosition);
+      return {
+        events: events.map((event) =>
+          separateUncorrelatedToolResult(toEventDto(event), !!event.projectedTurnEvent),
+        ),
+        progressIds: [],
+      };
+    });
     if (!result) return reply.code(404).send({ error: 'not_found' });
     if (result === 'changed') return reply.code(409).send({ error: 'activity_changed' });
     return result;
@@ -281,15 +297,20 @@ export async function chatHistoryRoutes(app: FastifyInstance, ctx: AppContext) {
     const params = detailParam.safeParse(req.params);
     if (!params.success || !enabled(ctx, req)) return reply.code(404).send({ error: 'not_found' });
     const { id: sessionId, turnId } = params.data;
+    if (!(await ownsSession(req.user!.id, sessionId))) return reply.code(404).send({ error: 'not_found' });
     const turn = await ctx.prisma.chatTurn.findFirst({
-      where: { id: turnId, sessionId, session: { device: { userId: req.user!.id } } },
+      where: { id: turnId, sessionId },
       select: {
-        events: { orderBy: [{ createdAt: 'asc' }, { eventId: 'asc' }], select: { event: true } },
+        events: { select: { eventId: true } },
         messages: { where: { isProgress: true }, select: { id: true } },
       },
     });
     if (!turn) return reply.code(404).send({ error: 'not_found' });
-    const events = turn.events.map(({ event }) => toEventDto(event));
+    const rows = await findInChunks(
+      turn.events.map(({ eventId }) => eventId),
+      (chunk) => ctx.prisma.agentEvent.findMany({ where: { id: { in: chunk } } }),
+    );
+    const events = rows.sort(byPosition).map(toEventDto);
     await addChatPermissionDecisions(ctx.prisma, sessionId, events);
     return { events, progressIds: turn.messages.map(({ id }) => id) };
   });

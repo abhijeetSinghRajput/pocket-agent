@@ -1,5 +1,6 @@
 import type { AppContext } from '../context.js';
-import { Prisma, type ChatProjectionWork } from '../generated/prisma/client.js';
+import { fromRawDate, rawDate } from '../db/raw.js';
+import type { ChatProjectionWork, Prisma } from '../generated/prisma/client.js';
 
 type PrismaClient = AppContext['prisma'];
 type Position = { id: string; createdAt: Date };
@@ -52,19 +53,35 @@ async function earliestRelatedEvent(
       requests.add(payload['requestId']);
   }
   if (tools.size + requests.size > MAX_CORRELATION_KEYS) return { tooManyKeys: true } as const;
-  const filters: Prisma.Sql[] = [];
+  const filters: Prisma.InputJsonObject[] = [];
   if (tools.size)
-    filters.push(Prisma.sql`("eventType" IN ('agent.tool.started', 'agent.tool.completed', 'agent.tool.failed')
-    AND payload->>'toolUseId' IN (${Prisma.join([...tools])}))`);
+    filters.push({
+      eventType: { $in: ['agent.tool.started', 'agent.tool.completed', 'agent.tool.failed'] },
+      'payload.toolUseId': { $in: [...tools] },
+    });
   if (requests.size)
-    filters.push(Prisma.sql`("eventType" IN ('agent.permission.requested', 'agent.permission.resolved')
-    AND payload->>'requestId' IN (${Prisma.join([...requests])}))`);
+    filters.push({
+      eventType: { $in: ['agent.permission.requested', 'agent.permission.resolved'] },
+      'payload.requestId': { $in: [...requests] },
+    });
   if (!filters.length) return {};
-  const [prior] = await prisma.$queryRaw<Position[]>(Prisma.sql`
-    SELECT id, "createdAt" FROM agent_events
-    WHERE "sessionId" = ${sessionId}::uuid AND ("createdAt", id) < (${boundary.createdAt}, ${boundary.id}::uuid)
-      AND (${Prisma.join(filters, ' OR ')})
-    ORDER BY "createdAt", id LIMIT 1`);
+  // The earliest related event strictly before the boundary, in (createdAt, id) order.
+  const [found] = (await prisma.agentEvent.findRaw({
+    filter: {
+      sessionId,
+      $and: [
+        {
+          $or: [
+            { createdAt: { $lt: rawDate(boundary.createdAt) } },
+            { createdAt: rawDate(boundary.createdAt), _id: { $lt: boundary.id } },
+          ],
+        },
+        { $or: filters },
+      ],
+    },
+    options: { sort: { createdAt: 1, _id: 1 }, limit: 1, projection: { _id: 1, createdAt: 1 } },
+  })) as unknown as Array<{ _id: string; createdAt: unknown }>;
+  const prior: Position | undefined = found && { id: found._id, createdAt: fromRawDate(found.createdAt) };
   return { prior };
 }
 

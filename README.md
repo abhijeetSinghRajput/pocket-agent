@@ -14,11 +14,11 @@ own computer. From a phone or desktop browser you can watch sessions, approve pe
 | Path                    | What it is                                                     |
 | ----------------------- | -------------------------------------------------------------- |
 | `apps/web`              | Next.js dashboard (responsive, PWA later)                      |
-| `apps/api`              | Fastify API + WebSocket gateway, Prisma/Postgres, Redis        |
+| `apps/api`              | Fastify API + WebSocket gateway, Prisma/MongoDB, Redis         |
 | `apps/local-agent`      | PC-side agent and CLI                                          |
 | `packages/protocol`     | Shared Zod schemas: WS envelope, events, DTOs, status machines |
 | `packages/config`       | Shared tsconfig and ESLint presets                             |
-| `infrastructure/docker` | Local Postgres + Redis (dev only)                              |
+| `infrastructure/docker` | Local MongoDB + Redis (dev only)                               |
 | `poc/`                  | Throwaway integration experiments (not built or shipped)       |
 
 ## Development setup
@@ -30,8 +30,8 @@ corepack enable            # if this fails with EPERM on Windows: corepack enabl
 pnpm install
 cp apps/api/.env.example apps/api/.env
 cp apps/web/.env.example apps/web/.env.local
-pnpm infra:up              # Postgres 17 + Redis 7 on 127.0.0.1
-pnpm db:migrate            # apply Prisma migrations
+pnpm infra:up              # MongoDB 8 + Redis 7 on 127.0.0.1
+pnpm db:migrate            # apply the Prisma schema (db push)
 pnpm dev:api               # http://localhost:4000/health (binds 127.0.0.1; set HOST=0.0.0.0 to test from a phone on your LAN)
 pnpm dev:web               # http://localhost:3000
 ```
@@ -107,7 +107,7 @@ Quality gate (run before closing any milestone):
 
 ```bash
 pnpm check                 # prettier --check, typecheck, lint (zero warnings), unit tests
-pnpm test:integration      # API against real Postgres + Redis (needs infra:up + db:migrate)
+pnpm test:integration      # API against real MongoDB + Redis (needs infra:up + db:migrate)
 pnpm test:e2e              # Playwright: desktop, mobile and 360px viewports (first: pnpm --filter @pocket-agent/web exec playwright install chromium)
 ```
 
@@ -120,7 +120,7 @@ pnpm test:e2e              # Playwright: desktop, mobile and 360px viewports (fi
 
 ## Deployment
 
-Render (API, Postgres, Redis) via [`render.yaml`](render.yaml) plus Vercel (web). See [docs/deployment.md](docs/deployment.md).
+Render (API, Redis), MongoDB Atlas (database) via [`render.yaml`](render.yaml) plus Vercel (web). See [docs/deployment.md](docs/deployment.md).
 
 ## Configuration
 

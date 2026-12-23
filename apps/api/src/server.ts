@@ -1,7 +1,8 @@
 import { createRequire } from 'node:module';
 import { buildApp } from './app.js';
 import { EnvError, loadEnv } from './env.js';
-import { createPrisma, createRedis } from './infra.js';
+import { ensureIndexes } from './db/indexes.js';
+import { createPrisma, createRedis, pingDatabase } from './infra.js';
 import { createFcmSender } from './notifications/push.js';
 import { LOG_REDACT_PATHS, LOG_SERIALIZERS } from './lib/privacy.js';
 
@@ -23,6 +24,9 @@ async function main(): Promise<void> {
   }
 
   const prisma = createPrisma(env.DATABASE_URL);
+  // Partial unique indexes prisma db push cannot create (idempotent). Without them some uniqueness
+  // rules would not hold, so the API does not start if this fails.
+  await ensureIndexes(prisma);
   const redis = createRedis(env.REDIS_URL);
   redis.on('error', () => {
     /* surfaced via /health; ioredis keeps reconnecting */
@@ -43,7 +47,7 @@ async function main(): Promise<void> {
       version,
       ...(process.env.RENDER_GIT_COMMIT ? { commit: process.env.RENDER_GIT_COMMIT } : {}),
       probes: {
-        database: () => prisma.$queryRaw`SELECT 1`,
+        database: () => pingDatabase(prisma),
         redis: () => redis.ping(),
       },
     },

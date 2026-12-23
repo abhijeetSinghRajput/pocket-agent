@@ -1,9 +1,9 @@
-// Integration: real Postgres + Redis (pnpm infra:up && pnpm db:migrate).
+// Integration: real MongoDB + Redis (pnpm infra:up).
 import { HealthResponse } from '@pocket-agent/protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { loadEnv } from '../src/env.js';
-import { createPrisma, createRedis } from '../src/infra.js';
+import { createPrisma, createRedis, pingDatabase } from '../src/infra.js';
 
 if (!process.env['DATABASE_URL']) process.loadEnvFile('.env');
 const env = loadEnv();
@@ -24,7 +24,7 @@ describe('infrastructure', () => {
       env,
       health: {
         version: 'int',
-        probes: { database: () => prisma.$queryRaw`SELECT 1`, redis: () => redis.ping() },
+        probes: { database: () => pingDatabase(prisma), redis: () => redis.ping() },
       },
     });
     const res = await app.inject({ method: 'GET', url: '/health' });

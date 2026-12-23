@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import type { AppContext } from '../context.js';
+import { deleteChatTurns } from '../db/cascade.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { projectChat } from '../sessions/chat-projection.js';
 import { atOrAfter, readChatReplayWindow } from '../sessions/chat-replay-window.js';
@@ -105,13 +106,15 @@ export async function replayNextChatProjection(
         const removedTimeline = await tx.chatTimelineEntry.deleteMany({
           where: { sessionId, ...(boundary ? { OR: atOrAfter(boundary) } : {}) },
         });
-        const removedLinks = await tx.chatTurnEvent.deleteMany({ where: { turn: turnScope } });
-        const removedTurns = await tx.chatTurn.deleteMany({ where: turnScope });
+        // Their links go with them.
+        const removedTurns = await deleteChatTurns(
+          tx,
+          (await tx.chatTurn.findMany({ where: turnScope, select: { id: true } })).map(({ id }) => id),
+        );
         return (
           claim.count +
           removedMessages.count +
-          removedLinks.count +
-          removedTurns.count +
+          removedTurns +
           removedTimeline.count +
           (await writeBatches(turns, (data) => tx.chatTurn.createMany({ data }))) +
           (await writeBatches(messages, (data) => tx.chatMessage.createMany({ data }))) +

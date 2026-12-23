@@ -1,7 +1,6 @@
 import { createEvent } from '@pocket-agent/protocol';
 import type { FastifyInstance } from 'fastify';
 import type { AppContext } from '../context.js';
-import { Prisma } from '../generated/prisma/client.js';
 import { notifyUser, type Bus } from '../realtime/bus.js';
 import { releaseExpiredClaims } from './service.js';
 
@@ -23,7 +22,7 @@ export async function expireAsks(ctx: AppContext & { bus: Bus }): Promise<number
   for (const a of due) {
     const r = await ctx.prisma.workflowAsk.updateMany({
       where: { id: a.id, status: 'Pending' },
-      data: { status: 'Expired', preview: Prisma.DbNull },
+      data: { status: 'Expired', preview: null },
     });
     if (r.count) await notifyUser(ctx.bus, a.userId, createEvent('workflow.ask.changed', { askId: a.id }));
   }
@@ -38,25 +37,28 @@ export async function expireAsks(ctx: AppContext & { bus: Bus }): Promise<number
 export async function clearClosedAskPreviews(ctx: AppContext): Promise<number> {
   const r = await ctx.prisma.workflowAsk.updateMany({
     where: {
-      preview: { not: Prisma.DbNull },
+      preview: { not: null },
       OR: [{ status: { not: 'Pending' } }, { decision: { not: null } }, { expiresAt: { lte: ctx.now() } }],
     },
-    data: { preview: Prisma.DbNull },
+    data: { preview: null },
   });
   return r.count;
 }
 
 /** Deletes runs (with their steps and logs) older than each user's retention. */
 export async function pruneWorkflowHistory(ctx: AppContext): Promise<number> {
+  const workflowIds = new Map<string, string[]>();
+  for (const w of await ctx.prisma.workflow.findMany({ select: { id: true, userId: true } }))
+    workflowIds.set(w.userId, [...(workflowIds.get(w.userId) ?? []), w.id]);
   const users = await ctx.prisma.user.findMany({
-    where: { workflows: { some: {} } },
+    where: { id: { in: [...workflowIds.keys()] } },
     select: { id: true, workflowHistoryRetentionDays: true },
   });
   let total = 0;
   for (const u of users) {
     const cutoff = new Date(ctx.now().getTime() - u.workflowHistoryRetentionDays * 86_400_000);
     const r = await ctx.prisma.workflowRun.deleteMany({
-      where: { workflow: { userId: u.id }, startedAt: { lt: cutoff } },
+      where: { workflowId: { in: workflowIds.get(u.id)! }, startedAt: { lt: cutoff } },
     });
     total += r.count;
   }

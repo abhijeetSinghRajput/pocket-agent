@@ -35,6 +35,8 @@ import {
 } from '@pocket-agent/protocol';
 import { z } from 'zod';
 import { redisKey, type AppContext } from '../context.js';
+import { deviceIdsOf } from '../db/lookups.js';
+import { rawDate } from '../db/raw.js';
 import { askPc, pcOnline } from '../devices/ask-pc.js';
 import { Prisma, type Device } from '../generated/prisma/client.js';
 import { audit, type AuditAction } from '../lib/audit.js';
@@ -595,13 +597,19 @@ export async function verifyKey(
     await changed(ctx, device, device.integrationsRevision);
     return { verified: false };
   }
-  // Only the key that is still current is verified (compare-and-set on the stored key).
-  const r = await ctx.prisma.device.updateMany({
-    where: { id: device.id, integrationKey: { path: ['keyId'], equals: input.keyId } },
-    data: { integrationKeyVerifiedAt: new Date(), integrationKeyVerifiedBy: user.id },
-  });
-  if (!r.count)
-    throw new IntegrationError(409, 'key_changed', "This PC's key changed: compare the new code.");
+  // Only the key that is still current is verified (compare-and-set on the stored key; a raw update,
+  // because it matches a field inside the JSON).
+  const now = rawDate(new Date());
+  const r = (await ctx.prisma.$runCommandRaw({
+    update: 'devices',
+    updates: [
+      {
+        q: { _id: device.id, 'integrationKey.keyId': input.keyId },
+        u: { $set: { integrationKeyVerifiedAt: now, integrationKeyVerifiedBy: user.id, updatedAt: now } },
+      },
+    ],
+  })) as { n?: number };
+  if (!r.n) throw new IntegrationError(409, 'key_changed', "This PC's key changed: compare the new code.");
   await audit(ctx.prisma, {
     userId: user.id,
     actorType: 'user',
@@ -1200,7 +1208,7 @@ export async function iconFor(
 ): Promise<{ mimeType: string; data: Buffer } | null> {
   if (!/^[0-9a-f]{64}$/.test(sha256)) return null;
   const icon = await ctx.prisma.integrationIcon.findFirst({
-    where: { sha256, device: { userId, revokedAt: null } },
+    where: { sha256, deviceId: { in: await deviceIdsOf(ctx.prisma, userId, { revokedAt: null }) } },
     select: { mimeType: true, data: true },
   });
   return icon ? { mimeType: icon.mimeType, data: Buffer.from(icon.data) } : null;

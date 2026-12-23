@@ -6,7 +6,6 @@ import {
   type AgentToBackend,
 } from '@pocket-agent/protocol';
 import type { AppContext } from '../context.js';
-import { Prisma } from '../generated/prisma/client.js';
 import { pcAnswered } from '../devices/ask-pc.js';
 import { notify, type NotifyServices } from '../notifications/service.js';
 import { notifyUser } from '../realtime/bus.js';
@@ -158,7 +157,7 @@ export async function handleWorkflowEvent(
           tool: p.tool ?? null,
           message: p.message,
           // Only while Pending (owner decision 2026-12-17); every way out clears it.
-          preview: late ? Prisma.DbNull : (p.preview ?? Prisma.DbNull),
+          preview: late ? null : (p.preview ?? null),
           ...(late ? { status: 'Expired' } : {}),
           expiresAt: new Date(p.expiresAt),
         },
@@ -186,7 +185,7 @@ export async function handleWorkflowEvent(
         msg.payload.result === 'applied' ? (ask.decision === 'allow' ? 'Approved' : 'Denied') : 'Cancelled';
       await ctx.prisma.workflowAsk.updateMany({
         where: { id: ask.id, status: 'Pending' },
-        data: { status, preview: Prisma.DbNull },
+        data: { status, preview: null },
       });
       await notifyUser(ctx.bus, device.userId, createEvent('workflow.ask.changed', { askId: ask.id }));
       return true;
@@ -199,7 +198,7 @@ export async function handleWorkflowEvent(
       if (!stale.length) return true;
       await ctx.prisma.workflowAsk.updateMany({
         where: { id: { in: stale.map((a) => a.id) }, status: 'Pending' },
-        data: { status: 'Cancelled', preview: Prisma.DbNull },
+        data: { status: 'Cancelled', preview: null },
       });
       for (const a of stale)
         await notifyUser(ctx.bus, device.userId, createEvent('workflow.ask.changed', { askId: a.id }));
@@ -212,7 +211,7 @@ export async function handleWorkflowEvent(
       if (!ask) return true;
       await ctx.prisma.workflowAsk.updateMany({
         where: { id: ask.id, status: 'Pending' },
-        data: { status: msg.payload.reason === 'timeout' ? 'Expired' : 'Cancelled', preview: Prisma.DbNull },
+        data: { status: msg.payload.reason === 'timeout' ? 'Expired' : 'Cancelled', preview: null },
       });
       await notifyUser(ctx.bus, device.userId, createEvent('workflow.ask.changed', { askId: ask.id }));
       return true;

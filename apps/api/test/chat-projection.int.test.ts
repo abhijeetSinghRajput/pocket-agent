@@ -11,6 +11,7 @@ import {
   type ChatReplayMetrics,
 } from '../src/jobs/chat-projection.js';
 import type { Prisma } from '../src/generated/prisma/client.js';
+import { findInChunks } from '../src/db/lookups.js';
 import { pruneEvents } from '../src/jobs/retention.js';
 import { ingestSessionEvent, isSessionEvent } from '../src/sessions/ingest.js';
 import {
@@ -63,15 +64,19 @@ async function session(provider: ProviderId = 'claude-code', ctx = shadow) {
 
 async function snapshot(sessionId: string) {
   const prisma = t.ctx.prisma;
-  const [messages, turns, links, timeline] = await Promise.all([
+  const [messages, turns, timeline] = await Promise.all([
     prisma.chatMessage.findMany({ where: { sessionId }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] }),
     prisma.chatTurn.findMany({ where: { sessionId }, orderBy: [{ startedAt: 'asc' }, { id: 'asc' }] }),
-    prisma.chatTurnEvent.findMany({
-      where: { turn: { sessionId } },
-      orderBy: [{ createdAt: 'asc' }, { eventId: 'asc' }],
+    prisma.chatTimelineEntry.findMany({
+      where: { sessionId },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     }),
-    prisma.chatTimelineEntry.findMany({ where: { sessionId }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] }),
   ]);
+  const links = await findInChunks(
+    turns.map(({ id }) => id),
+    (ids) => prisma.chatTurnEvent.findMany({ where: { turnId: { in: ids } } }),
+  );
+  links.sort((a, b) => +a.createdAt - +b.createdAt || (a.eventId < b.eventId ? -1 : 1));
   return { messages, turns, links, timeline };
 }
 
@@ -81,9 +86,13 @@ const incremental = { incremental: true };
 
 async function replayMetrics(id: string) {
   const samples: ChatReplayMetrics[] = [];
-  expect(await replayNextChatProjection(shadow, { ...incremental, sessionId: id, onMetrics: (x) => samples.push(x) })).toBe(
-    'replayed',
-  );
+  expect(
+    await replayNextChatProjection(shadow, {
+      ...incremental,
+      sessionId: id,
+      onMetrics: (x) => samples.push(x),
+    }),
+  ).toBe('replayed');
   expect(samples).toHaveLength(1);
   return samples[0]!;
 }
@@ -198,10 +207,7 @@ describe('shadow chat projection', () => {
         [],
         { compact: true },
       );
-      expect(
-        projected.messages
-          .map(({ id: key, role, text }) => ({ key, role, text })),
-      ).toEqual(
+      expect(projected.messages.map(({ id: key, role, text }) => ({ key, role, text }))).toEqual(
         legacy.flatMap((item) =>
           item.kind === 'user' || item.kind === 'assistant'
             ? [{ key: item.key, role: item.kind, text: item.text }]
@@ -217,7 +223,10 @@ describe('shadow chat projection', () => {
       expect(projected.links).toHaveLength(events.length);
 
       await t.ctx.prisma.$transaction((tx) => enqueueChatProjection(tx, id));
-      const replays = await Promise.all([replayNextChatProjection(shadow, { sessionId: id }), replayNextChatProjection(shadow, { sessionId: id })]);
+      const replays = await Promise.all([
+        replayNextChatProjection(shadow, { sessionId: id }),
+        replayNextChatProjection(shadow, { sessionId: id }),
+      ]);
       expect(replays.filter((result) => result === 'replayed')).toHaveLength(1);
       expect(await snapshot(id)).toEqual(projected);
       expect((await workFor(id)).pending).toBe(false);
@@ -369,24 +378,23 @@ describe('shadow chat projection', () => {
     const prior = await snapshot(id);
     const sentinel = `rollback-${randomUUID()}`;
     await ingest(output(ext, 2, 'assistant', sentinel));
-    // PostgreSQL drops the active connection during insertion, after the old projection was deleted.
-    const functionName = `test_projection_${randomUUID().replaceAll('-', '')}`;
-    await t.ctx.prisma
-      .$executeRawUnsafe(`CREATE FUNCTION ${functionName}() RETURNS trigger LANGUAGE plpgsql AS $$
-      BEGIN IF NEW.text = '${sentinel}' THEN PERFORM pg_terminate_backend(pg_backend_pid()); END IF; RETURN NEW; END $$`);
+    // The insert fails after the old projection was deleted: MongoDB has no triggers, so a collection
+    // validator refuses the sentinel message.
+    await t.ctx.prisma.$runCommandRaw({ collMod: 'chat_messages', validator: { text: { $ne: sentinel } } });
     try {
-      await t.ctx.prisma.$executeRawUnsafe(`CREATE TRIGGER ${functionName} BEFORE INSERT ON chat_messages
-        FOR EACH ROW EXECUTE FUNCTION ${functionName}()`);
       await expect(replayNextChatProjection(shadow, { ...incremental, sessionId: id })).rejects.toThrow();
       expect(await snapshot(id)).toEqual(prior);
       expect(await workFor(id)).toMatchObject({ pending: true, failures: 1 });
     } finally {
-      await t.ctx.prisma.$executeRawUnsafe(`DROP FUNCTION ${functionName}() CASCADE`);
+      await t.ctx.prisma.$runCommandRaw({ collMod: 'chat_messages', validator: {} });
     }
     const prisma = createPrisma(shadow.env.DATABASE_URL);
     try {
       expect(
-        await replayNextChatProjection({ prisma, now: () => new Date(Date.now() + 60_000) }, { ...incremental, sessionId: id }),
+        await replayNextChatProjection(
+          { prisma, now: () => new Date(Date.now() + 60_000) },
+          { ...incremental, sessionId: id },
+        ),
       ).toBe('replayed');
       const updated = await snapshot(id);
       expect(updated.messages.map((message) => message.text)).toEqual(['Original message', sentinel]);

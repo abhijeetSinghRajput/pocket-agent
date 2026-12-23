@@ -22,11 +22,20 @@ type Db = Prisma.TransactionClient | Services['prisma'];
  */
 export async function clearPreviews(db: Db, ids?: string[]): Promise<void> {
   if (ids && !ids.length) return;
-  if (ids) {
-    await db.$executeRaw`UPDATE "approvals" SET "requestPayload" = "requestPayload" - 'preview' WHERE "id" = ANY(${ids}::uuid[]) AND "status" <> 'Pending' AND jsonb_exists("requestPayload", 'preview')`;
-  } else {
-    await db.$executeRaw`UPDATE "approvals" SET "requestPayload" = "requestPayload" - 'preview' WHERE "status" <> 'Pending' AND jsonb_exists("requestPayload", 'preview')`;
-  }
+  await db.$runCommandRaw({
+    update: 'approvals',
+    updates: [
+      {
+        q: {
+          ...(ids ? { _id: { $in: ids } } : {}),
+          status: { $ne: 'Pending' },
+          'requestPayload.preview': { $exists: true },
+        },
+        u: { $unset: { 'requestPayload.preview': '' } },
+        multi: true,
+      },
+    ],
+  });
 }
 /**
  * Closes a pending approval and drops its preview in one transaction: a closed approval is never seen still holding

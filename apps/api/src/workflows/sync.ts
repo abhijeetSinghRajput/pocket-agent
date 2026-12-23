@@ -15,7 +15,7 @@ import {
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '@pocket-agent/protocol';
 import type { AppContext } from '../context.js';
-import { Prisma } from '../generated/prisma/client.js';
+import type { Prisma } from '../generated/prisma/client.js';
 import { audit } from '../lib/audit.js';
 
 /**
@@ -192,10 +192,10 @@ async function applyItem(
       const row = {
         status: s.status,
         changedAt: new Date(s.changedAt),
-        changedBy: s.changedBy ? json(s.changedBy) : Prisma.DbNull,
+        changedBy: s.changedBy ? json(s.changedBy) : null,
         reason: s.reason ?? null,
         supersededByRev: s.supersededByRev ?? null,
-        approval: s.approval ? json(s.approval) : Prisma.DbNull,
+        approval: s.approval ? json(s.approval) : null,
       };
       await tx.revisionState.upsert({
         where: { workflowId_rev: { workflowId: s.workflowId, rev: s.rev } },
@@ -252,8 +252,8 @@ async function applyItem(
         failureDetail: r.failureDetail ?? null,
         startedAt: new Date(r.startedAt),
         endedAt: r.endedAt ? new Date(r.endedAt) : null,
-        agent: r.agent ? json(r.agent) : Prisma.DbNull,
-        usage: r.usage ? json(r.usage) : Prisma.DbNull,
+        agent: r.agent ? json(r.agent) : null,
+        usage: r.usage ? json(r.usage) : null,
         syncedAt: new Date(),
       };
       await tx.workflowRun.upsert({
@@ -274,11 +274,11 @@ async function applyItem(
         status: st.status,
         startedAt: new Date(st.startedAt),
         endedAt: st.endedAt ? new Date(st.endedAt) : null,
-        output: capped.output === undefined ? Prisma.DbNull : json(capped.output),
+        output: capped.output === undefined ? null : json(capped.output),
         finalText: capped.finalText ?? null,
         failureCode: st.failureCode ?? null,
         failureDetail: st.failureDetail ?? null,
-        usage: st.usage ? json(st.usage) : Prisma.DbNull,
+        usage: st.usage ? json(st.usage) : null,
       };
       await tx.workflowRunStep.upsert({
         where: { runId_stepId_attempt: { runId: st.runId, stepId: st.stepId, attempt: st.attempt } },
@@ -298,12 +298,16 @@ async function applyItem(
         await tx.workflowRun.update({ where: { id: e.runId }, data: { truncated: true } });
         return;
       }
-      const created = await tx.workflowRunLog.createMany({
-        data: [{ runId: e.runId, seq: e.seq, at: new Date(e.at), kind: e.kind, data: json(e.data) }],
-        skipDuplicates: true,
+      // A log entry already stored is kept as it is (and not counted twice).
+      const stored = await tx.workflowRunLog.findUnique({
+        where: { runId_seq: { runId: e.runId, seq: e.seq } },
+        select: { id: true },
       });
-      if (created.count)
-        await tx.workflowRun.update({ where: { id: e.runId }, data: { logBytes: { increment: size } } });
+      if (stored) return;
+      await tx.workflowRunLog.create({
+        data: { runId: e.runId, seq: e.seq, at: new Date(e.at), kind: e.kind, data: json(e.data) },
+      });
+      await tx.workflowRun.update({ where: { id: e.runId }, data: { logBytes: { increment: size } } });
       return;
     }
     case 'draftResult': {
@@ -354,10 +358,12 @@ export async function applySync(
 ): Promise<SyncOutcome> {
   return ctx.prisma.$transaction(
     async (tx) => {
-      // One batch per device at a time: a resent batch waits here and then skips what's applied.
-      await tx.$queryRaw`SELECT 1 FROM "devices" WHERE "id" = ${device.id}::uuid FOR UPDATE`;
-      const row = await tx.device.findUniqueOrThrow({
+      // One batch per device at a time. Writing the device document first claims it for this
+      // transaction: a concurrent batch for the same device hits a write conflict and is run again
+      // (src/db/write-conflicts.ts) after this one commits, then skips what's applied.
+      const row = await tx.device.update({
         where: { id: device.id },
+        data: { workflowSyncLock: { increment: 1 } },
         select: { workflowSyncSeq: true },
       });
       const out: SyncOutcome = {
@@ -385,12 +391,11 @@ export async function applySync(
         if (!parsed.ok) out.rejected.push({ seq: item.seq, error: parsed.error.slice(0, 200) });
         else
           try {
-            await tx.$executeRaw`SAVEPOINT sync_item`;
+            // MongoDB has no savepoints: applyItem refuses an item (Reject) before writing anything
+            // for it, so a rejected item leaves nothing behind.
             await applyItem(tx, device, item, parsed.data, out, touched);
-            await tx.$executeRaw`RELEASE SAVEPOINT sync_item`;
           } catch (err) {
             if (!(err instanceof Reject)) throw err;
-            await tx.$executeRaw`ROLLBACK TO SAVEPOINT sync_item`;
             out.rejected.push({ seq: item.seq, error: err.message });
           }
         out.ackedSeq = item.seq;

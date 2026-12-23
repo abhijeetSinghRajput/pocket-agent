@@ -1,9 +1,16 @@
-import { PrismaPg } from '@prisma/adapter-pg';
 import { Redis } from 'ioredis';
+import { storeExplicitNulls } from './db/explicit-nulls.js';
+import { retryWriteConflicts } from './db/write-conflicts.js';
 import { PrismaClient } from './generated/prisma/client.js';
 
+/** DATABASE_URL is a MongoDB connection string; the database must be a replica set (transactions). */
 export function createPrisma(databaseUrl: string): PrismaClient {
-  return new PrismaClient({ adapter: new PrismaPg({ connectionString: databaseUrl }) });
+  return retryWriteConflicts(storeExplicitNulls(new PrismaClient({ datasourceUrl: databaseUrl })));
+}
+
+/** The /health database probe: a round trip to the server. */
+export async function pingDatabase(prisma: Pick<PrismaClient, '$runCommandRaw'>): Promise<void> {
+  await prisma.$runCommandRaw({ ping: 1 });
 }
 
 export function createRedis(redisUrl: string): Redis {

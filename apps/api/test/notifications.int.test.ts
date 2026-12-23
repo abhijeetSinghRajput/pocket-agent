@@ -186,7 +186,9 @@ describe('notifications', () => {
       });
     }
     const page = NotificationPage.parse(
-      (await t.app.inject({ method: 'GET', url: '/notifications?limit=2', headers: { cookie: u.cookie } })).json(),
+      (
+        await t.app.inject({ method: 'GET', url: '/notifications?limit=2', headers: { cookie: u.cookie } })
+      ).json(),
     );
     expect(page.unread).toBe(1);
     expect(page.notifications.map((n) => n.title)).toEqual(['Done 4', 'Done 3', 'Done 0']);

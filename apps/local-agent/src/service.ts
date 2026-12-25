@@ -74,8 +74,21 @@ import {
   listAntigravitySessions,
 } from './providers/antigravity/watch.js';
 import { appServerSpec, findCodex, spawnAppServer, type Transport } from './providers/codex/rpc.js';
-import { connectHost, type HostLauncher } from './session-host/client.js';
-import type { HostSpec } from './session-host/protocol.js';
+import {
+  connectHost,
+  existingHost,
+  listHosts,
+  liveAckers,
+  probeHost,
+  stopHost,
+  type HostLauncher,
+} from './session-host/client.js';
+import { durableId, parseLineKey } from './session-host/acks.js';
+import { HOST_PROTOCOL, removeHostInfo, type HostSpec } from './session-host/protocol.js';
+import { claudeHostName } from './providers/claude-code/managed.js';
+
+/** The Codex app-server's host (one per protocol version, so an older one never blocks a newer runtime). */
+const CODEX_HOST = `codex-p${HOST_PROTOCOL}`;
 import { CodexSessions } from './providers/codex/sessions.js';
 import { readUsage } from './providers/claude-code/usage.js';
 import { readClaudeAccount } from './providers/claude-code/account.js';
@@ -134,7 +147,12 @@ export interface ServiceOptions {
    * Session hosts (Phase 4a): Codex's app-server runs in a host process outside the runtime, so
    * its chats keep running across runtime restarts. Absent: the app-server is a child, as before.
    */
-  sessionHosts?: { launch: HostLauncher; codexSpec?: HostSpec } | null;
+  sessionHosts?: {
+    launch: HostLauncher;
+    codexSpec?: HostSpec;
+    /** Tests: replaces parts of the command Claude Code is started with. */
+    claudeSpec?: (spec: HostSpec) => Partial<HostSpec>;
+  } | null;
 }
 
 /** Ack statuses after which a command no longer runs. */
@@ -221,6 +239,10 @@ export class AgentService {
   private readonly leftoverIds = new Set<string>();
   /** Shutting down: turns and queued messages are kept for the next run, not reported failed. */
   private stopping = false;
+  /** Final command acks waiting for the server (event id → command): then off the running list. */
+  private readonly finalAcks = new Map<string, string>();
+  /** Approval decisions applied (by approval id): a re-sent one is never applied twice. */
+  private readonly appliedDecisions = new Set<string>();
   /** Models Claude Code offers on this PC (read once after start). */
   private models: ModelOption[] = [];
   readonly approvals = new ApprovalBroker();
@@ -270,27 +292,73 @@ export class AgentService {
       if (status === 'Executing') {
         const ext = (extra as { externalSessionId?: unknown }).externalSessionId;
         executing.start(commandId, typeof ext === 'string' ? ext : inflight.sessionOf(commandId));
-      } else if (FINAL.has(status)) executing.finish(commandId);
+      }
       inflight.settle(commandId, status);
-      this.enqueue(createEvent('command.ack', { commandId, status, ...extra }));
+      let event = createEvent('command.ack', { commandId, status, ...extra });
+      // Made while handling a session host's line (a turn's end): a durable id tied to that line, so
+      // the line stays unacknowledged (and is handled again after a restart) until the server has it.
+      const key = this.registry.currentKey;
+      if (key) {
+        event = { ...event, eventId: durableId(`${key}/ack/${commandId}/${status}`) };
+        this.registry.onKeyedEvent?.(key, event.eventId);
+      }
+      if (FINAL.has(status)) {
+        // Off the running list once the server has the outcome (not before: a runtime that dies
+        // first must still know, after its restart, which command that chat was running).
+        if (this.opts.sessionHosts) this.finalAcks.set(event.eventId, commandId);
+        else executing.finish(commandId);
+      }
+      this.enqueue(event);
     };
     this.managed = new ManagedSessions(this.registry, opts.query, opts.log, ack, Date.now, {
       broker: this.approvals,
       enabled: () => this.policy.remoteApproval,
+      detaching: () => this.managed.isDetaching,
     });
     this.managed.filesRoot = path.join(opts.home, 'attachments');
-    const hosted = opts.sessionHosts && !opts.codex ? opts.sessionHosts : null;
+    const hostsOn = opts.sessionHosts ?? null;
+    const hosted = hostsOn && !opts.codex ? hostsOn : null;
+    // Events made from a host's lines get durable ids; lines are acknowledged once the server has
+    // stored those events (session-host/acks.ts).
+    this.registry.onKeyedEvent = (key, eventId) => {
+      const k = parseLineKey(key);
+      if (k) liveAckers.get(k.prefix)?.eventMade(k.seq, eventId);
+    };
+    if (hostsOn) {
+      this.managed.hosts = {
+        connect: async (name, spec, env) => {
+          const c = await connectHost({
+            home: opts.home,
+            name,
+            spec: hostsOn.claudeSpec ? { ...spec, ...hostsOn.claudeSpec(spec) } : spec,
+            version: opts.agentVersion,
+            launch: hostsOn.launch,
+            env,
+          });
+          return c;
+        },
+        existing: (name) => existingHost(opts.home, name),
+        list: () => listHosts(opts.home),
+        stateFile: path.join(opts.home, 'claude-chats.json'),
+      };
+    }
     this.codex = new CodexSessions(
       this.registry,
       hosted
         ? () =>
             connectHost({
               home: opts.home,
-              name: 'codex',
-              spec: hosted.codexSpec ?? appServerSpec(),
+              name: CODEX_HOST,
+              spec: {
+                ...(hosted.codexSpec ?? appServerSpec()),
+                meta: { provider: 'codex' },
+              },
               version: opts.agentVersion,
               launch: hosted.launch,
-            }).then((c) => Object.assign(c.transport, { fresh: c.fresh }))
+            }).then((c) => {
+              c.transport.scope = (key, run) => this.registry.withEventKey(key, run);
+              return c.transport;
+            })
         : (opts.codex ?? spawnAppServer),
       opts.agentVersion,
       opts.log,
@@ -724,7 +792,15 @@ export class AgentService {
         void this.workflows.handle(msg).catch((err: Error) => opts.log('warn', `workflows: ${err.message}`));
         return;
       }
-      if (msg.eventType === 'ack') this.outbox.ack(msg.payload.ackEventId);
+      if (msg.eventType === 'ack') {
+        this.outbox.ack(msg.payload.ackEventId);
+        const finished = this.finalAcks.get(msg.payload.ackEventId);
+        if (finished) {
+          this.finalAcks.delete(msg.payload.ackEventId);
+          this.executing.finish(finished);
+        }
+        for (const a of liveAckers.values()) if (a.serverAcked(msg.payload.ackEventId)) break;
+      }
       if (msg.eventType === 'command.execute') {
         this.inflight.add(msg);
         void this.router.handle(msg);
@@ -813,23 +889,36 @@ export class AgentService {
       }
       if (msg.eventType === 'approval.decision') {
         const p = msg.payload;
-        const applied = this.approvals.decide(
-          p.requestId,
+        // The same decision again (re-sent after a reconnect or a restart): applied once only.
+        if (this.appliedDecisions.has(p.approvalId)) {
+          this.enqueue(createEvent('approval.decision.ack', { approvalId: p.approvalId, result: 'applied' }));
+          return;
+        }
+        const decision =
           p.decision === 'allow'
             ? {
-                behavior: 'allow',
+                behavior: 'allow' as const,
                 ...(p.answers ? { answers: p.answers } : {}),
                 ...(p.remember ? { remember: true } : {}),
               }
-            : { behavior: 'deny', message: p.message ?? 'Denied in Pocket Agent' },
-        );
-        // "stale": nothing was waiting any more (answered on the PC / timed out) — never applied.
-        this.enqueue(
-          createEvent('approval.decision.ack', {
-            approvalId: p.approvalId,
-            result: applied ? 'applied' : 'stale',
-          }),
-        );
+            : { behavior: 'deny' as const, message: p.message ?? 'Denied in Pocket Agent' };
+        // With session hosts, a decision may arrive before the chat (picked up after a restart)
+        // asks again: it is held a moment for it.
+        const holdMs = this.opts.sessionHosts ? 30_000 : 0;
+        this.approvals.offer(p.requestId, decision, holdMs, (applied) => {
+          if (applied) {
+            this.appliedDecisions.add(p.approvalId);
+            if (this.appliedDecisions.size > 1000)
+              this.appliedDecisions.delete(this.appliedDecisions.values().next().value!);
+          }
+          // "stale": nothing was waiting any more (answered on the PC / timed out) — never applied.
+          this.enqueue(
+            createEvent('approval.decision.ack', {
+              approvalId: p.approvalId,
+              result: applied ? 'applied' : 'stale',
+            }),
+          );
+        });
       }
     });
   }
@@ -873,6 +962,28 @@ export class AgentService {
    * Turns the last run was executing when it went away (crash, restart, update): reported failed
    * as interrupted, with a note in the chat. Never run again: what they did is uncertain.
    */
+  /**
+   * Orphaned session hosts: ones no chat of this runtime uses. A host of a protocol this runtime
+   * doesn't speak, or one nobody can take over, is ended once idle; one whose conversation is
+   * active (a turn runs, an approval waits) is left to finish (it ends itself when idle).
+   */
+  private async sweepHosts(inUse: ReadonlySet<string>): Promise<void> {
+    for (const info of listHosts(this.opts.home)) {
+      if (inUse.has(info.name) || info.name === CODEX_HOST) continue;
+      const status = await probeHost(info).catch(() => null);
+      if (!status) {
+        removeHostInfo(this.opts.home, info.name, info.pid);
+        continue;
+      }
+      if (status.busy) {
+        this.opts.log('info', `session host ${info.name} is busy without a chat here: left to finish`);
+        continue;
+      }
+      this.opts.log('info', `ending idle orphaned session host ${info.name}`);
+      await stopHost(info).catch(() => undefined);
+    }
+  }
+
   private reportInterrupted(stillRunning: ReadonlySet<string> = new Set()): void {
     for (const left of this.executing.takeLeftovers()) {
       this.leftoverIds.add(left.commandId);
@@ -1139,12 +1250,20 @@ export class AgentService {
       if (this.link.isOpen) this.link.send(this.registry.snapshot());
     }, 5 * 60_000);
     // Chats whose agent outlived the last runtime (session hosts) are taken over first.
-    const kept = await this.codex.reattach().catch((err: Error) => {
+    const none = { chats: [] as string[], running: [] as string[] };
+    // Which command each chat was running, as far as the server knows (see the ack wrapper).
+    const running = this.executing.bySession();
+    const kept = await this.codex.reattach(running).catch((err: Error) => {
       this.opts.log('warn', `could not pick up the Codex chats: ${err.message}`);
-      return { chats: [] as string[], running: [] as string[] };
+      return none;
+    });
+    const keptClaude = await this.managed.reattach(running).catch((err: Error) => {
+      this.opts.log('warn', `could not pick up the Claude Code chats: ${err.message}`);
+      return none;
     });
     this.restoreChats();
-    this.reportInterrupted(new Set(kept.running));
+    this.reportInterrupted(new Set([...kept.running, ...keptClaude.running]));
+    if (this.opts.sessionHosts) void this.sweepHosts(new Set(keptClaude.chats.map(claudeHostName)));
     this.link.start();
     if (this.opts.loadModels !== false) {
       void this.loadModels().then(() => this.loadUsage());
@@ -1218,6 +1337,8 @@ export class AgentService {
   /** `keepChats`: a restart or update: chats in session hosts keep running for the next runtime. */
   async stop(opts: { keepChats?: boolean } = {}): Promise<void> {
     this.stopping = true;
+    // First, before anything is cancelled: what they are waiting for stays open in their hosts.
+    const claudeKept = opts.keepChats ? this.managed.detachAll() : false;
     const codexKept = opts.keepChats ? this.codex.detachAll() : false;
     this.shells.dispose();
     this.deviceSignIns.cancelAll();
@@ -1237,7 +1358,7 @@ export class AgentService {
     await this.workflows.stop().catch(() => undefined);
     this.approvals.cancelAll();
     this.wake.stopAll();
-    await this.managed.stopAll();
+    if (!claudeKept) await this.managed.stopAll();
     if (!codexKept) await this.codex.stopAll().catch(() => undefined);
     await this.antigravity.stopAll().catch(() => undefined);
     await this.opencode.stopAll().catch(() => undefined);

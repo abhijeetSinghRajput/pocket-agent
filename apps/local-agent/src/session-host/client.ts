@@ -1,9 +1,20 @@
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { EventEmitter } from 'node:events';
+import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
+import { PassThrough, Writable } from 'node:stream';
 import type { Transport } from '../providers/codex/rpc.js';
-import { hostEnvFile, hostPipe, hostsDir, readHostInfo, type HostInfo, type HostSpec } from './protocol.js';
+import { HostAcker, lineKey } from './acks.js';
+import {
+  HOST_PROTOCOLS,
+  hostEnvFile,
+  hostPipe,
+  hostsDir,
+  readHostInfo,
+  type HostInfo,
+  type HostSpec,
+} from './protocol.js';
 
 /**
  * The runtime's side of a session host: a Transport (what the provider classes already use) over
@@ -23,30 +34,61 @@ export interface HostConnection {
   info: HostInfo;
 }
 
+/** A host that speaks a pipe protocol this runtime doesn't: left alone (it ends when idle). */
+export class IncompatibleHostError extends Error {
+  constructor(readonly protocol: unknown) {
+    super(`session host speaks protocol ${String(protocol)}`);
+  }
+}
+
+/** Every connected host's acknowledgement bookkeeping, by line key prefix. */
+export const liveAckers = new Map<string, HostAcker>();
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+interface Hello {
+  fresh: boolean;
+  childPid: number | null;
+  pid: number;
+  protocol: number;
+  busy: boolean;
+}
 
 export class HostTransport implements Transport {
   private readonly lineListeners: Array<(line: string) => void> = [];
   private readonly closeListeners: Array<(reason: string) => void> = [];
   private closed = false;
   private detaching = false;
-  private ackDue = 0;
-  private ackTimer: NodeJS.Timeout | null = null;
   readonly pid?: number;
+  readonly fresh: boolean;
+  readonly acker: HostAcker;
+  private readonly hostPid: number;
+  private readonly flushTimer: NodeJS.Timeout;
   /**
    * Lines replayed by a host that outlived a runtime wait until the new runtime has its chats back
    * (resume()); the host's own answers (the cached handshake) are delivered at once.
    */
-  private held: Array<{ s?: number; l: string }> | null;
+  private held: Array<{ s: number; l: string }> | null;
+  /** Runs a line's handling with its key (durable event ids); set by the owner. */
+  scope?: (key: string, run: () => void) => void;
+  /** Adds the line's key to each JSON line (Claude: handled later, by the SDK's reader). */
+  injectKey = false;
 
   constructor(
     private readonly sock: net.Socket,
-    childPid: number | null,
-    private readonly rest: string,
-    readonly fresh = true,
+    readonly name: string,
+    hello: Hello,
+    rest: string,
   ) {
-    if (childPid) this.pid = childPid;
-    this.held = fresh ? null : [];
+    if (hello.childPid) this.pid = hello.childPid;
+    this.fresh = hello.fresh;
+    this.hostPid = hello.pid;
+    this.held = hello.fresh ? null : [];
+    const prefix = `${name}#${hello.pid}`;
+    this.acker = new HostAcker(prefix, (s) => this.raw({ h: 'ack', s }));
+    liveAckers.set(prefix, this.acker);
+    this.flushTimer = setInterval(() => this.acker.flush(), 250);
+    this.flushTimer.unref();
     let buf = rest;
     const take = () => {
       for (let nl = buf.indexOf('\n'); nl >= 0; nl = buf.indexOf('\n')) {
@@ -74,11 +116,12 @@ export class HostTransport implements Transport {
     }
     if (msg.h === 'exit') return this.finish(msg.reason ?? 'exited');
     if (typeof msg.l !== 'string') return;
-    if (this.held && msg.s) {
-      this.held.push({ s: msg.s, l: msg.l });
+    const s = msg.s ?? 0;
+    if (this.held && s) {
+      this.held.push({ s, l: msg.l });
       return;
     }
-    this.deliver({ s: msg.s, l: msg.l });
+    this.deliver({ s, l: msg.l });
   }
 
   /** Delivers the lines held back since connecting (after the chats were restored). */
@@ -88,15 +131,26 @@ export class HostTransport implements Transport {
     for (const m of held ?? []) this.deliver(m);
   }
 
-  private deliver(msg: { s?: number; l: string }): void {
-    for (const l of this.lineListeners) l(msg.l);
-    if (msg.s && msg.s > this.ackDue) {
-      this.ackDue = msg.s;
-      this.ackTimer ??= setTimeout(() => {
-        this.ackTimer = null;
-        this.raw({ h: 'ack', s: this.ackDue });
-      }, 100);
+  private deliver(msg: { s: number; l: string }): void {
+    if (!msg.s) {
+      for (const l of this.lineListeners) l(msg.l);
+      return;
     }
+    const key = lineKey(this.name, this.hostPid, msg.s);
+    let line = msg.l;
+    if (this.injectKey && line.startsWith('{')) {
+      try {
+        line = JSON.stringify({ ...(JSON.parse(line) as object), __pa_key: key });
+      } catch {
+        /* passed on as it is */
+      }
+    }
+    const run = () => {
+      for (const l of this.lineListeners) l(line);
+    };
+    if (this.scope) this.scope(key, run);
+    else run();
+    this.acker.deliveredLine(msg.s);
   }
 
   private raw(obj: unknown): void {
@@ -104,7 +158,10 @@ export class HostTransport implements Transport {
   }
 
   write(line: string): void {
-    if (!this.closed && !this.sock.destroyed) this.sock.write(`${line}\n`);
+    // Letting go (a restart): nothing more reaches the agent from this runtime, not even the
+    // answers its approvals get when it cancels them on the way out.
+    if (this.detaching || this.closed || this.sock.destroyed) return;
+    this.sock.write(`${line}\n`);
   }
 
   onLine(l: (line: string) => void): void {
@@ -115,46 +172,43 @@ export class HostTransport implements Transport {
     this.closeListeners.push(l);
   }
 
-  /** Ends the agent process and its host (the chats end). */
+  /** Ends the agent process and its host (the chat, or every chat of a shared host, ends). */
   close(): void {
-    this.flushAck();
+    this.acker.flush();
     this.raw({ h: 'stop' });
     this.sock.end();
   }
 
-  /** Lets go of the host, which keeps the agent running for the next runtime. */
+  /**
+   * Lets go of the host, which keeps the agent running for the next runtime. Lines whose events
+   * the server hasn't confirmed stay unacknowledged: the next runtime gets them again (their
+   * events keep their ids, so nothing reaches the phone twice).
+   */
   detach(): void {
     this.detaching = true;
-    this.flushAck();
+    this.acker.flush();
     this.sock.end();
-  }
-
-  private flushAck(): void {
-    if (this.ackTimer) clearTimeout(this.ackTimer);
-    this.ackTimer = null;
-    if (this.ackDue) this.raw({ h: 'ack', s: this.ackDue });
   }
 
   private finish(reason: string): void {
     if (this.closed) return;
     this.closed = true;
-    if (this.ackTimer) clearTimeout(this.ackTimer);
+    clearInterval(this.flushTimer);
+    liveAckers.delete(this.acker.prefix);
     for (const l of this.closeListeners) l(reason);
   }
 }
 
-/** Connects with the token; resolves with the host's hello, or null if nobody answers. */
-function dial(
-  pipe: string,
-  token: string,
-  timeoutMs = 3_000,
-): Promise<{ sock: net.Socket; hello: { fresh: boolean; childPid: number | null }; rest: string } | null> {
+type Dialed = { sock: net.Socket; hello: Hello & Record<string, unknown>; rest: string };
+
+/** Connects with the token; resolves with the host's hello (or status, for a probe), or null. */
+function dial(pipe: string, token: string, timeoutMs = 3_000, probe = false): Promise<Dialed | null> {
   return new Promise((resolve) => {
     const sock = net.connect(pipe);
     sock.setEncoding('utf8');
     let buf = '';
     let done = false;
-    const finish = (v: Awaited<ReturnType<typeof dial>>) => {
+    const finish = (v: Dialed | null) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
@@ -165,22 +219,27 @@ function dial(
     const timer = setTimeout(() => finish(null), timeoutMs);
     sock.on('error', () => finish(null));
     sock.on('close', () => finish(null));
-    sock.on('connect', () => sock.write(`${JSON.stringify({ h: 'hello', token })}\n`));
+    sock.on('connect', () =>
+      sock.write(`${JSON.stringify({ h: 'hello', token, ...(probe ? { probe: true } : {}) })}\n`),
+    );
     sock.on('data', (chunk: string) => {
       buf += chunk;
       const nl = buf.indexOf('\n');
       if (nl < 0) return;
       try {
-        const hello = JSON.parse(buf.slice(0, nl)) as {
-          h?: string;
-          fresh?: boolean;
-          childPid?: number | null;
-        };
-        if (hello.h !== 'hello') return finish(null);
+        const hello = JSON.parse(buf.slice(0, nl)) as Record<string, unknown>;
+        if (hello['h'] !== (probe ? 'status' : 'hello')) return finish(null);
         sock.removeAllListeners('close');
         finish({
           sock,
-          hello: { fresh: !!hello.fresh, childPid: hello.childPid ?? null },
+          hello: {
+            ...hello,
+            fresh: !!hello['fresh'],
+            childPid: typeof hello['childPid'] === 'number' ? hello['childPid'] : null,
+            pid: Number(hello['pid'] ?? 0),
+            protocol: Number(hello['protocol'] ?? 1),
+            busy: !!hello['busy'],
+          },
           rest: buf.slice(nl + 1),
         });
       } catch {
@@ -188,6 +247,41 @@ function dial(
       }
     });
   });
+}
+
+export interface HostStatus {
+  kind?: string;
+  protocol: number;
+  busy: boolean;
+  turns?: number;
+  openRequests?: number;
+  version?: string;
+  pid: number;
+}
+
+/** Asks a host how it is without taking it over (orphan checks, version checks). */
+export async function probeHost(info: HostInfo): Promise<HostStatus | null> {
+  const d = await dial(info.pipe, info.token, 2_000, true);
+  if (!d) return null;
+  d.sock.destroy();
+  return d.hello as unknown as HostStatus;
+}
+
+async function attach(name: string, info: HostInfo, timeoutMs = 3_000): Promise<HostConnection | null> {
+  // Checked before taking over: a host of another protocol is left to its current conversation.
+  const status = await probeHost(info);
+  if (!status) return null;
+  if (!HOST_PROTOCOLS.includes(Number(status.protocol ?? 1)))
+    throw new IncompatibleHostError(status.protocol);
+  const d = await dial(info.pipe, info.token, timeoutMs);
+  if (!d) return null;
+  return { transport: new HostTransport(d.sock, name, d.hello, d.rest), fresh: d.hello.fresh, info };
+}
+
+/** The running host for `name`, if there is one this runtime can drive. */
+export async function existingHost(home: string, name: string): Promise<HostConnection | null> {
+  const info = readHostInfo(home, name);
+  return info ? attach(name, info) : null;
 }
 
 /**
@@ -204,18 +298,10 @@ export async function connectHost(opts: {
   waitMs?: number;
 }): Promise<HostConnection> {
   const { home, name } = opts;
-  const existing = readHostInfo(home, name);
-  if (existing) {
-    const d = await dial(existing.pipe, existing.token);
-    if (d)
-      return {
-        transport: new HostTransport(d.sock, d.hello.childPid, d.rest, d.hello.fresh),
-        fresh: d.hello.fresh,
-        info: existing,
-      };
-  }
-  // Start one. The agent gets this runtime's environment (the host itself may be created with the
-  // user's default one).
+  const running = await existingHost(home, name);
+  if (running) return running;
+  // Start one. The agent gets this environment (the host itself may be created with the user's
+  // default one).
   mkdirSync(hostsDir(home), { recursive: true });
   writeFileSync(hostEnvFile(home, name), JSON.stringify(opts.env ?? process.env), { mode: 0o600 });
   const token = randomBytes(24).toString('base64url');
@@ -236,17 +322,45 @@ export async function connectHost(opts: {
   while (Date.now() < deadline) {
     const info = readHostInfo(home, name);
     if (info?.token === token) {
-      const d = await dial(info.pipe, token);
-      if (d)
-        return {
-          transport: new HostTransport(d.sock, d.hello.childPid, d.rest, d.hello.fresh),
-          fresh: d.hello.fresh,
-          info,
-        };
+      const c = await attach(name, info);
+      if (c) return c;
     }
     await sleep(200);
   }
-  throw new Error(`the ${name} session host did not start (see ${hostPipe(home, name)})`);
+  throw new Error(`the ${name} session host did not start (${hostPipe(home, name)})`);
+}
+
+/** Every host of this state folder (from their info files). */
+export function listHosts(home: string): HostInfo[] {
+  let names: string[];
+  try {
+    names = readdirSync(hostsDir(home)).filter((f) => f.endsWith('.json') && !f.endsWith('.env.json'));
+  } catch {
+    return [];
+  }
+  return names.map((f) => readHostInfo(home, f.replace(/\.json$/, ''))).filter((i): i is HostInfo => !!i);
+}
+
+/** Ends a host (and its agent process): through its pipe, else by its pid. */
+export async function stopHost(info: HostInfo): Promise<void> {
+  const d = await dial(info.pipe, info.token, 2_000);
+  if (d) {
+    d.sock.write(`${JSON.stringify({ h: 'stop' })}\n`);
+    d.sock.end();
+    return;
+  }
+  try {
+    process.kill(info.pid);
+  } catch {
+    /* gone */
+  }
+}
+
+/** Ends every session host of this state folder (disconnect, uninstall): their chats end too. */
+export async function stopHosts(home: string): Promise<number> {
+  const all = listHosts(home);
+  for (const info of all) await stopHost(info);
+  return all.length;
 }
 
 /** Starts `node <script> <args>` outside this process tree: WMI on Windows, a new session elsewhere. */
@@ -271,31 +385,77 @@ export function outsideLauncher(nodePath: string, script: string, cwd: string): 
   };
 }
 
-/** Ends every session host of this state folder (disconnect, uninstall): their chats end too. */
-export async function stopHosts(home: string): Promise<number> {
-  const { readdirSync } = await import('node:fs');
-  let n = 0;
-  let names: string[];
-  try {
-    names = readdirSync(hostsDir(home)).filter((f) => f.endsWith('.json') && !f.endsWith('.env.json'));
-  } catch {
-    return 0;
+/**
+ * What the Claude Agent SDK sees as "the Claude Code process" (spawnClaudeCodeProcess): stdin and
+ * stdout are the host's pipe. Ending it ends the host (and Claude Code), unless the runtime is
+ * letting go (a restart), when Claude Code goes on in its host.
+ */
+export class HostedProcess extends EventEmitter {
+  readonly stdin: Writable;
+  readonly stdout = new PassThrough();
+  killed = false;
+  exitCode: number | null = null;
+  signalCode: NodeJS.Signals | null = null;
+  private transport: HostTransport | null = null;
+  private readonly queued: string[] = [];
+  private partial = '';
+  private letGo = false;
+
+  constructor(connecting: Promise<HostConnection>, onConnected?: (c: HostConnection) => void) {
+    super();
+    this.stdin = new Writable({
+      write: (chunk: Buffer | string, _enc, cb) => {
+        this.partial += chunk.toString();
+        for (let nl = this.partial.indexOf('\n'); nl >= 0; nl = this.partial.indexOf('\n')) {
+          const line = this.partial.slice(0, nl);
+          this.partial = this.partial.slice(nl + 1);
+          if (!line.trim()) continue;
+          if (this.transport) this.transport.write(line);
+          else this.queued.push(line);
+        }
+        cb();
+      },
+      final: (cb) => {
+        // The SDK closed Claude Code's input: the chat is over (unless the runtime is letting go).
+        if (!this.letGo) this.transport?.close();
+        cb();
+      },
+    });
+    connecting.then(
+      (c) => {
+        this.transport = c.transport;
+        c.transport.injectKey = true;
+        c.transport.onLine((line) => this.stdout.write(`${line}\n`));
+        c.transport.onClose(() => this.exit(this.letGo ? 0 : 1));
+        onConnected?.(c);
+        for (const line of this.queued.splice(0)) c.transport.write(line);
+        // One Claude chat per host: what was replayed is read by the SDK in order.
+        c.transport.resume();
+      },
+      (err: Error) => {
+        this.emit('error', err);
+        this.exit(1);
+      },
+    );
   }
-  for (const f of names) {
-    const info = readHostInfo(home, f.replace(/\.json$/, ''));
-    if (!info) continue;
-    const d = await dial(info.pipe, info.token, 2_000);
-    if (d) {
-      d.sock.write(`${JSON.stringify({ h: 'stop' })}\n`);
-      d.sock.end();
-    } else {
-      try {
-        process.kill(info.pid);
-      } catch {
-        /* gone */
-      }
-    }
-    n++;
+
+  /** The runtime is restarting: Claude Code keeps running in its host. */
+  detach(): void {
+    this.letGo = true;
+    this.transport?.detach();
   }
-  return n;
+
+  kill(_signal?: NodeJS.Signals): boolean {
+    this.killed = true;
+    if (this.letGo) this.transport?.detach();
+    else this.transport?.close();
+    return true;
+  }
+
+  private exit(code: number): void {
+    if (this.exitCode !== null) return;
+    this.exitCode = code;
+    this.stdout.end();
+    this.emit('exit', code, null);
+  }
 }

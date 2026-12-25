@@ -85,6 +85,7 @@ describe('session host relay', () => {
     const home = await tmp();
     const child = fakeChild();
     const host = new LineHost(child.t, {
+      kind: 'codex',
       token: 't0k3n',
       version: '1',
       pid: 1,
@@ -133,6 +134,7 @@ describe('session host relay', () => {
   it('refuses a connection without the token', async () => {
     const home = await tmp();
     const host = new LineHost(fakeChild().t, {
+      kind: 'codex',
       token: 'right',
       version: '1',
       pid: 1,
@@ -236,7 +238,7 @@ async function service(home: string, apiUrl: string, root: string, env: Record<s
         });
         child.unref();
       },
-      codexSpec: { command: process.execPath, args: [fakeServer], shell: false },
+      codexSpec: { kind: 'codex', command: process.execPath, args: [fakeServer], shell: false },
     },
   });
   await svc.start();
@@ -264,7 +266,7 @@ describe('Codex chats across a runtime restart (session host)', () => {
     Object.assign(process.env, env);
     cleanups.push(() => {
       for (const k of Object.keys(env)) delete process.env[k];
-      const info = readHostInfo(home, 'codex');
+      const info = readHostInfo(home, 'codex-p1');
       if (info) {
         try {
           process.kill(info.pid);
@@ -289,7 +291,7 @@ describe('Codex chats across a runtime restart (session host)', () => {
     backend.send(start);
     await until(() => backend.acks(start.payload.commandId).includes('Executing'), 20_000, 'turn executing');
     await until(() => fakeCounts(root).some((c) => c.turnStart === 1), 10_000, 'turn started');
-    const hostPid = readHostInfo(home, 'codex')!.pid;
+    const hostPid = readHostInfo(home, 'codex-p1')!.pid;
 
     // Restart (an update, `pocket-agent restart`): this runtime goes, the host and its turn stay.
     await svc1.stop({ keepChats: true });
@@ -306,7 +308,7 @@ describe('Codex chats across a runtime restart (session host)', () => {
     const acks = backend.acks(start.payload.commandId);
     expect(acks.filter((a) => a === 'Completed')).toHaveLength(1);
     expect(acks.some((a) => a.includes('interrupted'))).toBe(false);
-    expect(readHostInfo(home, 'codex')!.pid).toBe(hostPid); // the same host and agent process
+    expect(readHostInfo(home, 'codex-p1')!.pid).toBe(hostPid); // the same host and agent process
     const all = fakeCounts(root);
     expect(all.reduce((n, c) => n + c.turnStart, 0)).toBe(1); // never re-run
     // The host's app-server was initialized once: the second runtime's handshake was answered by the host.

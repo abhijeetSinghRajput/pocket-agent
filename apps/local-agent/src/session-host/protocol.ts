@@ -20,8 +20,28 @@ import path from 'node:path';
  *   reply meant for an earlier runtime can never answer a request of this one)
  */
 
+/**
+ * The pipe protocol's version. A runtime drives hosts of the versions it knows (HOST_PROTOCOLS);
+ * a host of another version is left alone (its conversation goes on; it ends when idle).
+ */
+export const HOST_PROTOCOL = 1;
+export const HOST_PROTOCOLS: readonly number[] = [1];
+
+export type HostKind = 'codex' | 'claude';
+
+/** What a runtime needs to take a conversation over (written by the runtime that started it). */
+export interface HostMeta {
+  provider: 'codex' | 'claude-code';
+  /** The chat (Claude: its session id; Codex: the app-server, shared by its chats). */
+  chatId?: string;
+  projectPath?: string;
+}
+
 export interface HostInfo {
   name: string;
+  kind?: HostKind;
+  protocol?: number;
+  meta?: HostMeta;
   pipe: string;
   token: string;
   pid: number;
@@ -66,9 +86,12 @@ export function removeHostInfo(home: string, name: string, pid: number): void {
 }
 
 export interface HostSpec {
+  kind: HostKind;
   command: string;
   args: string[];
   shell: boolean;
+  cwd?: string;
   /** Variables the agent must not get (as with spawnLines). */
   dropEnv?: string[];
+  meta?: HostMeta;
 }

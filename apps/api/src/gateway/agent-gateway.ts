@@ -29,7 +29,7 @@ import type { WebSocket } from 'ws';
 import { authenticateDevice } from '../auth/device-auth.js';
 import { redisKey, type AppContext } from '../context.js';
 import { Prisma, type Device } from '../generated/prisma/client.js';
-import { applyDecisionAck } from '../approvals/service.js';
+import { applyDecisionAck, resendDecisions } from '../approvals/service.js';
 import { applyCommandAck, resendPending } from '../commands/service.js';
 import { pcAnswered } from '../devices/ask-pc.js';
 import { integrationAnswerId, storeIcon, storeSnapshot } from '../integrations/service.js';
@@ -594,6 +594,10 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
           createEvent('config.update', { awayMode: d?.awayMode ?? false }, { deviceId: device.id }),
         );
         await resendPending(ctx, device.id).catch((err: unknown) => log.warn({ err }, 'resend failed'));
+        // Approval decisions it took but never confirmed (it restarted right after).
+        await resendDecisions(ctx, device.id).catch((err: unknown) =>
+          log.warn({ err }, 'decision resend failed'),
+        );
       });
     },
   );

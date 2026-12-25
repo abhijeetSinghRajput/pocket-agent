@@ -41,7 +41,7 @@ export interface SupervisorOptions {
   hangMs?: number;
   /** A clean shutdown that takes longer than this is forced. */
   shutdownMs?: number;
-  /** Running this long counts as a successful start (resets the crash backoff). */
+  /** Running this long counts as a successful start (resets the crash backoff; default 30 s). */
   stableMs?: number;
 }
 
@@ -84,7 +84,9 @@ export class Supervisor {
     this.startGraceMs = opts.startGraceMs ?? 15_000;
     this.hangMs = opts.hangMs ?? 60_000;
     this.shutdownMs = opts.shutdownMs ?? 30_000;
-    this.stableMs = opts.stableMs ?? 120_000;
+    // Up this long counts as a good start: a later death is not a crash loop (it was killed, or
+    // crashed after working), so it is restarted at once.
+    this.stableMs = opts.stableMs ?? 30_000;
   }
 
   /** Consecutive starts that didn't last (drives the backoff). */

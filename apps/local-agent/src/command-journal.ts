@@ -65,6 +65,13 @@ export class ExecutingCommands {
     return commandId in this.entries;
   }
 
+  /** The commands still running, by chat (to pick up chats that outlived the last runtime). */
+  bySession(): Map<string, string> {
+    const out = new Map<string, string>();
+    for (const e of Object.values(this.entries)) if (e.sessionId) out.set(e.sessionId, e.commandId);
+    return out;
+  }
+
   /** What the last run left running (oldest first); the list is emptied. */
   takeLeftovers(): ExecutingEntry[] {
     const left = Object.values(this.entries).sort((a, b) => a.at.localeCompare(b.at));

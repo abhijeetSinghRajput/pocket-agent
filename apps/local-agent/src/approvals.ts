@@ -41,10 +41,25 @@ interface Pending {
  */
 export class ApprovalBroker {
   private readonly pending = new Map<string, Pending>();
+  /**
+   * Decisions that arrived before their request was asked here (after a restart, a chat in a
+   * session host asks again a moment after the server re-sends the decision).
+   */
+  private readonly early = new Map<
+    string,
+    { decision: RemoteDecision; timer: NodeJS.Timeout; done: (applied: boolean) => void }
+  >();
 
   /** Waits for a decision on `requestId`, at most `waitMs`. */
   wait(requestId: string, waitMs: number): Promise<RemoteDecision | null> {
     this.cancel(requestId);
+    const early = this.early.get(requestId);
+    if (early) {
+      this.early.delete(requestId);
+      clearTimeout(early.timer);
+      early.done(true);
+      return Promise.resolve(early.decision);
+    }
     return new Promise((resolve) => {
       const timer = setTimeout(() => this.settle(requestId, null), waitMs);
       this.pending.set(requestId, { resolve, timer });
@@ -61,6 +76,26 @@ export class ApprovalBroker {
    */
   decide(requestId: string, decision: RemoteDecision): boolean {
     return this.settle(requestId, decision);
+  }
+
+  /**
+   * A decision that may come before its request: applied at once if the request waits, else kept
+   * for `holdMs` for the request to be asked (`done(true)`), then dropped (`done(false)`: stale).
+   */
+  offer(requestId: string, decision: RemoteDecision, holdMs: number, done: (applied: boolean) => void): void {
+    if (this.settle(requestId, decision)) return done(true);
+    if (holdMs <= 0) return done(false);
+    const prev = this.early.get(requestId);
+    if (prev) {
+      clearTimeout(prev.timer);
+      prev.done(false);
+    }
+    const timer = setTimeout(() => {
+      this.early.delete(requestId);
+      done(false);
+    }, holdMs);
+    timer.unref?.();
+    this.early.set(requestId, { decision, timer, done });
   }
 
   /** Stop waiting (answered on the PC, session ended, interrupted). */

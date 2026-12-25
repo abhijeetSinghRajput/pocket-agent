@@ -606,7 +606,7 @@ async function safeUpdate(
 ): Promise<{ ok: boolean; message: string }> {
   const ctx = setupContext();
   const pkgDir = path.resolve(path.dirname(CLI_PATH), '..');
-  const backup = `${pkgDir}.previous`;
+  let backup = `${pkgDir}.previous`;
   const installedVersion = () =>
     new Promise<string>((resolve) =>
       execFile(process.execPath, [CLI_PATH, '--version'], { windowsHide: true, timeout: 60_000 }, (e, out) =>
@@ -652,6 +652,9 @@ async function safeUpdate(
       };
     }
     await rm(backup, { recursive: true, force: true }).catch(() => undefined);
+    // An older backup still in use (Claude Code of a chat in a session host runs from it): kept,
+    // and this one goes beside it.
+    if (existsSync(backup)) backup = `${pkgDir}.previous-${Date.now()}`;
     for (const f of shims) await rm(`${f}.previous`, { force: true }).catch(() => undefined);
     try {
       await rename(pkgDir, backup);

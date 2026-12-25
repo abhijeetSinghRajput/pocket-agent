@@ -381,7 +381,9 @@ export class CodexSessions implements ManagedRuntime {
    * its chats are taken over as they are, running turns included. Returns the chats picked up and
    * the commands still running in them (not to be reported interrupted).
    */
-  async reattach(): Promise<{ chats: string[]; running: string[] }> {
+  async reattach(
+    runningHint: ReadonlyMap<string, string> = new Map(),
+  ): Promise<{ chats: string[]; running: string[] }> {
     const none = { chats: [], running: [] };
     if (!this.stateFile) return none;
     let saved: SavedThread[];
@@ -405,12 +407,14 @@ export class CodexSessions implements ManagedRuntime {
     }
     const running: string[] = [];
     for (const s of saved) {
+      // The command the server still considers running wins over the saved state.
+      const commandId = runningHint.get(s.id) ?? s.commandId;
       const t: Thread = {
         id: s.id,
         mcp: s.mcp ?? null,
         inbox: [],
-        current: s.commandId ? { text: '', commandId: s.commandId } : null,
-        turnId: s.turnId,
+        current: commandId ? { text: '', commandId } : null,
+        turnId: s.turnId ?? (runningHint.has(s.id) ? 'replayed' : null),
         starting: false,
         interrupted: false,
         closed: false,
@@ -423,7 +427,7 @@ export class CodexSessions implements ManagedRuntime {
       this.threads.set(s.id, t);
       this.projectPaths.set(s.id, s.projectPath);
       if (s.mcp) this.integrations?.restore(s.mcp.ref, 'codex', s.id);
-      if (s.turnId && s.commandId) running.push(s.commandId);
+      if (t.turnId && commandId) running.push(commandId);
       this.registry.announce(
         {
           externalSessionId: s.id,
@@ -701,19 +705,24 @@ export class CodexSessions implements ManagedRuntime {
     const req = readCodexRequest(method, params, t.files.get(String(params['itemId'] ?? '')));
     const remote = !!this.approvals?.enabled();
     const waitMs = this.approvals?.waitMs ?? APPROVAL_WAIT_MS.managed;
-    this.registry.event(t.id, 'agent.permission.requested', {
-      toolUseId: req.itemId || req.requestId,
-      toolName: req.toolName,
-      input: req.input,
-      requestId: req.requestId,
-      ...(remote
-        ? {
-            awaitingRemote: true,
-            expiresAt: new Date(this.now() + waitMs).toISOString(),
-            remember: req.remember,
-          }
-        : {}),
-    });
+    // Keyed by Codex's own request id: asked again after a restart (session host), it is the same
+    // request, so the phone gets it once.
+    const key = `perm:${t.id}:${req.requestId}`;
+    this.registry.withEventKey(`${key}:asked`, () =>
+      this.registry.event(t.id, 'agent.permission.requested', {
+        toolUseId: req.itemId || req.requestId,
+        toolName: req.toolName,
+        input: req.input,
+        requestId: req.requestId,
+        ...(remote
+          ? {
+              awaitingRemote: true,
+              expiresAt: new Date(this.now() + waitMs).toISOString(),
+              remember: req.remember,
+            }
+          : {}),
+      }),
+    );
     if (!remote) {
       this.registry.event(t.id, 'agent.permission.resolved', {
         requestId: req.requestId,
@@ -729,9 +738,14 @@ export class CodexSessions implements ManagedRuntime {
     t.waiting.add(req.requestId);
     const decision = await this.approvals!.broker.wait(req.requestId, waitMs);
     t.waiting.delete(req.requestId);
+    // The runtime is letting go (a restart): Codex keeps waiting in its host and the next runtime
+    // asks again. Nothing is reported or answered from here.
+    if (this.detaching) return new Promise<never>(() => undefined);
     if (!decision) {
       const outcome = t.interrupted || t.closed ? 'cancelled' : 'timeout';
-      this.registry.event(t.id, 'agent.permission.resolved', { requestId: req.requestId, outcome });
+      this.registry.withEventKey(`${key}:resolved`, () =>
+        this.registry.event(t.id, 'agent.permission.resolved', { requestId: req.requestId, outcome }),
+      );
       if (outcome === 'timeout') {
         this.registry.event(t.id, 'agent.output', {
           role: 'system',
@@ -739,7 +753,12 @@ export class CodexSessions implements ManagedRuntime {
         });
       }
     } else {
-      this.registry.event(t.id, 'agent.permission.resolved', { requestId: req.requestId, outcome: 'remote' });
+      this.registry.withEventKey(`${key}:resolved`, () =>
+        this.registry.event(t.id, 'agent.permission.resolved', {
+          requestId: req.requestId,
+          outcome: 'remote',
+        }),
+      );
     }
     if (!t.closed && t.turnId && !t.waiting.size) this.registry.setStatus(t.id, 'Running');
     return codexAnswer(method, params, decision);

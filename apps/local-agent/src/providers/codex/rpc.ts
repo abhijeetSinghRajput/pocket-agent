@@ -188,10 +188,15 @@ export const codexCommand = () => findCodex() ?? 'codex';
  * quoted, for folders with spaces).
  */
 /** How the app-server is started (by a session host, or here). */
-export function appServerSpec(): { command: string; args: string[]; shell: boolean } {
+export function appServerSpec(): { kind: 'codex'; command: string; args: string[]; shell: boolean } {
   const win = process.platform === 'win32';
   const command = codexCommand();
-  return { command: win && /\s/.test(command) ? `"${command}"` : command, args: ['app-server'], shell: win };
+  return {
+    kind: 'codex',
+    command: win && /\s/.test(command) ? `"${command}"` : command,
+    args: ['app-server'],
+    shell: win,
+  };
 }
 
 export function spawnAppServer(): Transport {
@@ -210,6 +215,8 @@ export function spawnLines(
   shell: boolean,
   /** Variables the agent must not inherit. */
   dropEnv: string[] = [],
+  /** Working folder (session hosts start Claude Code in its project). */
+  cwd?: string,
 ): Transport {
   const env: NodeJS.ProcessEnv = { ...shellOwnerEnv(), POCKET_AGENT_MANAGED_SESSION: '1' };
   for (const name of dropEnv) delete env[name];
@@ -217,6 +224,7 @@ export function spawnLines(
     stdio: ['pipe', 'pipe', 'pipe'],
     shell,
     windowsHide: true,
+    ...(cwd ? { cwd } : {}),
     // POCKET_AGENT_MANAGED_SESSION lets Pocket Agent's own Claude hook relay ignore anything the
     // agent starts.
     env,

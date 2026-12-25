@@ -10,6 +10,7 @@ import {
   type ShellOwner,
 } from '@pocket-agent/protocol';
 import path from 'node:path';
+import { durableId } from '../session-host/acks.js';
 
 export interface SessionInfo {
   externalSessionId: string;
@@ -69,9 +70,49 @@ export class SessionRegistry {
    * for reply drafts, which are only worth anything while they are new.
    */
   constructor(
-    private readonly emit: (event: SessionEventOut) => void,
+    private readonly sink: (event: SessionEventOut) => void,
     private readonly sendLive?: (event: SessionEventOut) => void,
   ) {}
+
+  /** The host line being handled (session hosts): events made meanwhile get durable ids. */
+  private eventKey: string | null = null;
+  private eventN = 0;
+  /** Told of every event made under a key (to acknowledge host lines once the server has them). */
+  onKeyedEvent?: (key: string, eventId: string) => void;
+
+  /**
+   * Runs `fn` with events getting ids derived from `key` (a host line, an approval), so handling
+   * the same thing again after a restart makes the same ids and the server keeps one copy.
+   */
+  withEventKey<T>(key: string | null | undefined, fn: () => T): T {
+    if (!key) return fn();
+    const prev = this.eventKey;
+    const prevN = this.eventN;
+    this.eventKey = key;
+    this.eventN = 0;
+    try {
+      return fn();
+    } finally {
+      this.eventKey = prev;
+      this.eventN = prevN;
+    }
+  }
+
+  /** The key being handled (null outside withEventKey). */
+  get currentKey(): string | null {
+    return this.eventKey;
+  }
+
+  private emit(event: SessionEventOut): void {
+    if (this.eventKey) {
+      const key = this.eventKey;
+      const eventId = durableId(`${key}/${this.eventN++}`);
+      this.sink({ ...event, eventId });
+      this.onKeyedEvent?.(key, eventId);
+      return;
+    }
+    this.sink(event);
+  }
 
   has(id: string): boolean {
     return this.sessions.has(id);

@@ -6,6 +6,7 @@ import type { TurnEffort, TurnMode } from '@pocket-agent/protocol';
 import { messageContent, type LocalFile } from '../../attachments.js';
 import type { CanUseTool, Options, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { randomUUID } from 'node:crypto';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { truncate, truncateMessage, type SessionRegistry } from '../../sessions/registry.js';
@@ -15,6 +16,8 @@ import { describeRules, sessionRules } from './session-rules.js';
 import { reportTurnUsage } from '../../sessions/turn-usage.js';
 import { SdkTurnTokens } from './turn-tokens.js';
 import { shellOwnerEnv } from '../../shell-owner-env.js';
+import { HostedProcess, type HostConnection } from '../../session-host/client.js';
+import type { HostInfo, HostSpec } from '../../session-host/protocol.js';
 import {
   claudeServers,
   isClaudeBridgeTool,
@@ -38,7 +41,35 @@ export interface ManagedApprovalOptions {
   /** PC owner allowed remote approval (`pocket-agent approvals enable`). */
   enabled: () => boolean;
   waitMs?: number;
+  /** The runtime is letting go of its chats (a restart with session hosts). */
+  detaching?: () => boolean;
 }
+
+/** Session hosts for Claude Code chats (Phase 4c): Claude Code runs in a host outside the runtime. */
+export interface ClaudeHosts {
+  /** The chat's host: the running one, or a new one running this command. */
+  connect: (name: string, spec: HostSpec, env: NodeJS.ProcessEnv) => Promise<HostConnection>;
+  /** The chat's host if it is running (never starts one). */
+  existing: (name: string) => Promise<HostConnection | null>;
+  /** Hosts that ran before this runtime (to pick up chats missing from the saved state). */
+  list: () => HostInfo[];
+  stateFile: string;
+}
+
+/** What a Claude Code chat needs to be taken over by the next runtime. */
+interface SavedChat {
+  id: string;
+  projectPath: string;
+  model?: string;
+  effort?: TurnEffort;
+  permissionMode?: TurnMode;
+  turnActive: boolean;
+  commandId?: string;
+  app?: boolean;
+  mcp?: ChatServers | null;
+}
+
+export const claudeHostName = (id: string) => `claude-${id}`;
 
 interface Instruction {
   text: string;
@@ -68,6 +99,14 @@ interface Managed {
   toolNames: Map<string, string>;
   /** Each turn's tokens (main agent, sub-agents and side calls), counted once. */
   tokens: SdkTurnTokens;
+  /** Claude Code in a session host (Phase 4c). */
+  proc?: HostedProcess;
+  projectPath?: string;
+  model?: string;
+  effort?: TurnEffort;
+  permissionMode?: TurnMode;
+  /** Started from the app (the app's system prompt). */
+  app?: boolean;
 }
 
 /**
@@ -97,17 +136,24 @@ export function approvalGate(
     const remember = describeRules(rules);
     const remote = !!approvals?.enabled();
     const waitMs = approvals?.waitMs ?? APPROVAL_WAIT_MS.managed;
-    registry.event(id, 'agent.permission.requested', {
-      toolUseId: toolUseID,
-      toolName,
-      input: inputSummary,
-      requestId: toolUseID,
-      ...(remote ? { awaitingRemote: true, expiresAt: new Date(now() + waitMs).toISOString() } : {}),
-      ...(remote && remember ? { remember } : {}),
+    // Keyed by Claude's own request id: asked again after a restart (session hosts), it is the
+    // same request, so the phone gets it once.
+    const key = `perm:${id}:${toolUseID}`;
+    registry.withEventKey(`${key}:asked`, () => {
+      registry.event(id, 'agent.permission.requested', {
+        toolUseId: toolUseID,
+        toolName,
+        input: inputSummary,
+        requestId: toolUseID,
+        ...(remote ? { awaitingRemote: true, expiresAt: new Date(now() + waitMs).toISOString() } : {}),
+        ...(remote && remember ? { remember } : {}),
+      });
     });
     if (!remote) {
       // No approval channel: deny, never allow.
-      registry.event(id, 'agent.permission.resolved', { requestId: toolUseID, outcome: 'auto_denied' });
+      registry.withEventKey(`${key}:resolved`, () =>
+        registry.event(id, 'agent.permission.resolved', { requestId: toolUseID, outcome: 'auto_denied' }),
+      );
       return { behavior: 'deny', message: NO_APPROVAL_CHANNEL };
     }
     registry.setStatus(id, 'WaitingForPermission');
@@ -115,13 +161,20 @@ export function approvalGate(
     const onAbort = () => broker.cancel(toolUseID); // interrupted / stopped
     signal.addEventListener('abort', onAbort, { once: true });
     const decision = await broker.wait(toolUseID, waitMs);
+    // The runtime is letting go (a restart): Claude Code keeps waiting in its host, and the next
+    // runtime asks again. Nothing is answered from here.
+    if (approvals?.detaching?.()) return new Promise<never>(() => undefined);
     signal.removeEventListener('abort', onAbort);
     if (!decision) {
       const outcome = signal.aborted ? 'cancelled' : 'timeout';
-      registry.event(id, 'agent.permission.resolved', { requestId: toolUseID, outcome });
+      registry.withEventKey(`${key}:resolved`, () =>
+        registry.event(id, 'agent.permission.resolved', { requestId: toolUseID, outcome }),
+      );
       return { behavior: 'deny', message: NO_DECISION_IN_TIME };
     }
-    registry.event(id, 'agent.permission.resolved', { requestId: toolUseID, outcome: 'remote' });
+    registry.withEventKey(`${key}:resolved`, () =>
+      registry.event(id, 'agent.permission.resolved', { requestId: toolUseID, outcome: 'remote' }),
+    );
     registry.setStatus(id, 'Running');
     if (decision.behavior !== 'allow') return { behavior: 'deny', message: decision.message };
     // Exactly what Claude asked for: the input is passed back unchanged, never modified. The one
@@ -201,6 +254,10 @@ export function reportSdkMessage(
 
 export class ManagedSessions {
   private readonly sessions = new Map<string, Managed>();
+  /** Session hosts (null: Claude Code runs as the SDK's own child, as before). */
+  hosts: ClaudeHosts | null = null;
+  /** Letting go of the chats (a restart): they go on in their hosts. */
+  private detaching = false;
 
   constructor(
     private readonly registry: SessionRegistry,
@@ -288,39 +345,15 @@ export class ManagedSessions {
       'managed',
     );
 
-    const gate = approvalGate(this.registry, id, this.approvals, this.now);
     m.mcp = this.integrations?.forChat('claude-code', id) ?? null;
-    const servers = m.mcp?.servers ?? [];
-    // Only this chat's Pocket Agent bridge tools (mcp__pa_<id>__*) are pre-approved: the gateway
-    // asks the user itself for anything that needs it. Every other tool goes through the gate.
-    const canUseTool: typeof gate = (toolName, toolInput, opts) =>
-      servers.length && isClaudeBridgeTool(toolName, servers)
-        ? Promise.resolve({ behavior: 'allow', updatedInput: toolInput })
-        : gate(toolName, toolInput, opts);
-
+    m.projectPath = projectPath;
+    if (input.model) m.model = input.model;
+    if (input.effort) m.effort = input.effort;
+    if (input.permissionMode) m.permissionMode = input.permissionMode;
+    m.app = !!input.commandId;
     m.query = this.query({
       prompt: this.messages(id, m),
-      options: {
-        cwd: projectPath,
-        // Resuming keeps the session id and loads its conversation from this PC.
-        ...(input.resumeSessionId ? { resume: id } : { sessionId: id }),
-        canUseTool,
-        permissionMode: input.permissionMode ?? 'default',
-        abortController: m.abort,
-        // Claude's words as they are written, shown in the app as a draft of the reply.
-        includePartialMessages: true,
-        ...(input.model ? { model: input.model } : {}),
-        ...(input.effort ? { effort: input.effort } : {}),
-        ...(this.filesRoot ? { additionalDirectories: [this.filesRoot] } : {}),
-        ...(servers.length ? { mcpServers: claudeServers(servers) } : {}),
-        // Started from the app: Claude is told the user is on their phone, away from this PC.
-        ...(input.commandId ? { systemPrompt: appSystemPrompt } : {}),
-        // Lets the hook relay skip this session (its events come from this stream).
-        env: {
-          ...shellOwnerEnv({ providerId: 'claude-code', sessionId: id }),
-          POCKET_AGENT_MANAGED_SESSION: '1',
-        },
-      },
+      options: this.options(id, m, input.resumeSessionId ? 'resume' : 'new', null),
     });
 
     // The session.start command is already reported Executing by the caller (with the new id).
@@ -336,6 +369,195 @@ export class ManagedSessions {
     );
     void this.consume(id, m, m.query);
     return id;
+  }
+
+  /**
+   * The SDK options of a chat. `attach`: the chat's Claude Code already runs in its host (it
+   * outlived the last runtime): the SDK talks to it as it is, no new process.
+   */
+  private options(id: string, m: Managed, how: 'new' | 'resume', attach: HostConnection | null): Options {
+    const gate = approvalGate(this.registry, id, this.approvals, this.now);
+    const servers = m.mcp?.servers ?? [];
+    // Only this chat's Pocket Agent bridge tools (mcp__pa_<id>__*) are pre-approved: the gateway
+    // asks the user itself for anything that needs it. Every other tool goes through the gate.
+    const canUseTool: typeof gate = (toolName, toolInput, opts) =>
+      servers.length && isClaudeBridgeTool(toolName, servers)
+        ? Promise.resolve({ behavior: 'allow', updatedInput: toolInput })
+        : gate(toolName, toolInput, opts);
+    const hosts = this.hosts;
+    return {
+      cwd: m.projectPath!,
+      // Resuming keeps the session id and loads its conversation from this PC.
+      ...(how === 'resume' ? { resume: id } : { sessionId: id }),
+      canUseTool,
+      permissionMode: m.permissionMode ?? 'default',
+      abortController: m.abort,
+      // Claude's words as they are written, shown in the app as a draft of the reply.
+      includePartialMessages: true,
+      ...(m.model ? { model: m.model } : {}),
+      ...(m.effort ? { effort: m.effort } : {}),
+      ...(this.filesRoot ? { additionalDirectories: [this.filesRoot] } : {}),
+      ...(servers.length ? { mcpServers: claudeServers(servers) } : {}),
+      // Tests: another Claude Code (a stand-in speaking the same protocol).
+      ...(process.env['POCKET_AGENT_CLAUDE_PATH']
+        ? { pathToClaudeCodeExecutable: process.env['POCKET_AGENT_CLAUDE_PATH'] }
+        : {}),
+      // Started from the app: Claude is told the user is on their phone, away from this PC.
+      ...(m.app ? { systemPrompt: appSystemPrompt } : {}),
+      // Lets the hook relay skip this session (its events come from this stream).
+      env: {
+        ...shellOwnerEnv({ providerId: 'claude-code', sessionId: id }),
+        POCKET_AGENT_MANAGED_SESSION: '1',
+      },
+      ...(hosts
+        ? {
+            // Claude Code runs in a session host, so it outlives this runtime (Phase 4c).
+            spawnClaudeCodeProcess: (o) => {
+              const connecting = attach
+                ? Promise.resolve(attach)
+                : hosts.connect(
+                    claudeHostName(id),
+                    {
+                      kind: 'claude',
+                      command: o.command,
+                      args: o.args,
+                      shell: false,
+                      ...(o.cwd ? { cwd: o.cwd } : {}),
+                      meta: { provider: 'claude-code', chatId: id, projectPath: m.projectPath! },
+                    },
+                    o.env as NodeJS.ProcessEnv,
+                  );
+              const proc = new HostedProcess(connecting);
+              m.proc = proc;
+              return proc;
+            },
+          }
+        : {}),
+    };
+  }
+
+  /** Saves the chats for the next runtime (with session hosts only). */
+  private save(): void {
+    if (!this.hosts || this.detaching) return;
+    const saved: SavedChat[] = [...this.sessions].map(([id, m]) => ({
+      id,
+      projectPath: m.projectPath ?? '',
+      ...(m.model ? { model: m.model } : {}),
+      ...(m.effort ? { effort: m.effort } : {}),
+      ...(m.permissionMode ? { permissionMode: m.permissionMode } : {}),
+      turnActive: m.turnActive,
+      ...(m.current?.commandId ? { commandId: m.current.commandId } : {}),
+      ...(m.app ? { app: true } : {}),
+      ...(m.mcp ? { mcp: m.mcp } : {}),
+    }));
+    try {
+      mkdirSync(path.dirname(this.hosts.stateFile), { recursive: true });
+      writeFileSync(`${this.hosts.stateFile}.tmp`, JSON.stringify(saved));
+      renameSync(`${this.hosts.stateFile}.tmp`, this.hosts.stateFile);
+    } catch (err) {
+      this.log('warn', `could not save the Claude Code chats: ${(err as Error).message}`);
+    }
+  }
+
+  /**
+   * After a runtime restart: Claude Code chats whose host is still running are taken over as they
+   * are (a running turn finishes, an approval it waits for is asked again). Chats in the saved
+   * state, and chats of hosts that ran without one (state lost), are picked up. Returns the chats
+   * and the commands still running in them.
+   */
+  async reattach(
+    running: ReadonlyMap<string, string> = new Map(),
+  ): Promise<{ chats: string[]; running: string[] }> {
+    const out = { chats: [] as string[], running: [] as string[] };
+    const hosts = this.hosts;
+    if (!hosts) return out;
+    let saved: SavedChat[] = [];
+    try {
+      saved = JSON.parse(readFileSync(hosts.stateFile, 'utf8')) as SavedChat[];
+    } catch {
+      /* none */
+    }
+    const byId = new Map(saved.map((c) => [c.id, c]));
+    for (const info of hosts.list()) {
+      const chatId = info.meta?.provider === 'claude-code' ? info.meta.chatId : undefined;
+      if (chatId && !byId.has(chatId) && info.meta?.projectPath)
+        byId.set(chatId, { id: chatId, projectPath: info.meta.projectPath, turnActive: false });
+    }
+    for (const c of byId.values()) {
+      if (this.sessions.has(c.id)) continue;
+      let conn: HostConnection | null;
+      try {
+        conn = await hosts.existing(claudeHostName(c.id));
+      } catch (err) {
+        this.log('warn', `Claude Code chat ${c.id}: ${(err as Error).message}; left as it is`);
+        continue;
+      }
+      if (!conn) continue; // its host is gone: the chat ended with it (reported interrupted)
+      if (conn.fresh) {
+        // A host nobody drove yet cannot carry an earlier conversation: end it.
+        conn.transport.close();
+        continue;
+      }
+      // The command the server still considers running in this chat (its outcome may be in what
+      // the host replays) wins over the saved state.
+      const commandId = running.get(c.id) ?? c.commandId;
+      const m: Managed = {
+        inbox: [],
+        current: commandId ? { text: '', commandId } : null,
+        turnActive: c.turnActive || running.has(c.id),
+        wake: null,
+        closed: false,
+        interrupted: false,
+        abort: new AbortController(),
+        query: null,
+        toolNames: new Map(),
+        tokens: new SdkTurnTokens(c.id, true),
+        projectPath: c.projectPath,
+        ...(c.model ? { model: c.model } : {}),
+        ...(c.effort ? { effort: c.effort } : {}),
+        ...(c.permissionMode ? { permissionMode: c.permissionMode } : {}),
+        ...(c.app ? { app: true } : {}),
+        mcp: c.mcp ?? null,
+      };
+      if (c.mcp) this.integrations?.restore(c.mcp.ref, 'claude-code', c.id);
+      this.sessions.set(c.id, m);
+      this.registry.announce(
+        {
+          externalSessionId: c.id,
+          provider: 'claude-code',
+          mode: 'managed',
+          projectPath: c.projectPath,
+          status: c.turnActive ? 'Running' : 'WaitingForInput',
+          capabilities: this.capabilities(),
+          metadata: { entrypoint: 'pocket-agent', ...(c.model ? { model: c.model } : {}) },
+        },
+        'managed',
+      );
+      m.query = this.query({ prompt: this.messages(c.id, m), options: this.options(c.id, m, 'new', conn) });
+      void this.consume(c.id, m, m.query);
+      out.chats.push(c.id);
+      if (commandId && m.turnActive) out.running.push(commandId);
+    }
+    if (out.chats.length)
+      this.log(
+        'info',
+        `picked up ${out.chats.length} Claude Code chat(s) that kept running (${out.running.length} turn(s) in progress)`,
+      );
+    this.save();
+    return out;
+  }
+
+  /** The runtime is restarting: chats in session hosts keep running for the next runtime. */
+  detachAll(): boolean {
+    if (!this.hosts) return false;
+    this.save();
+    this.detaching = true;
+    for (const m of this.sessions.values()) m.proc?.detach();
+    return true;
+  }
+
+  get isDetaching(): boolean {
+    return this.detaching;
   }
 
   /** Queues an instruction; it runs as soon as Claude isn't busy with another one. */
@@ -426,6 +648,9 @@ export class ManagedSessions {
       }
       m.current = item;
       m.turnActive = true;
+      if (item.model) m.model = item.model;
+      if (item.permissionMode) m.permissionMode = item.permissionMode;
+      this.save();
       m.interrupted = false;
       // session.start was already reported Executing; plain instructions are reported now.
       if (item.commandId && item.expiresAt !== undefined) this.ack(item.commandId, 'Executing');
@@ -455,6 +680,7 @@ export class ManagedSessions {
     if (m.current?.commandId) this.ack(m.current.commandId, outcome, error ? { error } : {});
     m.current = null;
     m.turnActive = false;
+    this.save();
     m.wake?.();
   }
 
@@ -477,11 +703,22 @@ export class ManagedSessions {
       for (const item of m.inbox)
         if (item.commandId) this.ack(item.commandId, 'Failed', { error: `session_${reason}` });
       this.sessions.delete(id);
+      this.save();
       this.registry.end(id, reason);
     }
   }
 
   private onMessage(id: string, m: Managed, msg: SDKMessage): void {
+    // From a session host: the line's key gives this message's events durable ids.
+    const key = (msg as { __pa_key?: unknown }).__pa_key;
+    if (typeof key === 'string') {
+      this.registry.withEventKey(key, () => this.handleMessage(id, m, msg));
+      return;
+    }
+    this.handleMessage(id, m, msg);
+  }
+
+  private handleMessage(id: string, m: Managed, msg: SDKMessage): void {
     switch (msg.type) {
       case 'system': {
         if (msg.subtype === 'init') this.registry.setStatus(id, 'Running');

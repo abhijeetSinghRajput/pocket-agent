@@ -6,6 +6,7 @@ import net from 'node:net';
 import { spawnLines } from '../providers/codex/rpc.js';
 import { LineHost } from './host.js';
 import {
+  HOST_PROTOCOL,
   hostEnvFile,
   hostLogFile,
   hostPipe,
@@ -23,8 +24,10 @@ const name = arg('--name')!;
 const spec = JSON.parse(Buffer.from(arg('--spec')!, 'base64url').toString('utf8')) as HostSpec;
 const token = arg('--token') ?? randomBytes(24).toString('base64url');
 const version = arg('--version') ?? '0';
-/** No runtime for this long: the agent is ended and the host exits. */
+/** No runtime for this long, and no turn running or approval waiting: the host ends (an orphan). */
 const IDLE_MS = Number(arg('--idle-ms') ?? 30 * 60_000);
+/** No runtime for this long even though a turn seems to run (it is stuck): the host ends. */
+const ORPHAN_MAX_MS = Number(arg('--orphan-max-ms') ?? 12 * 60 * 60_000);
 
 const logPath = hostLogFile(home, name);
 const log = (m: string) => {
@@ -56,10 +59,11 @@ server.once('error', (e: NodeJS.ErrnoException) => {
 });
 if (process.platform !== 'win32' && existsSync(pipe)) rmSync(pipe, { force: true });
 server.listen(pipe, () => {
-  const child = spawnLines(spec.command, spec.args, spec.shell, spec.dropEnv ?? []);
+  const child = spawnLines(spec.command, spec.args, spec.shell, spec.dropEnv ?? [], spec.cwd);
   const childPid = child.pid ?? null;
   let ended = false;
   const host = new LineHost(child, {
+    kind: spec.kind ?? 'codex',
     token,
     version,
     pid: process.pid,
@@ -77,6 +81,9 @@ server.listen(pipe, () => {
   server.on('connection', (sock) => host.accept(sock));
   writeHostInfo(home, {
     name,
+    kind: spec.kind ?? 'codex',
+    protocol: HOST_PROTOCOL,
+    ...(spec.meta ? { meta: spec.meta } : {}),
     pipe,
     token,
     pid: process.pid,
@@ -85,8 +92,13 @@ server.listen(pipe, () => {
     startedAt: new Date().toISOString(),
   });
   log(`host ${name} started (PID ${process.pid}): ${spec.command} ${spec.args.join(' ')}`);
+  // Orphan cleanup: never while a conversation is active (a turn runs, an approval waits), unless
+  // no runtime came back for a very long time.
   setInterval(() => {
-    if (!host.connected && host.disconnectedAt && Date.now() - host.disconnectedAt > IDLE_MS)
-      host.end(`no runtime for ${Math.round(IDLE_MS / 60_000)} min`);
+    if (host.connected || !host.disconnectedAt) return;
+    const away = Date.now() - host.disconnectedAt;
+    if (away > IDLE_MS && !host.busy)
+      host.end(`orphaned: no runtime for ${Math.round(away / 60_000)} min, idle`);
+    else if (away > ORPHAN_MAX_MS) host.end(`orphaned: no runtime for ${Math.round(away / 3_600_000)} h`);
   }, 10_000).unref();
 });

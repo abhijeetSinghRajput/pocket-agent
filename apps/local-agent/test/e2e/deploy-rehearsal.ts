@@ -23,6 +23,7 @@ const REAL_HOME = defaultAgentHome();
 const RUN_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
 const RUN_NAME = 'PocketAgent-rehearsal';
 const NET_PREFIX = 'Pocket Agent rehearsal recovery';
+const OLD = process.env['PA_OLD_VERSION'] ?? '3.15.9';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const log = (m: string) => console.log(`${new Date().toISOString().slice(11, 19)} ${m}`);
 const npmCli = path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
@@ -108,7 +109,7 @@ async function oldSetup(): Promise<Setup> {
       npmCli,
       'install',
       '-g',
-      '@mrcodium/pocket-agent@3.15.7',
+      `@mrcodium/pocket-agent@${OLD}`,
       '--prefix',
       prefix,
       '--no-fund',
@@ -166,8 +167,8 @@ async function oldSetup(): Promise<Setup> {
   const t0 = Date.now();
   await run(process.execPath, [cli, 'start', '--background'], env);
   await waitFor(
-    '3.15.7 online',
-    () => conns.some((c) => c.at >= t0 && c.version === '3.15.7' && c.ws.readyState === 1),
+    `${OLD} online`,
+    () => conns.some((c) => c.at >= t0 && c.version === OLD && c.ws.readyState === 1),
     90_000,
   );
   return { root, home, prefix, cli, env, task };
@@ -237,7 +238,7 @@ async function scenario(name: string, fn: (s: Setup) => Promise<string>) {
 }
 
 try {
-  await scenario('Deploy 3.16.0 over the live-like 3.15.7 from outside any chat', async (s) => {
+  await scenario('Deploy 3.16.0 over the live-like previous version from outside any chat', async (s) => {
     const t0 = Date.now();
     await launchDeploy(s, newTgz);
     await waitFor(
@@ -254,23 +255,23 @@ try {
     return `3.15.7 → 3.16.0 online in ${Math.round((Date.now() - t0) / 1000)} s; supervised; Run entry replaced; recovery tasks removed; 3.15.7 kept aside`;
   });
 
-  await scenario('Broken package: deploy puts 3.15.7 back by itself', async (s) => {
+  await scenario('Broken package: deploy puts the previous version back by itself', async (s) => {
     await launchDeploy(s, brokenTgz);
     await waitFor(
       'deploy done',
       () => deployLog(s).includes('safety net removed') || deployLog(s).includes('safety net kept'),
       600_000,
     );
-    await waitFor('3.15.7 online again', () => liveVersion() === '3.15.7', 90_000);
+    await waitFor('3.15.7 online again', () => liveVersion() === OLD, 90_000);
     const v = (await run(process.execPath, [s.cli, '--version'], s.env)).out.trim();
-    check(v === '3.15.7', `installed ${v}`);
+    check(v === OLD, `installed ${v}`);
     check(await regValue(), 'Run entry not restored');
     check(!(await taskExists(s.task)), 'supervisor task left installed');
     check(!(await taskExists(NET_PREFIX)), 'safety net left behind after a good restore');
     return `restored: 3.15.7 installed and online, Run entry back, no supervisor task`;
   });
 
-  await scenario('Deploy killed half-way: the recovery step brings 3.15.7 back', async (s) => {
+  await scenario('Deploy killed half-way: the recovery step brings the previous version back', async (s) => {
     const pid = await launchDeploy(s, newTgz);
     // Kill it right after the live install was moved aside (the worst moment).
     await waitFor('install moved aside', () => deployLog(s).includes('moved aside'), 300_000);
@@ -303,7 +304,7 @@ try {
       120_000,
     );
     const v = (await run(process.execPath, [s.cli, '--version'], s.env)).out.trim();
-    check(v === '3.15.7' || v === '3.16.0', `installed "${v}"`);
+    check(v === OLD || v === '3.16.0', `installed "${v}"`);
     check(await regValue(), 'Run entry not restored');
     return `deploy killed after moving the install aside; recovery restored ${v} and it came online in ${Math.round(ms / 1000)} s`;
   });

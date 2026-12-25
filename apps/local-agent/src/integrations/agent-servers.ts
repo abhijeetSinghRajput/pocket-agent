@@ -184,6 +184,11 @@ export class AgentIntegrations {
     this.refs.bind(ref, sessionId);
   }
 
+  /** A chat that outlived the last runtime keeps its reference (its bridges still use it). */
+  restore(ref: string, provider: ProviderId, sessionId: string): void {
+    this.refs.restore(ref, provider, sessionId);
+  }
+
   /** Told when a chat's reference goes (its connector requests and `pa_connected` list go with it). */
   onRelease?: (ref: string) => void;
 

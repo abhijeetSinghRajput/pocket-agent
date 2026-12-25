@@ -166,7 +166,7 @@ export async function launchOutside(ctx: LifecycleContext, args: string[]): Prom
 
 /** What `__restart-helper` does: stop the agent, start it again (no supervisor on this PC). */
 export async function restartHelper(ctx: LifecycleContext): Promise<void> {
-  await stopRunning(ctx.home).catch(() => false);
+  await stopRunning(ctx.home, 20_000, true).catch(() => false);
   const child = spawnBackground(ctx.home, ctx.cliPath, ctx.nodePath);
   await writePidFile(ctx.home, child);
 }

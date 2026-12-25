@@ -24,7 +24,7 @@ export interface IngestHandlers {
   /** Live state for `pocket-agent status` / `connect` / `doctor`. */
   status?(): { connected: boolean; version: string; authProblem?: boolean };
   /** A clean shutdown asked for by `pocket-agent stop` / the supervisor (answered before it starts). */
-  shutdown?(): void;
+  shutdown?(opts: { keepChats: boolean }): void;
   /**
    * MCP integrations: one JSON-RPC message from the stdio bridge for an integration, on behalf
    * of an agent (null for notifications); and re-reading / listing them for the CLI.
@@ -171,8 +171,10 @@ export class IngestServer {
         return send(204);
       }
       if (req.method === 'POST' && url.pathname === '/shutdown' && this.handlers.shutdown) {
+        const body = await readJson(req).catch(() => ({}) as Record<string, unknown>);
         send(202, { stopping: true });
-        setImmediate(() => this.handlers.shutdown!());
+        const keepChats = body['keepChats'] === true;
+        setImmediate(() => this.handlers.shutdown!({ keepChats }));
         return;
       }
       if (req.method === 'GET' && url.pathname === '/status') {

@@ -5,6 +5,7 @@ import {
   type TurnEffort,
   type TurnMode,
 } from '@pocket-agent/protocol';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { filesNote, type LocalFile } from '../../attachments.js';
@@ -130,15 +131,38 @@ interface Thread {
   reloadMcp?: boolean;
 }
 
+/** What a Codex chat needs to be picked up again by the next runtime (session hosts, Phase 4a). */
+interface SavedThread {
+  id: string;
+  projectPath: string;
+  model?: string;
+  effort?: TurnEffort;
+  mode?: TurnMode;
+  turnId: string | null;
+  commandId?: string;
+  mcp?: ChatServers | null;
+}
+
+/** A transport to an app-server that may have outlived an earlier runtime (a session host). */
+type MaybeHosted = Transport & { fresh?: boolean; detach?: () => void; resume?: () => void };
+
 export class CodexSessions implements ManagedRuntime {
   private readonly threads = new Map<string, Thread>();
   private client: Promise<AppServerClient> | null = null;
+  private transport: MaybeHosted | null = null;
+  /** Letting go of a session host (a restart): its chats go on without this runtime. */
+  private detaching = false;
+  /** Taking chats over: replayed lines wait until the chats are back (see reattach). */
+  private reattaching = false;
+  /** Where the chats' state is kept for the next runtime (only with a session host). */
+  stateFile: string | null = null;
+  private readonly projectPaths = new Map<string, string>();
   /** This PC's MCP integrations, given to each thread as stdio bridges (per-thread config). */
   integrations: AgentIntegrations | null = null;
 
   constructor(
     private readonly registry: SessionRegistry,
-    private readonly connect: () => Transport,
+    private readonly connect: () => MaybeHosted | Promise<MaybeHosted>,
     private readonly version: string,
     private readonly log: (level: 'info' | 'warn' | 'error', msg: string) => void = () => undefined,
     private readonly ack: CommandAck = () => undefined,
@@ -234,6 +258,7 @@ export class CodexSessions implements ManagedRuntime {
       started = await client.request('thread/start', { cwd: projectPath, ...settings });
     }
     const id = started.thread.id;
+    this.projectPaths.set(id, projectPath);
     if (mcp) this.integrations?.bind(mcp.ref, id);
     const t: Thread = {
       id,
@@ -329,6 +354,107 @@ export class CodexSessions implements ManagedRuntime {
     return true;
   }
 
+  /** Saves the chats for the next runtime (with a session host only). */
+  private save(): void {
+    if (!this.stateFile || this.detaching) return;
+    const saved: SavedThread[] = [...this.threads.values()].map((t) => ({
+      id: t.id,
+      projectPath: this.projectPaths.get(t.id) ?? '',
+      ...(t.model ? { model: t.model } : {}),
+      ...(t.effort ? { effort: t.effort } : {}),
+      ...(t.mode ? { mode: t.mode } : {}),
+      turnId: t.turnId,
+      ...(t.current?.commandId ? { commandId: t.current.commandId } : {}),
+      ...(t.mcp ? { mcp: t.mcp } : {}),
+    }));
+    try {
+      mkdirSync(path.dirname(this.stateFile), { recursive: true });
+      writeFileSync(`${this.stateFile}.tmp`, JSON.stringify(saved));
+      renameSync(`${this.stateFile}.tmp`, this.stateFile);
+    } catch (err) {
+      this.log('warn', `could not save the Codex chats: ${(err as Error).message}`);
+    }
+  }
+
+  /**
+   * After a runtime restart: if the app-server (in its session host) outlived the last runtime,
+   * its chats are taken over as they are, running turns included. Returns the chats picked up and
+   * the commands still running in them (not to be reported interrupted).
+   */
+  async reattach(): Promise<{ chats: string[]; running: string[] }> {
+    const none = { chats: [], running: [] };
+    if (!this.stateFile) return none;
+    let saved: SavedThread[];
+    try {
+      saved = JSON.parse(readFileSync(this.stateFile, 'utf8')) as SavedThread[];
+    } catch {
+      return none;
+    }
+    if (!saved.length) return none;
+    this.reattaching = true;
+    try {
+      await this.ensureClient();
+    } finally {
+      this.reattaching = false;
+    }
+    if (this.transport?.fresh !== false) {
+      // A new app-server: the old chats ended with the old one (reported interrupted by the caller).
+      this.transport?.resume?.();
+      this.save();
+      return none;
+    }
+    const running: string[] = [];
+    for (const s of saved) {
+      const t: Thread = {
+        id: s.id,
+        mcp: s.mcp ?? null,
+        inbox: [],
+        current: s.commandId ? { text: '', commandId: s.commandId } : null,
+        turnId: s.turnId,
+        starting: false,
+        interrupted: false,
+        closed: false,
+        files: new Map(),
+        waiting: new Set(),
+        ...(s.model ? { model: s.model } : {}),
+        ...(s.effort ? { effort: s.effort } : {}),
+        ...(s.mode ? { mode: s.mode } : {}),
+      };
+      this.threads.set(s.id, t);
+      this.projectPaths.set(s.id, s.projectPath);
+      if (s.mcp) this.integrations?.restore(s.mcp.ref, 'codex', s.id);
+      if (s.turnId && s.commandId) running.push(s.commandId);
+      this.registry.announce(
+        {
+          externalSessionId: s.id,
+          provider: 'codex',
+          mode: 'managed',
+          projectPath: s.projectPath,
+          status: s.turnId ? 'Running' : 'WaitingForInput',
+          capabilities: this.capabilities(),
+          metadata: { entrypoint: 'pocket-agent', ...(s.model ? { model: s.model } : {}) },
+        },
+        'managed',
+      );
+    }
+    // Now what happened while no runtime was there: turns that ended, replies, approvals asked.
+    this.transport?.resume?.();
+    this.log(
+      'info',
+      `picked up ${saved.length} Codex chat(s) that kept running (${running.length} turn(s) in progress)`,
+    );
+    return { chats: saved.map((s) => s.id), running };
+  }
+
+  /** The runtime is restarting: chats keep running in the session host (if there is one). */
+  detachAll(): boolean {
+    if (!this.transport?.detach || !this.stateFile) return false;
+    this.save();
+    this.detaching = true;
+    this.transport.detach();
+    return true;
+  }
+
   async stopAll(): Promise<void> {
     for (const id of [...this.threads.keys()]) await this.stop(id);
     const client = await this.client?.catch(() => null);
@@ -351,14 +477,18 @@ export class CodexSessions implements ManagedRuntime {
 
   private ensureClient(): Promise<AppServerClient> {
     this.client ??= (async () => {
+      const transport = await this.connect();
+      this.transport = transport;
       const client = new AppServerClient(
-        this.connect(),
+        transport,
         {
           notification: (method, params) => this.onNotification(method, params),
           request: (method, params) => this.onRequest(method, params),
           closed: (reason) => {
-            this.log('warn', `codex app-server ${reason}`);
             this.client = null;
+            this.transport = null;
+            if (this.detaching) return; // the host keeps the chats for the next runtime
+            this.log('warn', `codex app-server ${reason}`);
             for (const t of [...this.threads.values()]) this.close(t, 'error');
           },
         },
@@ -366,6 +496,7 @@ export class CodexSessions implements ManagedRuntime {
       );
       try {
         await client.initialize(this.version);
+        if (!this.reattaching) transport.resume?.();
       } catch (err) {
         client.close();
         this.client = null;
@@ -411,6 +542,7 @@ export class CodexSessions implements ManagedRuntime {
             : {}),
         });
         t.turnId ??= res.turn.id;
+        this.save();
       } catch (err) {
         this.registry.event(t.id, 'agent.error', { message: truncate((err as Error).message) });
         this.registry.setStatus(t.id, 'Failed');
@@ -432,6 +564,7 @@ export class CodexSessions implements ManagedRuntime {
     if (t.current?.commandId) this.ack(t.current.commandId, outcome, error ? { error } : {});
     t.current = null;
     t.turnId = null;
+    this.save();
     void this.pump(t);
   }
 
@@ -445,6 +578,8 @@ export class CodexSessions implements ManagedRuntime {
       if (item.commandId) this.ack(item.commandId, 'Failed', { error: `session_${reason}` });
     t.inbox = [];
     this.threads.delete(t.id);
+    this.projectPaths.delete(t.id);
+    this.save();
     this.registry.end(t.id, reason);
   }
 

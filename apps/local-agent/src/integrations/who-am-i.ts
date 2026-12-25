@@ -20,14 +20,21 @@ export interface WhoAmI {
 const RECIPES: Record<string, WhoAmI> = {
   vercel: {
     tool: 'get_auth_user',
-    display: [['user', 'email'], ['user', 'username']],
+    display: [
+      ['user', 'email'],
+      ['user', 'username'],
+    ],
     email: ['user', 'email'],
     name: ['user', 'name'],
     avatar: ['user', 'avatar'],
   },
   notion: {
     tool: 'notion-get-self',
-    display: [['user', 'email'], ['user', 'name'], ['workspace', 'name']],
+    display: [
+      ['user', 'email'],
+      ['user', 'name'],
+      ['workspace', 'name'],
+    ],
     email: ['user', 'email'],
     name: ['user', 'name'],
   },

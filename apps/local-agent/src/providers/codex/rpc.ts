@@ -17,6 +17,8 @@ export interface Transport {
   /** Called once when the other side is gone (exited, crashed). */
   onClose(listener: (reason: string) => void): void;
   close(): void;
+  /** The agent process, when this transport started one. */
+  readonly pid?: number;
 }
 
 type Json = Record<string, unknown>;
@@ -185,6 +187,13 @@ export const codexCommand = () => findCodex() ?? 'codex';
  * a shell can run; the arguments are fixed, so nothing from outside reaches that shell (the path is
  * quoted, for folders with spaces).
  */
+/** How the app-server is started (by a session host, or here). */
+export function appServerSpec(): { command: string; args: string[]; shell: boolean } {
+  const win = process.platform === 'win32';
+  const command = codexCommand();
+  return { command: win && /\s/.test(command) ? `"${command}"` : command, args: ['app-server'], shell: win };
+}
+
 export function spawnAppServer(): Transport {
   const win = process.platform === 'win32';
   const command = codexCommand();

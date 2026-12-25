@@ -91,13 +91,18 @@ export function spawnBackground(
  * cleanly first (its local endpoint; on Windows a signal can only kill it outright), then forces
  * it and everything it started. Throws if it is still there.
  */
-export async function stopRunning(home: string, timeoutMs = 20_000): Promise<boolean> {
+export async function stopRunning(
+  home: string,
+  timeoutMs = 20_000,
+  /** A restart or update: chats in session hosts keep running for the next agent. */
+  keepChats = false,
+): Promise<boolean> {
   const pid = await runningPid(home);
   if (!pid) {
     await rm(pidFile(home), { force: true }).catch(() => undefined);
     return false;
   }
-  const asked = await callLocalAgent(home, 'POST', '/shutdown')
+  const asked = await callLocalAgent(home, 'POST', '/shutdown', { keepChats })
     .then((r) => r.status >= 200 && r.status < 300)
     .catch(() => false);
   if (!asked) {

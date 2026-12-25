@@ -73,7 +73,9 @@ import {
   AntigravityWatcher,
   listAntigravitySessions,
 } from './providers/antigravity/watch.js';
-import { findCodex, spawnAppServer, type Transport } from './providers/codex/rpc.js';
+import { appServerSpec, findCodex, spawnAppServer, type Transport } from './providers/codex/rpc.js';
+import { connectHost, type HostLauncher } from './session-host/client.js';
+import type { HostSpec } from './session-host/protocol.js';
 import { CodexSessions } from './providers/codex/sessions.js';
 import { readUsage } from './providers/claude-code/usage.js';
 import { readClaudeAccount } from './providers/claude-code/account.js';
@@ -125,9 +127,14 @@ export interface ServiceOptions {
   /** Runs an agent's installer (tests pass a fake). */
   installer?: (provider: ProviderId) => Promise<InstallResult>;
   /** `pocket-agent stop` / the supervisor asked for a clean shutdown (the CLI stops and exits). */
-  onShutdownRequest?: () => void;
+  onShutdownRequest?: (opts: { keepChats: boolean }) => void;
   /** Reads the device secret again (after the server rejected the one in memory). */
   reloadSecret?: () => Promise<string | null>;
+  /**
+   * Session hosts (Phase 4a): Codex's app-server runs in a host process outside the runtime, so
+   * its chats keep running across runtime restarts. Absent: the app-server is a child, as before.
+   */
+  sessionHosts?: { launch: HostLauncher; codexSpec?: HostSpec } | null;
 }
 
 /** Ack statuses after which a command no longer runs. */
@@ -272,15 +279,26 @@ export class AgentService {
       enabled: () => this.policy.remoteApproval,
     });
     this.managed.filesRoot = path.join(opts.home, 'attachments');
+    const hosted = opts.sessionHosts && !opts.codex ? opts.sessionHosts : null;
     this.codex = new CodexSessions(
       this.registry,
-      opts.codex ?? spawnAppServer,
+      hosted
+        ? () =>
+            connectHost({
+              home: opts.home,
+              name: 'codex',
+              spec: hosted.codexSpec ?? appServerSpec(),
+              version: opts.agentVersion,
+              launch: hosted.launch,
+            }).then((c) => Object.assign(c.transport, { fresh: c.fresh }))
+        : (opts.codex ?? spawnAppServer),
       opts.agentVersion,
       opts.log,
       ack,
       Date.now,
       { broker: this.approvals, enabled: () => this.policy.remoteApproval },
     );
+    if (hosted) this.codex.stateFile = path.join(opts.home, 'codex-chats.json');
     this.antigravity = new AntigravitySessions(
       this.registry,
       opts.acp ?? spawnAcp,
@@ -617,7 +635,7 @@ export class AgentService {
         version: opts.agentVersion,
         authProblem: this.link.authProblem,
       }),
-      shutdown: () => opts.onShutdownRequest?.(),
+      shutdown: (o) => opts.onShutdownRequest?.(o),
       mcp: (id, agent, message, signal, sessionRef) =>
         this.integrations.handleBridge(id, agent, message, signal, sessionRef),
       terminalBridge: (agent, message, ref) => terminals.message(agent, ref, message),
@@ -855,9 +873,14 @@ export class AgentService {
    * Turns the last run was executing when it went away (crash, restart, update): reported failed
    * as interrupted, with a note in the chat. Never run again: what they did is uncertain.
    */
-  private reportInterrupted(): void {
+  private reportInterrupted(stillRunning: ReadonlySet<string> = new Set()): void {
     for (const left of this.executing.takeLeftovers()) {
       this.leftoverIds.add(left.commandId);
+      if (stillRunning.has(left.commandId)) {
+        // Its chat outlived the restart (session host): it finishes and reports itself.
+        this.executing.start(left.commandId, left.sessionId);
+        continue;
+      }
       this.enqueue(
         createEvent('command.ack', {
           commandId: left.commandId,
@@ -1115,8 +1138,13 @@ export class AgentService {
     this.sessionsTimer = setInterval(() => {
       if (this.link.isOpen) this.link.send(this.registry.snapshot());
     }, 5 * 60_000);
+    // Chats whose agent outlived the last runtime (session hosts) are taken over first.
+    const kept = await this.codex.reattach().catch((err: Error) => {
+      this.opts.log('warn', `could not pick up the Codex chats: ${err.message}`);
+      return { chats: [] as string[], running: [] as string[] };
+    });
     this.restoreChats();
-    this.reportInterrupted();
+    this.reportInterrupted(new Set(kept.running));
     this.link.start();
     if (this.opts.loadModels !== false) {
       void this.loadModels().then(() => this.loadUsage());
@@ -1187,8 +1215,10 @@ export class AgentService {
     }
   }
 
-  async stop(): Promise<void> {
+  /** `keepChats`: a restart or update: chats in session hosts keep running for the next runtime. */
+  async stop(opts: { keepChats?: boolean } = {}): Promise<void> {
     this.stopping = true;
+    const codexKept = opts.keepChats ? this.codex.detachAll() : false;
     this.shells.dispose();
     this.deviceSignIns.cancelAll();
     if (this.snapshotTimer) clearTimeout(this.snapshotTimer);
@@ -1208,7 +1238,7 @@ export class AgentService {
     this.approvals.cancelAll();
     this.wake.stopAll();
     await this.managed.stopAll();
-    await this.codex.stopAll().catch(() => undefined);
+    if (!codexKept) await this.codex.stopAll().catch(() => undefined);
     await this.antigravity.stopAll().catch(() => undefined);
     await this.opencode.stopAll().catch(() => undefined);
     await this.copilot.stopAll().catch(() => undefined);

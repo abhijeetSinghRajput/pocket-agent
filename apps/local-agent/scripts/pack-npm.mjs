@@ -33,6 +33,8 @@ await build({
     'mcp-bridge': path.join(root, 'src/mcp-bridge.ts'),
     // The supervisor (Node built-ins only): copied out of the package, so updates never remove it.
     supervisor: path.join(root, 'src/supervisor-main.ts'),
+    // Session hosts (Phase 4a): keep an agent process running across runtime restarts.
+    'session-host': path.join(root, 'src/session-host/host-main.ts'),
   },
   outdir: path.join(out, 'dist'),
   bundle: true,

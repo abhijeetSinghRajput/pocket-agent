@@ -175,7 +175,8 @@ export function oneProcessPerSession(found: DiscoveredSession[]): DiscoveredSess
   const best = new Map<string, DiscoveredSession>();
   for (const d of found) {
     const cur = best.get(d.sessionId);
-    if (!cur || (!cur.name && d.name) || (!!cur.name === !!d.name && d.pid < cur.pid)) best.set(d.sessionId, d);
+    if (!cur || (!cur.name && d.name) || (!!cur.name === !!d.name && d.pid < cur.pid))
+      best.set(d.sessionId, d);
   }
   return [...best.values()];
 }

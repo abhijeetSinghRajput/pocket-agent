@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { PROTOCOL_VERSION } from '@pocket-agent/protocol';
 import { Command } from 'commander';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { readFile, rename, rm, stat } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
@@ -28,6 +28,7 @@ import {
 } from './background.js';
 import { pauseStarts, resumeStarts, setDesiredRunning, setDesiredStopped } from './desired-state.js';
 import { InstanceLock, queryLock } from './instance-lock.js';
+import { outsideLauncher, stopHosts } from './session-host/client.js';
 import { insidePocketAgent, restartAgent, restartHelper, startAgent, stopAgent } from './lifecycle.js';
 import {
   installSupervision,
@@ -118,6 +119,30 @@ async function requirePaired(home: string) {
   const secret = await createSecretStore(home).load();
   if (!secret) fail(`This PC's credentials are missing. ${CONNECT_HINT}`);
   return { config, secret };
+}
+
+/** The session host's code: the published package ships it bundled; a dev build runs it in place. */
+function sessionHostScript(): string {
+  const dist = path.dirname(CLI_PATH);
+  const bundle = path.join(dist, 'session-host.js');
+  return existsSync(bundle) ? bundle : path.join(dist, 'session-host', 'host-main.js');
+}
+
+/**
+ * Session hosts (Phase 4a) are off unless turned on: POCKET_AGENT_SESSION_HOSTS=1|0, else
+ * features.json {"sessionHosts": true} in the state folder (`pocket-agent session-hosts on|off`).
+ */
+function sessionHostsOn(home: string): boolean {
+  const env = process.env['POCKET_AGENT_SESSION_HOSTS'];
+  if (env === '1' || env === '0') return env === '1';
+  try {
+    return (
+      (JSON.parse(readFileSync(path.join(home, 'features.json'), 'utf8')) as { sessionHosts?: boolean })
+        .sessionHosts === true
+    );
+  } catch {
+    return false;
+  }
 }
 
 const setupContext = (): SetupContext => ({
@@ -506,6 +531,10 @@ async function disconnectThisPc(reason: 'disconnect' | 'uninstall' = 'disconnect
     });
   }
   await step('Background service', async () => ((await stopRunning(home)) ? 'stopped' : 'was not running'));
+  await step('Chats kept running', async () => {
+    const n = await stopHosts(home);
+    return n ? `${n} session host(s) stopped` : 'none';
+  });
   await step('Claude Code link', async () =>
     (await uninstallHooks(defaultSettingsPath())).removed ? 'removed' : 'was not set up',
   );
@@ -612,7 +641,8 @@ async function safeUpdate(
   let installed: string;
   try {
     try {
-      await stopRunning(home);
+      // Chats in session hosts keep running through the update.
+      await stopRunning(home, 20_000, true);
     } catch (e) {
       resumeStarts(home);
       await startAgent(ctx).catch(() => undefined);
@@ -1172,14 +1202,14 @@ export function buildCli(): Command {
       // Load the SDK only when the agent actually runs.
       const { query } = await import('@anthropic-ai/claude-agent-sdk');
       let stopping = false;
-      const shutdown = () => {
+      const shutdown = (o: { keepChats?: boolean } = {}) => {
         if (stopping) return;
         stopping = true;
-        log('info', 'Stopping…');
+        log('info', o.keepChats ? 'Restarting (chats in session hosts keep running)…' : 'Stopping…');
         // A stop that hangs must not keep a dead agent around.
         setTimeout(() => process.exit(0), 20_000).unref();
         void service
-          .stop()
+          .stop(o)
           .catch(() => undefined)
           .finally(() => {
             instance.release();
@@ -1197,6 +1227,9 @@ export function buildCli(): Command {
         log,
         mcpBridge: bridgeLauncher(path.dirname(CLI_PATH)),
         onShutdownRequest: shutdown,
+        sessionHosts: sessionHostsOn(home)
+          ? { launch: outsideLauncher(process.execPath, sessionHostScript(), home) }
+          : null,
         reloadSecret: () => createSecretStore(home).load(),
       });
       const link = service.link;
@@ -1240,8 +1273,8 @@ export function buildCli(): Command {
         instance.release();
         process.exit(3);
       });
-      process.on('SIGINT', shutdown);
-      process.on('SIGTERM', shutdown);
+      process.on('SIGINT', () => shutdown());
+      process.on('SIGTERM', () => shutdown());
       log('info', `Pocket Agent Local Agent ${version} starting${supervised ? ' (supervised)' : ''}`);
       try {
         await service.start();
@@ -1311,6 +1344,26 @@ export function buildCli(): Command {
         await new Promise((r) => setTimeout(r, 500));
       }
       fail(`Restart requested (${via}) but no new agent started within a minute. Log: ${logFile(home)}`);
+    });
+
+  program
+    .command('session-hosts', { hidden: true })
+    .description('Experimental: keep Codex chats running across Pocket Agent restarts (on|off|status)')
+    .argument('<state>', 'on, off or status')
+    .action(async (state: string) => {
+      const home = agentHome();
+      const file = path.join(home, 'features.json');
+      let current: Record<string, unknown> = {};
+      try {
+        current = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+      } catch {
+        /* none yet */
+      }
+      if (state === 'status')
+        return void console.log(`Session hosts: ${sessionHostsOn(home) ? 'on' : 'off'}`);
+      if (state !== 'on' && state !== 'off') fail('Use: pocket-agent session-hosts on|off|status');
+      writeFileSync(file, JSON.stringify({ ...current, sessionHosts: state === 'on' }, null, 2));
+      console.log(`Session hosts ${state}. Takes effect at the next restart: pocket-agent restart`);
     });
 
   program.command('__restart-helper', { hidden: true }).action(async () => {

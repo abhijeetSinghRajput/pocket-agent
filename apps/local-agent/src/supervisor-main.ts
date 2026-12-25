@@ -94,7 +94,8 @@ async function main(): Promise<void> {
       return pid;
     },
     requestShutdown: () =>
-      callLocalAgent(home, 'POST', '/shutdown')
+      // A restart: chats in session hosts keep running for the new agent.
+      callLocalAgent(home, 'POST', '/shutdown', { keepChats: true })
         .then((r) => r.status >= 200 && r.status < 300)
         .catch(() => false),
     killTree: (pid) => killTree(pid),

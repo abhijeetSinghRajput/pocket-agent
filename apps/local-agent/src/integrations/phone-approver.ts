@@ -34,6 +34,11 @@ export class SessionRefs {
     if (r) r.sessionId = sessionId;
   }
 
+  /** A reference made by an earlier runtime, for a chat that is still running. */
+  restore(ref: string, provider: ProviderId, sessionId: string): void {
+    this.refs.set(ref, { provider, sessionId });
+  }
+
   release(ref: string): void {
     this.refs.delete(ref);
   }

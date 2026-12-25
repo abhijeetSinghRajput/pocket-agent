@@ -26,6 +26,12 @@ describe('who signed in, asked of the server itself', () => {
     expect(parseWhoAmI(whoAmIFor('vercel')!, { ...text({ user: {} }), isError: true })).toBeNull();
     expect(parseWhoAmI(whoAmIFor('vercel')!, text('not json'))).toBeNull();
     expect(whoAmIFor('remote:vercel')?.tool).toBe('get_auth_user');
+    // A server added by address stores `remote:<host>` as its provider (this PC's Vercel, Netlify, Neon, Supabase).
+    expect(whoAmIFor('remote:mcp.vercel.com')?.tool).toBe('get_auth_user');
+    expect(whoAmIFor('remote:mcp.netlify.com')?.tool).toBe('netlify-user-services-reader');
+    expect(whoAmIFor('remote:mcp.neon.tech')?.tool).toBe('list_organizations');
+    expect(whoAmIFor('remote:mcp.supabase.com')?.tool).toBe('list_organizations');
+    expect(whoAmIFor('remote:mcp.firecrawl.dev')).toBeNull();
     expect(whoAmIFor('firecrawl')).toBeNull();
     expect(whoAmIFor(null)).toBeNull();
   });

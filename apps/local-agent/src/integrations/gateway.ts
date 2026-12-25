@@ -502,8 +502,9 @@ export class McpGateway {
         const e = await accounts.identityOf(c);
         if (e) this.identities.set(c.id, { display: e.display, kind: e.kind, verified: e.subjectKey !== null, ...e.profile });
         this.onChanged?.();
-      } catch {
+      } catch (err) {
         // Not signed in yet, or the server is away: asked again later.
+        this.opts.log?.('info', `${c.id}: who signed in not known yet: ${(err as Error).message}`);
       }
     }
   }

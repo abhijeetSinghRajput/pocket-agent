@@ -309,9 +309,9 @@ export type ConvertToConnectorAction = z.infer<typeof ConvertToConnectorAction>;
 
 /**
  * Registry templates the app can add (a first or another account) on a PC. Calendar: PCs from 3.6.0; Search Console:
- * from 3.8.0 (the server checks the PC before sending).
+ * from 3.8.0; Firebase Firestore: from 3.15.9 (the server checks the PC before sending).
  */
-export const ACCOUNT_TEMPLATES = ['gmail', 'github', 'google_calendar', 'google_search_console'] as const;
+export const ACCOUNT_TEMPLATES = ['gmail', 'github', 'google_calendar', 'google_search_console', 'firebase_firestore'] as const;
 export type AccountTemplate = (typeof ACCOUNT_TEMPLATES)[number];
 
 /** What the app asks a PC to do (plan §4). `requestId` is the app's idempotency key. */

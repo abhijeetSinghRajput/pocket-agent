@@ -23,6 +23,10 @@ if (-not $v -and (Test-Path $prev)) {
   Log 'installed version does not run: putting the previous install back'
   if (Test-Path $pkg) { Remove-Item -Recurse -Force $pkg }
   Rename-Item $prev (Split-Path $pkg -Leaf)
+  foreach ($n in @('pocket-agent', 'pocket-agent.cmd', 'pocket-agent.ps1')) {
+    $f = Join-Path $Prefix $n
+    if (Test-Path "$f.previous") { if (Test-Path $f) { Remove-Item -Force $f }; Move-Item -Force "$f.previous" $f }
+  }
 }
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $conhost = Join-Path $env:SystemRoot 'System32\conhost.exe'

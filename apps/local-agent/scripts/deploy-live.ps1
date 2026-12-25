@@ -41,6 +41,15 @@ $prev = "$pkg.previous"
 $cli = Join-Path $pkg 'dist\cli.js'
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $recover = Join-Path $PSScriptRoot 'recover-live.ps1'
+# npm's command shims for the package: moved aside with it (npm refuses to replace shims whose
+# package is gone: EEXIST, 25 Dec 2026), put back with it.
+$shims = @('pocket-agent', 'pocket-agent.cmd', 'pocket-agent.ps1') | ForEach-Object { Join-Path $Prefix $_ }
+function ShimsAside { foreach ($f in $shims) { if (Test-Path $f) { Move-Item -Force $f "$f.previous" -ErrorAction Stop } } }
+function ShimsBack {
+  foreach ($f in $shims) {
+    if (Test-Path "$f.previous") { if (Test-Path $f) { Remove-Item -Force $f }; Move-Item -Force "$f.previous" $f -ErrorAction Stop }
+  }
+}
 
 function AgentPids {
   Get-CimInstance Win32_Process -Filter "Name='node.exe'" |
@@ -68,6 +77,7 @@ function Restore($why) {
   if (Test-Path $prev) {
     Step 'remove the new install' { if (Test-Path $pkg) { Remove-Item -Recurse -Force $pkg -ErrorAction Stop } }
     Step 'put the previous install back' { Rename-Item $prev (Split-Path $pkg -Leaf) -ErrorAction Stop }
+    Step 'put its command shims back' { ShimsBack }
   }
   if ($script:oldRun) { Step 'restore the sign-in entry' { Set-ItemProperty -Path $runKey -Name $RunName -Value $script:oldRun -ErrorAction Stop } }
   Step 'start the previous version' { Start-Process -FilePath $node -ArgumentList "`"$cli`" start --background" -WindowStyle Hidden -ErrorAction Stop }
@@ -104,10 +114,18 @@ try {
   Start-Sleep 3
   # 3. Set the live install aside, install the new one, check that it runs.
   if (Test-Path $prev) { Remove-Item -Recurse -Force $prev -ErrorAction Stop }
+  foreach ($f in $shims) { if (Test-Path "$f.previous") { Remove-Item -Force "$f.previous" } }
   Rename-Item $pkg (Split-Path $prev -Leaf) -ErrorAction Stop
+  ShimsAside
   Log 'live install moved aside'
-  & $node $npmCli install -g $Tgz --no-fund --no-audit --loglevel=error 2>&1 | ForEach-Object { Log "  npm: $_" }
-  $v = (& $node $cli --version 2>$null | Out-String).Trim()
+  # Twice at most: a virus scanner holding a fresh file can fail the first attempt.
+  for ($i = 1; $i -le 2; $i++) {
+    & $node $npmCli install -g $Tgz --no-fund --no-audit --loglevel=error 2>&1 | ForEach-Object { Log "  npm: $_" }
+    $v = (& $node $cli --version 2>$null | Out-String).Trim()
+    if ($v -eq $Expect) { break }
+    Log "  install attempt $i gave '$v'"
+    Start-Sleep 5
+  }
   if ($v -ne $Expect) { throw "new version answered '$v'" }
   Log "installed $v"
   # 4. Supervision (replaces the Run entry), start, wait online.

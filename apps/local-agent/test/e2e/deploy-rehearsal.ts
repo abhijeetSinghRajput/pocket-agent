@@ -6,7 +6,7 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -119,6 +119,11 @@ async function oldSetup(): Promise<Setup> {
   );
   const cli = path.join(prefix, 'node_modules', '@mrcodium', 'pocket-agent', 'dist', 'cli.js');
   check(i.code === 0 && existsSync(cli), `npm install 3.15.7 failed: ${i.out.slice(-400)}`);
+  // This PC's shims are in another format than this npm writes, and npm refuses to replace them
+  // once their package is gone (EEXIST: the first live deploy, 25 Dec 2026). Rehearse with them.
+  const liveBin = path.join(process.env['APPDATA']!, 'npm');
+  for (const n of ['pocket-agent', 'pocket-agent.cmd', 'pocket-agent.ps1'])
+    if (existsSync(path.join(liveBin, n))) await copyFile(path.join(liveBin, n), path.join(prefix, n));
   await writeFile(
     path.join(home, 'config.json'),
     JSON.stringify({

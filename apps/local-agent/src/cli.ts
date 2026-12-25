@@ -584,9 +584,28 @@ async function safeUpdate(
         resolve(e ? '' : String(out).trim()),
       ),
     );
+  // npm's command shims (Windows: <prefix>\pocket-agent[.cmd|.ps1]) move with the package: npm
+  // refuses to replace shims whose package is gone (EEXIST, seen on 25 Dec 2026).
+  const shims =
+    process.platform === 'win32'
+      ? ['pocket-agent', 'pocket-agent.cmd', 'pocket-agent.ps1'].map((n) =>
+          path.join(pkgDir, '..', '..', '..', n),
+        )
+      : [];
+  const shimsAside = async () => {
+    for (const f of shims) if (existsSync(f)) await rename(f, `${f}.previous`);
+  };
+  const shimsBack = async () => {
+    for (const f of shims) {
+      if (!existsSync(`${f}.previous`)) continue;
+      await rm(f, { force: true }).catch(() => undefined);
+      await rename(`${f}.previous`, f).catch(() => undefined);
+    }
+  };
   const restore = async () => {
     await rm(pkgDir, { recursive: true, force: true }).catch(() => undefined);
     await rename(backup, pkgDir);
+    await shimsBack();
     return installedVersion();
   };
   pauseStarts(home, 15 * 60_000);
@@ -603,8 +622,13 @@ async function safeUpdate(
       };
     }
     await rm(backup, { recursive: true, force: true }).catch(() => undefined);
+    for (const f of shims) await rm(`${f}.previous`, { force: true }).catch(() => undefined);
     try {
       await rename(pkgDir, backup);
+      await shimsAside().catch(async (e: Error) => {
+        await rename(backup, pkgDir);
+        throw e;
+      });
     } catch (e) {
       resumeStarts(home);
       await startAgent(ctx).catch(() => undefined);
@@ -613,8 +637,13 @@ async function safeUpdate(
         message: `Could not set the current version aside (${(e as Error).message}); nothing was changed.`,
       };
     }
-    const code = await npmGlobal(['install', '-g', spec, '--no-fund', '--no-audit', '--loglevel=error']);
-    installed = code === 0 ? await installedVersion() : '';
+    // Twice at most: a virus scanner holding a fresh file can fail the first attempt.
+    let code = 1;
+    installed = '';
+    for (let attempt = 0; attempt < 2 && (code !== 0 || !installed); attempt++) {
+      code = await npmGlobal(['install', '-g', spec, '--no-fund', '--no-audit', '--loglevel=error']);
+      installed = code === 0 ? await installedVersion() : '';
+    }
     if (code !== 0 || !installed || (target && installed !== target)) {
       const back = await restore();
       resumeStarts(home);

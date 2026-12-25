@@ -105,6 +105,9 @@ export class ClaudeDiscovery {
   }
 
   async scan(): Promise<void> {
+    // (One process per session, see oneProcessPerSession: a session with two processes, the editor's
+    // and a turn the PC runs for the phone, was re-announced twice every scan as their details
+    // differed, which the server read as a fresh status report each time.)
     const alive = this.opts.alive ?? pidAlive;
     const all = (await readSessionsDir(this.dir)).filter((d) => alive(d.pid));
     for (const pid of this.ourPids) if (!all.some((d) => d.pid === pid)) this.ourPids.delete(pid);
@@ -113,7 +116,7 @@ export class ClaudeDiscovery {
     const live = new Set(found.map((d) => d.sessionId));
     const candidates = new Set<string>();
 
-    for (const d of found) {
+    for (const d of oneProcessPerSession(found)) {
       const tracked = this.registry.get(d.sessionId);
       // A process seen once may be gone or renamed a moment later (Claude Code starting up, a short
       // helper): only a session still there on the next scan becomes a chat.
@@ -162,4 +165,17 @@ export class ClaudeDiscovery {
       if (this.registry.get(sessionId)?.pid !== undefined) this.registry.end(sessionId, 'process_exited');
     }
   }
+}
+
+/**
+ * Several processes can carry one session id (the editor's, a sub-agent, a turn the PC runs for
+ * the phone). One stands for the session: the one with a name (the editor's), else the oldest.
+ */
+export function oneProcessPerSession(found: DiscoveredSession[]): DiscoveredSession[] {
+  const best = new Map<string, DiscoveredSession>();
+  for (const d of found) {
+    const cur = best.get(d.sessionId);
+    if (!cur || (!cur.name && d.name) || (!!cur.name === !!d.name && d.pid < cur.pid)) best.set(d.sessionId, d);
+  }
+  return [...best.values()];
 }

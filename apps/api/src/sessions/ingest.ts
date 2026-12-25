@@ -46,6 +46,9 @@ export function isSessionEvent(msg: AgentToBackend): msg is SessionEvent {
   return SESSION_SCOPED_EVENTS.has(msg.eventType) || msg.eventType === 'agent.sessions.snapshot';
 }
 
+/** A re-announce saying "waiting" within this long of a tool event is stale (the session works on). */
+export const STALE_ANNOUNCE_MS = 20_000;
+
 /** Status implied by an event, or null if it doesn't change status. */
 function impliedStatus(msg: SessionEvent, current: AgentStatus): AgentStatus | null {
   switch (msg.eventType) {
@@ -116,12 +119,26 @@ export async function ingestSessionEvent(
       const p = msg.payload;
       const existing = await tx.agentSession.findUnique({ where: key });
       before = existing?.status ?? null;
+      // A re-announce (the PC's process scan) says "waiting" while this session's tools are still
+      // reporting: the PC's coarse status is behind. It keeps working until a real turn end.
+      let status = p.status;
+      if (existing && !existing.endedAt && existing.status === 'Running' && p.status === 'WaitingForInput') {
+        const busy = await tx.agentEvent.findFirst({
+          where: {
+            sessionId: existing.id,
+            eventType: { in: ['agent.tool.started', 'agent.tool.completed', 'agent.tool.failed'] },
+            createdAt: { gt: new Date(now.getTime() - STALE_ANNOUNCE_MS) },
+          },
+          select: { id: true },
+        });
+        if (busy) status = 'Running';
+      }
       const fields = {
         provider: p.provider,
         mode: p.mode,
         projectName: p.projectName,
         projectPath: p.projectPath,
-        status: p.status,
+        status,
         capabilities: p.capabilities,
         metadata: p.metadata ?? undefined,
         lastActivityAt: now,

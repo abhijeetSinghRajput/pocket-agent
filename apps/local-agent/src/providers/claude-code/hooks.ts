@@ -213,6 +213,9 @@ export class ClaudeHookHandler {
         if (stopped) return stopped;
         const id = s(p['tool_use_id']);
         if (!id) break;
+        // A tool runs: the session is working, whatever an earlier Stop said (a turn that goes on
+        // after a sub-agent's stop, or a prompt typed in the editor the hook missed).
+        if (this.registry.get(sessionId)?.status !== 'Running') this.registry.setStatus(sessionId, 'Running');
         this.map(this.toolIds, sessionId).set(toolKey(toolName, p['tool_input']), id);
         this.registry.event(sessionId, 'agent.tool.started', {
           toolUseId: id,

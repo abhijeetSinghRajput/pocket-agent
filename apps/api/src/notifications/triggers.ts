@@ -226,6 +226,17 @@ export async function notifyFromEvents(ctx: NotifyServices, events: BackendToWeb
           },
         });
         if (queued) continue;
+        // Said at most once a minute per chat: a status that flaps (a stale report between tool
+        // calls) must not page the phone every few seconds.
+        const saidJustNow = await ctx.prisma.notification.findFirst({
+          where: {
+            userId: s.device.userId,
+            dedupeKey: { startsWith: `done:${s.id}:` },
+            createdAt: { gt: new Date(ctx.now().getTime() - DONE_COOLDOWN_MS) },
+          },
+          select: { id: true },
+        });
+        if (saidJustNow) continue;
         await notify(ctx, {
           ...base,
           category: 'task_completed',
@@ -247,6 +258,9 @@ export async function notifyFromEvents(ctx: NotifyServices, events: BackendToWeb
     }
   }
 }
+
+/** "Done" is said at most once per chat in this long. */
+export const DONE_COOLDOWN_MS = 60_000;
 
 /** Offline for this long before we notify (a quick restart doesn't page anyone). */
 export const OFFLINE_NOTIFY_AFTER_MS = 2 * 60 * 1000;

@@ -230,4 +230,13 @@ describe('instructions to sessions the user started (Stop hook delivery)', () =>
         .sort(),
     ).toEqual(['a', 'b']);
   });
+
+  it('a tool starting marks the session as working again after a stale Stop', () => {
+    const { registry, handler } = setup();
+    const sid = fixtures[0]!['session_id'] as string;
+    for (const name of ['SessionStart', 'UserPromptSubmit', 'Stop']) handler.handle(byEvent(name));
+    expect(registry.get(sid)?.status).toBe('WaitingForInput');
+    handler.handle(byEvent('PreToolUse'));
+    expect(registry.get(sid)?.status).toBe('Running');
+  });
 });

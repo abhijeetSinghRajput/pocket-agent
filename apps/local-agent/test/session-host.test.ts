@@ -1,7 +1,7 @@
 // Phase 4a: Codex chats keep running across a Pocket Agent runtime restart (session hosts).
 // The real AgentService and a real host process, with a fake app-server and a fake backend.
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import net from 'node:net';
@@ -149,6 +149,16 @@ describe('session host relay', () => {
 
 // ── A whole restart, mid-turn ─────────────────────────────────────────────────────────────────
 
+/** What each fake app-server process counted (one file per process). */
+function fakeCounts(root: string): Array<{ turnStart: number; initialize: number }> {
+  return readdirSync(root)
+    .filter((n) => n.startsWith('counts.json.'))
+    .map(
+      (n) =>
+        JSON.parse(readFileSync(path.join(root, n), 'utf8')) as { turnStart: number; initialize: number },
+    );
+}
+
 type Frame = { eventType: string; eventId?: string; sessionId?: string; payload: Record<string, unknown> };
 
 async function fakeBackend() {
@@ -278,13 +288,7 @@ describe('Codex chats across a runtime restart (session host)', () => {
     });
     backend.send(start);
     await until(() => backend.acks(start.payload.commandId).includes('Executing'), 20_000, 'turn executing');
-    await until(
-      () =>
-        existsSync(counts) &&
-        (JSON.parse(readFileSync(counts, 'utf8')) as { turnStart: number }).turnStart === 1,
-      10_000,
-      'turn started',
-    );
+    await until(() => fakeCounts(root).some((c) => c.turnStart === 1), 10_000, 'turn started');
     const hostPid = readHostInfo(home, 'codex')!.pid;
 
     // Restart (an update, `pocket-agent restart`): this runtime goes, the host and its turn stay.
@@ -303,9 +307,10 @@ describe('Codex chats across a runtime restart (session host)', () => {
     expect(acks.filter((a) => a === 'Completed')).toHaveLength(1);
     expect(acks.some((a) => a.includes('interrupted'))).toBe(false);
     expect(readHostInfo(home, 'codex')!.pid).toBe(hostPid); // the same host and agent process
-    const c = JSON.parse(readFileSync(counts, 'utf8')) as { turnStart: number; initialize: number };
-    expect(c.turnStart).toBe(1); // never re-run
-    expect(c.initialize).toBe(1); // the second runtime's handshake was answered by the host
+    const all = fakeCounts(root);
+    expect(all.reduce((n, c) => n + c.turnStart, 0)).toBe(1); // never re-run
+    // The host's app-server was initialized once: the second runtime's handshake was answered by the host.
+    expect(all.find((c) => c.turnStart === 1)?.initialize).toBe(1);
     // The reply written while the runtime was away reached the phone.
     expect(
       backend.frames.some(

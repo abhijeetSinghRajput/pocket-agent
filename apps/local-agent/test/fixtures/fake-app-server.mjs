@@ -4,7 +4,8 @@ import { existsSync, writeFileSync } from 'node:fs';
 const release = process.env.FAKE_RELEASE;
 const countsFile = process.env.FAKE_COUNTS;
 const counts = { initialize: 0, turnStart: 0 };
-const save = () => countsFile && writeFileSync(countsFile, JSON.stringify(counts));
+// One file per process (the agent also starts short-lived app-servers of its own, to check Codex).
+const save = () => countsFile && writeFileSync(`${countsFile}.${process.pid}`, JSON.stringify(counts));
 const out = (m) => process.stdout.write(`${JSON.stringify(m)}\n`);
 let buf = '';
 let turnN = 0;

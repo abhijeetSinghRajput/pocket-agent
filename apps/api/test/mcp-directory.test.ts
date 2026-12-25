@@ -119,6 +119,14 @@ describe('the hand-picked list', () => {
       }
   });
 
+  it.each(['firebase', 'firestore'])('finds Firebase Firestore by %s', (term) => {
+    expect(curatedEntries(term)[0]).toMatchObject({
+      id: 'mcp:firebase',
+      icon: 'firebase',
+      remote: { url: 'https://firestore.googleapis.com/mcp' },
+    });
+  });
+
   it('without a search: "Most used first", the list’s own order', () => {
     expect(titles(curatedEntries('').slice(0, 3))).toEqual(['Notion', 'Atlassian', 'Supabase']);
     // GitHub is a verified connector (listed first, from the catalog): its copy on the list is left out.

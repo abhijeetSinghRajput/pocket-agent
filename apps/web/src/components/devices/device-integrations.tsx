@@ -8,9 +8,14 @@ import {
   integrationStatus,
   type IntegrationStatusView,
 } from '@pocket-agent/core';
-import { IntegrationsResponse, type DeviceDto, type IntegrationMirror } from '@pocket-agent/protocol';
+import {
+  ConnectorDirectoryResponse,
+  IntegrationsResponse,
+  type DeviceDto,
+  type IntegrationMirror,
+} from '@pocket-agent/protocol';
 import { ChevronDown, Plug } from 'lucide-react';
-import { useCallback, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useSmoothTheme } from '@/components/theme';
 import { apiBaseUrl, apiRequest } from '@/lib/api';
 import { useLiveRefresh } from '@/lib/live';
@@ -232,6 +237,100 @@ function List({ device }: { device: DeviceDto }) {
 }
 
 /** Collapsed by default; loads only when opened. */
+function McpSection({ deviceId }: { deviceId: string }) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <details className="mt-3 border-t pt-3" onToggle={(e) => setExpanded(e.currentTarget.open)}>
+      <summary className="cursor-pointer text-sm font-medium">Browse MCP</summary>
+      {expanded && <BrowseMcp deviceId={deviceId} />}
+    </details>
+  );
+}
+
+function BrowseMcp({ deviceId }: { deviceId: string }) {
+  const [search, setSearch] = useState('');
+  const [page, setPage] = useState<ConnectorDirectoryResponse>();
+  const [error, setError] = useState(false);
+  const [cursor, setCursor] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    setError(false);
+    setPage(undefined);
+    const timer = setTimeout(() => {
+      const params = new URLSearchParams({ deviceId, limit: '12' });
+      if (search.trim()) params.set('search', search.trim());
+      if (cursor) params.set('cursor', cursor);
+      void apiRequest('/connectors?' + params, ConnectorDirectoryResponse, { signal }).then(
+        (result) => {
+          if (!signal.aborted) setPage(result);
+        },
+        () => {
+          if (!signal.aborted) setError(true);
+        },
+      );
+    }, 300);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [deviceId, search, cursor]);
+
+  return (
+    <div className="space-y-3 pt-3 text-sm">
+      <input
+        type="search"
+        aria-label="Search MCP connectors"
+        placeholder="Search connectors"
+        maxLength={80}
+        className="w-full rounded-lg border bg-background px-3 py-2"
+        value={search}
+        onChange={(e) => {
+          setSearch(e.target.value);
+          setCursor('');
+        }}
+      />
+      <p className="text-xs text-muted-foreground">Open Browse MCP on your phone to connect a service.</p>
+      <div role="status">
+        {error
+          ? 'Could not load connectors.'
+          : !page
+            ? 'Searching?'
+            : !page.items.length
+              ? 'No connectors found.'
+              : null}
+      </div>
+      {page?.items.map((item) => (
+        <div key={item.id} className="flex items-start gap-3">
+          <ConnectorIcon
+            integration={{
+              ...(item.icon ? { registryIcon: item.icon } : {}),
+              ...(item.remote ? { url: item.remote.url } : {}),
+            }}
+          />
+          <div className="min-w-0">
+            <strong>{item.title}</strong>
+            <p className="text-xs text-muted-foreground">{item.description}</p>
+            {item.remote && <code className="break-all text-xs">{item.remote.url}</code>}
+          </div>
+        </div>
+      ))}
+      <div className="flex justify-between">
+        {cursor && (
+          <button type="button" onClick={() => setCursor('')}>
+            First page
+          </button>
+        )}
+        {page?.nextCursor && (
+          <button type="button" onClick={() => setCursor(page.nextCursor ?? '')}>
+            Next page
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function DeviceIntegrations({ device }: { device: DeviceDto }) {
   const [open, setOpen] = useState(false);
   return (
@@ -255,6 +354,7 @@ export function DeviceIntegrations({ device }: { device: DeviceDto }) {
       {open && (
         <div className="pt-3">
           <List device={device} />
+          <McpSection deviceId={device.id} />
         </div>
       )}
     </div>

@@ -100,6 +100,22 @@ function calendarDelta(): Record<string, unknown> {
     'query_search_analytics',
     'inspect_url',
   ];
+  // Firebase Firestore (Google's Firestore MCP server, signed in like Calendar): appended; no recorded input changes.
+  e.CONNECTORS.push(json(CONNECTORS.find((c) => c.id === 'firebase')));
+  e.PROVIDER_CAPABILITIES['firebase'] = json(PROVIDER_CAPABILITIES['firebase']);
+  e.PROVIDER_READ_TOOLS['firebase'] = [
+    'get_document',
+    'list_documents',
+    'list_collections',
+    'get_database',
+    'list_databases',
+    'get_index',
+    'list_indexes',
+    'get_backup',
+    'list_backups',
+    'get_backup_schedule',
+    'list_backup_schedules',
+  ];
   return e;
 }
 
@@ -144,6 +160,7 @@ describe('MCP registry: the lookups derived from it change only by Google Calend
       ...(baseline['CONNECTORS'] as { id: string }[]).map((c) => c.id),
       'google-calendar',
       'google-search-console',
+      'firebase',
     ]);
     for (const c of CONNECTORS) {
       expect(Object.keys(c).sort()).toEqual(['asset', 'hosts', 'icon', 'id', 'name', 'templates', 'website']);
@@ -168,6 +185,7 @@ describe('MCP registry: contents', () => {
       'deepwiki',
       'google-calendar',
       'google-search-console',
+      'firebase',
       'filesystem',
     ]);
     expect(connectorById('filesystem')?.kind).toBe('local');

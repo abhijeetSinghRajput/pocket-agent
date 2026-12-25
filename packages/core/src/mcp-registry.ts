@@ -512,6 +512,74 @@ export const CONNECTOR_DEFINITIONS: readonly ConnectorDefinition[] = [
     },
   },
   {
+    // Google's Firestore MCP server (docs.cloud.google.com/firestore/docs/reference/mcp): it takes a Google
+    // access token, not the usual MCP sign-in, so it is signed in with Pocket Agent's Google app like Calendar.
+    id: 'firebase',
+    catalog: {
+      template: 'firebase_firestore',
+      title: 'Firebase Firestore',
+      description: "Google's Firestore MCP server: query and manage Cloud Firestore documents in your Firebase projects.",
+      order: 17,
+      fromPhone: true,
+      since: 2,
+      flag: 'CATALOG_FIREBASE_FIRESTORE',
+      agentVersion: '3.15.9',
+    },
+    template: {
+      needs: 'google-sign-in',
+      cliDescription: "Google's Firestore MCP server. Connect with your Google account.",
+      transport: { type: 'http', url: 'https://firestore.googleapis.com/mcp' },
+      google: { scopes: ['https://www.googleapis.com/auth/datastore'] },
+      sensitive: [
+        'add_document',
+        'update_document',
+        'delete_document',
+        'create_database',
+        'update_database',
+        'delete_database',
+        'create_index',
+        'delete_index',
+        'delete_backup',
+        'create_backup_schedule',
+        'update_backup_schedule',
+        'delete_backup_schedule',
+      ],
+    },
+    release: 'active',
+    auth: [
+      {
+        kind: 'managed',
+        provider: 'google',
+        scopes: {
+          required: ['https://www.googleapis.com/auth/datastore'],
+          note: 'Pocket Agent can read and change the Firestore databases of your Firebase projects. Changes still ask you first.',
+        },
+      },
+      { kind: 'manual', unsupported: GOOGLE_TOKENS_ONLY },
+    ],
+    kind: 'service',
+    name: 'Firebase Firestore',
+    website: 'https://firebase.google.com',
+    brand: brand('firebase'),
+    match: { templates: ['firebase_firestore'], hosts: ['firestore.googleapis.com'] },
+    capabilities: oauthAccount('oidc'),
+    tools: {
+      read: [
+        'get_document',
+        'list_documents',
+        'list_collections',
+        'get_database',
+        'list_databases',
+        'get_index',
+        'list_indexes',
+        'get_backup',
+        'list_backups',
+        'get_backup_schedule',
+        'list_backup_schedules',
+      ],
+    },
+  },
+  {
     // Local folders, set up on the PC only (D7): granting disk access is the owner's decision there.
     id: 'filesystem',
     catalog: {

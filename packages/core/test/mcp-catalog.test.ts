@@ -105,6 +105,7 @@ describe('listing and template validation', () => {
       'gmail',
       'google-calendar',
       'google-search-console',
+      'firebase',
       'filesystem',
     ]);
   });

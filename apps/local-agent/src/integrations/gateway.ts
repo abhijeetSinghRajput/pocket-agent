@@ -18,6 +18,7 @@ import {
 import { buildPreview, emailPreviewGap, notionPreviewGap } from './preview.js';
 import { isPrivateWriteTool, privateWrite } from './private-writes.js';
 import { completeOf, providerFor, type Accounts } from './accounts.js';
+import { parseWhoAmI, whoAmIFor } from './who-am-i.js';
 import { GMAIL_MCP_URL } from './catalog.js';
 import {
   allowsAgent,
@@ -262,6 +263,9 @@ function privateWriteEligible(_config: IntegrationConfig, tool: Tool): boolean {
   return tool.annotations?.destructiveHint !== true;
 }
 
+/** A connection that couldn't say who signed in is asked again after this long. */
+const WHO_AM_I_RETRY_MS = 10 * 60_000;
+
 export class McpGateway {
   private readonly upstreams = new Map<string, Upstream>();
   private configs = new Map<string, IntegrationConfig>();
@@ -352,6 +356,8 @@ export class McpGateway {
       }
     }
     this.identities = identities;
+    // Connections whose server can say who signed in, but nothing has yet: asked once they are up.
+    setTimeout(() => void this.askWhoSignedIn(list), 2_000).unref?.();
     const next = new Map(list.map((c) => [c.id, c]));
     const saved = this.toolCache ? await this.toolCache.load() : null;
     for (const [id, up] of this.upstreams) {
@@ -467,6 +473,39 @@ export class McpGateway {
   /** The verified account of a connection as last loaded (display only). */
   identityInfo(id: string): IntegrationMirror['identity'] {
     return this.identities.get(id);
+  }
+
+  /** When each connection was last asked who signed in (not again within WHO_AM_I_RETRY_MS). */
+  private whoAmIAskedAt = new Map<string, number>();
+
+  /**
+   * For connections without a shown account (most OAuth MCP servers give no id token), asks the
+   * server's own "who am I" tool (who-am-i.ts) and keeps the answer as the connection's identity,
+   * so the app says which account it is, as it does for Gmail.
+   */
+  private async askWhoSignedIn(list: IntegrationConfig[]): Promise<void> {
+    const accounts = this.opts.accounts;
+    if (!accounts) return;
+    for (const c of list) {
+      if (!c.enabled || this.identities.get(c.id)?.display) continue;
+      const recipe = whoAmIFor(providerFor(c));
+      const up = this.upstreams.get(c.id);
+      if (!recipe || !up) continue;
+      const last = this.whoAmIAskedAt.get(c.id) ?? 0;
+      if (Date.now() - last < WHO_AM_I_RETRY_MS) continue;
+      this.whoAmIAskedAt.set(c.id, Date.now());
+      try {
+        const result = await up.call(recipe.tool, recipe.args ?? {}, true, AbortSignal.timeout(20_000));
+        const answer = parseWhoAmI(recipe, result);
+        if (!answer) continue;
+        await accounts.setDisplay(c, answer);
+        const e = await accounts.identityOf(c);
+        if (e) this.identities.set(c.id, { display: e.display, kind: e.kind, verified: e.subjectKey !== null, ...e.profile });
+        this.onChanged?.();
+      } catch {
+        // Not signed in yet, or the server is away: asked again later.
+      }
+    }
   }
 
   /** Per-provider settings as last loaded. */

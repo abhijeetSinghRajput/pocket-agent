@@ -602,6 +602,29 @@ export class Accounts {
       if (c.pendingRestore) await this.verify(c).catch(() => undefined);
   }
 
+  /**
+   * Who the server itself says is signed in (who-am-i.ts): shown in the app, never used to tell
+   * accounts apart (no subject). Kept on an existing entry; made as an unverified one otherwise.
+   */
+  async setDisplay(
+    config: IntegrationConfig,
+    answer: { display: string; profile?: IdentityEntry['profile'] },
+  ): Promise<void> {
+    const existing = await this.identityOf(config);
+    const provider = providerFor(config);
+    await this.deps.identities.setEntry(config.id, {
+      connectionId: config.connectionId ?? '',
+      provider,
+      scheme: existing?.scheme ?? 'none',
+      subjectKey: existing?.subjectKey ?? null,
+      display: answer.display.slice(0, 200),
+      ...(answer.profile ? { profile: answer.profile } : existing?.profile ? { profile: existing.profile } : {}),
+      kind: existing?.kind ?? identityKindFor(provider),
+      createdAt: config.createdAt,
+      verifiedAt: existing?.verifiedAt ?? new Date(this.now()).toISOString(),
+    });
+  }
+
   /** The verified account of a connection, if this record's (shown in the app and to agents). */
   async identityOf(config: IntegrationConfig): Promise<IdentityEntry | undefined> {
     const e = await this.deps.identities.entry(config.id).catch(() => undefined);

@@ -254,6 +254,7 @@ export function integrationsView(
 export const catalogFlags = (env: Services['env']): Readonly<Record<string, boolean>> => ({
   CATALOG_GOOGLE_CALENDAR: env.CATALOG_GOOGLE_CALENDAR,
   CATALOG_GOOGLE_SEARCH_CONSOLE: env.CATALOG_GOOGLE_SEARCH_CONSOLE,
+  CATALOG_FIREBASE_FIRESTORE: env.CATALOG_FIREBASE_FIRESTORE,
 });
 
 /**

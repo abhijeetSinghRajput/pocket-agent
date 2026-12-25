@@ -38,7 +38,16 @@ export interface SyncOutcome {
   draftsChanged: Array<{ draftId: string; status: string }>;
   /** New revisions the PC wrote itself (for example from a chat), pending the user's review. */
   toReview: Array<{ workflowId: string; rev: number; name: string }>;
+  /** A chunk could not be applied (the database was slow or refused): what was applied before it stays. */
+  failed?: string;
 }
+
+/**
+ * Items applied per transaction. A whole batch (up to 400 items, ~10 writes each) in one
+ * transaction outran the 30 s limit on a small database, was rolled back every time, and the PC
+ * sent it again forever: nothing new reached the cloud (2026-12-25). Small chunks commit as they go.
+ */
+const SYNC_CHUNK = 20;
 
 const sha = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex');
 const json = (v: unknown) => v as Prisma.InputJsonValue;
@@ -352,6 +361,41 @@ async function applyItem(
 }
 
 export async function applySync(
+  ctx: Pick<AppContext, 'prisma'>,
+  device: DeviceRef,
+  payload: { fromSeq: number; items: SyncItem[] },
+): Promise<SyncOutcome> {
+  const items = [...payload.items].sort((a, b) => a.seq - b.seq);
+  const out: SyncOutcome = { ackedSeq: 0, rejected: [], workflowIds: [], gap: false, draftsChanged: [], toReview: [] };
+  const ids = new Set<string>();
+  for (let i = 0; i < items.length; i += SYNC_CHUNK) {
+    let part: SyncOutcome;
+    try {
+      part = await applyChunk(ctx, device, { fromSeq: payload.fromSeq, items: items.slice(i, i + SYNC_CHUNK) });
+    } catch (err) {
+      // What was committed so far is acknowledged; the PC sends the rest again.
+      out.failed = err instanceof Error ? err.message.slice(0, 300) : 'error';
+      break;
+    }
+    out.ackedSeq = part.ackedSeq;
+    out.rejected.push(...part.rejected);
+    out.draftsChanged.push(...part.draftsChanged);
+    out.toReview.push(...part.toReview);
+    for (const id of part.workflowIds) ids.add(id);
+    if (part.gap) {
+      out.gap = true;
+      break;
+    }
+  }
+  if (!items.length) {
+    const row = await ctx.prisma.device.findUniqueOrThrow({ where: { id: device.id }, select: { workflowSyncSeq: true } });
+    out.ackedSeq = row.workflowSyncSeq;
+  }
+  out.workflowIds = [...ids];
+  return out;
+}
+
+async function applyChunk(
   ctx: Pick<AppContext, 'prisma'>,
   device: DeviceRef,
   payload: { fromSeq: number; items: SyncItem[] },

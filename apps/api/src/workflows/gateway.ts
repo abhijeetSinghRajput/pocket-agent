@@ -63,6 +63,8 @@ export async function handleWorkflowEvent(
       }
       if (out.rejected.length)
         log.warn({ rejected: out.rejected.slice(0, 5), deviceId: device.id }, 'workflow sync items rejected');
+      if (out.failed)
+        log.warn({ failed: out.failed, ackedSeq: out.ackedSeq, deviceId: device.id }, 'workflow sync batch stopped early');
       send(
         BackendToAgent.parse(
           createEvent(

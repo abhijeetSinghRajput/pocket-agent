@@ -500,13 +500,7 @@ export class McpGateway {
         if (!answer) continue;
         await accounts.setDisplay(c, answer);
         const e = await accounts.identityOf(c);
-        if (e)
-          this.identities.set(c.id, {
-            display: e.display,
-            kind: e.kind,
-            verified: e.subjectKey !== null,
-            ...e.profile,
-          });
+        if (e) this.identities.set(c.id, { display: e.display, kind: e.kind, verified: e.subjectKey !== null, ...e.profile });
         this.onChanged?.();
       } catch {
         // Not signed in yet, or the server is away: asked again later.

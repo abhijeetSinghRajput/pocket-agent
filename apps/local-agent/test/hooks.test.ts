@@ -101,9 +101,7 @@ describe('Claude Code hook payloads → protocol events', () => {
     expect(wire).not.toContain('transcript');
     expect(wire).not.toContain('scratchpad');
     const inputs = events.map((e) => (e.payload as { input?: string }).input).filter(Boolean);
-    expect(inputs).toContain(
-      String.raw`{"file_path":"C:\\work\\demo-project\\.env","characters":26,"lines_added":1}`,
-    ); // size only
+    expect(inputs).toContain(String.raw`{"file_path":"C:\\work\\demo-project\\.env","characters":26,"lines_added":1}`); // size only
     expect(inputs).toContain('{"arguments":["sql"]}'); // MCP: argument names only
   });
 

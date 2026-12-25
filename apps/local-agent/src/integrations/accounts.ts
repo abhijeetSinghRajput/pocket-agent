@@ -618,11 +618,7 @@ export class Accounts {
       scheme: existing?.scheme ?? 'none',
       subjectKey: existing?.subjectKey ?? null,
       display: answer.display.slice(0, 200),
-      ...(answer.profile
-        ? { profile: answer.profile }
-        : existing?.profile
-          ? { profile: existing.profile }
-          : {}),
+      ...(answer.profile ? { profile: answer.profile } : existing?.profile ? { profile: existing.profile } : {}),
       kind: existing?.kind ?? identityKindFor(provider),
       createdAt: config.createdAt,
       verifiedAt: existing?.verifiedAt ?? new Date(this.now()).toISOString(),

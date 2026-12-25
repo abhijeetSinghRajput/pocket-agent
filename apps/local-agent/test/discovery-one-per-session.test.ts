@@ -12,10 +12,7 @@ describe('one process stands for a session', () => {
       p(200, 'a'),
       p(50, 'b'),
     ]);
-    expect(out.map((d) => [d.sessionId, d.pid])).toEqual([
-      ['a', 100],
-      ['b', 50],
-    ]);
+    expect(out.map((d) => [d.sessionId, d.pid])).toEqual([['a', 100], ['b', 50]]);
     expect(oneProcessPerSession([p(9, 'c'), p(4, 'c')]).map((d) => d.pid)).toEqual([4]);
   });
 });

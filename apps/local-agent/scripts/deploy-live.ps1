@@ -1,0 +1,131 @@
+# Moves THIS PC's live Pocket Agent from the current install to a new package, safely, from
+# outside any Pocket Agent chat. NOT run automatically: started (after approval) through WMI, so it
+# is not a child of the agent it replaces:
+#
+#   Invoke-CimMethod Win32_Process -MethodName Create -Arguments @{ CommandLine =
+#     'powershell.exe -NoProfile -ExecutionPolicy Bypass -File <this> -Tgz <package.tgz>' }
+#
+# Safety:
+# - a one-shot recovery task (runs recover-live.ps1 at +N and +2N minutes) is registered and
+#   checked BEFORE anything changes; if it can't be, nothing changes;
+# - the live install is moved aside intact (…\pocket-agent.previous), never overwritten;
+# - any failure puts the previous install, its sign-in entry and the agent back at once.
+# Everything is logged to <AgentHome>\deploy.log.
+#
+# The defaults are this PC's live install; the others exist to rehearse it on an isolated copy.
+param(
+  [Parameter(Mandatory = $true)][string]$Tgz,
+  [string]$Expect = '3.16.0',
+  [string]$AgentHome = (Join-Path $env:APPDATA 'PocketAgent'),
+  [string]$Prefix = (Join-Path $env:APPDATA 'npm'),
+  [string]$RunName = 'PocketAgent',
+  [string]$NetTask = 'Pocket Agent recovery',
+  [int]$NetMinutes = 10
+)
+# Native tools write warnings to stderr; that must never abort a step half-way. Steps check results.
+$ErrorActionPreference = 'Continue'
+$liveHome = Join-Path $env:APPDATA 'PocketAgent'
+if ([IO.Path]::GetFullPath($AgentHome).ToLower() -ne [IO.Path]::GetFullPath($liveHome).ToLower()) {
+  $env:POCKET_AGENT_HOME = $AgentHome
+  $sha = [Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes([IO.Path]::GetFullPath($AgentHome).ToLower()))
+  $supTask = 'Pocket Agent ' + (($sha | ForEach-Object { $_.ToString('x2') }) -join '').Substring(0, 8)
+} else { $supTask = 'Pocket Agent' }
+$env:npm_config_prefix = $Prefix
+New-Item -ItemType Directory -Force -Path $AgentHome | Out-Null
+$log = Join-Path $AgentHome 'deploy.log'
+function Log($m) { "$(Get-Date -Format o) $m" | Add-Content -Path $log -Encoding utf8 }
+$node = (Get-Command node.exe).Source
+$npmCli = Join-Path (Split-Path $node) 'node_modules\npm\bin\npm-cli.js'
+$pkg = Join-Path $Prefix 'node_modules\@mrcodium\pocket-agent'
+$prev = "$pkg.previous"
+$cli = Join-Path $pkg 'dist\cli.js'
+$runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$recover = Join-Path $PSScriptRoot 'recover-live.ps1'
+
+function AgentPids {
+  Get-CimInstance Win32_Process -Filter "Name='node.exe'" |
+    Where-Object { $_.CommandLine -and $_.CommandLine.Contains($cli) -and $_.CommandLine -match 'cli\.js"?\s+start(\s|$)' -and $_.CommandLine -notmatch '--background' } |
+    ForEach-Object { $_.ProcessId }
+}
+function Online {
+  $out = & $node $cli status --json 2>$null
+  try { return [bool](($out | Out-String) | ConvertFrom-Json).online } catch { return $false }
+}
+function Step($what, [scriptblock]$do) {
+  try { & $do; Log "  ok: $what" } catch { Log "  FAILED: $what ($($_.Exception.Message))" }
+}
+
+function Restore($why) {
+  Log "RESTORE: $why"
+  # Each step on its own: one failing must not stop the others.
+  Step 'remove the supervisor task' { Unregister-ScheduledTask -TaskName $supTask -Confirm:$false -ErrorAction Stop }
+  Step 'stop the supervisor' {
+    Get-CimInstance Win32_Process -Filter "Name='node.exe'" |
+      Where-Object { $_.CommandLine -and $_.CommandLine.Contains((Join-Path $AgentHome 'supervisor\supervisor.js')) } |
+      ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction Stop }
+  }
+  Step 'stop the new agent' { AgentPids | ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction Stop }; Start-Sleep 2 }
+  if (Test-Path $prev) {
+    Step 'remove the new install' { if (Test-Path $pkg) { Remove-Item -Recurse -Force $pkg -ErrorAction Stop } }
+    Step 'put the previous install back' { Rename-Item $prev (Split-Path $pkg -Leaf) -ErrorAction Stop }
+  }
+  if ($script:oldRun) { Step 'restore the sign-in entry' { Set-ItemProperty -Path $runKey -Name $RunName -Value $script:oldRun -ErrorAction Stop } }
+  Step 'start the previous version' { Start-Process -FilePath $node -ArgumentList "`"$cli`" start --background" -WindowStyle Hidden -ErrorAction Stop }
+  $deadline = (Get-Date).AddSeconds(90)
+  while (-not (Online) -and (Get-Date) -lt $deadline) { Start-Sleep 2 }
+  Log "restored; version $(& $node $cli --version 2>$null); online: $(Online)"
+}
+
+Log "=== deploy $Tgz (expect $Expect) ==="
+$script:oldRun = (Get-ItemProperty -Path $runKey -Name $RunName -ErrorAction SilentlyContinue).$RunName
+Log "current version: $(& $node $cli --version 2>$null); Run entry: $script:oldRun"
+
+# 1. The safety net first, and only continue if it is really there.
+try {
+  $arg = "-NoProfile -ExecutionPolicy Bypass -File `"$recover`" -AgentHome `"$AgentHome`" -Prefix `"$Prefix`" -RunName `"$RunName`""
+  $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arg
+  $triggers = @(
+    (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes($NetMinutes)),
+    (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2 * $NetMinutes))
+  )
+  $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+  Register-ScheduledTask -TaskName $NetTask -Action $action -Trigger $triggers -Settings $settings -Force -ErrorAction Stop | Out-Null
+  $t = Get-ScheduledTask -TaskName $NetTask -ErrorAction Stop
+  Log "safety net '$NetTask' registered: $(($t.Triggers | ForEach-Object { $_.StartBoundary }) -join ', ')"
+} catch {
+  Log "ABORT: could not register the safety net ($($_.Exception.Message)); nothing was changed"
+  exit 1
+}
+
+try {
+  # 2. Stop the old agent (it has no clean-shutdown endpoint: this is what `pocket-agent stop` did).
+  $old = @(AgentPids)
+  foreach ($p in $old) { Log "stopping agent $p"; Stop-Process -Id $p -Force -ErrorAction Stop }
+  Start-Sleep 3
+  # 3. Set the live install aside, install the new one, check that it runs.
+  if (Test-Path $prev) { Remove-Item -Recurse -Force $prev -ErrorAction Stop }
+  Rename-Item $pkg (Split-Path $prev -Leaf) -ErrorAction Stop
+  Log 'live install moved aside'
+  & $node $npmCli install -g $Tgz --no-fund --no-audit --loglevel=error 2>&1 | ForEach-Object { Log "  npm: $_" }
+  $v = (& $node $cli --version 2>$null | Out-String).Trim()
+  if ($v -ne $Expect) { throw "new version answered '$v'" }
+  Log "installed $v"
+  # 4. Supervision (replaces the Run entry), start, wait online.
+  & $node $cli autostart enable 2>&1 | ForEach-Object { Log "  $_" }
+  if (-not (Get-ScheduledTask -TaskName $supTask -ErrorAction SilentlyContinue)) { throw 'supervision was not set up' }
+  & $node $cli start --background 2>&1 | ForEach-Object { Log "  $_" }
+  $deadline = (Get-Date).AddSeconds(120)
+  while (-not (Online)) { if ((Get-Date) -gt $deadline) { throw 'not online within 2 minutes' }; Start-Sleep 2 }
+  # One start mechanism, not two: the supervisor task replaces the old sign-in entry.
+  Remove-ItemProperty -Path $runKey -Name $RunName -ErrorAction SilentlyContinue
+  Log "ONLINE with $v; supervised by task '$supTask'"
+  Unregister-ScheduledTask -TaskName $NetTask -Confirm:$false -ErrorAction SilentlyContinue
+  Log 'safety net removed; done'
+} catch {
+  Restore $_.Exception.Message
+  # The safety net stays unless the restored version is really online.
+  if (Online) {
+    Unregister-ScheduledTask -TaskName $NetTask -Confirm:$false -ErrorAction SilentlyContinue
+    Log 'safety net removed (restored and online)'
+  } else { Log 'safety net kept: not online after the restore' }
+}

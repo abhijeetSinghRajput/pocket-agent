@@ -94,10 +94,10 @@ export const EnvSchema = z.object({
     .enum(['true', 'false'])
     .default('false')
     .transform((v) => v === 'true'),
-  /** Lists Firebase Firestore (Google's Firestore MCP server) in catalog v2. */
+  /** Lists Firebase Firestore (Google's Firestore MCP server) in catalog v2; on unless switched off. */
   CATALOG_FIREBASE_FIRESTORE: z
     .enum(['true', 'false'])
-    .default('false')
+    .default('true')
     .transform((v) => v === 'true'),
   /** Lists Google Search Console in catalog v2 (only together with OAUTH_BOUND_COMPLETION_REQUIRED). */
   CATALOG_GOOGLE_SEARCH_CONSOLE: z

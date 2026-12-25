@@ -56,6 +56,14 @@ export class CommandRouter {
       ack: FullAck;
       log?: (level: 'info' | 'warn' | 'error', msg: string) => void;
       now?: () => number;
+      /**
+       * Commands earlier runs of this PC agent took (persisted). 'leftover': it is being handled
+       * again on purpose (an undelivered message, or an interrupted turn); 'seen': it was taken
+       * and its outcome is unknown, so it must never run a second time.
+       */
+      takenBefore?: (commandId: string) => 'leftover' | 'seen' | null;
+      /** Remembers a command id across restarts. */
+      remember?: (commandId: string) => void;
       /** Chats the last run of this PC agent left behind, waiting for their next message. */
       handover?: Pick<Handover, 'dormantChat' | 'take'>;
       /** Ends a chat's MCP chat approvals (one, or all); how many ended. */
@@ -127,12 +135,24 @@ export class CommandRouter {
     return this.deps.others?.[provider] ?? null;
   }
 
-  async handle(msg: CommandExecute): Promise<void> {
+  /** `replay`: a message an earlier run received but never handed to an agent (safe to run now). */
+  async handle(msg: CommandExecute, opts: { replay?: boolean } = {}): Promise<void> {
     const p = msg.payload;
     const { ack } = this.deps;
     // Re-sent after a reconnect, or duplicated: execute at most once.
     if (this.seen.has(p.commandId)) return;
+    if (!opts.replay) {
+      const before = this.deps.takenBefore?.(p.commandId) ?? null;
+      if (before === 'leftover') return; // handled by the restart replay / interruption report
+      if (before === 'seen') {
+        // An earlier run took it and its acknowledgement was lost with that process: whether it
+        // ran is unknown, so it is not run again.
+        this.seen.add(p.commandId);
+        return ack(p.commandId, 'Failed', { error: 'outcome_unknown_after_restart' });
+      }
+    }
     this.seen.add(p.commandId);
+    this.deps.remember?.(p.commandId);
     if (this.seen.size > MAX_REMEMBERED) this.seen.delete(this.seen.values().next().value!);
 
     ack(p.commandId, 'Delivered');

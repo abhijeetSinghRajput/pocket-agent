@@ -18,3 +18,9 @@ export function agentHome(
   if (platform === 'darwin') return path.posix.join(home, 'Library', 'Application Support', 'PocketAgent');
   return path.posix.join(env['XDG_CONFIG_HOME'] ?? path.posix.join(home, '.config'), 'pocket-agent');
 }
+
+/** The state directory a plain install uses (ignores POCKET_AGENT_HOME): names OS entries per home. */
+export function defaultAgentHome(env: NodeJS.ProcessEnv = process.env): string {
+  const { POCKET_AGENT_HOME: _ignored, ...rest } = env;
+  return agentHome(rest);
+}

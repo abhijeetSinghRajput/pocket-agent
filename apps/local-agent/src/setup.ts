@@ -1,20 +1,10 @@
 import { existsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
-import {
-  autostartCommand,
-  autostartCommandRegistered,
-  autostartSupported,
-  enableAutostart,
-} from './autostart.js';
-import {
-  isEphemeralInstall,
-  logFile,
-  runningPid,
-  spawnBackground,
-  stopRunning,
-  writePidFile,
-} from './background.js';
+import { isEphemeralInstall, logFile, runningPid } from './background.js';
+import { startAgent } from './lifecycle.js';
+import { readSupervisorConfig } from './supervisor-config.js';
+import { installSupervision, supervisionKind, supervisionStatus } from './supervision.js';
 import { loadConfig, validateApiUrl } from './config.js';
 import { requestJson } from './http.js';
 import { callLocalAgent } from './local-client.js';
@@ -124,32 +114,37 @@ export async function ensureHooks(ctx: SetupContext, settings = defaultSettingsP
 
 export type AutostartResult = 'unchanged' | 'enabled' | 'unsupported';
 
+const sctx = (ctx: SetupContext) => ({
+  home: ctx.home,
+  cliPath: ctx.cliPath,
+  nodePath: ctx.nodePath,
+  version: ctx.version,
+});
+
+/** Supervision (start at sign-in + restart whenever it stops) is set up for this install. */
 export async function autostartCurrent(ctx: SetupContext): Promise<boolean> {
-  return (await autostartCommandRegistered()) === autostartCommand(ctx.nodePath, ctx.cliPath);
+  if (!supervisionKind()) return false;
+  const st = await supervisionStatus(sctx(ctx));
+  return st.task.installed && readSupervisorConfig(ctx.home)?.cliPath === ctx.cliPath;
 }
 
+/** Sets up OS supervision of the agent (Windows Task Scheduler; WSL through Windows). */
 export async function ensureAutostart(ctx: SetupContext): Promise<AutostartResult> {
-  if (!autostartSupported()) return 'unsupported';
-  if (await autostartCurrent(ctx)) return 'unchanged';
-  await enableAutostart(autostartCommand(ctx.nodePath, ctx.cliPath));
-  return 'enabled';
+  if (!supervisionKind()) return 'unsupported';
+  const r = await installSupervision(sctx(ctx));
+  return r === 'unchanged' ? 'unchanged' : 'enabled';
 }
 
 export type RunResult = { state: 'already' | 'started' | 'restarted'; pid: number };
 
 /**
- * Starts the agent in the background. A running one is kept unless `restart` (e.g. after
- * re-pairing) or it is another version than this CLI (e.g. after an update).
+ * Starts the agent in the background (through the supervisor when set up). A running one is kept
+ * unless `restart` (e.g. after re-pairing) or it is another version than this CLI (after an update).
  */
 export async function ensureRunning(ctx: SetupContext, restart = false): Promise<RunResult> {
-  const pid = await runningPid(ctx.home);
-  if (pid && !restart && (await liveStatus(ctx.home))?.version === ctx.version)
-    return { state: 'already', pid };
-  const stopped = pid ? await stopRunning(ctx.home) : false;
-  const child = spawnBackground(ctx.home, ctx.cliPath, ctx.nodePath);
-  // Record it now, so `status`/`stop` see it before the child has finished starting.
-  await writePidFile(ctx.home, child);
-  return { state: stopped ? 'restarted' : 'started', pid: child };
+  const r = await startAgent(sctx(ctx), { restart });
+  if (r.state !== 'already' && r.pid === null) throw new Error('the agent did not start (see the log)');
+  return { state: r.state, pid: r.pid ?? 0 };
 }
 
 /** `version: null`: an agent from before 0.1.4 (no /status), which can't tell whether it is online. */

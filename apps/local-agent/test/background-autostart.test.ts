@@ -40,10 +40,10 @@ describe('background PID file', () => {
     expect(await runningPid(home)).toBeNull();
   });
 
-  it('reports another live process', async () => {
+  it('does not take a live process that is not an agent for one (PID reuse)', async () => {
     const home = await tmp();
     await writeFile(pidFile(home), String(process.ppid));
-    expect(await runningPid(home)).toBe(process.ppid);
+    expect(await runningPid(home)).toBeNull();
   });
 
   it('only removes a PID file it owns', async () => {

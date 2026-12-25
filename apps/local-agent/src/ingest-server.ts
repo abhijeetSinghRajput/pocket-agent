@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { rm, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import path from 'node:path';
 import { ShellOwner } from '@pocket-agent/protocol';
@@ -22,7 +22,9 @@ export interface IngestHandlers {
   }): Promise<{ externalSessionId: string }>;
   stopSession(externalSessionId: string): Promise<boolean>;
   /** Live state for `pocket-agent status` / `connect` / `doctor`. */
-  status?(): { connected: boolean; version: string };
+  status?(): { connected: boolean; version: string; authProblem?: boolean };
+  /** A clean shutdown asked for by `pocket-agent stop` / the supervisor (answered before it starts). */
+  shutdown?(): void;
   /**
    * MCP integrations: one JSON-RPC message from the stdio bridge for an integration, on behalf
    * of an agent (null for notifications); and re-reading / listing them for the CLI.
@@ -124,7 +126,14 @@ export class IngestServer {
   }
 
   async stop(): Promise<void> {
-    await rm(this.endpointFile, { force: true });
+    // Only our own file: another agent may have started since (and written its own).
+    const current = await readFile(this.endpointFile, 'utf8').catch(() => '');
+    try {
+      if ((JSON.parse(current) as { pid?: number }).pid === process.pid)
+        await rm(this.endpointFile, { force: true });
+    } catch {
+      /* not ours, or gone */
+    }
     await new Promise<void>((r) => (this.server ? this.server.close(() => r()) : r()));
     this.server = null;
   }
@@ -160,6 +169,11 @@ export class IngestServer {
         const focus = typeof body['focus'] === 'string' ? body['focus'].slice(0, 1024) : undefined;
         await this.handlers.reloadPolicy(focus);
         return send(204);
+      }
+      if (req.method === 'POST' && url.pathname === '/shutdown' && this.handlers.shutdown) {
+        send(202, { stopping: true });
+        setImmediate(() => this.handlers.shutdown!());
+        return;
       }
       if (req.method === 'GET' && url.pathname === '/status') {
         return this.handlers.status ? send(200, this.handlers.status()) : send(404, { error: 'not_found' });

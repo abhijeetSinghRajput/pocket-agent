@@ -2,7 +2,7 @@
 import { PROTOCOL_VERSION } from '@pocket-agent/protocol';
 import { Command } from 'commander';
 import { existsSync } from 'node:fs';
-import { readFile, rm, stat } from 'node:fs/promises';
+import { readFile, rename, rm, stat } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,24 +16,27 @@ import {
   rotateSecret,
 } from './api-client.js';
 import QRCode from 'qrcode';
-import {
-  autostartCommand,
-  autostartCommandRegistered,
-  autostartSupported,
-  disableAutostart,
-  enableAutostart,
-  windowedAutostart,
-} from './autostart.js';
+import { autostartValueName, disableAutostart } from './autostart.js';
 import {
   clearPidFileSync,
   isEphemeralInstall,
   logFile,
+  pidFileAgent,
   runningPid,
-  spawnBackground,
   stopRunning,
   writePidFile,
 } from './background.js';
-import { spawn, type SpawnOptions } from 'node:child_process';
+import { pauseStarts, resumeStarts, setDesiredRunning, setDesiredStopped } from './desired-state.js';
+import { InstanceLock, queryLock } from './instance-lock.js';
+import { insidePocketAgent, restartAgent, restartHelper, startAgent, stopAgent } from './lifecycle.js';
+import {
+  installSupervision,
+  legacyAutostartOn,
+  removeSupervision,
+  supervisionKind,
+  supervisionStatus,
+} from './supervision.js';
+import { execFile, spawn, type SpawnOptions } from 'node:child_process';
 import {
   currentPlatform,
   DEFAULT_API_URL,
@@ -43,7 +46,7 @@ import {
   validateApiUrl,
 } from './config.js';
 import { callLocalAgent } from './local-client.js';
-import { agentHome } from './paths.js';
+import { agentHome, defaultAgentHome } from './paths.js';
 import { isAllowedProject, loadPolicy, normalizeProjectPath, savePolicy, type Policy } from './policy.js';
 import {
   defaultSettingsPath,
@@ -224,40 +227,58 @@ function requireStableInstall(what: string): void {
 
 async function startInBackground(): Promise<void> {
   const home = agentHome();
-  const pid = await runningPid(home);
-  if (pid) return void console.log(`Pocket Agent is already running (PID ${pid}).`);
   await requirePaired(home);
-  const child = spawnBackground(home, CLI_PATH);
-  // Record it now, so `status`/`stop` see it before the child has finished starting.
-  await writePidFile(home, child);
-  console.log(`Pocket Agent is running in the background (PID ${child}). Log: ${logFile(home)}`);
+  const r = await startAgent(setupContext());
+  if (r.state === 'already') return void console.log(`Pocket Agent is already running (PID ${r.pid}).`);
+  if (!r.pid) fail(`Pocket Agent did not start. Log: ${logFile(home)}`);
+  console.log(`Pocket Agent is running in the background (PID ${r.pid}). Log: ${logFile(home)}`);
 }
 
+const supervisionContext = () => {
+  const c = setupContext();
+  return { home: c.home, cliPath: c.cliPath, nodePath: c.nodePath, version: c.version };
+};
+
 async function enableStartAtSignIn(): Promise<boolean> {
-  if (!autostartSupported()) {
+  const kind = supervisionKind();
+  if (!kind) {
     console.log(
-      'Starting at sign-in is only supported on Windows for now. Run: pocket-agent start --background',
+      'Keeping Pocket Agent running automatically is supported on Windows (and WSL) for now. Run: pocket-agent start --background',
     );
     return false;
   }
   requireStableInstall('Starting at sign-in');
-  await enableAutostart(autostartCommand(process.execPath, CLI_PATH));
-  console.log('Pocket Agent will start automatically when you sign in to Windows.');
+  await installSupervision(supervisionContext());
+  console.log(
+    kind === 'wsl'
+      ? 'Windows now starts Pocket Agent in this WSL distro at sign-in, and again whenever it stops.'
+      : 'Pocket Agent now starts when you sign in to Windows, and again whenever it stops.',
+  );
   return true;
 }
 
 /**
- * Start at sign-in turned on by an older version runs node.exe directly, so a terminal window
- * flashes at every sign-in: rewrite it to the windowless command (only if it is on, never turning it on).
+ * Keeps supervision current when the agent starts: refreshes it after an update (new supervisor
+ * code, new paths), and moves PCs that had the older sign-in entry (Run key) to it. Only where
+ * start at sign-in was already on: never turns it on by itself.
  */
-async function fixWindowedAutostart(): Promise<void> {
-  if (!autostartSupported() || !stableInstall(setupContext())) return;
+async function refreshSupervision(): Promise<void> {
+  const ctx = setupContext();
+  if (!supervisionKind() || !stableInstall(ctx)) return;
   try {
-    if (!windowedAutostart(await autostartCommandRegistered())) return;
-    await enableAutostart(autostartCommand(process.execPath, CLI_PATH));
-    log('info', 'Start at sign-in now runs without a window.');
+    const sc = supervisionContext();
+    const st = await supervisionStatus(sc);
+    if (!st.task.installed && !(await legacyAutostartOn(sc))) return;
+    const r = await installSupervision(sc);
+    if (r !== 'unchanged')
+      log(
+        'info',
+        st.task.installed
+          ? 'Supervision updated.'
+          : 'Start at sign-in now also restarts Pocket Agent whenever it stops.',
+      );
   } catch (e) {
-    log('warn', `Could not update start at sign-in: ${(e as Error).message}`);
+    log('warn', `Could not update supervision: ${(e as Error).message}`);
   }
 }
 
@@ -463,7 +484,7 @@ async function connectThisPc(codeArg: string | undefined, opts: ConnectOptions):
 }
 
 /** Undoes what `connect` set up on this PC. Each part is independent; failures are reported, not fatal. */
-async function disconnectThisPc(): Promise<void> {
+async function disconnectThisPc(reason: 'disconnect' | 'uninstall' = 'disconnect'): Promise<void> {
   const home = agentHome();
   const step = async (label: string, work: () => Promise<string>) => {
     try {
@@ -472,10 +493,19 @@ async function disconnectThisPc(): Promise<void> {
       line('warn', label, (e as Error).message);
     }
   };
-  await step('Background service', async () => ((await stopRunning(home)) ? 'stopped' : 'was not running'));
-  if (autostartSupported()) {
-    await step('Start at sign-in', async () => ((await disableAutostart()) ? 'off' : 'was off'));
+  setDesiredStopped(home, reason);
+  if (supervisionKind()) {
+    // First, so nothing starts the agent again while it is being stopped.
+    await step('Start at sign-in', async () => {
+      const task = await removeSupervision(supervisionContext());
+      const runKey =
+        supervisionKind() === 'windows'
+          ? await disableAutostart(undefined, autostartValueName(home, defaultAgentHome())).catch(() => false)
+          : false;
+      return task || runKey ? 'off' : 'was off';
+    });
   }
+  await step('Background service', async () => ((await stopRunning(home)) ? 'stopped' : 'was not running'));
   await step('Claude Code link', async () =>
     (await uninstallHooks(defaultSettingsPath())).removed ? 'removed' : 'was not set up',
   );
@@ -532,6 +562,93 @@ function spawnNpm(args: string[], opts: SpawnOptions) {
 }
 
 /** Compares plain x.y.z versions: negative, 0 or positive. */
+/**
+ * Replaces the installed version with `spec`, never leaving the PC without one that runs:
+ * - nothing starts the agent while files are replaced (the supervisor is paused);
+ * - the running agent is stopped first; if it won't stop, nothing is changed;
+ * - the current install is moved aside (one rename, same folder), not overwritten;
+ * - the new install must answer `--version` (with the expected version) before it is kept;
+ * - it must then come online within two minutes, else the previous install is put back.
+ */
+async function safeUpdate(
+  home: string,
+  spec: string,
+  target: string,
+): Promise<{ ok: boolean; message: string }> {
+  const ctx = setupContext();
+  const pkgDir = path.resolve(path.dirname(CLI_PATH), '..');
+  const backup = `${pkgDir}.previous`;
+  const installedVersion = () =>
+    new Promise<string>((resolve) =>
+      execFile(process.execPath, [CLI_PATH, '--version'], { windowsHide: true, timeout: 60_000 }, (e, out) =>
+        resolve(e ? '' : String(out).trim()),
+      ),
+    );
+  const restore = async () => {
+    await rm(pkgDir, { recursive: true, force: true }).catch(() => undefined);
+    await rename(backup, pkgDir);
+    return installedVersion();
+  };
+  pauseStarts(home, 15 * 60_000);
+  let installed: string;
+  try {
+    try {
+      await stopRunning(home);
+    } catch (e) {
+      resumeStarts(home);
+      await startAgent(ctx).catch(() => undefined);
+      return {
+        ok: false,
+        message: `Could not stop the running agent, so nothing was changed: ${(e as Error).message}`,
+      };
+    }
+    await rm(backup, { recursive: true, force: true }).catch(() => undefined);
+    try {
+      await rename(pkgDir, backup);
+    } catch (e) {
+      resumeStarts(home);
+      await startAgent(ctx).catch(() => undefined);
+      return {
+        ok: false,
+        message: `Could not set the current version aside (${(e as Error).message}); nothing was changed.`,
+      };
+    }
+    const code = await npmGlobal(['install', '-g', spec, '--no-fund', '--no-audit', '--loglevel=error']);
+    installed = code === 0 ? await installedVersion() : '';
+    if (code !== 0 || !installed || (target && installed !== target)) {
+      const back = await restore();
+      resumeStarts(home);
+      await startAgent(ctx).catch(() => undefined);
+      return {
+        ok: false,
+        message: `The update failed (${code !== 0 ? `npm exited with code ${code}` : `the new version did not run: ${installed || 'no answer'}`}); ${back ? `version ${back}` : 'the previous version'} was put back.`,
+      };
+    }
+  } finally {
+    resumeStarts(home);
+  }
+  const next = { ...ctx, version: installed };
+  await startAgent(next, { restart: true }).catch(() => undefined);
+  const deadline = Date.now() + 120_000;
+  while (Date.now() < deadline) {
+    const live = await liveStatus(home);
+    if (live?.connected && live.version === installed)
+      return {
+        ok: true,
+        message: `Updated to ${installed} and reconnected. (The previous version is kept in ${backup}.)`,
+      };
+    await new Promise((r) => setTimeout(r, 1_000));
+  }
+  // The new version runs but never came online: put the previous one back.
+  await stopRunning(home).catch(() => false);
+  const back = await restore().catch(() => '');
+  await startAgent(ctx, { restart: true }).catch(() => undefined);
+  return {
+    ok: false,
+    message: `Version ${installed} did not come online within two minutes; ${back ? `version ${back}` : 'the previous version'} was put back. Log: ${logFile(home)}`,
+  };
+}
+
 function compareVersions(a: string, b: string): number {
   const pa = a.split(/[.-]/).map((n) => parseInt(n, 10) || 0);
   const pb = b.split(/[.-]/).map((n) => parseInt(n, 10) || 0);
@@ -760,15 +877,23 @@ async function runChecks(full: boolean): Promise<Check[]> {
         },
   );
 
-  if (autostartSupported()) {
+  if (supervisionKind()) {
     const current = await autostartCurrent(ctx);
+    const sup = await supervisionStatus(supervisionContext()).catch(() => null);
     checks.push(
       current
-        ? { label: 'Start at sign-in', mark: 'ok', detail: 'on' }
+        ? {
+            label: 'Keep running',
+            mark: sup?.supervisor.state === 'free' ? 'warn' : 'ok',
+            detail:
+              sup?.supervisor.state === 'free'
+                ? 'set up, supervisor not running (Windows starts it within a minute)'
+                : 'on (starts at sign-in, restarts whenever it stops)',
+          }
         : {
-            label: 'Start at sign-in',
+            label: 'Keep running',
             mark: 'warn',
-            detail: (await autostartCommandRegistered()) ? 'points to an old install' : 'off',
+            detail: sup?.task.installed ? 'points to an old install' : 'off',
             ...(stableInstall(ctx) && paired
               ? { fix: async () => ((await ensureAutostart(ctx)) === 'enabled' ? 'turned on' : 'already on') }
               : {}),
@@ -848,6 +973,8 @@ export function buildCli(): Command {
             deviceName: config?.deviceName ?? null,
             running: !!pid,
             online: !!live?.connected,
+            authProblem: !!(live as { authProblem?: boolean } | null)?.authProblem,
+            supervised: (await queryLock(home, 'supervisor')).state !== 'free',
           }),
         );
       }
@@ -915,39 +1042,33 @@ export function buildCli(): Command {
     .command('update')
     .helpGroup('Commands:')
     .description('Update Pocket Agent to the latest version and restart it')
-    .action(async () => {
-      requireStableInstall('Updating');
-      const latest = (await npmOutput(['view', PACKAGE_NAME, 'version'])).trim();
-      if (!/^\d+\.\d+\.\d+/.test(latest))
-        fail(`Could not reach npm. Try: npm install -g ${PACKAGE_NAME}@latest`);
-      if (compareVersions(latest, version) <= 0)
-        return void console.log(`Pocket Agent ${version} is the latest version.`);
-      console.log(`Updating Pocket Agent ${version} → ${latest}…`);
+    .option('--package <spec>', 'install this npm package spec instead of the latest release (testing)')
+    .action(async (opts: { package?: string }) => {
       const home = agentHome();
-      // A running agent (and the Claude Code it started) keeps files of this install open, and
-      // Windows can't replace open files: stop it first, start the new version after.
-      const wasRunning = await stopRunning(home).catch(() => false);
-      const code = await npmGlobal([
-        'install',
-        '-g',
-        `${PACKAGE_NAME}@${latest}`,
-        '--no-fund',
-        '--no-audit',
-        '--loglevel=error',
-      ]);
-      if (code !== 0) {
-        if (wasRunning) await ensureRunning(setupContext()).catch(() => undefined);
-        fail(`npm exited with code ${code}. Try: npm install -g ${PACKAGE_NAME}@${latest}`);
+      if (await insidePocketAgent(home)) {
+        fail(
+          'Not updating from inside a chat that Pocket Agent runs: the update stops Pocket Agent, which ends this chat before the update can finish. Run `pocket-agent update` in a terminal on this PC.',
+          2,
+        );
       }
-      if (!wasRunning) return void console.log(`Updated to ${latest}.`);
-      // Same install path, new files: starting it again runs the new version.
-      await ensureRunning(setupContext(), true);
-      const online = await withSpinner('Reconnecting…', () => waitOnline(home, 60_000));
-      console.log(
-        online.ok
-          ? `Updated to ${latest} and reconnected.`
-          : `Updated to ${latest}, but not connected yet: run pocket-agent doctor`,
-      );
+      requireStableInstall('Updating');
+      let target: string;
+      let spec: string;
+      if (opts.package) {
+        spec = opts.package;
+        target = '';
+      } else {
+        target = (await npmOutput(['view', PACKAGE_NAME, 'version'])).trim();
+        if (!/^\d+\.\d+\.\d+/.test(target))
+          fail(`Could not reach npm. Try: npm install -g ${PACKAGE_NAME}@latest`);
+        if (compareVersions(target, version) <= 0)
+          return void console.log(`Pocket Agent ${version} is the latest version.`);
+        spec = `${PACKAGE_NAME}@${target}`;
+      }
+      console.log(`Updating Pocket Agent ${version} → ${target || spec}…`);
+      const r = await safeUpdate(home, spec, target);
+      console.log(r.message);
+      if (!r.ok) process.exit(1);
     });
 
   program
@@ -957,7 +1078,7 @@ export function buildCli(): Command {
     .option('-y, --yes', "don't ask for confirmation")
     .action(async (opts: { yes?: boolean }) => {
       if (!opts.yes && !(await confirm('Remove Pocket Agent and all its data from this PC?', false))) return;
-      await disconnectThisPc();
+      await disconnectThisPc('uninstall');
       await rm(agentHome(), { recursive: true, force: true }).catch(() => undefined);
       line('ok', 'Data', `removed ${agentHome()}`);
       const code = await npmGlobal(['uninstall', '-g', PACKAGE_NAME]);
@@ -986,13 +1107,56 @@ export function buildCli(): Command {
       if (opts.background) return startInBackground();
       const home = agentHome();
       const { config, secret } = await requirePaired(home);
-      const other = await runningPid(home);
-      if (other) fail(`Pocket Agent is already running (PID ${other}). Stop it with: pocket-agent stop`);
+      const supervised = process.env['POCKET_AGENT_SUPERVISED'] === '1';
+      // One agent per PC (per state folder), held by the OS: freed the moment a holder dies.
+      const got = await InstanceLock.acquire(home, 'agent', version);
+      if (!('lock' in got)) {
+        const h = got.held;
+        console.log(`Pocket Agent is already running${h.state === 'held' ? ` (PID ${h.info.pid})` : ''}.`);
+        process.exit(0);
+      }
+      const instance = got.lock;
+      // An older version (from before the lock) may still run: never two agents for one device.
+      const legacy = await pidFileAgent(home);
+      if (legacy) {
+        instance.release();
+        fail(
+          `An older Pocket Agent is running (PID ${legacy}). Stop it first: pocket-agent stop`,
+          supervised ? 75 : 1,
+        );
+      }
       await writePidFile(home);
       process.on('exit', () => clearPidFileSync(home));
-      void fixWindowedAutostart();
+      // An explicit start (not one made by the supervisor) means "keep it running".
+      if (!supervised) setDesiredRunning(home, 'start');
+      // Everything the agent starts (chats, their shells and tools) can tell it runs inside it.
+      process.env['POCKET_AGENT_RUNTIME_PID'] = String(process.pid);
+      process.on('uncaughtException', (e) => {
+        log('error', `unexpected error: ${e.stack ?? e.message}`);
+        // Under supervision, start over clean; without it, keep going (nothing would restart it).
+        if (supervised) setTimeout(() => process.exit(70), 500);
+      });
+      process.on('unhandledRejection', (e) => {
+        log('error', `unhandled rejection: ${String((e as Error)?.stack ?? e)}`);
+      });
+      void refreshSupervision();
       // Load the SDK only when the agent actually runs.
       const { query } = await import('@anthropic-ai/claude-agent-sdk');
+      let stopping = false;
+      const shutdown = () => {
+        if (stopping) return;
+        stopping = true;
+        log('info', 'Stopping…');
+        // A stop that hangs must not keep a dead agent around.
+        setTimeout(() => process.exit(0), 20_000).unref();
+        void service
+          .stop()
+          .catch(() => undefined)
+          .finally(() => {
+            instance.release();
+            process.exit(0);
+          });
+      };
       const service = new AgentService({
         home,
         apiUrl: config.apiUrl,
@@ -1003,6 +1167,8 @@ export function buildCli(): Command {
         query: query as unknown as QueryFn,
         log,
         mcpBridge: bridgeLauncher(path.dirname(CLI_PATH)),
+        onShutdownRequest: shutdown,
+        reloadSecret: () => createSecretStore(home).load(),
       });
       const link = service.link;
       link.on('log', log);
@@ -1015,42 +1181,46 @@ export function buildCli(): Command {
           `Disconnected (code ${code})${willRetry ? `; reconnecting in ${(ms / 1000).toFixed(1)}s` : ''}`,
         ),
       );
+      link.on('authRejected', (n, ms) =>
+        log(
+          'error',
+          `The server rejected this device's credentials (${n} time${n === 1 ? '' : 's'} in a row); trying again in ${Math.round(ms / 1000)}s. If this PC was removed in the app, connect it again: pocket-agent connect`,
+        ),
+      );
+      link.on('replaced', (n, ms) =>
+        log(
+          'warn',
+          `Another connection for this device took over (${n} time${n === 1 ? '' : 's'} in a row); reconnecting in ${Math.round(ms / 1000)}s. Is Pocket Agent also running on another PC with the same pairing?`,
+        ),
+      );
       link.on('stopped', async (reason) => {
-        await service.stop().catch(() => undefined);
-        if (reason === 'revoked') {
-          // Credentials are dead: remove them and remember why.
-          await createSecretStore(home).clear();
-          await saveConfig(home, { ...config, revokedAt: new Date().toISOString() });
-          log(
-            'error',
-            'This device was revoked from the dashboard. Credentials removed. Pair again to reconnect.',
-          );
-          process.exit(3);
+        if (reason === 'stopped') {
+          if (!stopping) shutdown();
+          return;
         }
-        if (reason === 'unauthorized') {
-          log(
-            'error',
-            "The server rejected this device's credentials. Pair again: pocket-agent pair <code> --api <url>",
-          );
-          process.exit(4);
-        }
-        if (reason === 'replaced') {
-          log('error', 'Another Pocket Agent agent process connected as this device; this one is stopping.');
-          process.exit(5);
-        }
-        process.exit(0);
-      });
-      let stopping = false;
-      const shutdown = () => {
-        if (stopping) return;
+        // Revoked: the only reason the link gives up. Credentials are dead.
         stopping = true;
-        log('info', 'Stopping…');
-        void service.stop();
-      };
+        await service.stop().catch(() => undefined);
+        await createSecretStore(home).clear();
+        await saveConfig(home, { ...config, revokedAt: new Date().toISOString() });
+        setDesiredStopped(home, 'revoked');
+        log(
+          'error',
+          'This device was revoked from the dashboard. Credentials removed. Pair again to reconnect.',
+        );
+        instance.release();
+        process.exit(3);
+      });
       process.on('SIGINT', shutdown);
       process.on('SIGTERM', shutdown);
-      log('info', `Pocket Agent Local Agent ${version} starting`);
-      await service.start();
+      log('info', `Pocket Agent Local Agent ${version} starting${supervised ? ' (supervised)' : ''}`);
+      try {
+        await service.start();
+      } catch (e) {
+        log('error', `could not start: ${(e as Error).stack ?? (e as Error).message}`);
+        instance.release();
+        process.exit(supervised ? 70 : 1);
+      }
       if (!service.hooksAreInstalled) {
         log(
           'warn',
@@ -1062,19 +1232,65 @@ export function buildCli(): Command {
 
   program
     .command('stop')
-    .description('Stop the Pocket Agent running on this PC')
+    .description('Stop Pocket Agent on this PC (it stays stopped until you start it again)')
     .action(async () => {
+      const home = agentHome();
+      if (await insidePocketAgent(home)) {
+        fail(
+          'Not stopping: this runs inside a chat that Pocket Agent runs, and stopping Pocket Agent ends this chat and leaves the PC offline. To restart it, run: pocket-agent restart',
+          2,
+        );
+      }
       try {
-        const stopped = await stopRunning(agentHome());
-        console.log(stopped ? 'Pocket Agent stopped.' : 'Pocket Agent is not running.');
+        const stopped = await stopAgent(setupContext(), 'user_stop');
+        console.log(
+          stopped
+            ? 'Pocket Agent stopped. It stays stopped (also after sign-in) until: pocket-agent start --background'
+            : 'Pocket Agent is not running. It stays stopped until: pocket-agent start --background',
+        );
       } catch (e) {
         fail((e as Error).message);
       }
     });
 
+  program
+    .command('restart')
+    .description('Restart Pocket Agent (safe from a chat: the restart is carried out outside it)')
+    .action(async () => {
+      const home = agentHome();
+      await requirePaired(home);
+      const inside = await insidePocketAgent(home);
+      const before = await queryLock(home, 'agent');
+      const via = await restartAgent(setupContext());
+      if (inside) {
+        console.log(
+          "Restart requested. Pocket Agent restarts in a few seconds; this chat's current turn is marked interrupted, and the chat continues with your next message.",
+        );
+        return;
+      }
+      const deadline = Date.now() + 60_000;
+      while (Date.now() < deadline) {
+        const now = await queryLock(home, 'agent');
+        if (now.state === 'held' && (before.state !== 'held' || now.info.pid !== before.info.pid)) {
+          const online = await waitOnline(home, Math.max(5_000, deadline - Date.now()));
+          return void console.log(
+            online.ok
+              ? `Pocket Agent restarted (PID ${now.info.pid}) and is online.`
+              : `Pocket Agent restarted (PID ${now.info.pid}) but is not online yet: run pocket-agent doctor`,
+          );
+        }
+        await new Promise((r) => setTimeout(r, 500));
+      }
+      fail(`Restart requested (${via}) but no new agent started within a minute. Log: ${logFile(home)}`);
+    });
+
+  program.command('__restart-helper', { hidden: true }).action(async () => {
+    await restartHelper(setupContext());
+  });
+
   const autostart = program
     .command('autostart')
-    .description('Start Pocket Agent automatically when you sign in to Windows');
+    .description('Start Pocket Agent at sign-in and restart it whenever it stops (Windows, WSL)');
   autostart.command('enable').action(async () => {
     try {
       await enableStartAtSignIn();
@@ -1084,17 +1300,29 @@ export function buildCli(): Command {
   });
   autostart.command('disable').action(async () => {
     try {
+      const home = agentHome();
+      const task = supervisionKind() ? await removeSupervision(supervisionContext()) : false;
+      const runKey =
+        supervisionKind() === 'windows'
+          ? await disableAutostart(undefined, autostartValueName(home, defaultAgentHome())).catch(() => false)
+          : false;
       console.log(
-        (await disableAutostart()) ? 'Start at sign-in turned off.' : 'Start at sign-in was already off.',
+        task || runKey
+          ? 'Start at sign-in turned off. Pocket Agent keeps running now, but nothing restarts it if it stops.'
+          : 'Start at sign-in was already off.',
       );
     } catch (e) {
       fail((e as Error).message);
     }
   });
   autostart.command('status').action(async () => {
-    if (!autostartSupported()) return void console.log('Start at sign-in: not supported on this OS yet');
-    const cmd = await autostartCommandRegistered();
-    console.log(cmd ? `Start at sign-in: on\n  ${cmd}` : 'Start at sign-in: off');
+    if (!supervisionKind()) return void console.log('Start at sign-in: not supported on this OS yet');
+    const st = await supervisionStatus(supervisionContext());
+    console.log(
+      st.task.installed
+        ? `Start at sign-in: on (Task Scheduler${st.task.status ? `, ${st.task.status}` : ''})\n  ${st.task.command}\nSupervisor: ${st.supervisor.state === 'held' ? `running (PID ${st.supervisor.info.pid})` : st.supervisor.state}`
+        : 'Start at sign-in: off',
+    );
   });
 
   program

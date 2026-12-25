@@ -87,6 +87,7 @@ import { allowedFolder } from './folder-access.js';
 import type { WorkflowsFeature } from './scheduler/feature.js';
 import { createWorkflows, UNVERIFIED_AGENTS } from './scheduler/wiring.js';
 import { InflightCommands } from './inflight-commands.js';
+import { ExecutingCommands, SeenCommands } from './command-journal.js';
 import { WorkflowChatTools } from './scheduler/chat-tools.js';
 import { claudeWorkflowAdapter } from './scheduler/adapters/claude.js';
 
@@ -123,7 +124,16 @@ export interface ServiceOptions {
   cursor?: (() => Transport) | false;
   /** Runs an agent's installer (tests pass a fake). */
   installer?: (provider: ProviderId) => Promise<InstallResult>;
+  /** `pocket-agent stop` / the supervisor asked for a clean shutdown (the CLI stops and exits). */
+  onShutdownRequest?: () => void;
+  /** Reads the device secret again (after the server rejected the one in memory). */
+  reloadSecret?: () => Promise<string | null>;
 }
+
+/** Ack statuses after which a command no longer runs. */
+const FINAL = new Set(['Completed', 'Failed', 'Expired', 'Cancelled']);
+const INTERRUPTED_NOTE =
+  'Pocket Agent restarted while this was running, so it stopped part-way. It was not run again: check what it did, then send a message to continue.';
 
 /**
  * The running Local Agent: backend link + reliable outbox + session registry + Claude Code
@@ -196,6 +206,14 @@ export class AgentService {
   private awayMode = true;
   private inflight!: InflightCommands;
   private replayedInflight = false;
+  /** Commands an agent was running, kept on disk to report them interrupted after a restart. */
+  private readonly executing: ExecutingCommands;
+  /** Command ids earlier runs took (persisted): nothing runs twice across restarts. */
+  private readonly seenCommands: SeenCommands;
+  /** Ids from the last run handled again on purpose (undelivered messages, interrupted turns). */
+  private readonly leftoverIds = new Set<string>();
+  /** Shutting down: turns and queued messages are kept for the next run, not reported failed. */
+  private stopping = false;
   /** Models Claude Code offers on this PC (read once after start). */
   private models: ModelOption[] = [];
   readonly approvals = new ApprovalBroker();
@@ -230,7 +248,22 @@ export class AgentService {
     // Chat messages received but not yet handed to the agent, kept on disk across restarts (inflight-commands.ts).
     const inflight = new InflightCommands(opts.home);
     this.inflight = inflight;
+    const executing = new ExecutingCommands(opts.home);
+    this.executing = executing;
+    this.seenCommands = new SeenCommands(opts.home);
+    for (const id of inflight.ids()) this.leftoverIds.add(id);
     const ack: FullAck = (commandId, status, extra = {}) => {
+      const error = (extra as { error?: unknown }).error;
+      if (this.stopping && status === 'Failed' && typeof error === 'string' && error.startsWith('session_')) {
+        // The agent is shutting down (restart, update, stop), not the chat: a queued message stays
+        // in inflight-commands.json for the next run, a running turn stays in the executing list
+        // and is reported interrupted by the next run. Neither is reported failed now.
+        return;
+      }
+      if (status === 'Executing') {
+        const ext = (extra as { externalSessionId?: unknown }).externalSessionId;
+        executing.start(commandId, typeof ext === 'string' ? ext : inflight.sessionOf(commandId));
+      } else if (FINAL.has(status)) executing.finish(commandId);
       inflight.settle(commandId, status);
       this.enqueue(createEvent('command.ack', { commandId, status, ...extra }));
     };
@@ -359,6 +392,9 @@ export class AgentService {
       policy: () => this.policy,
       ack,
       log: opts.log,
+      takenBefore: (id) =>
+        this.leftoverIds.has(id) ? 'leftover' : this.seenCommands.takenBefore(id) ? 'seen' : null,
+      remember: (id) => this.seenCommands.add(id),
       install: (provider) => this.installAgent(provider),
       revokeGrants: (sessionId, grantId) => {
         const refs = this.chatRefs?.refsOf(sessionId) ?? [];
@@ -375,6 +411,7 @@ export class AgentService {
       platform: opts.platform,
       activeSessions: () => this.registry.live().length,
       ...(opts.heartbeatMs ? { heartbeatMs: opts.heartbeatMs } : {}),
+      ...(opts.reloadSecret ? { reloadSecret: opts.reloadSecret } : {}),
     });
     // Managed refresh tokens need OS-level secure storage: without it there is no broker (managed is refused).
     const googleBroker = managedGoogleSupported(opts.platform)
@@ -575,7 +612,12 @@ export class AgentService {
       startSession: async (b) => ({ externalSessionId: await this.managed.start(b) }),
       stopSession: (id) => this.managed.stop(id),
       reloadPolicy: (focus) => this.reloadPolicy(focus),
-      status: () => ({ connected: this.link.isOpen, version: opts.agentVersion }),
+      status: () => ({
+        connected: this.link.isOpen,
+        version: opts.agentVersion,
+        authProblem: this.link.authProblem,
+      }),
+      shutdown: () => opts.onShutdownRequest?.(),
       mcp: (id, agent, message, signal, sessionRef) =>
         this.integrations.handleBridge(id, agent, message, signal, sessionRef),
       terminalBridge: (agent, message, ref) => terminals.message(agent, ref, message),
@@ -639,7 +681,7 @@ export class AgentService {
             opts.log('info', `${left.length} message(s) from before the restart: delivering them now`);
           for (const m of left) {
             this.inflight.add(m);
-            void this.router.handle(m);
+            void this.router.handle(m, { replay: true });
           }
         }
         this.integrationsOnServer = msg.payload.features.includes(INTEGRATIONS_FEATURE);
@@ -809,7 +851,36 @@ export class AgentService {
     }
   }
 
+  /**
+   * Turns the last run was executing when it went away (crash, restart, update): reported failed
+   * as interrupted, with a note in the chat. Never run again: what they did is uncertain.
+   */
+  private reportInterrupted(): void {
+    for (const left of this.executing.takeLeftovers()) {
+      this.leftoverIds.add(left.commandId);
+      this.enqueue(
+        createEvent('command.ack', {
+          commandId: left.commandId,
+          status: 'Failed',
+          error: 'interrupted_by_restart',
+        }),
+      );
+      if (left.sessionId && this.registry.has(left.sessionId)) {
+        this.registry.event(left.sessionId, 'agent.output', { role: 'system', text: INTERRUPTED_NOTE });
+      }
+      this.opts.log(
+        'info',
+        `command ${left.commandId} was running when the agent stopped: reported interrupted`,
+      );
+    }
+  }
+
   private enqueue(event: SessionEventOut): void {
+    // Shutting down: chats this agent runs aren't over (they come back after the restart).
+    if (this.stopping && event.eventType === 'agent.session.ended') {
+      const id = (event.payload as { externalSessionId?: unknown }).externalSessionId;
+      if (typeof id === 'string' && this.handover.isOurs(id)) return;
+    }
     this.followBackgroundShell(event);
     this.handover.track(event);
     this.outbox.push(event);
@@ -1045,6 +1116,7 @@ export class AgentService {
       if (this.link.isOpen) this.link.send(this.registry.snapshot());
     }, 5 * 60_000);
     this.restoreChats();
+    this.reportInterrupted();
     this.link.start();
     if (this.opts.loadModels !== false) {
       void this.loadModels().then(() => this.loadUsage());
@@ -1116,6 +1188,7 @@ export class AgentService {
   }
 
   async stop(): Promise<void> {
+    this.stopping = true;
     this.shells.dispose();
     this.deviceSignIns.cancelAll();
     if (this.snapshotTimer) clearTimeout(this.snapshotTimer);

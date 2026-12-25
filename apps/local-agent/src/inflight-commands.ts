@@ -63,6 +63,16 @@ export class InflightCommands {
     this.write();
   }
 
+  /** Ids waiting (from this run or one before). */
+  ids(): string[] {
+    return Object.keys(this.entries);
+  }
+
+  /** The chat a waiting message belongs to. */
+  sessionOf(commandId: string): string | undefined {
+    return this.entries[commandId]?.sessionId ?? undefined;
+  }
+
   /** What a previous run left behind, oldest first; the list is emptied (each is added again as it is handled). */
   takeLeftovers(): CommandExecute[] {
     const left = Object.values(this.entries).sort((a, b) => a.timestamp.localeCompare(b.timestamp));

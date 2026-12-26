@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { spawnLines } from '../src/providers/codex/rpc.js';
+import { spawnLines, TREE_KILL_GRACE_MS } from '../src/providers/codex/rpc.js';
 
 const alive = (pid: number) => {
   try {
@@ -24,15 +24,16 @@ describe.skipIf(process.platform !== 'win32')('spawnLines through a .cmd shim (W
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it('close() ends the agent behind cmd.exe, even one that ignores its input closing', async () => {
+  /** Starts agent.mjs through agent.cmd (as npm's codex.cmd); resolves once it runs. */
+  async function start(onEof: string) {
     dir = mkdtempSync(path.join(os.tmpdir(), 'pa-spawnlines-'));
     const pidFile = path.join(dir, 'pid');
-    // A turn that never ends and no exit on stdin EOF: only a kill ends it.
     writeFileSync(
       path.join(dir, 'agent.mjs'),
       `import { writeFileSync } from 'node:fs';
 writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
 process.stdin.resume();
+process.stdin.on('end', () => { ${onEof} });
 setInterval(() => {}, 100);
 console.log('ready');`,
     );
@@ -44,10 +45,28 @@ console.log('ready');`,
     expect(existsSync(pidFile)).toBe(true);
     agentPid = Number(readFileSync(pidFile, 'utf8'));
     expect(alive(agentPid)).toBe(true);
+    return { t, closed };
+  }
+  const endsWithin = async (ms: number) => {
+    const t0 = Date.now();
+    while (alive(agentPid) && Date.now() - t0 < ms) await sleep(50);
+    return { gone: !alive(agentPid), after: Date.now() - t0 };
+  };
 
+  it('close() ends the agent behind cmd.exe, even one that ignores its input closing', async () => {
+    // A turn that never ends and no exit on stdin EOF: only a kill ends it (before the fix, never).
+    const { t, closed } = await start('/* ignored */');
     t.close();
     await closed;
-    for (let i = 0; i < 50 && alive(agentPid); i++) await sleep(100);
-    expect(alive(agentPid)).toBe(false);
+    expect((await endsWithin(TREE_KILL_GRACE_MS + 4_000)).gone).toBe(true);
+  });
+
+  it('an agent that ends when its input closes ends on its own, before the grace runs out', async () => {
+    const { t, closed } = await start('process.exit(0)');
+    t.close();
+    await closed;
+    const r = await endsWithin(TREE_KILL_GRACE_MS + 4_000);
+    expect(r.gone).toBe(true);
+    expect(r.after).toBeLessThan(TREE_KILL_GRACE_MS);
   });
 });

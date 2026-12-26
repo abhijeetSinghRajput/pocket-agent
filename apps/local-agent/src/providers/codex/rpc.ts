@@ -205,6 +205,9 @@ export function spawnAppServer(): Transport {
   return spawnLines(win && /\s/.test(command) ? `"${command}"` : command, ['app-server'], win);
 }
 
+/** How long an agent behind a Windows .cmd shim has to end after its input closes, before its tree is ended. */
+export const TREE_KILL_GRACE_MS = 1_500;
+
 /**
  * A child process spoken to in lines on stdin/stdout (fixed arguments only). `shell` only for
  * npm's .cmd shims on Windows.
@@ -265,15 +268,22 @@ export function spawnLines(
     onClose: (l) => void closeListeners.push(l),
     close: () => {
       child.stdin.end();
-      // Through a shell (npm's .cmd shims on Windows) the child is cmd.exe: ending only it leaves
-      // the agent behind it running, orphaned. The whole tree goes, then the child itself.
+      // Through a shell (npm's .cmd shims on Windows) the child is cmd.exe: killing only it leaves
+      // the agent behind it running, orphaned. The agent gets a moment to end on its own (its
+      // input closed; cmd.exe ends with it), then the whole tree is ended.
       if (shell && process.platform === 'win32' && child.pid && child.exitCode === null) {
-        const tk = spawn('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], {
-          stdio: 'ignore',
-          windowsHide: true,
-        });
-        tk.on('error', () => child.kill());
-        tk.on('exit', () => child.kill());
+        const pid = child.pid;
+        const timer = setTimeout(() => {
+          // cmd.exe still runs (so its pid is still its own): end it and everything under it.
+          if (child.exitCode !== null || child.signalCode !== null) return;
+          const tk = spawn('taskkill.exe', ['/PID', String(pid), '/T', '/F'], {
+            stdio: 'ignore',
+            windowsHide: true,
+          });
+          tk.on('error', () => child.kill());
+          tk.on('exit', () => child.kill());
+        }, TREE_KILL_GRACE_MS);
+        child.once('exit', () => clearTimeout(timer));
         return;
       }
       child.kill();

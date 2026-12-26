@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { appendFileSync, existsSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import { spawnLines } from '../providers/codex/rpc.js';
+import { spawnLines, TREE_KILL_GRACE_MS } from '../providers/codex/rpc.js';
 import { LineHost } from './host.js';
 import {
   HOST_PROTOCOL,
@@ -98,6 +98,8 @@ server.listen(pipe, () => {
   const child = spawnLines(spec.command, spec.args, spec.shell, spec.dropEnv ?? [], spec.cwd);
   const childPid = child.pid ?? null;
   let ended = false;
+  let childGone = false;
+  let whenChildGone: (() => void) | null = null;
   rmSync(hostSpoolFile(home, name), { force: true });
   const host = new LineHost(child, {
     spoolFile: hostSpoolFile(home, name),
@@ -113,8 +115,18 @@ server.listen(pipe, () => {
       removeHostInfo(home, name, process.pid);
       server.close();
       log(`exit: ${reason}`);
-      setTimeout(() => process.exit(0), 500);
+      // The agent is ended before the host goes (behind a .cmd shim that takes a moment: see
+      // spawnLines), at most a few seconds.
+      if (childGone) setTimeout(() => process.exit(0), 500);
+      else {
+        whenChildGone = () => setTimeout(() => process.exit(0), 200);
+        setTimeout(() => process.exit(0), TREE_KILL_GRACE_MS + 1_500);
+      }
     },
+  });
+  child.onClose(() => {
+    childGone = true;
+    whenChildGone?.();
   });
   server.on('connection', (sock) => host.accept(sock));
   writeHostInfo(home, {

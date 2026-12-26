@@ -1329,7 +1329,9 @@ export function buildCli(): Command {
       const via = await restartAgent(setupContext());
       if (inside) {
         console.log(
-          "Restart requested. Pocket Agent restarts in a few seconds; this chat's current turn is marked interrupted, and the chat continues with your next message.",
+          sessionHostsOn(home)
+            ? 'Restart requested. Pocket Agent restarts in a few seconds; this chat keeps running through it.'
+            : "Restart requested. Pocket Agent restarts in a few seconds; this chat's current turn is marked interrupted, and the chat continues with your next message.",
         );
         return;
       }
@@ -1351,7 +1353,9 @@ export function buildCli(): Command {
 
   program
     .command('session-hosts', { hidden: true })
-    .description('Experimental: keep Codex chats running across Pocket Agent restarts (on|off|status)')
+    .description(
+      'Experimental: keep Codex and Claude Code chats running across Pocket Agent restarts (on|off|status)',
+    )
     .argument('<state>', 'on, off or status')
     .action(async (state: string) => {
       const home = agentHome();

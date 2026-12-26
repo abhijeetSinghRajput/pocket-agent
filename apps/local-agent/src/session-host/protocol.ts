@@ -54,6 +54,12 @@ export const hostsDir = (home: string) => path.join(home, 'hosts');
 export const hostInfoFile = (home: string, name: string) => path.join(hostsDir(home), `${name}.json`);
 /** What the agent process gets as its environment (the runtime's, written when it starts the host). */
 export const hostEnvFile = (home: string, name: string) => path.join(hostsDir(home), `${name}.env.json`);
+/**
+ * What a new host needs and others must not see (its token, its agent's command line): written by
+ * the runtime just before the host starts, read and removed by the host. Not on the host's command
+ * line, which every process of the session can read. (Not `.json`: it is no host's info file.)
+ */
+export const hostLaunchFile = (home: string, name: string) => path.join(hostsDir(home), `${name}.launch`);
 export const hostLogFile = (home: string, name: string) => path.join(hostsDir(home), `${name}.log`);
 /** Unacknowledged lines beyond what the host keeps in memory. */
 export const hostSpoolFile = (home: string, name: string) => path.join(hostsDir(home), `${name}.spool.jsonl`);

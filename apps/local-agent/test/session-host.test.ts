@@ -15,7 +15,8 @@ import type { QueryFn } from '../src/providers/claude-code/managed.js';
 import type { Transport } from '../src/providers/codex/rpc.js';
 import { AgentService } from '../src/service.js';
 import { LineHost } from '../src/session-host/host.js';
-import { readHostInfo } from '../src/session-host/protocol.js';
+import { connectHost } from '../src/session-host/client.js';
+import { hostLaunchFile, readHostInfo } from '../src/session-host/protocol.js';
 
 const tsx = path.join(import.meta.dirname, '..', 'node_modules', 'tsx', 'dist', 'cli.mjs');
 const hostMain = path.join(import.meta.dirname, '..', 'src', 'session-host', 'host-main.ts');
@@ -393,4 +394,39 @@ describe('Codex chats across a runtime restart (session host)', () => {
       ),
     ).toBe(true);
   }, 90_000);
+});
+
+describe('what a session host is started with', () => {
+  it('its token and its agent command line are not on its command line (launch file, read once)', async () => {
+    const root = await tmp();
+    const home = path.join(root, 'home');
+    await mkdir(home, { recursive: true });
+    const seen: string[][] = [];
+    const conn = await connectHost({
+      home,
+      name: 'codex-launch',
+      version: '0.0.0-test',
+      spec: { kind: 'codex', command: process.execPath, args: [fakeServer, '--secret-arg'], shell: false },
+      launch: async (args) => {
+        seen.push(args);
+        const child = spawn(process.execPath, [tsx, hostMain, ...args], { detached: true, stdio: 'ignore' });
+        child.unref();
+      },
+    });
+    const info = readHostInfo(home, 'codex-launch')!;
+    cleanups.push(() => {
+      conn.transport.close();
+      try {
+        process.kill(info.pid);
+      } catch {
+        /* gone */
+      }
+    });
+    const cmdline = seen[0]!.join(' ');
+    expect(cmdline).not.toContain(info.token);
+    expect(cmdline).not.toContain('--secret-arg');
+    expect(cmdline).not.toContain(Buffer.from('--secret-arg').toString('base64url').slice(0, 8));
+    expect(seen[0]).toContain('--launch');
+    expect(existsSync(hostLaunchFile(home, 'codex-launch'))).toBe(false); // read once, removed
+  });
 });

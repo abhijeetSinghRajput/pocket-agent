@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import { PassThrough, Writable } from 'node:stream';
 import type { Transport } from '../providers/codex/rpc.js';
@@ -9,6 +9,7 @@ import { HostAcker, lineKey } from './acks.js';
 import {
   HOST_PROTOCOLS,
   hostEnvFile,
+  hostLaunchFile,
   hostPipe,
   hostsDir,
   readHostInfo,
@@ -324,19 +325,10 @@ export async function connectHost(opts: {
   mkdirSync(hostsDir(home), { recursive: true });
   writeFileSync(hostEnvFile(home, name), JSON.stringify(opts.env ?? process.env), { mode: 0o600 });
   const token = randomBytes(24).toString('base64url');
-  const spec = Buffer.from(JSON.stringify(opts.spec)).toString('base64url');
-  await opts.launch([
-    '--home',
-    home,
-    '--name',
-    name,
-    '--spec',
-    spec,
-    '--token',
-    token,
-    '--version',
-    opts.version,
-  ]);
+  const launchFile = hostLaunchFile(home, name);
+  writeFileSync(`${launchFile}.tmp`, JSON.stringify({ spec: opts.spec, token }), { mode: 0o600 });
+  renameSync(`${launchFile}.tmp`, launchFile);
+  await opts.launch(['--home', home, '--name', name, '--launch', '--version', opts.version]);
   const deadline = Date.now() + (opts.waitMs ?? 20_000);
   while (Date.now() < deadline) {
     const info = readHostInfo(home, name);

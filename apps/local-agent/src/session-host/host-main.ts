@@ -1,4 +1,5 @@
-// A session host process: `node session-host.js --home <dir> --name <name> --spec <json> --token <t>`.
+// A session host process: `node session-host.js --home <dir> --name <name> --launch --version <v>` (its spec and
+// token come from a launch file it reads once; older runtimes passed `--spec <b64> --token <t>`).
 // Started by the runtime outside its own process tree (see client.ts); owns one agent process.
 import { randomBytes } from 'node:crypto';
 import { appendFileSync, existsSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
@@ -10,6 +11,7 @@ import {
   HOST_PROTOCOL,
   hostSpoolFile,
   hostEnvFile,
+  hostLaunchFile,
   hostLogFile,
   hostPipe,
   removeHostInfo,
@@ -23,8 +25,20 @@ const arg = (n: string) => {
 };
 const home = arg('--home')!;
 const name = arg('--name')!;
-const spec = JSON.parse(Buffer.from(arg('--spec')!, 'base64url').toString('utf8')) as HostSpec;
-const token = arg('--token') ?? randomBytes(24).toString('base64url');
+/** The spec and token: from the launch file (read once, then removed), or (older runtimes) arguments. */
+function launchOptions(): { spec: HostSpec; token: string } {
+  if (process.argv.includes('--launch')) {
+    const file = hostLaunchFile(home, name);
+    const got = JSON.parse(readFileSync(file, 'utf8')) as { spec: HostSpec; token: string };
+    rmSync(file, { force: true });
+    return got;
+  }
+  return {
+    spec: JSON.parse(Buffer.from(arg('--spec')!, 'base64url').toString('utf8')) as HostSpec,
+    token: arg('--token') ?? randomBytes(24).toString('base64url'),
+  };
+}
+const { spec, token } = launchOptions();
 const version = arg('--version') ?? '0';
 /** No runtime for this long, and no turn running or approval waiting: the host ends (an orphan). */
 const IDLE_MS = Number(arg('--idle-ms') ?? 30 * 60_000);

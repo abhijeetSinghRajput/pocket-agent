@@ -126,6 +126,33 @@ export const TABLE = {
      */
     restartStopGapSleep: ms(0, 61_000),
   },
+  guardianRepairs: {
+    /**
+     * The Guardian's test-timing.json for guardian-repairs-e2e. stableMs must outlast the gap
+     * between "update to a good version" and "roll back" (else the new version is the last known
+     * good and there is nothing to roll back to): with real's 61 s restart gap and two rollbacks
+     * after one update (the damaged-backup case), 240 s. interruptedMs: how long starts stay paused
+     * with no update running before the Guardian treats an update as cut short.
+     */
+    timing: {
+      fast: { tickMs: 5_000, supervisorGraceMs: 10_000, stableMs: 60_000, interruptedMs: 15_000 },
+      real: { tickMs: 5_000, supervisorGraceMs: 20_000, stableMs: 240_000, interruptedMs: 30_000 },
+    } as Pair<GuardianTestTiming>,
+    /** Timeout for a "last known good recorded" (follows stableMs). */
+    lkgRecorded: ms(150_000, 360_000),
+    /**
+     * The API allows one restart-class action (restart, stop, rollback, reinstall, update) a
+     * minute. real: wait it out. fast (0): the suite ages its own earlier actions in its own test
+     * database instead. The ten-an-hour budget is aged in both tiers (the suite sends ~25).
+     */
+    restartGapSleep: ms(0, 61_000),
+    /** An expired step-up. fast (0): the token's Redis key is expired; real: the 5-minute TTL is waited out. */
+    stepUpExpiry: ms(0, 305_000),
+    /** After actions signed with the wrong key were delivered: the agent is watched to stay running. */
+    forgedStays: ms(15_000, 45_000),
+    /** Unsigned / forged 401 revocations answered this long (the latch needs two a minute apart). */
+    forgedRevocationFor: ms(150_000, 300_000),
+  },
   rehearsal: {
     /** After a rollback turned the Guardian off: it must not come back in this window. */
     guardianOffStays: ms(25_000, 70_000),

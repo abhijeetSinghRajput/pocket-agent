@@ -51,6 +51,12 @@ The deliberate waits:
 | guardian-actions | Guardian ticks / grace | 5 / 10 s | 5 / 20 s |
 | guardian-actions | stays stopped after a remote stop | 10 s | 30 s |
 | guardian-actions | the API's "one restart or stop a minute" | aged in the test DB (0 s) | 61 s sleep (×3) |
+| guardian-repairs | Guardian ticks / grace / `stableMs` / `interruptedMs` | 5 / 10 / 60 / 15 s | 5 / 20 / 240 / 30 s |
+| guardian-repairs | the API's "one restart-class action a minute" | aged in the test DB (0 s) | 61 s sleep (several) |
+| guardian-repairs | the API's "ten actions an hour" | aged in the test DB | aged in the test DB |
+| guardian-repairs | an expired step-up | its Redis key expired (0 s) | the 5-minute TTL waited out (305 s) |
+| guardian-repairs | the agent stays running after forged actions | 15 s | 45 s |
+| guardian-repairs | unsigned / forged 401 revocations answered | 150 s | 300 s |
 | deploy-rehearsal | Guardian stays off after a rollback | 25 s | 70 s |
 | session-host, delivery, real-claude | (no deliberate long waits) | same | same |
 
@@ -70,6 +76,7 @@ A `fast` failure that passes in `real` is a timing bug in the product or the tes
 | `guardian-e2e` | base, newer | Guardian G1 (fake backend): own task and code, replaced on update, puts back the supervisor task and the supervisor puts back the Guardian's, all three killed at once, outage + 401s with no rollback, damaged runtime rolled back to the last known good with the chat kept, update cut short, Guardian killed mid-rollback, stop / autostart off / Guardian off respected, revocation |
 | `guardian-api-e2e` | base, **real API** | Guardian G1b: own key and signed heartbeats, keeps reporting with the runtime stopped or its credentials broken, recovery with the API unreachable, key registered later, refused heartbeats don't shut anything down, turned off from the app, device revoked with no runtime |
 | `guardian-actions-e2e` | base, **real API** | Guardian G2 remote actions: off until enabled on the PC, status, stop/start, restart when hung, repair-supervision, redacted diagnostics, Stop All (confirmed), off again |
+| `guardian-repairs-e2e` | base, **real API** (own database) | Guardian G3 repairs: step-up refusals (no token, unearned, expired, another session or user) and one step-up for two repairs; rollback refused with no last known good, then to it; update verified and installed; a tarball not matching the signed manifest refused before install; a corrupted package whose hash the manifest lists (`cli.js` exits 1, or truncated) and a version that never starts put back; withdrawn (409) and downgrade refused; a repair while `pocket-agent update` holds the lock runs once; the same repair delivered three times and its result posted twice runs once; the Guardian killed mid-install: not run again, the install ends runnable; rollback with a damaged last known good backup refused, the current install untouched; reset-state-file (credentials refused at the API); fix-api-url; key separation (action signed by the release key, manifest signed by the action key); unsigned/forged revocations ignored, a signed one honoured; raw signed diagnostics upload |
 | `delivery-e2e` | base, **real API** | Messages: queued while a turn runs (in order), across a restart, across a tree kill, a retried send with the same key, held on the phone while the PC is offline. Each runs once and completes |
 | `deploy-rehearsal-supervised` | old (default base), newer, broken | `scripts/deploy-live.ps1 -ViaUpdate` + `recover-live.ps1` on an isolated copy: deploy, broken package rolled back, deploy killed half-way (`REHEARSE_GUARDIAN=1` adds Guardian + rollback) |
 | `real-claude-turn-end` | **real Claude Code**, opt-in | ManagedSessions with the real CLI (the PC's sign-in, haiku): a message landing as a background-task turn starts is completed only after its own answer |
@@ -110,8 +117,8 @@ pack`) into `%TEMP%\pa-e2e-pkgs\`. It makes the variants next to it in
 
 Variants are reused while they are newer than the base.
 
-**The real API.** `guardian-api-e2e`, `guardian-actions-e2e` and `delivery-e2e` start this repo's
-API in process (`apps/api/test/helpers.ts`) on local Mongo and Redis. They take the environment
+**The real API.** `guardian-api-e2e`, `guardian-actions-e2e`, `guardian-repairs-e2e` and
+`delivery-e2e` start this repo's API in process (`apps/api/test/helpers.ts`) on local Mongo and Redis. They take the environment
 from the runner. `DATABASE_URL` and `REDIS_URL` are required. `NODE_ENV` (default `test`) and
 `WEB_ORIGINS` (default `http://localhost:3000`) get defaults when unset:
 
@@ -121,6 +128,14 @@ NODE_ENV=test DATABASE_URL="mongodb://127.0.0.1:57019/pocket_agent?replicaSet=rs
 ```
 
 The PC agent itself never gets `NODE_ENV`: the suites drop it from the agent's environment.
+
+`guardian-repairs-e2e` also makes its own database on that Mongo (`pa_grep_e2e_<hex>`, schema
+pushed with `prisma db push`, dropped at the end), because the release manifest is global, not per
+user. It never uses the real npm registry: it packs the package under test at several versions
+(the Claude Agent SDK replaced by a bundled stub, so npm needs no registry), serves them from a fake registry on 127.0.0.1,
+points npm's registry and cache into its root (environment and `<prefix>\etc\npmrc`), and names
+the fake registry in `guardian.json` before restarting the Guardian. A loopback proxy in front of
+the API lets it add forged actions to a poll, swap the signed manifest, and answer forged 401s.
 
 **Output.** Each suite's full log is in `%TEMP%\pa-e2e-logs\<suite>.log`. The summary table (suite,
 passed/total, duration, failures) is printed and saved as `%TEMP%\pa-e2e-logs\summary.txt`. The
@@ -139,8 +154,8 @@ Each run of a suite is fully isolated, so suites (and several runs of one suite)
 parallel on one PC:
 
 - **Its own root** under `%TEMP%`: `pa-e2e-*` (reliability), `pa-hoste2e-*`, `pa-guardian-e2e-*`,
-  `pa-gapi-*`, `pa-gact-*`, `pa-delivery-*`, `pa-rehearse-sup-*`. Inside it: its own state folder
-  (`POCKET_AGENT_HOME`), user profile (`USERPROFILE`, `HOME`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`) and
+  `pa-gapi-*`, `pa-gact-*`, `pa-grep-*`, `pa-delivery-*`, `pa-rehearse-sup-*`. Inside it: its own
+  state folder (`POCKET_AGENT_HOME`), user profile (`USERPROFILE`, `HOME`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`) and
   npm prefix. Each suite logs `root <path>` at the start.
 - **Its own tasks**, named from a hash of its state folder: `Pocket Agent <8 hex>`, `Pocket Agent
   Guardian <8 hex>`, and for the rehearsal `Pocket Agent rehearsal recovery <8 hex>`. The live

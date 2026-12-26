@@ -17,9 +17,9 @@
 //   --concurrency  suites at a time (default 4).
 //   --timeout-min  a suite running longer is ended and its leftovers swept (default 240).
 //
-// The suites against the real API (guardian-api-e2e, guardian-actions-e2e, delivery-e2e) need the
-// API's environment from this process: DATABASE_URL and REDIS_URL (local Mongo + Redis); NODE_ENV
-// defaults to "test" and WEB_ORIGINS to http://localhost:3000 when unset.
+// The suites against the real API (guardian-api-e2e, guardian-actions-e2e, guardian-repairs-e2e,
+// delivery-e2e) need the API's environment from this process: DATABASE_URL and REDIS_URL (local
+// Mongo + Redis); NODE_ENV defaults to "test" and WEB_ORIGINS to http://localhost:3000 when unset.
 //
 // Logs: %TEMP%\pa-e2e-logs\<suite>.log. Exit code 1 when any suite failed or did not finish.
 // Nothing here touches the live Pocket Agent: only roots the suites announce ("root <path>") are
@@ -67,6 +67,12 @@ const SUITES = {
   },
   'guardian-actions-e2e': {
     about: 'Guardian G2 against the real API: remote status/stop/start/restart/repair/diagnostics/stop-all with the runtime unavailable',
+    needs: ['base'],
+    api: true,
+    args: (p) => [p.base],
+  },
+  'guardian-repairs-e2e': {
+    about: 'Guardian G3 against the real API (own database) and a fake npm registry: step-up, rollback, reinstall/update (verified, rolled back, refused), reset-state-file, fix-api-url, key separation, signed revocation, raw diagnostics',
     needs: ['base'],
     api: true,
     args: (p) => [p.base],

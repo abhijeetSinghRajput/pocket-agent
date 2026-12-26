@@ -15,7 +15,9 @@ import { testOverridesAllowed } from './trust.js';
  * environment secret of the API, never in git). Until then no manifest verifies, and the Guardian
  * refuses every reinstall and update.
  */
-export const PINNED_RELEASE_KEYS: Readonly<Record<string, string>> = Object.freeze({});
+export const PINNED_RELEASE_KEYS: Readonly<Record<string, string>> = Object.freeze({
+  'gr-2026-12': 'MCowBQYDK2VwAyEAzeUJu8SWeX3Ec52IOvuvDkVjAPjFXcHwGTpJtZsBojU=',
+});
 
 /** Tests only: <home>/guardian/test-release-keys.json may add keys (as test-action-keys.json does). */
 export const testReleaseKeysFile = (home: string) => path.join(guardianDir(home), 'test-release-keys.json');

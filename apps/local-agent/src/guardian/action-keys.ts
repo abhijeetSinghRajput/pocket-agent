@@ -13,7 +13,9 @@ import { testOverridesAllowed } from './trust.js';
  * environment secret of the API, never in git). Until then no production action can verify, and
  * the Guardian refuses every action it receives.
  */
-export const PINNED_ACTION_KEYS: Readonly<Record<string, string>> = Object.freeze({});
+export const PINNED_ACTION_KEYS: Readonly<Record<string, string>> = Object.freeze({
+  'ga-2026-12': 'MCowBQYDK2VwAyEACIg7Ig9ICyxsU5tB4egRCvvOt66CezrRZS5YLj42u/A=',
+});
 
 /** Tests only: <home>/guardian/test-action-keys.json may add keys (as test-timing.json does timing). */
 export const testActionKeysFile = (home: string) => path.join(guardianDir(home), 'test-action-keys.json');

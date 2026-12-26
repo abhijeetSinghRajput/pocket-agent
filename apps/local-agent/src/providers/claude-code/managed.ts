@@ -67,6 +67,7 @@ interface SavedChat {
   commandId?: string;
   app?: boolean;
   mcp?: ChatServers | null;
+  stateEvents?: boolean;
 }
 
 export const claudeHostName = (id: string) => `claude-${id}`;
@@ -111,7 +112,17 @@ interface Managed {
   permissionMode?: TurnMode;
   /** Started from the app (the app's system prompt). */
   app?: boolean;
+  /**
+   * Claude Code reports when it is idle (session_state_changed): a turn ends then, not at its first
+   * result. A background task that finishes makes Claude Code run a turn of its own, and a message
+   * sent at that moment is answered in the same run, after a second result (26 Dec 2026).
+   */
+  stateEvents?: boolean;
+  /** How the run ends, from its last result (applied when Claude Code is idle). */
+  outcome?: TurnOutcome;
 }
+
+type TurnOutcome = { kind: 'completed' } | { kind: 'interrupted' } | { kind: 'failed'; subtype: string };
 
 /**
  * Sessions Pocket Agent starts itself with the Claude Agent SDK: full control (instructions at any
@@ -412,6 +423,8 @@ export class ManagedSessions {
       env: {
         ...shellOwnerEnv({ providerId: 'claude-code', sessionId: id }),
         POCKET_AGENT_MANAGED_SESSION: '1',
+        // "idle" when a run is really over (see Managed.stateEvents).
+        CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1',
       },
       ...(hosts
         ? {
@@ -459,6 +472,7 @@ export class ManagedSessions {
       ...(m.current?.commandId ? { commandId: m.current.commandId } : {}),
       ...(m.app ? { app: true } : {}),
       ...(m.mcp ? { mcp: m.mcp } : {}),
+      ...(m.stateEvents ? { stateEvents: true } : {}),
     }));
     try {
       mkdirSync(path.dirname(this.hosts.stateFile), { recursive: true });
@@ -527,6 +541,7 @@ export class ManagedSessions {
         ...(c.effort ? { effort: c.effort } : {}),
         ...(c.permissionMode ? { permissionMode: c.permissionMode } : {}),
         ...(c.app ? { app: true } : {}),
+        ...(c.stateEvents ? { stateEvents: true } : {}),
         mcp: c.mcp ?? null,
       };
       if (c.mcp) this.integrations?.restore(c.mcp.ref, 'claude-code', c.id);
@@ -686,6 +701,28 @@ export class ManagedSessions {
     }
   }
 
+  /** Claude Code is idle: the run (the turn, and any turn of its own) is over. */
+  private endRun(id: string, m: Managed): void {
+    const outcome = m.outcome ?? { kind: 'completed' };
+    m.outcome = undefined;
+    this.applyOutcome(id, m, outcome);
+  }
+
+  private applyOutcome(id: string, m: Managed, outcome: TurnOutcome): void {
+    if (outcome.kind === 'completed') {
+      this.registry.setStatus(id, 'WaitingForInput');
+      this.finishTurn(m, 'Completed');
+    } else if (outcome.kind === 'interrupted') {
+      this.registry.event(id, 'agent.output', { role: 'system', text: 'Turn interrupted remotely' });
+      this.registry.setStatus(id, 'WaitingForInput');
+      this.finishTurn(m, 'Failed', 'interrupted');
+    } else {
+      this.registry.event(id, 'agent.error', { message: `Turn ended: ${outcome.subtype}` });
+      this.registry.setStatus(id, 'Failed');
+      this.finishTurn(m, 'Failed', outcome.subtype);
+    }
+  }
+
   private finishTurn(m: Managed, outcome: 'Completed' | 'Failed', error?: string): void {
     if (m.current?.commandId) this.ack(m.current.commandId, outcome, error ? { error } : {});
     m.current = null;
@@ -731,6 +768,16 @@ export class ManagedSessions {
   private handleMessage(id: string, m: Managed, msg: SDKMessage): void {
     switch (msg.type) {
       case 'system': {
+        if ((msg.subtype as string) === 'session_state_changed') {
+          const state = (msg as { state?: string }).state;
+          if (!m.stateEvents) {
+            m.stateEvents = true;
+            this.save();
+          }
+          if (state === 'running') this.registry.setStatus(id, 'Running');
+          else if (state === 'idle') this.endRun(id, m);
+          return;
+        }
         if (msg.subtype === 'init') this.registry.setStatus(id, 'Running');
         // A sub-agent or workflow running in the background: its start and its end.
         const task = msg as { subtype: string; tool_use_id?: string; status?: string; summary?: string };
@@ -748,21 +795,19 @@ export class ManagedSessions {
       case 'stream_event':
         reportSdkMessage(this.registry, id, m.toolNames, msg);
         return;
-      case 'result':
+      case 'result': {
         reportTurnUsage(this.registry, id, m.tokens.turn(msg.modelUsage, msg.usage));
-        if (msg.subtype === 'success') {
-          this.registry.setStatus(id, 'WaitingForInput');
-          this.finishTurn(m, 'Completed');
-        } else if (m.interrupted) {
-          this.registry.event(id, 'agent.output', { role: 'system', text: 'Turn interrupted remotely' });
-          this.registry.setStatus(id, 'WaitingForInput');
-          this.finishTurn(m, 'Failed', 'interrupted');
-        } else {
-          this.registry.event(id, 'agent.error', { message: `Turn ended: ${msg.subtype}` });
-          this.registry.setStatus(id, 'Failed');
-          this.finishTurn(m, 'Failed', msg.subtype);
-        }
+        const outcome: TurnOutcome =
+          msg.subtype === 'success'
+            ? { kind: 'completed' }
+            : m.interrupted
+              ? { kind: 'interrupted' }
+              : { kind: 'failed', subtype: msg.subtype };
+        // The turn ends when Claude Code says it is idle (more may follow in this run).
+        if (m.stateEvents) m.outcome = outcome;
+        else this.applyOutcome(id, m, outcome);
         return;
+      }
       default:
     }
   }

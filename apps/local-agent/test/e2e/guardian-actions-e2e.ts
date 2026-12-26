@@ -217,6 +217,7 @@ try {
   });
 
   await scenario('restart when the runtime is hung (killed, supervisor down too): back online', async () => {
+    await sleep(61_000); // one restart or stop a minute (the stop above)
     await kill((await pidOf('supervisor'))!);
     await kill((await pidOf('agent'))!);
     const { view, latencyMs } = await act('restart', 180_000);

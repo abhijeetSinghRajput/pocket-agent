@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   buildDiagnostics,
   capBundle,
+  diagnosticsText,
   DIAGNOSTICS_MAX_BYTES,
   type DiagnosticsBundle,
 } from '../src/guardian/diagnostics.js';
@@ -158,5 +159,33 @@ describe('the diagnostics bundle', () => {
     expect(Buffer.byteLength(JSON.stringify(b))).toBeLessThanOrEqual(3000);
     expect(b.logs['x']).toEqual([]);
     expect(b.state['a']).toBeNull();
+  });
+
+  it('what leaves the PC has no user name anywhere (config paths, the state folder, versions)', async () => {
+    const h = home();
+    const prof = path.win32.join('C:', 'Users', 'tester');
+    const { bundle } = await buildDiagnostics({
+      home: h,
+      cfg: {
+        schema: 1,
+        slot: 'a',
+        version: '1',
+        home: path.win32.join(prof, 'AppData', 'Roaming', 'PocketAgent'),
+        nodePath: path.win32.join('C:', 'Program Files', 'nodejs', 'node.exe'),
+        prefix: path.win32.join(prof, 'AppData', 'Roaming', 'npm'),
+        userId: ['PC', 'tester'].join(String.fromCharCode(92)),
+        supervisorTask: 'Pocket Agent',
+        guardianTask: 'Pocket Agent Guardian',
+        guardianAction: { command: 'conhost.exe', args: [path.win32.join(prof, 'x', 'guardian.js')] },
+        supervisorAction: { command: 'conhost.exe', args: [] },
+      },
+      apiUrl: null,
+      guardianVersion: '1',
+      userNames: ['tester'],
+      processTable: async () => [],
+    });
+    const text = diagnosticsText(bundle, ['tester']);
+    expect(text).not.toMatch(/tester/i);
+    expect(JSON.parse(text)).toBeTruthy(); // still a readable bundle
   });
 });

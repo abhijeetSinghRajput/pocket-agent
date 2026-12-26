@@ -269,3 +269,11 @@ export async function buildDiagnostics(
   capBundle(bundle, ctx.maxBytes ?? DIAGNOSTICS_MAX_BYTES);
   return { bundle, bytes: size(bundle) };
 }
+
+/**
+ * The text that leaves the PC: the whole bundle redacted once more as text, so nothing in it (a
+ * path in a config, a process field, a check result) can bypass the redactor.
+ */
+export function diagnosticsText(bundle: DiagnosticsBundle, userNames?: string[]): string {
+  return redact(JSON.stringify(bundle, null, 1), userNames ? { userNames } : {});
+}

@@ -26,7 +26,7 @@ import { ScheduledTask, type Run } from '../scheduled-task.js';
 import { readSupervisorConfig, supervisorScript } from '../supervisor-config.js';
 import { actionKeys } from './action-keys.js';
 import type { GuardianConfig } from './config.js';
-import { buildDiagnostics, type DiagnosticsContext } from './diagnostics.js';
+import { buildDiagnostics, diagnosticsText, type DiagnosticsContext } from './diagnostics.js';
 import {
   newNonce,
   signingTime,
@@ -836,7 +836,7 @@ export class GuardianActions {
             actionId,
             ts: signingTime(),
             nonce: newNonce(),
-            bundle: JSON.stringify(bundle, null, 1),
+            bundle: diagnosticsText(bundle),
           },
           60_000,
         );

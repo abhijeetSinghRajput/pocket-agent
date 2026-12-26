@@ -35,7 +35,7 @@ export const OPTIONAL_FIELDS: Record<string, Record<string, string | null>> = {
   ChatTurn: { endedAt: null, detailVersion: null },
   ChatTimelineEntry: { summary: null },
   Command: { sessionId: 'session', error: null, deliveredAt: null, completedAt: null },
-  Approval: { decision: null, decisionMessage: null, decidedByUserId: null, decidedAt: null },
+  Approval: { decision: null, decisionMessage: null, decisionAnswers: null, decisionRemember: null, decidedByUserId: null, decidedAt: null },
   Notification: { data: null, dedupeKey: null, readAt: null, pushSkipped: null },
   NotificationSettings: { quietStart: null, quietEnd: null },
   PushSubscription: { userAgent: null, lastError: null, lastUsedAt: null },

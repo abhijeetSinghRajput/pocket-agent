@@ -125,6 +125,28 @@ describe('remote approvals', () => {
     s.agent.ws.close();
   });
 
+  it('re-sends a decision the PC took but never applied when it reconnects (a restart), until applied', async () => {
+    const s = await setup();
+    const { requestId, approval } = await request(s);
+    expect((await decide(s.cookie, approval!.id, 'allow')).statusCode).toBe(200);
+    await s.agent.next((m) => m['eventType'] === 'approval.decision');
+    // The PC goes away before applying it (its runtime restarted).
+    s.agent.ws.close();
+    await new Promise((r) => setTimeout(r, 300));
+    const again = await connectAgent(t, s);
+    const frame = await again.next((m) => m['eventType'] === 'approval.decision');
+    expect(frame['payload']).toEqual({ approvalId: approval!.id, requestId, decision: 'allow' });
+    await again.send(ackDecision(approval!.id, 'applied'));
+    await waitFor(async () => (await dbApproval(approval!.id)).status === 'Approved');
+    // Applied: not sent again on the next reconnect.
+    again.ws.close();
+    await new Promise((r) => setTimeout(r, 300));
+    const third = await connectAgent(t, s);
+    await new Promise((r) => setTimeout(r, 800));
+    expect(third.inbox.some((m) => m['eventType'] === 'approval.decision')).toBe(false);
+    third.ws.close();
+  });
+
   it('rejects a second decision and replays, including racing double taps', async () => {
     const s = await setup();
     const { approval } = await request(s);

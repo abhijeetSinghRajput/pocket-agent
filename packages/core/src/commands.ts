@@ -31,6 +31,11 @@ const ERRORS: Record<string, string> = {
   project_not_allowed: 'That folder can’t be opened from here (a system or hidden folder, or not allowed on the PC).',
   not_a_managed_session: 'Only sessions started by Pocket Agent can be controlled this way.',
   interrupted: 'Interrupted before it finished.',
+  // PC agents from 3.16.0: the agent restarted (update, restart, crash) while this ran or waited.
+  interrupted_by_restart:
+    'Stopped part-way because Pocket Agent restarted on your PC. It was not run again: check what it did, then send a message to continue.',
+  outcome_unknown_after_restart:
+    'Pocket Agent restarted on your PC after taking this, so whether it ran is unknown. It was not run again.',
   attachment_download_failed: 'Your PC could not download the attached file, so the message was not run.',
   attachments_not_supported: 'Update Pocket Agent on your PC to send it files.',
   model_not_available: 'That model is not available on your PC.',

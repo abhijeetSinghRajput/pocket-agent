@@ -29,7 +29,7 @@ import type { WebSocket } from 'ws';
 import { authenticateDevice } from '../auth/device-auth.js';
 import { redisKey, type AppContext } from '../context.js';
 import { Prisma, type Device } from '../generated/prisma/client.js';
-import { applyDecisionAck } from '../approvals/service.js';
+import { applyDecisionAck, resendDecisions } from '../approvals/service.js';
 import { applyCommandAck, resendPending } from '../commands/service.js';
 import { pcAnswered } from '../devices/ask-pc.js';
 import { integrationAnswerId, storeIcon, storeSnapshot } from '../integrations/service.js';
@@ -83,11 +83,33 @@ export type GatewayServices = AppContext & GatewayOptions & { bus: Bus; push: Pu
  * `/ws/agent`: the only way a Local Agent talks to the backend in real time.
  * The PC always dials out; credentials are checked before the WebSocket upgrade.
  */
+/** How long the record of a device's newest connection lives without a heartbeat refreshing it. */
+const OWNER_TTL_MS = 24 * 60 * 60 * 1000;
+/** Deletes owner + presence only if this connection is still the owner (atomic). */
+const RELEASE_OWNER = `if redis.call('get', KEYS[1]) == ARGV[1] then
+  redis.call('del', KEYS[1])
+  redis.call('del', KEYS[2])
+  return 1
+end
+return 0`;
+
+/** A heartbeat frame, recognised without a full parse (it is validated in full when handled). */
+function isHeartbeat(raw: Buffer): boolean {
+  if (raw.length > 2048 || !raw.includes('"device.heartbeat"')) return false;
+  try {
+    return (JSON.parse(raw.toString('utf8')) as { eventType?: unknown }).eventType === 'device.heartbeat';
+  } catch {
+    return false;
+  }
+}
+
 export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): Promise<void> {
   const instanceId = randomUUID();
   const sockets = new Map<string, WebSocket>();
   const authed = new WeakMap<FastifyRequest, Device>();
   const presenceKey = (deviceId: string) => redisKey(ctx, 'presence', deviceId);
+  /** The device's newest connection (any instance): only it may mark the device offline. */
+  const ownerKey = (deviceId: string) => redisKey(ctx, 'conn', deviceId);
   // Writes started by closing sockets; shutdown waits for them before the DB and Redis go away.
   const pending = new Set<Promise<void>>();
   const track = (work: Promise<unknown>) => {
@@ -198,21 +220,44 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
     },
     (socket, req) => {
       const device = authed.get(req)!;
-      const log = app.log.child({ deviceId: device.id });
+      const connId = randomUUID();
+      const log = app.log.child({ deviceId: device.id, connId });
 
       const previous = sockets.get(device.id);
       if (previous) previous.close(WS_CLOSE.REPLACED, 'replaced by a newer connection');
       sockets.set(device.id, socket);
+      // This is now the device's connection, whichever instance held the previous one.
+      const owned = ctx.redis.set(ownerKey(device.id), connId, 'PX', OWNER_TTL_MS).catch(() => undefined);
 
-      const touch = async (data: { agentVersion?: string; platform?: Device['platform'] } = {}) => {
-        const r = await ctx.prisma.device.updateMany({
-          where: { id: device.id, revokedAt: null },
-          data: { ...data, status: 'Online', lastHeartbeatAt: ctx.now() },
+      /**
+       * Online + presence. A device found Offline (the sweeper, or a stale connection's close, got
+       * there first) is announced again: the apps only refetch on such events while they are live.
+       */
+      const touch = async (
+        data: { agentVersion?: string; platform?: Device['platform'] } = {},
+        announce = true,
+      ) => {
+        await owned;
+        const now = ctx.now();
+        const revived = await ctx.prisma.device.updateMany({
+          where: { id: device.id, revokedAt: null, status: 'Offline' },
+          data: { ...data, status: 'Online', lastHeartbeatAt: now },
         });
+        const r = revived.count
+          ? revived
+          : await ctx.prisma.device.updateMany({
+              where: { id: device.id, revokedAt: null },
+              data: { ...data, status: 'Online', lastHeartbeatAt: now },
+            });
         if (r.count === 0) return false; // revoked in the meantime
         await ctx.redis
           .set(presenceKey(device.id), instanceId, 'PX', OFFLINE_AFTER_MS)
           .catch(() => undefined);
+        await ctx.redis.pexpire(ownerKey(device.id), OWNER_TTL_MS).catch(() => undefined);
+        if (revived.count && announce) {
+          log.info('device back online');
+          void deviceChanged(device.id);
+        }
         return true;
       };
 
@@ -253,7 +298,8 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
             msg.eventType === 'device.connected'
               ? { agentVersion: msg.payload.agentVersion, platform: msg.payload.platform }
               : {};
-          if (!(await touch(fields))) return closeRevoked(socket);
+          // device.connected announces itself below; a heartbeat announces a revival.
+          if (!(await touch(fields, msg.eventType === 'device.heartbeat'))) return closeRevoked(socket);
           if (msg.eventType === 'device.connected') {
             void deviceChanged(device.id);
             // PCs that can be managed from the app learn that this server can (Milestone 4).
@@ -490,13 +536,14 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
         }
       };
 
-      // Process frames strictly in order.
+      // Process frames strictly in order, except heartbeats: a slow frame ahead of them must not
+      // delay them past OFFLINE_AFTER_MS (the sweeper would mark a live device offline).
       let chain = Promise.resolve();
       socket.on('message', (data, isBinary) => {
         // A heartbeat never waits behind queued events: a PC uploading a long backlog would look
-        // offline. (Small frames only: an event can quote the word. `handle` still validates it.)
+        // offline. (Exact check: an event can quote the word. `handle` still validates it.)
         const frame = data as Buffer;
-        if (!isBinary && frame.length < 1_024 && frame.includes('"device.heartbeat"')) {
+        if (!isBinary && isHeartbeat(frame)) {
           track(
             handle(frame, isBinary).catch((err: unknown) => log.error({ err }, 'heartbeat handling failed')),
           );
@@ -512,15 +559,23 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
         track(chain); // frames still being handled
         if (sockets.get(device.id) !== socket) return; // replaced: the new socket owns presence
         sockets.delete(device.id);
+        const closedAt = ctx.now();
         log.info({ code }, 'agent disconnected');
         track(
           (async () => {
-            await ctx.prisma.device.updateMany({
-              where: { id: device.id, revokedAt: null },
+            // Only the device's newest connection (on any instance) marks it offline: a stale one
+            // closing late (a half-open socket, a deploy's old instance) must not.
+            const mine = await ctx.redis
+              .eval(RELEASE_OWNER, 2, ownerKey(device.id), presenceKey(device.id), connId)
+              .then((r) => r === 1)
+              .catch(() => true);
+            if (!mine) return log.info('a newer connection owns this device; presence kept');
+            // Not if a heartbeat arrived since (the PC reconnected meanwhile).
+            const r = await ctx.prisma.device.updateMany({
+              where: { id: device.id, revokedAt: null, lastHeartbeatAt: { lte: closedAt } },
               data: { status: 'Offline' },
             });
-            await ctx.redis.del(presenceKey(device.id)).catch(() => undefined);
-            await goOffline(device.id);
+            if (r.count) await goOffline(device.id);
           })(),
         );
       });
@@ -539,6 +594,10 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
           createEvent('config.update', { awayMode: d?.awayMode ?? false }, { deviceId: device.id }),
         );
         await resendPending(ctx, device.id).catch((err: unknown) => log.warn({ err }, 'resend failed'));
+        // Approval decisions it took but never confirmed (it restarted right after).
+        await resendDecisions(ctx, device.id).catch((err: unknown) =>
+          log.warn({ err }, 'decision resend failed'),
+        );
       });
     },
   );

@@ -21,3 +21,4 @@ export * from './connector-directory.js';
 export * from './connector-requests.js';
 export * from './workflows.js';
 export * from './guardian.js';
+export * from './guardian-actions.js';

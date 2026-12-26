@@ -16,6 +16,7 @@ import { supervisorScript } from '../supervisor-config.js';
 import { readGuardianConfig, type GuardianConfig } from './config.js';
 import { guardianRegisteredFile } from './identity.js';
 import { guardianConfigFile, guardianDir, guardianSlotDir, guardianTaskName } from './paths.js';
+import { checkTaskAction } from './trust.js';
 
 export interface GuardianInstallContext {
   home: string;
@@ -164,12 +165,14 @@ export async function guardianStatus(
 export async function ensureGuardianTask(
   home: string,
   run?: Run,
-): Promise<'ok' | 'off' | 'restored' | 'no-config'> {
+): Promise<'ok' | 'off' | 'restored' | 'no-config' | 'refused'> {
   if (readIntent(home).guardian !== 'on') return 'off';
   const cfg = readGuardianConfig(home);
   if (!cfg || !existsSync(cfg.guardianAction.args[2] ?? '')) return 'no-config';
   const task = new ScheduledTask(cfg.guardianTask, run);
   if ((await task.status()).installed) return 'ok';
+  // Only an action the Guardian itself would write: a tampered guardian.json registers nothing.
+  if (!checkTaskAction(cfg.guardianAction, cfg).ok) return 'refused';
   await task.install({
     userId: cfg.userId,
     command: cfg.guardianAction.command,

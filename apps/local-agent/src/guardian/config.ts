@@ -28,6 +28,8 @@ export interface GuardianConfig {
    * recovery endpoint can be added later without changing the runtime.
    */
   endpoints?: string[];
+  /** The npm registry a reinstall/update downloads from (tests point it at a fake; default npmjs). */
+  npmRegistry?: string;
 }
 
 export function readGuardianConfig(home: string): GuardianConfig | null {

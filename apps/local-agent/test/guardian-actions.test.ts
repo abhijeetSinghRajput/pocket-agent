@@ -51,6 +51,7 @@ const USER = '0190c1a0-0000-7000-8000-0000000000aa';
 const api = generateKeyPairSync('ed25519');
 const rogue = generateKeyPairSync('ed25519');
 const guardianKey = generateKeyPairSync('ed25519');
+const CONHOST = path.join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'conhost.exe');
 const spki = (k: KeyObject) => k.export({ format: 'der', type: 'spki' }).toString('base64');
 
 function signAction(
@@ -112,8 +113,13 @@ function makeHome() {
       userId: 'PC\\me',
       supervisorTask: 'Pocket Agent unit-test',
       guardianTask: 'Pocket Agent Guardian unit-test',
-      guardianAction: { command: 'conhost.exe', args: [] },
-      supervisorAction: { command: 'conhost.exe', args: ['--headless', 'node', 'supervisor.js'] },
+      guardianAction: { command: CONHOST, args: [] },
+      supervisorAction: {
+        command: CONHOST,
+        args: ['--headless', process.execPath, supervisorScript(h), '--home', h],
+      },
+      // A loopback API: a test on this PC (test keys are honoured only then).
+      endpoints: ['http://127.0.0.1:9'],
     }),
   );
   writeFileSync(

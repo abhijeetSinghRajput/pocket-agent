@@ -132,9 +132,49 @@ export function signHeartbeat(key: KeyObject, deviceId: string, health: Guardian
   return signPayload(key, payload);
 }
 
+/** Largest JSON body the Guardian reads from any HTTP answer (the release manifest: 256 KB). */
+export const MAX_JSON_BODY = 64 * 1024;
+
+/** The body, or undefined when it is larger than `max` (read as a stream: never all of it). */
+export async function readBodyCapped(res: Response, max: number): Promise<Buffer | undefined> {
+  const len = Number(res.headers.get('content-length') ?? 0);
+  if (len > max) {
+    await res.body?.cancel().catch(() => undefined);
+    return undefined;
+  }
+  if (!res.body) {
+    const b = Buffer.from(await res.arrayBuffer());
+    return b.byteLength > max ? undefined : b;
+  }
+  const reader = res.body.getReader();
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel().catch(() => undefined);
+      return undefined;
+    }
+    chunks.push(Buffer.from(value));
+  }
+  return Buffer.concat(chunks);
+}
+
+/** JSON from a body of at most `max` bytes; undefined when larger or not JSON. Never throws. */
+export async function readJsonCapped(res: Response, max = MAX_JSON_BODY): Promise<unknown> {
+  try {
+    const b = await readBodyCapped(res, max);
+    return b === undefined ? undefined : (JSON.parse(b.toString('utf8')) as unknown);
+  } catch {
+    return undefined;
+  }
+}
+
 /** What a 401 from a Guardian route means (the same answers as for heartbeats). */
 export async function unauthorizedOutcome(res: Response): Promise<HeartbeatOutcome> {
-  const err = ((await res.json().catch(() => ({}))) as { error?: string }).error;
+  const err = ((await readJsonCapped(res)) as { error?: string } | undefined)?.error;
   return err === 'device_revoked'
     ? 'revoked'
     : err === 'guardian_revoked'
@@ -143,7 +183,14 @@ export async function unauthorizedOutcome(res: Response): Promise<HeartbeatOutco
 }
 
 export type HeartbeatOutcome =
-  'sent' | 'offline' | 'not-registered' | 'revoked' | 'guardian-revoked' | 'refused';
+  | 'sent'
+  | 'offline'
+  | 'not-registered'
+  | 'revoked'
+  | 'guardian-revoked'
+  | 'refused'
+  /** 409: the API saw this time or nonce before (a clock that went back, or a key used twice). */
+  | 'replayed';
 
 export async function sendHeartbeat(
   apiUrl: string,
@@ -159,10 +206,34 @@ export async function sendHeartbeat(
     });
     if (res.ok) return 'sent';
     if (res.status === 401) return await unauthorizedOutcome(res);
+    if (res.status === 409) return 'replayed';
     return 'refused';
   } catch {
     return 'offline';
   }
+}
+
+/**
+ * A channel the API keeps refusing as replayed never recovers by itself (this PC's clock went back
+ * behind the last time the API accepted from this key, or the key is used from two places). After
+ * `limit` such answers in a row the key is reset: the runtime makes and registers a new pair.
+ */
+export class MutedChannel {
+  private count = 0;
+  constructor(private readonly limit = 5) {}
+  /** True when the key should be reset now (the count starts over). */
+  observe(replayed: boolean): boolean {
+    this.count = replayed ? this.count + 1 : 0;
+    if (this.count < this.limit) return false;
+    this.count = 0;
+    return true;
+  }
+}
+
+/** Removes the Guardian's key pair and its registration: the runtime makes and registers a new one. */
+export function resetGuardianKey(home: string): void {
+  for (const f of [guardianKeyFile(home), guardianPublicKeyFile(home), guardianRegisteredFile(home)])
+    rmSync(f, { force: true });
 }
 
 /**

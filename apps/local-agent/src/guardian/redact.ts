@@ -12,6 +12,12 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Rules in order: the specific shapes first, the generic blobs last. */
 const RULES: Array<[RegExp, string | ((m: string, ...g: string[]) => string)]> = [
+  // Chat fragments in logs: what a user sent that could not be read, a session host's start
+  // arguments (the host's name stays), and any text field of agent output. The rest of the line
+  // is blanked.
+  [/(sent something unreadable: ).*/g, `$1${REDACTED}`],
+  [/(\bhost .*? started \(PID \d+\): ).*/g, `$1${REDACTED}`],
+  [/("text"\s*:\s*).*/g, `$1${REDACTED}`],
   // PEM private keys, whole.
   [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)/g, REDACTED],
   // The device credential header: PocketAgent-Device <uuid>:<secret>.

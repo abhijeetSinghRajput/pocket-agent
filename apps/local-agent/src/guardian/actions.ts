@@ -17,7 +17,12 @@ import {
   writeSync,
 } from 'node:fs';
 import path from 'node:path';
-import type { GuardianActionEnvelope, GuardianActionType, GuardianHealth } from '@pocket-agent/protocol';
+import type {
+  GuardianActionEnvelope,
+  GuardianActionType,
+  GuardianHealth,
+  GuardianRepairType,
+} from '@pocket-agent/protocol';
 import { readDesiredState, requestRestart, setDesiredRunning, setDesiredStopped } from '../desired-state.js';
 import { queryLock, type LockRole, type LockState } from '../instance-lock.js';
 import { readIntent } from '../intent.js';
@@ -29,12 +34,22 @@ import type { GuardianConfig } from './config.js';
 import { buildDiagnostics, diagnosticsText, type DiagnosticsContext } from './diagnostics.js';
 import {
   newNonce,
+  readJsonCapped,
   signingTime,
   signPayload,
   unauthorizedOutcome,
   type HeartbeatOutcome,
 } from './identity.js';
+import { checkTaskAction } from './trust.js';
 import { guardianSlotDir, guardianStateDir, packagePaths } from './paths.js';
+import {
+  checkRepairFields,
+  isRepairType,
+  REPAIR_TYPES,
+  Repairs,
+  type RepairContext,
+  type RollbackTarget,
+} from './repairs.js';
 
 // The protocol's constants, repeated (the bundle can't import it at run time; a test pins them).
 export const GUARDIAN_ACTIONS_POLL_PATH = '/guardian/actions/poll';
@@ -57,12 +72,22 @@ export const actionsJournalFile = (home: string) => path.join(guardianStateDir(h
 export const ACTIONS_OFF = 'remote actions are off on this PC';
 export const STOPPED_MID_ACTION = 'the Guardian stopped during this action; not run again';
 export const UPDATE_RUNNING = 'an update was running';
+export const EXPIRED_BEFORE_RUN = 'expired before it could run';
+export const STOPPED_ON_PURPOSE = 'Pocket Agent is stopped on purpose; use Start';
 /** An action dated this far ahead of this PC's clock is refused. */
 export const FUTURE_SKEW_MS = 5 * 60_000;
 /** A result not acknowledged within a day is given up. */
 export const RESULT_RETRY_MS = 24 * 60 * 60_000;
 const GONE_FOR_GOOD = new Set(['disconnect', 'uninstall', 'revoked']);
-const MUTATING = new Set<GuardianActionType>(['restart', 'start', 'stop', 'stop-all', 'repair-supervision']);
+/** Every repair (G3) changes the install or its state too: never while an update holds its lock. */
+const MUTATING = new Set<GuardianActionType | GuardianRepairType>([
+  'restart',
+  'start',
+  'stop',
+  'stop-all',
+  'repair-supervision',
+  ...REPAIR_TYPES,
+]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const KEY_ID = /^[A-Za-z0-9_-]{4,64}$/;
 const SIGNATURE = /^[A-Za-z0-9+/=]{40,200}$/;
@@ -226,8 +251,15 @@ export class ActionJournal {
 
 // ── Verification ──
 
+/** A G2 action or a G3 repair (the protocol's GuardianActionEnvelope | GuardianRepairEnvelope). */
+export type ActionEnvelope = Omit<GuardianActionEnvelope, 'type'> & {
+  type: GuardianActionType | GuardianRepairType;
+  /** Repairs only: when the owner signed in again for this. */
+  stepUpAt?: string;
+};
+
 export type Verified =
-  | { ok: true; action: GuardianActionEnvelope }
+  | { ok: true; action: ActionEnvelope }
   /** trusted: signed by a pinned key (its actionId can be journalled and answered). */
   | { ok: false; trusted: boolean; reason: string; actionId?: string; forThisDevice?: boolean };
 
@@ -262,7 +294,7 @@ export function verifyAction(
   const keyId = typeof a['keyId'] === 'string' && KEY_ID.test(a['keyId']) ? a['keyId'] : null;
   const key = keyId ? keys.get(keyId) : undefined;
   if (!key) return { ok: false, trusted: false, reason: `unknown key ${keyId ? `"${keyId}"` : '(none)'}` };
-  let good = false;
+  let good: boolean;
   try {
     good = verify(null, Buffer.from(s.action, 'utf8'), key, Buffer.from(s.signature, 'base64'));
   } catch {
@@ -282,8 +314,9 @@ export function verifyAction(
   if (typeof a['deviceId'] !== 'string' || a['deviceId'].toLowerCase() !== deviceId.toLowerCase())
     return fail('for another PC', false);
   if (a['v'] !== 1) return fail(`unsupported version ${String(a['v'])}`);
-  if (typeof a['type'] !== 'string' || !ACTION_TYPES.includes(a['type'] as GuardianActionType))
-    return fail(`unknown action "${String(a['type']).slice(0, 40)}"`);
+  const type = a['type'];
+  if (typeof type !== 'string' || !(ACTION_TYPES.includes(type as GuardianActionType) || isRepairType(type)))
+    return fail(`unknown action "${String(type).slice(0, 40)}"`);
   const params = a['params'] ?? {};
   if (typeof params !== 'object' || params === null || Array.isArray(params)) return fail('malformed');
   if (typeof a['requestedBy'] !== 'string' || !UUID.test(a['requestedBy'])) return fail('malformed');
@@ -293,18 +326,24 @@ export function verifyAction(
   if (expires <= now) return fail('expired');
   if (issued > now + FUTURE_SKEW_MS) return fail("issued in the future (check this PC's clock)");
   if (expires - issued > GUARDIAN_ACTION_TTL_MS + 5_000 || expires < issued) return fail('lifetime too long');
+  // A repair (G3): the owner's fresh sign-in recorded, and its parameters as the contract says.
+  if (isRepairType(type)) {
+    const bad = checkRepairFields({ ...a, params }, issued);
+    if (bad) return fail(bad);
+  }
   return {
     ok: true,
     action: {
       v: 1,
       actionId,
       deviceId: a['deviceId'],
-      type: a['type'] as GuardianActionType,
+      type: type as GuardianActionType | GuardianRepairType,
       params: params as Record<string, unknown>,
       requestedBy: a['requestedBy'],
       issuedAt: a['issuedAt'],
       expiresAt: a['expiresAt'],
       keyId: keyId!,
+      ...(typeof a['stepUpAt'] === 'string' ? { stepUpAt: a['stepUpAt'] } : {}),
     },
   };
 }
@@ -335,6 +374,16 @@ export interface ActionContext {
   onSupervisorRepair?: () => void;
   lastKnownGood?: () => string | null;
   diagnostics?: Pick<DiagnosticsContext, 'processTable' | 'dnsLookup' | 'userNames' | 'maxBytes'>;
+  // Repairs (G3).
+  /** The backup that is exactly the verified last known good install (the Guardian's memory). */
+  rollbackTarget?: () => Promise<RollbackTarget | null>;
+  onRollback?: RepairContext['onRollback'];
+  onInstallChanged?: () => void;
+  /** Each poll answer: 409 (replayed) or not; many in a row mean the key must be reset (main.ts). */
+  onReplayed?: (replayed: boolean) => void;
+  /** Where reinstall/update downloads from (guardian.json's npmRegistry, else npmjs). */
+  npmRegistry?: string;
+  npmCli?: string;
   // Seams for tests.
   fetchFn?: typeof fetch;
   run?: Run;
@@ -343,8 +392,17 @@ export interface ActionContext {
   askAgentToStop?: (keepChats: boolean) => Promise<boolean>;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
-  /** How long to wait for an effect (default 60 s), the supervisor (30 s), and between looks (1 s). */
-  waits?: { effectMs?: number; supervisorMs?: number; stepMs?: number };
+  /**
+   * How long to wait for an effect (default 60 s), the supervisor (30 s), between looks (1 s), a
+   * reinstalled version to run (120 s), and a rollback's starting agent to let go (45 s).
+   */
+  waits?: {
+    effectMs?: number;
+    supervisorMs?: number;
+    stepMs?: number;
+    onlineMs?: number;
+    rollbackMs?: number;
+  };
 }
 
 const lockText = (l: LockState) =>
@@ -360,6 +418,8 @@ export class GuardianActions {
   private readonly now: () => number;
   private readonly lockOf: (role: LockRole) => Promise<LockState>;
   private readonly fetchFn: typeof fetch;
+  /** The G3 repairs, on the same channel, journal and results. */
+  readonly repairs: Repairs;
   private backoff = 0;
   private stopped = false;
 
@@ -373,6 +433,29 @@ export class GuardianActions {
       ctx.log('warn', `action ${id} was running when the Guardian stopped: reported failed, not run again`);
       ctx.event?.('action-interrupted', { actionId: id });
     }
+    this.repairs = new Repairs({
+      home: ctx.home,
+      cfg: ctx.cfg,
+      log: ctx.log,
+      ...(ctx.event ? { event: ctx.event } : {}),
+      fetchFn: this.fetchFn,
+      lockOf: this.lockOf,
+      sleep: this.sleep,
+      now: this.now,
+      askAgentToStop: ctx.askAgentToStop ?? ((keep) => askAgentToStop(ctx.home, keep)),
+      restart: () => this.restart(),
+      ...(ctx.rollbackTarget ? { rollbackTarget: ctx.rollbackTarget } : {}),
+      ...(ctx.onRollback ? { onRollback: ctx.onRollback } : {}),
+      ...(ctx.onInstallChanged ? { onInstallChanged: ctx.onInstallChanged } : {}),
+      ...(ctx.npmRegistry ? { npmRegistry: ctx.npmRegistry } : {}),
+      ...(ctx.npmCli ? { npmCli: ctx.npmCli } : {}),
+      waits: {
+        effectMs: this.waits.effectMs,
+        stepMs: this.waits.stepMs,
+        onlineMs: this.waits.onlineMs,
+        rollbackMs: this.waits.rollbackMs,
+      },
+    });
   }
 
   private get waits() {
@@ -380,6 +463,8 @@ export class GuardianActions {
       effectMs: this.ctx.waits?.effectMs ?? 60_000,
       supervisorMs: this.ctx.waits?.supervisorMs ?? 30_000,
       stepMs: this.ctx.waits?.stepMs ?? 1_000,
+      onlineMs: this.ctx.waits?.onlineMs ?? 120_000,
+      rollbackMs: this.ctx.waits?.rollbackMs ?? 45_000,
     };
   }
 
@@ -421,9 +506,15 @@ export class GuardianActions {
         await this.ctx.onAuth?.(o);
         return this.fail(o === 'revoked' || o === 'guardian-revoked' ? 70_000 : 60_000);
       }
+      if (res.status === 409) {
+        this.ctx.onReplayed?.(true);
+        return this.fail(undefined, 'the API refused the poll as replayed');
+      }
       if (!res.ok) return this.fail();
-      const body = (await res.json().catch(() => null)) as { actions?: unknown[] } | null;
+      // At most 64 KB of JSON (ten signed actions of 4 KB fit many times over).
+      const body = (await readJsonCapped(res)) as { actions?: unknown[] } | undefined;
       await this.ctx.onAuth?.('sent');
+      this.ctx.onReplayed?.(false);
       this.backoff = 0;
       const list = Array.isArray(body?.actions) ? body.actions.slice(0, 10) : [];
       if (list.length) {
@@ -510,7 +601,7 @@ export class GuardianActions {
   // ── Handling what the API sent ──
 
   async handle(id: Identity, list: unknown[]): Promise<void> {
-    const keys = actionKeys(this.ctx.home);
+    const keys = actionKeys(this.ctx.home, (m) => this.ctx.log('warn', m));
     const checked = list.map((x) => verifyAction(x, id.deviceId, keys, this.now()));
     const ok = checked
       .filter((c): c is Extract<Verified, { ok: true }> => c.ok)
@@ -537,7 +628,7 @@ export class GuardianActions {
     for (const { action } of ok) await this.execute(id, action);
   }
 
-  private async execute(id: Identity, a: GuardianActionEnvelope): Promise<void> {
+  private async execute(id: Identity, a: ActionEnvelope): Promise<void> {
     if (this.journal.seen(a.actionId)) {
       // A repeat: never run again; the first result goes out again.
       this.ctx.log('info', `action ${a.actionId} (${a.type}) seen before: not run again`);
@@ -554,11 +645,15 @@ export class GuardianActions {
           return void (await this.finish(id, a.actionId, { outcome: 'failed', detail: UPDATE_RUNNING }));
         await this.sleep(this.waits.stepMs * 2);
       }
-      if (this.now() >= expires)
-        return void (await this.finish(id, a.actionId, { outcome: 'failed', detail: UPDATE_RUNNING }));
     }
+    // Checked again right before it runs: a slow poll or the wait above may have outlived it.
+    if (this.now() >= Date.parse(a.expiresAt))
+      return void (await this.finish(id, a.actionId, { outcome: 'refused', detail: EXPIRED_BEFORE_RUN }));
     this.journal.started(a.actionId, a.type);
-    this.ctx.log('info', `action ${a.actionId}: ${a.type} (asked by ${a.requestedBy})`);
+    this.ctx.log(
+      'info',
+      `action ${a.actionId}: ${a.type} (asked by ${a.requestedBy}${a.stepUpAt ? `, signed in again at ${a.stepUpAt}` : ''})`,
+    );
     this.ctx.event?.('action-started', { actionId: a.actionId, type: a.type });
     let r: ActionResult;
     try {
@@ -570,7 +665,11 @@ export class GuardianActions {
   }
 
   /** Runs one verified action of this PC. */
-  async perform(id: Identity, a: Pick<GuardianActionEnvelope, 'actionId' | 'type'>): Promise<ActionResult> {
+  async perform(
+    id: Identity,
+    a: Pick<ActionEnvelope, 'actionId' | 'type'> & Partial<Pick<ActionEnvelope, 'params'>>,
+  ): Promise<ActionResult> {
+    const params = a.params ?? {};
     switch (a.type) {
       case 'status':
         return this.status();
@@ -586,6 +685,16 @@ export class GuardianActions {
         return this.repairSupervision();
       case 'diagnostics':
         return this.diagnostics(id, a.actionId);
+      // Repairs (G3): the API required a fresh sign-in; the envelope carried it (verified above).
+      case 'rollback':
+        return this.repairs.rollback();
+      case 'reinstall':
+      case 'update':
+        return this.repairs.reinstall(a.type, String(params['version'] ?? ''), id.apiUrl);
+      case 'reset-state-file':
+        return this.repairs.resetStateFile(String(params['file'] ?? ''));
+      case 'fix-api-url':
+        return this.repairs.fixApiUrl();
     }
   }
 
@@ -648,6 +757,10 @@ export class GuardianActions {
   private async restart(): Promise<ActionResult> {
     const gone = this.gone();
     if (gone) return { outcome: 'refused', detail: gone };
+    // Stopped by the user (here or from the app): a restart would undo that choice; start does, by design.
+    const d = readDesiredState(this.ctx.home);
+    if (d.state === 'stopped' && d.reason === 'user_stop')
+      return { outcome: 'refused', detail: STOPPED_ON_PURPOSE };
     const need = await this.needSupervision();
     if (typeof need === 'object') return need;
     const before = await this.lockOf('agent');
@@ -790,6 +903,13 @@ export class GuardianActions {
       );
     }
     if (!st.installed) {
+      // Only an action the runtime itself would write: a tampered guardian.json registers nothing.
+      const chk = checkTaskAction(cfg.supervisorAction, cfg);
+      if (!chk.ok)
+        return {
+          outcome: 'refused',
+          detail: `the supervisor task in guardian.json is not one the Guardian may register: ${chk.reason}`,
+        };
       await task.install({
         userId: cfg.userId,
         command: cfg.supervisorAction.command,

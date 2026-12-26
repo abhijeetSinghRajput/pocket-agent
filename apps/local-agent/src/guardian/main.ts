@@ -26,12 +26,14 @@ import {
   decide,
   observe,
   TIMING,
+  verifiedBackup,
   type Action,
   type BackupView,
   type LockView,
   type Memory,
   type Snapshot,
 } from './brain.js';
+import { checkTaskAction, testOverridesAllowed } from './trust.js';
 import { readGuardianConfig, type GuardianConfig } from './config.js';
 import { packageFingerprint, packageVersion } from './fingerprint.js';
 import {
@@ -52,6 +54,8 @@ import {
   guardianKeyRegistered,
   guardianRegisteredFile,
   loadGuardianKey,
+  MutedChannel,
+  resetGuardianKey,
   sendHeartbeat,
   signHeartbeat,
 } from './identity.js';
@@ -69,16 +73,28 @@ const arg = (n: string) => {
  * with any of TIMING's fields and tickMs. Nothing in Pocket Agent writes it; the defaults are the
  * design's.
  */
-const override = ((): Partial<typeof TIMING> & { tickMs?: number } => {
+const overrideLoaded = ((): {
+  value: Partial<typeof TIMING> & { tickMs?: number };
+  ignored: string | null;
+} => {
+  const home = path.resolve(arg('--home') ?? '');
+  const file = path.join(home, 'guardian', 'test-timing.json');
+  const env = process.env['POCKET_AGENT_GUARDIAN_TIMING'];
+  const present =
+    env !== undefined ? 'POCKET_AGENT_GUARDIAN_TIMING' : existsSync(file) ? 'test-timing.json' : null;
+  if (!present) return { value: {}, ignored: null };
+  // Only a Guardian reporting to a loopback API (a test on this PC) honours them.
+  if (!testOverridesAllowed(home)) return { value: {}, ignored: present };
   try {
-    const file = path.join(path.resolve(arg('--home') ?? ''), 'guardian', 'test-timing.json');
-    const raw =
-      process.env['POCKET_AGENT_GUARDIAN_TIMING'] ?? (existsSync(file) ? readFileSync(file, 'utf8') : '{}');
-    return JSON.parse(raw) as Partial<typeof TIMING> & { tickMs?: number };
+    return {
+      value: JSON.parse(env ?? readFileSync(file, 'utf8')) as Partial<typeof TIMING> & { tickMs?: number },
+      ignored: null,
+    };
   } catch {
-    return {};
+    return { value: {}, ignored: null };
   }
 })();
+const override = overrideLoaded.value;
 const timing = { ...TIMING, ...override };
 const TICK_MS = override.tickMs ?? 30_000;
 
@@ -156,6 +172,11 @@ async function main(): Promise<void> {
   if (!('lock' in got)) return; // another Guardian guards this home
   const lock = got.lock;
   log('info', `guardian ${GUARDIAN_VERSION} started (PID ${process.pid}, home ${home})`);
+  if (overrideLoaded.ignored)
+    log(
+      'warn',
+      `${overrideLoaded.ignored} ignored: test overrides are honoured only when the API is a loopback URL`,
+    );
 
   let mem: Memory = { starts: [], bad: [] };
   try {
@@ -274,6 +295,23 @@ async function main(): Promise<void> {
   // no network, a slow API or a refusal changes nothing in what the Guardian does locally.
   let key: KeyObject | null | undefined;
   const latch = new RevocationLatch();
+  const muted = new MutedChannel();
+  /** A new key pair is made and registered by the runtime once these files are gone. */
+  const resetKeys = (why: string) => {
+    resetGuardianKey(home);
+    key = undefined;
+    log('warn', `guardian key reset (${why}): the runtime will make and register a new one`);
+    event('guardian-key-reset', { why });
+  };
+  /** The key, or null; a key file that is there but can't be read is reset (a muted channel otherwise). */
+  const loadKey = async () => {
+    const k = await loadGuardianKey(home);
+    if (!k && existsSync(guardianKeyFile(home))) resetKeys('key.dpapi is unreadable');
+    return k;
+  };
+  const replayed = (r: boolean) => {
+    if (muted.observe(r)) resetKeys('the API keeps refusing this key as replayed');
+  };
   /**
    * Confirmed: the PC was removed from the account, or its Guardian turned off in the app. Done
    * here even when the runtime can't run (it would do the same on its own connection).
@@ -332,7 +370,7 @@ async function main(): Promise<void> {
         nextBeat = Date.now() + GUARDIAN_HEARTBEAT_MS;
         return;
       }
-      key ??= await loadGuardianKey(home);
+      key ??= await loadKey();
       const conf = readPairing();
       const url = cfg.endpoints?.[0] ?? conf.apiUrl;
       if (!key || !conf.deviceId || !url) {
@@ -341,6 +379,7 @@ async function main(): Promise<void> {
       }
       const r = await sendHeartbeat(url, signHeartbeat(key, conf.deviceId, h));
       lastCondition = h.condition;
+      replayed(r === 'replayed');
       // Sent or offline: the normal pace. Revoked: rarely (the runtime ends things). Unknown key:
       // reload it later (it may have been made again and registered).
       const verdict = latch.observe(r, Date.now());
@@ -351,7 +390,7 @@ async function main(): Promise<void> {
         Date.now() +
         (r === 'revoked' || r === 'guardian-revoked'
           ? 70_000
-          : (r === 'sent' || r === 'offline' ? 1 : 10) * GUARDIAN_HEARTBEAT_MS);
+          : (r === 'sent' || r === 'offline' || r === 'replayed' ? 1 : 10) * GUARDIAN_HEARTBEAT_MS);
       if (r === 'not-registered') {
         // The API doesn't know this key (removed, or never accepted): the runtime registers it again.
         key = undefined;
@@ -410,6 +449,9 @@ async function main(): Promise<void> {
             'supervisor task missing, and no supervisor.json for it to start the agent with',
           );
         const action = cfg.supervisorAction;
+        // Only an action the runtime itself would write: a tampered guardian.json registers nothing.
+        const chk = checkTaskAction(action, cfg);
+        if (!chk.ok) return void log('warn', `supervisor task not registered: ${chk.reason}`);
         await supTask().install({ userId: cfg.userId, command: action.command, args: action.args });
         log('info', `re-registered the "${cfg.supervisorTask}" task`);
         event('registered-supervisor-task');
@@ -471,10 +513,14 @@ async function main(): Promise<void> {
       log('warn', `rollback not done: ${r.reason}`);
       event('rollback-not-done', { reason: r.reason });
     }
+    installChanged();
+  };
+  /** What was seen before a rollback or reinstall says nothing about the version now installed. */
+  const installChanged = () => {
     checkedRuns = undefined;
-    // What was seen before the rollback says nothing about the version now installed.
     delete mem.agentDownSince;
     mem.starts = [];
+    remember();
   };
 
   // ── Remote actions (G2): their own loop, never awaited by recovery or heartbeats. Only when the
@@ -489,7 +535,7 @@ async function main(): Promise<void> {
       const url = cfg.endpoints?.[0] ?? conf.apiUrl;
       const credentials = path.join(home, process.platform === 'win32' ? 'credentials.dpapi' : 'credentials');
       if (!conf.deviceId || !url || conf.revokedAt || !existsSync(credentials)) return null;
-      key ??= await loadGuardianKey(home);
+      key ??= await loadKey();
       return key ? { apiUrl: url, deviceId: conf.deviceId, key } : null;
     },
     log,
@@ -513,6 +559,21 @@ async function main(): Promise<void> {
       mem.lastTaskRegister = Date.now();
     },
     lastKnownGood: () => mem.lkg?.version ?? null,
+    onReplayed: replayed,
+    // Repairs (G3): the verified last known good backup, and the memory after a changed install.
+    rollbackTarget: async () => {
+      const b = verifiedBackup(await snapshot(), mem);
+      return b?.version && b.fingerprint
+        ? { dir: b.dir, version: b.version, fingerprint: b.fingerprint }
+        : null;
+    },
+    onRollback: (r) => {
+      mem.lastRollbackAt = Date.now();
+      if (r.from && !mem.bad.includes(r.from)) mem.bad.push(r.from);
+      installChanged();
+    },
+    onInstallChanged: installChanged,
+    ...(cfg.npmRegistry ? { npmRegistry: cfg.npmRegistry } : {}),
   });
   void actions.run().catch((e: Error) => log('error', `remote actions stopped: ${e.message}`));
 

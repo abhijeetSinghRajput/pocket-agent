@@ -47,7 +47,10 @@ function home() {
       userId: 'PC\\me',
       supervisorTask: 'Pocket Agent t',
       guardianTask: 'Pocket Agent Guardian t',
-      guardianAction: { command: 'conhost.exe', args: ['--headless', process.execPath, script, '--home', h] },
+      guardianAction: {
+        command: path.join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'conhost.exe'),
+        args: ['--headless', process.execPath, script, '--home', h],
+      },
       supervisorAction: { command: 'conhost.exe', args: [] },
     }),
   );

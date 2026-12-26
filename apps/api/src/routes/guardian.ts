@@ -13,10 +13,11 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { authenticateDevice } from '../auth/device-auth.js';
 import { requireTrustedOrigin, requireUser } from '../auth/session.js';
-import { limit, type AppContext } from '../context.js';
+import { limit } from '../context.js';
 import type { Device } from '../generated/prisma/client.js';
 import { ed25519PublicKey, verifyGuardianSigned } from '../guardian/signed.js';
 import { audit } from '../lib/audit.js';
+import { notify, type NotifyServices } from '../notifications/service.js';
 
 /**
  * The Guardian's channel (G1b): read-only. A PC registers its Guardian's public key with its
@@ -24,7 +25,7 @@ import { audit } from '../lib/audit.js';
  * key (it never holds the device secret, so a broken runtime doesn't break it); the owner's apps
  * read what it reported, and can turn the Guardian off. Nothing here makes a Guardian act (G2).
  */
-export async function guardianRoutes(app: FastifyInstance, ctx: AppContext): Promise<void> {
+export async function guardianRoutes(app: FastifyInstance, ctx: NotifyServices): Promise<void> {
   const user = requireUser(ctx);
   const trusted = requireTrustedOrigin(ctx);
 
@@ -52,7 +53,9 @@ export async function guardianRoutes(app: FastifyInstance, ctx: AppContext): Pro
         // A new key: what the previous one reported no longer stands.
         guardianSeenAt: null,
         guardianHealth: null,
+        // Both signed channels start again from the new key (heartbeats and polls).
         guardianLastTs: null,
+        guardianPollLastTs: null,
       },
     });
     await audit(ctx.prisma, {
@@ -131,6 +134,17 @@ export async function guardianRoutes(app: FastifyInstance, ctx: AppContext): Pro
         targetType: 'device',
         targetId: device.id,
       });
+      const at = ctx.now();
+      await notify(ctx, {
+        userId: device.userId,
+        category: 'pc_guardian',
+        title: 'The Guardian on your PC was turned off',
+        body: `It was turned off for ${device.name} from your account. Not you? Sign out of other devices and allow it again.`,
+        subtitle: device.name,
+        group: `device:${device.id}`,
+        link: '/devices',
+        dedupeKey: `guardian-revoked:${device.id}:${at.toISOString()}`,
+      }).catch((err: unknown) => req.log.warn({ err }, 'guardian revoked notification failed'));
       return reply.code(204).send();
     },
   );

@@ -66,7 +66,7 @@ export async function retentionJob(app: FastifyInstance, ctx: AppContext): Promi
     await pruneNotifications(ctx)
       .then((n) => n && app.log.info({ deleted: n }, 'pruned old notifications'))
       .catch((err: unknown) => app.log.warn({ err }, 'notification retention failed'));
-    // Guardian actions: 30 days of history, 7 of diagnostics bundles (whatever the flag says now).
+    // Guardian actions: 30 days of history, 24 hours of diagnostics bundles (whatever the flag says now).
     await pruneGuardianActions(ctx)
       .then((n) => n && app.log.info({ pruned: n }, 'pruned old Guardian actions and diagnostics'))
       .catch((err: unknown) => app.log.warn({ err }, 'Guardian action retention failed'));

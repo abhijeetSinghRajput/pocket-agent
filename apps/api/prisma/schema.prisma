@@ -594,9 +594,12 @@ model GuardianAction {
   deviceId       String
   /// Who asked.
   userId         String
-  /// A GuardianActionType ('status', 'diagnostics', 'restart', 'start', 'stop', 'repair-supervision').
+  /// A GuardianActionType ('status', 'diagnostics', 'restart', 'start', 'stop', 'repair-supervision')
+  /// or, since G3, a GuardianRepairType ('rollback', 'reinstall', 'update', 'reset-state-file', 'fix-api-url').
   type           String
   params         Json      @default("{}")
+  /// G3 repairs only: when the owner signed in again (the step-up) for this action; carried in the envelope.
+  stepUpAt       DateTime?
   /// pending | delivered | done | failed | refused | expired
   status         String    @default("pending")
   /// Client-supplied; makes retries safe.
@@ -621,6 +624,28 @@ model GuardianAction {
   @@index([issuedAt])
   @@index([diagnosticsAt])
   @@map("guardian_actions")
+}
+
+/// One published PC agent release (Guardian G3): what GET /releases/manifest signs. Added through
+/// POST /admin/releases by the publish step; the API never asks npm itself. Entries are never changed.
+model ReleaseManifestEntry {
+  id          String   @id @default(uuid(7)) @map("_id")
+  /// "3.17.1" (unique).
+  version     String   @unique
+  /// npm's integrity for the tarball: "sha512-<base64>".
+  integrity   String
+  publishedAt DateTime
+  /// The oldest PC agent that can safely update to it in place.
+  minFrom     String?
+  /// Which admin added it (audited too).
+  addedBy     String
+  /// Pulled after publishing: the API refuses a reinstall or update to it; the manifest says so.
+  withdrawn   Boolean  @default(false)
+  withdrawnAt DateTime?
+  createdAt   DateTime @default(now())
+
+  @@index([publishedAt])
+  @@map("release_manifest_entries")
 }
 
 model AuditLog {

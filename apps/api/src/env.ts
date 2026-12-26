@@ -144,13 +144,56 @@ export const EnvSchema = z.object({
     .string()
     .regex(/^[A-Za-z0-9_-]{4,64}$/)
     .optional(),
+  /**
+   * Several action keys at once (rotation): JSON `[{ "keyId", "privateKey" }]`, newest first; the
+   * first one signs, every one is published by GET /guardian/keys. Either this or the single-key
+   * pair above (taken as a one-element list). A secret.
+   */
+  GUARDIAN_ACTION_SIGNING_KEYS: z
+    .string()
+    .transform((v, c) => {
+      try {
+        return JSON.parse(v) as unknown;
+      } catch {
+        c.addIssue({ code: 'custom', message: 'not JSON' });
+        return z.NEVER;
+      }
+    })
+    .pipe(
+      z
+        .array(z.object({ keyId: z.string().regex(/^[A-Za-z0-9_-]{4,64}$/), privateKey: z.string().min(1) }))
+        .min(1)
+        .max(10),
+    )
+    .optional(),
+  /**
+   * The API's release key (Guardian G3): a SEPARATE Ed25519 private key (PKCS8 DER, base64) that
+   * signs the release manifest a reinstall or update is checked against; the Guardian pins its
+   * public key too. A secret. Required when GUARDIAN_ACTIONS_ENABLED is true; never the action key.
+   */
+  GUARDIAN_RELEASE_SIGNING_KEY: z.string().min(1).optional(),
+  /** The id of the release key, sent with each signed manifest (rotation). Required with the key. */
+  GUARDIAN_RELEASE_KEY_ID: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{4,64}$/)
+    .optional(),
   /** How long a Guardian's poll is held open when nothing is waiting (at most the protocol's 25 s). */
   GUARDIAN_POLL_HOLD_MS: z.coerce.number().int().min(100).max(25_000).default(25_000),
   /** Parent domain for the session cookie in production (e.g. ".pocket-agent.app"); unset = host-only. */
   COOKIE_DOMAIN: z.string().optional(),
 });
 
-export type Env = Omit<z.infer<typeof EnvSchema>, 'COOKIE_SECURE'> & { COOKIE_SECURE: boolean };
+/** One action signing key: its id and the Ed25519 private key (PKCS8 DER, base64). */
+export interface ActionKeyEntry {
+  keyId: string;
+  privateKey: string;
+}
+
+export type Env = Omit<z.infer<typeof EnvSchema>, 'COOKIE_SECURE'> & {
+  COOKIE_SECURE: boolean;
+  /** The action keys, newest first (empty when GUARDIAN_ACTIONS_ENABLED is off). */
+  GUARDIAN_ACTION_KEYS: ActionKeyEntry[];
+};
 
 export class EnvError extends Error {
   constructor(readonly issues: string[]) {
@@ -173,16 +216,40 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
   if (!result.success) {
     throw new EnvError(result.error.issues.map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`));
   }
-  const env = {
+  const env: Env = {
     ...result.data,
     COOKIE_SECURE: result.data.COOKIE_SECURE ?? result.data.NODE_ENV === 'production',
+    GUARDIAN_ACTION_KEYS: [],
   };
   if (env.GUARDIAN_ACTIONS_ENABLED) {
     // Checked here, so a misconfigured API refuses to start instead of failing its first action.
-    const problem = guardianSigningKeyProblem(env.GUARDIAN_ACTION_SIGNING_KEY);
-    if (problem) throw new EnvError([`GUARDIAN_ACTION_SIGNING_KEY: ${problem}`]);
-    if (!env.GUARDIAN_ACTION_KEY_ID)
-      throw new EnvError(['GUARDIAN_ACTION_KEY_ID: required when GUARDIAN_ACTIONS_ENABLED is true']);
+    if (env.GUARDIAN_ACTION_SIGNING_KEYS) {
+      env.GUARDIAN_ACTION_KEYS = env.GUARDIAN_ACTION_SIGNING_KEYS;
+    } else {
+      const problem = guardianSigningKeyProblem(env.GUARDIAN_ACTION_SIGNING_KEY);
+      if (problem) throw new EnvError([`GUARDIAN_ACTION_SIGNING_KEY: ${problem}`]);
+      if (!env.GUARDIAN_ACTION_KEY_ID)
+        throw new EnvError(['GUARDIAN_ACTION_KEY_ID: required when GUARDIAN_ACTIONS_ENABLED is true']);
+      env.GUARDIAN_ACTION_KEYS = [
+        { keyId: env.GUARDIAN_ACTION_KEY_ID, privateKey: env.GUARDIAN_ACTION_SIGNING_KEY! },
+      ];
+    }
+    const ids = new Set<string>();
+    for (const [i, k] of env.GUARDIAN_ACTION_KEYS.entries()) {
+      const problem = guardianSigningKeyProblem(k.privateKey);
+      if (problem) throw new EnvError([`GUARDIAN_ACTION_SIGNING_KEYS[${i}].privateKey: ${problem}`]);
+      if (ids.has(k.keyId)) throw new EnvError([`GUARDIAN_ACTION_SIGNING_KEYS[${i}].keyId: repeated`]);
+      ids.add(k.keyId);
+    }
+    // G3: the release manifest is signed by its own key, so the two can never be mixed up.
+    const releaseProblem = guardianSigningKeyProblem(env.GUARDIAN_RELEASE_SIGNING_KEY);
+    if (releaseProblem) throw new EnvError([`GUARDIAN_RELEASE_SIGNING_KEY: ${releaseProblem}`]);
+    if (!env.GUARDIAN_RELEASE_KEY_ID)
+      throw new EnvError(['GUARDIAN_RELEASE_KEY_ID: required when GUARDIAN_ACTIONS_ENABLED is true']);
+    if (env.GUARDIAN_ACTION_KEYS.some((k) => k.privateKey === env.GUARDIAN_RELEASE_SIGNING_KEY))
+      throw new EnvError(['GUARDIAN_RELEASE_SIGNING_KEY: must be a different key from the action keys']);
+    if (ids.has(env.GUARDIAN_RELEASE_KEY_ID))
+      throw new EnvError(['GUARDIAN_RELEASE_KEY_ID: must differ from every action key id']);
   }
   if (env.NODE_ENV === 'production') {
     const insecure = env.WEB_ORIGINS.filter((o) => !o.startsWith('https://'));
@@ -194,7 +261,7 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
   return env;
 }
 
-/** Why the action signing key can't be used (never its value), or null when it is an Ed25519 private key. */
+/** Why a signing key can't be used (never its value), or null when it is an Ed25519 private key. */
 function guardianSigningKeyProblem(b64: string | undefined): string | null {
   if (!b64) return 'required when GUARDIAN_ACTIONS_ENABLED is true';
   try {

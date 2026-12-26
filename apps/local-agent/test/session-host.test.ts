@@ -1,7 +1,7 @@
 // Phase 4a: Codex chats keep running across a Pocket Agent runtime restart (session hosts).
 // The real AgentService and a real host process, with a fake app-server and a fake backend.
 import { spawn } from 'node:child_process';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import net from 'node:net';
@@ -129,6 +129,79 @@ describe('session host relay', () => {
         1,
     );
     expect(child.written.filter((l) => l.includes('initialize'))).toHaveLength(1);
+  });
+
+  it('keeps unacknowledged lines beyond memory on disk, replays them, and reports a gap only past the disk limit', async () => {
+    const home = await tmp();
+    const child = fakeChild();
+    const spool = path.join(home, 'spool.jsonl');
+    const host = new LineHost(child.t, {
+      kind: 'codex',
+      token: 'k',
+      version: '1',
+      pid: 1,
+      childPid: () => 2,
+      onEnd: () => undefined,
+      maxBuffered: 3,
+      spoolFile: spool,
+      maxSpoolBytes: 100,
+    });
+    const connect = await pipePair(home, host);
+    for (let i = 1; i <= 8; i++) child.emit(JSON.stringify({ method: 'note', params: { i } }));
+    // 3 in memory, the rest on disk (until the 100-byte limit: then a gap, reported).
+    const b = await connect('k');
+    await until(() => b.got.filter((m) => typeof m['l'] === 'string').length >= 3);
+    await sleep(200);
+    const got = b.got
+      .filter((m) => typeof m['l'] === 'string')
+      .map((m) => (JSON.parse(m['l'] as string) as { params: { i: number } }).params.i);
+    const gap = b.got.find((m) => m['h'] === 'gap');
+    const lost = gap ? (gap['to'] as number) - (gap['from'] as number) + 1 : 0;
+    expect(got.length + lost).toBe(8); // every line either replayed or reported missing
+    expect(got).toEqual([...got].sort((x, y) => x - y)); // in order
+    expect(lost).toBeGreaterThan(0); // this test's disk limit is tiny
+    // Acknowledged: the disk copy goes.
+    b.send({ h: 'ack', s: 8 });
+    await until(() => !existsSync(spool), 3_000, 'spool removed');
+  });
+
+  it('tells a reconnecting runtime which approvals it already answered', async () => {
+    const home = await tmp();
+    const child = fakeChild();
+    const host = new LineHost(child.t, {
+      kind: 'claude',
+      token: 'k',
+      version: '1',
+      pid: 1,
+      childPid: () => 2,
+      onEnd: () => undefined,
+    });
+    const connect = await pipePair(home, host);
+    const a = await connect('k');
+    child.emit(
+      JSON.stringify({
+        type: 'control_request',
+        request_id: 'cli_1',
+        request: { subtype: 'can_use_tool', tool_use_id: 'toolu_9', tool_name: 'Bash', input: {} },
+      }),
+    );
+    await until(() => a.got.some((m) => typeof m['l'] === 'string'));
+    a.send({
+      type: 'control_response',
+      response: { subtype: 'success', request_id: 'cli_1', response: { behavior: 'allow' } },
+    });
+    a.send({
+      type: 'control_response',
+      response: { subtype: 'success', request_id: 'cli_1', response: { behavior: 'deny' } },
+    });
+    await until(() => child.written.length >= 1);
+    await sleep(100);
+    expect(child.written.filter((l) => l.includes('control_response'))).toHaveLength(1); // the first answer only
+    a.sock.destroy();
+    await until(() => !host.connected);
+    const b = await connect('k');
+    await until(() => b.got.some((m) => m['h'] === 'hello'));
+    expect(b.got.find((m) => m['h'] === 'hello')!['answered']).toEqual(['toolu_9']);
   });
 
   it('refuses a connection without the token', async () => {

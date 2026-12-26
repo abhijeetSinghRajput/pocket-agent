@@ -309,6 +309,8 @@ export async function decideApproval(
     data: {
       decision: input.decision,
       decisionMessage: message,
+      ...(answers ? { decisionAnswers: answers } : {}),
+      ...(remember ? { decisionRemember: true } : {}),
       decidedByUserId: input.userId,
       decidedAt: now,
     },
@@ -378,6 +380,11 @@ export async function resendDecisions(ctx: Services, deviceId: string): Promise<
           requestId: a.requestId,
           decision: a.decision as 'allow' | 'deny',
           ...(a.decisionMessage ? { message: a.decisionMessage } : {}),
+          // The whole decision, as it was first sent.
+          ...(a.decisionAnswers && typeof a.decisionAnswers === 'object'
+            ? { answers: a.decisionAnswers as Record<string, string> }
+            : {}),
+          ...(a.decisionRemember ? { remember: true } : {}),
         },
         { deviceId: a.deviceId, sessionId: a.session.externalSessionId },
       ),

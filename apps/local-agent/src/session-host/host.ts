@@ -1,4 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
+import { appendFileSync, readFileSync, rmSync } from 'node:fs';
 import type net from 'node:net';
 import type { Transport } from '../providers/codex/rpc.js';
 import { HOST_PROTOCOL, type HostKind } from './protocol.js';
@@ -28,8 +29,12 @@ export interface LineHostOptions {
   pid: number;
   childPid: () => number | null;
   log?: (msg: string) => void;
-  /** Unacknowledged lines kept at most (oldest dropped beyond, with a log line). */
+  /** Unacknowledged lines kept in memory; older ones go to `spoolFile` (default 2000). */
   maxBuffered?: number;
+  /** Where unacknowledged lines beyond memory are kept (none: they stay in memory). */
+  spoolFile?: string;
+  /** Disk kept for them at most (default 256 MB); beyond, lines are dropped and the runtime told. */
+  maxSpoolBytes?: number;
   /** Ends the host (the agent exited, or was told to stop). */
   onEnd: (reason: string) => void;
 }
@@ -47,6 +52,8 @@ interface Dialect {
   localAnswer(id: unknown, payload: unknown): Json;
   /** Messages that start (+1) or end (-1) a turn, from this side. */
   turnDelta(msg: Json, fromAgent: boolean): number;
+  /** The approval a request of the agent is (its id as the runtime reports it), if it is one. */
+  approvalKey(msg: Json): string | null;
 }
 
 const codexDialect: Dialect = {
@@ -60,6 +67,12 @@ const codexDialect: Dialect = {
   localAnswer: (id, payload) => ({ id, result: payload }),
   turnDelta: (m, fromAgent) =>
     fromAgent && m['method'] === 'turn/started' ? 1 : fromAgent && m['method'] === 'turn/completed' ? -1 : 0,
+  // As providers/codex/approvals.ts names it: thread and approval (or item).
+  approvalKey: (m) => {
+    if (typeof m['method'] !== 'string' || !m['method'].endsWith('requestApproval')) return null;
+    const p = (m['params'] ?? {}) as Json;
+    return `${String(p['threadId'] ?? '')}:${String(p['approvalId'] ?? p['itemId'] ?? '')}`;
+  },
 };
 
 const claudeDialect: Dialect = {
@@ -80,6 +93,11 @@ const claudeDialect: Dialect = {
   // A user message starts a turn; Claude's result ends it.
   turnDelta: (m, fromAgent) =>
     !fromAgent && m['type'] === 'user' ? 1 : fromAgent && m['type'] === 'result' ? -1 : 0,
+  // Claude's tool_use_id (the approval's request id in Pocket Agent).
+  approvalKey: (m) => {
+    const r = (m['request'] ?? {}) as Json;
+    return r['subtype'] === 'can_use_tool' && typeof r['tool_use_id'] === 'string' ? r['tool_use_id'] : null;
+  },
 };
 
 export class LineHost {
@@ -99,8 +117,14 @@ export class LineHost {
   private initialized = false;
   /** Requests from the agent waiting for an answer (by id): their line, kept until answered. */
   private readonly open = new Map<string, { s: number; l: string }>();
+  /** Approvals whose answer reached the agent (newest last): a runtime that died right after can tell. */
+  private readonly answered: string[] = [];
   private turns = 0;
   private ended = false;
+  /** Unacknowledged lines on disk (oldest), by line number range. */
+  private spool: { first: number; last: number; bytes: number } | null = null;
+  /** Lines lost because even the disk limit was reached: told to every runtime until acknowledged. */
+  private gap: { from: number; to: number } | null = null;
   private readonly d: Dialect;
   /** When the last runtime connection went away (idle exit). */
   disconnectedAt: number | null = Date.now();
@@ -136,6 +160,8 @@ export class LineHost {
       turns: this.turns,
       openRequests: this.open.size,
       buffered: this.buffer.length,
+      spooledBytes: this.spooledBytes,
+      ...(this.gap ? { gap: this.gap } : {}),
     };
   }
 
@@ -204,10 +230,13 @@ export class LineHost {
       protocol: HOST_PROTOCOL,
       kind: this.opts.kind,
       busy: this.busy,
+      answered: this.answered,
     });
     this.everConnected = true;
     // What the last runtime didn't confirm, in order; then open requests it had confirmed but
     // not answered (a tool approval it was holding when it went away).
+    if (this.gap) this.send({ h: 'gap', ...this.gap });
+    for (const entry of this.spooled()) this.send(entry);
     for (const entry of this.buffer) this.send(entry);
     let reopened = 0;
     for (const entry of this.open.values()) {
@@ -234,6 +263,8 @@ export class LineHost {
       if (s > this.acked) {
         this.acked = s;
         while (this.buffer.length && this.buffer[0]!.s <= s) this.buffer.shift();
+        if (this.spool && this.spool.last <= s) this.dropSpool();
+        if (this.gap && this.gap.to <= s) this.gap = null;
       }
       return;
     }
@@ -253,7 +284,17 @@ export class LineHost {
         this.opts.log?.(`dropped a repeated or unknown answer (${key})`);
         return;
       }
+      const entry = this.open.get(key)!;
       this.open.delete(key);
+      try {
+        const approval = this.d.approvalKey(JSON.parse(entry.l) as Json);
+        if (approval) {
+          this.answered.push(approval);
+          if (this.answered.length > 500) this.answered.shift();
+        }
+      } catch {
+        /* not JSON */
+      }
       this.child.write(line);
       return;
     }
@@ -311,12 +352,56 @@ export class LineHost {
       if (reqId !== null) this.open.set(String(reqId), entry);
     }
     this.buffer.push(entry);
-    const max = this.opts.maxBuffered ?? 20_000;
-    if (this.buffer.length > max) {
-      this.buffer.shift();
-      this.opts.log?.('buffer full: dropped the oldest unacknowledged line');
-    }
+    if (this.buffer.length > (this.opts.maxBuffered ?? 2_000)) this.spill(this.buffer.shift()!);
     this.send(entry);
+  }
+
+  /**
+   * An unacknowledged line beyond memory goes to disk; only when even the disk limit is reached is
+   * it dropped, and then never silently: the runtime is told which lines are missing.
+   */
+  private spill(entry: { s: number; l: string }): void {
+    const file = this.opts.spoolFile;
+    const max = this.opts.maxSpoolBytes ?? 256 * 1024 * 1024;
+    const text = `${JSON.stringify(entry)}\n`;
+    if (file && (this.spool?.bytes ?? 0) + text.length <= max) {
+      try {
+        appendFileSync(file, text);
+        this.spool = this.spool
+          ? { ...this.spool, last: entry.s, bytes: this.spool.bytes + text.length }
+          : { first: entry.s, last: entry.s, bytes: text.length };
+        return;
+      } catch (err) {
+        this.opts.log?.(`could not keep a line on disk: ${(err as Error).message}`);
+      }
+    }
+    this.gap = this.gap ? { from: this.gap.from, to: entry.s } : { from: entry.s, to: entry.s };
+    this.opts.log?.(`no room left: line ${entry.s} dropped (the runtime is told)`);
+    this.send({ h: 'gap', ...this.gap });
+  }
+
+  /** The lines on disk not yet acknowledged, in order. */
+  private spooled(): Array<{ s: number; l: string }> {
+    if (!this.spool || !this.opts.spoolFile) return [];
+    try {
+      return readFileSync(this.opts.spoolFile, 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((l) => JSON.parse(l) as { s: number; l: string })
+        .filter((e) => e.s > this.acked);
+    } catch {
+      return [];
+    }
+  }
+
+  private dropSpool(): void {
+    this.spool = null;
+    if (this.opts.spoolFile) rmSync(this.opts.spoolFile, { force: true });
+  }
+
+  /** Unacknowledged lines kept on disk (status). */
+  get spooledBytes(): number {
+    return this.spool?.bytes ?? 0;
   }
 
   /** A line produced by the host itself for the current runtime (not numbered, not kept). */

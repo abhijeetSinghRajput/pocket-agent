@@ -453,6 +453,10 @@ model Approval {
   /// confirms it applied the decision; Cancelled if it arrived too late.
   decision        String?
   decisionMessage String?
+  /// The whole decision, kept so a decision the PC never applied is sent again complete:
+  /// the answers to Claude's question, and "allow for this session".
+  decisionAnswers  Json?
+  decisionRemember Boolean?
   decidedByUserId String?
   createdAt       DateTime       @default(now())
   expiresAt       DateTime

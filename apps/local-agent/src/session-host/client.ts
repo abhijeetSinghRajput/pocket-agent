@@ -44,6 +44,9 @@ export class IncompatibleHostError extends Error {
 /** Every connected host's acknowledgement bookkeeping, by line key prefix. */
 export const liveAckers = new Map<string, HostAcker>();
 
+/** Approvals whose answer some host already passed to its agent (reported when it connects). */
+export const answeredApprovals = new Set<string>();
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 interface Hello {
@@ -57,11 +60,14 @@ interface Hello {
 export class HostTransport implements Transport {
   private readonly lineListeners: Array<(line: string) => void> = [];
   private readonly closeListeners: Array<(reason: string) => void> = [];
+  private readonly gapListeners: Array<(from: number, to: number) => void> = [];
   private closed = false;
   private detaching = false;
   readonly pid?: number;
   readonly fresh: boolean;
   readonly acker: HostAcker;
+  /** Approvals whose answer the host passed to the agent (from its hello). */
+  readonly answered: readonly string[];
   private readonly hostPid: number;
   private readonly flushTimer: NodeJS.Timeout;
   /**
@@ -83,6 +89,10 @@ export class HostTransport implements Transport {
     if (hello.childPid) this.pid = hello.childPid;
     this.fresh = hello.fresh;
     this.hostPid = hello.pid;
+    this.answered = Array.isArray((hello as unknown as { answered?: unknown }).answered)
+      ? (hello as unknown as { answered: string[] }).answered
+      : [];
+    for (const a of this.answered) answeredApprovals.add(a);
     this.held = hello.fresh ? null : [];
     const prefix = `${name}#${hello.pid}`;
     this.acker = new HostAcker(prefix, (s) => this.raw({ h: 'ack', s }));
@@ -108,13 +118,17 @@ export class HostTransport implements Transport {
   }
 
   private fromHost(raw: string): void {
-    let msg: { s?: number; l?: string; h?: string; reason?: string };
+    let msg: { s?: number; l?: string; h?: string; reason?: string; from?: number; to?: number };
     try {
       msg = JSON.parse(raw) as typeof msg;
     } catch {
       return;
     }
     if (msg.h === 'exit') return this.finish(msg.reason ?? 'exited');
+    if (msg.h === 'gap') {
+      for (const l of this.gapListeners) l(Number(msg.from), Number(msg.to));
+      return;
+    }
     if (typeof msg.l !== 'string') return;
     const s = msg.s ?? 0;
     if (this.held && s) {
@@ -170,6 +184,11 @@ export class HostTransport implements Transport {
 
   onClose(l: (reason: string) => void): void {
     this.closeListeners.push(l);
+  }
+
+  /** The host had to drop lines (no memory or disk left): never silent, the chat is told. */
+  onGap(l: (from: number, to: number) => void): void {
+    this.gapListeners.push(l);
   }
 
   /** Ends the agent process and its host (the chat, or every chat of a shared host, ends). */

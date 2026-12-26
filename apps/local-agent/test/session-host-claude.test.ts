@@ -15,6 +15,7 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import { savePolicy } from '../src/policy.js';
 import type { QueryFn } from '../src/providers/claude-code/managed.js';
 import { AgentService } from '../src/service.js';
+import { ApprovalJournal } from '../src/approval-journal.js';
 import { durableId, HostAcker } from '../src/session-host/acks.js';
 import { existingHost, IncompatibleHostError, listHosts } from '../src/session-host/client.js';
 import { hostPipe, readHostInfo, writeHostInfo } from '../src/session-host/protocol.js';
@@ -344,6 +345,96 @@ describe('Claude Code chats across a runtime restart (session hosts)', () => {
   }, 90_000);
 });
 
+describe('approval decisions across restarts (complete, exactly once)', () => {
+  /** A chat waits for an approval; the runtime goes away; returns what was asked. */
+  async function askedThenRestart(t: Awaited<ReturnType<typeof setup>>, text: string) {
+    const svc1 = await t.service();
+    const id = t.start(text);
+    await until(() => t.backend.events('agent.permission.requested').length === 1, 30_000, 'asked');
+    const asked = t.backend.events('agent.permission.requested')[0]!;
+    return { svc1, id, asked, requestId: String(asked.payload['requestId']) };
+  }
+
+  it('a decision a runtime received but died before applying is applied by the next one, answers included', async () => {
+    const t = await setup();
+    const { svc1, id, asked, requestId } = await askedThenRestart(t, 'please ASK me');
+    await svc1.stop({ keepChats: true });
+    // What the runtime that died had on disk: the decision, whole.
+    const approvalId = crypto.randomUUID();
+    new ApprovalJournal(t.home).received({
+      approvalId,
+      requestId,
+      sessionId: asked.sessionId!,
+      decision: { behavior: 'allow', answers: { 'Which color?': 'Blue' } },
+    });
+    await t.service();
+    await until(() => t.backend.acks(id).includes('Completed'), 25_000, 'completed');
+    const d = claudeLog(t.root).filter((e) => e['decision']);
+    expect(d).toEqual([expect.objectContaining({ decision: 'allow', answers: { 'Which color?': 'Blue' } })]);
+    await until(
+      () => t.backend.events('approval.decision.ack').some((f) => f.payload['approvalId'] === approvalId),
+      10_000,
+      'confirmed',
+    );
+    expect(
+      t.backend
+        .events('approval.decision.ack')
+        .filter((f) => f.payload['approvalId'] === approvalId)
+        .map((f) => f.payload['result']),
+    ).toEqual(['applied']);
+  }, 90_000);
+
+  it('"allow for this session" survives too', async () => {
+    const t = await setup();
+    const { svc1, id, asked, requestId } = await askedThenRestart(t, 'please APPROVE');
+    await svc1.stop({ keepChats: true });
+    new ApprovalJournal(t.home).received({
+      approvalId: crypto.randomUUID(),
+      requestId,
+      sessionId: asked.sessionId!,
+      decision: { behavior: 'allow', remember: true },
+    });
+    await t.service();
+    await until(() => t.backend.acks(id).includes('Completed'), 25_000, 'completed');
+    expect(claudeLog(t.root).filter((e) => e['decision'])).toEqual([
+      expect.objectContaining({ decision: 'allow', remembered: 1 }),
+    ]);
+  }, 90_000);
+
+  it('an approval applied whose confirmation never reached the server is confirmed after the restart', async () => {
+    const t = await setup();
+    const { svc1, id, asked, requestId } = await askedThenRestart(t, 'please APPROVE again');
+    const approvalId = crypto.randomUUID();
+    t.backend.send(
+      createEvent(
+        'approval.decision',
+        { approvalId, requestId, decision: 'allow' },
+        { sessionId: asked.sessionId! },
+      ),
+    );
+    // The network drops right then: the PC applies it, its confirmation never arrives.
+    await until(() => claudeLog(t.root).some((e) => e['decision']), 10_000, 'applied');
+    t.backend.goOffline();
+    await sleep(300);
+    await svc1.stop({ keepChats: true });
+    t.backend.offline = false;
+    await t.service();
+    await until(
+      () => t.backend.events('approval.decision.ack').some((f) => f.payload['approvalId'] === approvalId),
+      15_000,
+      'confirmed after the restart',
+    );
+    expect(
+      t.backend
+        .events('approval.decision.ack')
+        .filter((f) => f.payload['approvalId'] === approvalId)
+        .map((f) => f.payload['result']),
+    ).toEqual(['applied']);
+    await until(() => t.backend.acks(id).includes('Completed'), 20_000, 'completed');
+    expect(claudeLog(t.root).filter((e) => e['decision'])).toHaveLength(1);
+  }, 90_000);
+});
+
 describe('session host lifecycle', () => {
   it('an orphaned host ends when idle, never while its turn runs', async () => {
     const root = await tmp();
@@ -392,6 +483,43 @@ describe('session host lifecycle', () => {
     expect(readHostInfo(home, 'claude-x')).not.toBeNull(); // busy: kept
     await writeFile(release, 'go');
     await until(() => readHostInfo(home, 'claude-x') === null, 15_000, 'idle orphan ended');
+  }, 60_000);
+
+  it('a busy host ends when Pocket Agent is stopped on purpose (stop, disconnect, uninstall)', async () => {
+    const root = await tmp();
+    const home = path.join(root, 'home');
+    const spec = Buffer.from(
+      JSON.stringify({ kind: 'claude', command: process.execPath, args: [fakeClaude], shell: false }),
+    ).toString('base64url');
+    await mkdir(path.join(home, 'hosts'), { recursive: true });
+    await writeFile(
+      path.join(home, 'hosts', 'claude-y.env.json'),
+      JSON.stringify({
+        ...process.env,
+        FAKE_RELEASE: path.join(root, 'never'),
+        FAKE_CLAUDE_LOG: path.join(root, 'claude.log'),
+      }),
+    );
+    const child = spawn(
+      process.execPath,
+      [tsx, hostMain, '--home', home, '--name', 'claude-y', '--spec', spec, '--token', 'tok'],
+      {
+        stdio: 'ignore',
+      },
+    );
+    cleanups.push(() => child.kill());
+    await until(() => !!readHostInfo(home, 'claude-y'), 15_000, 'host up');
+    const sock = net.connect(hostPipe(home, 'claude-y'));
+    await new Promise((r) => sock.on('connect', r));
+    sock.write(`${JSON.stringify({ h: 'hello', token: 'tok' })}\n`);
+    sock.write(`${JSON.stringify({ type: 'user', message: { role: 'user', content: 'long WAIT' } })}\n`);
+    await until(() => claudeLog(root).some((e) => e['turn']), 10_000, 'turn running');
+    sock.destroy();
+    await writeFile(
+      path.join(home, 'desired-state.json'),
+      JSON.stringify({ state: 'stopped', reason: 'disconnect', at: '' }),
+    );
+    await until(() => readHostInfo(home, 'claude-y') === null, 20_000, 'host ended');
   }, 60_000);
 
   it('a host of another protocol version is left alone, not driven', async () => {

@@ -3,10 +3,12 @@
 import { randomBytes } from 'node:crypto';
 import { appendFileSync, existsSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
 import net from 'node:net';
+import path from 'node:path';
 import { spawnLines } from '../providers/codex/rpc.js';
 import { LineHost } from './host.js';
 import {
   HOST_PROTOCOL,
+  hostSpoolFile,
   hostEnvFile,
   hostLogFile,
   hostPipe,
@@ -26,8 +28,22 @@ const token = arg('--token') ?? randomBytes(24).toString('base64url');
 const version = arg('--version') ?? '0';
 /** No runtime for this long, and no turn running or approval waiting: the host ends (an orphan). */
 const IDLE_MS = Number(arg('--idle-ms') ?? 30 * 60_000);
-/** No runtime for this long even though a turn seems to run (it is stuck): the host ends. */
-const ORPHAN_MAX_MS = Number(arg('--orphan-max-ms') ?? 12 * 60 * 60_000);
+/**
+ * A conversation that is active (a turn runs, an approval waits) is never ended for time alone,
+ * however long its task takes, unless no runtime came back for this long (default 7 days).
+ */
+const ORPHAN_MAX_MS = Number(arg('--orphan-max-ms') ?? 7 * 24 * 60 * 60_000);
+
+/** The user stopped Pocket Agent on purpose (desired-state.json), or its state folder is gone. */
+function deliberatelyStopped(dir: string): boolean {
+  if (!existsSync(dir)) return true;
+  try {
+    const d = JSON.parse(readFileSync(path.join(dir, 'desired-state.json'), 'utf8')) as { state?: string };
+    return d.state === 'stopped';
+  } catch {
+    return false;
+  }
+}
 
 const logPath = hostLogFile(home, name);
 const log = (m: string) => {
@@ -62,7 +78,9 @@ server.listen(pipe, () => {
   const child = spawnLines(spec.command, spec.args, spec.shell, spec.dropEnv ?? [], spec.cwd);
   const childPid = child.pid ?? null;
   let ended = false;
+  rmSync(hostSpoolFile(home, name), { force: true });
   const host = new LineHost(child, {
+    spoolFile: hostSpoolFile(home, name),
     kind: spec.kind ?? 'codex',
     token,
     version,
@@ -92,13 +110,15 @@ server.listen(pipe, () => {
     startedAt: new Date().toISOString(),
   });
   log(`host ${name} started (PID ${process.pid}): ${spec.command} ${spec.args.join(' ')}`);
-  // Orphan cleanup: never while a conversation is active (a turn runs, an approval waits), unless
-  // no runtime came back for a very long time.
+  // Orphan cleanup. Never while a conversation is active (a turn runs, an approval waits), unless
+  // the user stopped Pocket Agent on purpose (stop, disconnect, uninstall, revoked) or no runtime
+  // came back for days. An idle conversation without a runtime ends after IDLE_MS.
   setInterval(() => {
+    if (deliberatelyStopped(home)) return host.end('Pocket Agent was stopped on purpose');
     if (host.connected || !host.disconnectedAt) return;
     const away = Date.now() - host.disconnectedAt;
     if (away > IDLE_MS && !host.busy)
       host.end(`orphaned: no runtime for ${Math.round(away / 60_000)} min, idle`);
-    else if (away > ORPHAN_MAX_MS) host.end(`orphaned: no runtime for ${Math.round(away / 3_600_000)} h`);
+    else if (away > ORPHAN_MAX_MS) host.end(`orphaned: no runtime for ${Math.round(away / 86_400_000)} days`);
   }, 10_000).unref();
 });

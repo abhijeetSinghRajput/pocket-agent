@@ -32,22 +32,53 @@ async function turn(text) {
     uuid: randomUUID(),
   });
   let note = '';
-  if (text.includes('APPROVE')) {
+  if (text.includes('APPROVE') || text.includes('ASK')) {
     const request_id = `cli_${t}`;
+    const ask = text.includes('ASK');
     const decided = new Promise((r) => pending.set(request_id, r));
     out({
       type: 'control_request',
       request_id,
-      request: {
-        subtype: 'can_use_tool',
-        tool_name: 'Bash',
-        input: { command: `echo ${t}` },
-        tool_use_id: `toolu_${sessionId.slice(0, 8)}_${t}`,
-        permission_suggestions: [],
-      },
+      request: ask
+        ? {
+            subtype: 'can_use_tool',
+            tool_name: 'AskUserQuestion',
+            input: {
+              questions: [
+                {
+                  question: 'Which color?',
+                  header: 'Color',
+                  options: [{ label: 'Red' }, { label: 'Blue' }],
+                  multiSelect: false,
+                },
+              ],
+            },
+            tool_use_id: `toolu_${sessionId.slice(0, 8)}_${t}`,
+            permission_suggestions: [],
+          }
+        : {
+            subtype: 'can_use_tool',
+            tool_name: 'Bash',
+            input: { command: `echo ${t}` },
+            tool_use_id: `toolu_${sessionId.slice(0, 8)}_${t}`,
+            // What "Allow for this session" may add.
+            permission_suggestions: [
+              {
+                type: 'addRules',
+                behavior: 'allow',
+                destination: 'session',
+                rules: [{ toolName: 'Bash', ruleContent: `echo ${t}` }],
+              },
+            ],
+          },
     });
     const d = await decided;
-    log({ decision: d?.behavior ?? 'none', request_id });
+    log({
+      decision: d?.behavior ?? 'none',
+      request_id,
+      ...(d?.updatedInput?.answers ? { answers: d.updatedInput.answers } : {}),
+      ...(d?.updatedPermissions ? { remembered: d.updatedPermissions.length } : {}),
+    });
     note = ` (tool ${d?.behavior})`;
   }
   if (text.includes('WAIT')) {

@@ -71,6 +71,10 @@ interface SavedChat {
 
 export const claudeHostName = (id: string) => `claude-${id}`;
 
+/** Told in a chat when its session host had to drop updates (memory and disk limits reached). */
+export const GAP_NOTE =
+  "Some updates from this chat could not be kept while Pocket Agent was away (the PC ran out of room for them). The chat goes on; what is missing is in the agent's own history on the PC.";
+
 interface Instruction {
   text: string;
   /** The command it came from (absent for local `pocket-agent run`). */
@@ -427,7 +431,13 @@ export class ManagedSessions {
                     },
                     o.env as NodeJS.ProcessEnv,
                   );
-              const proc = new HostedProcess(connecting);
+              const proc = new HostedProcess(connecting, (c) =>
+                c.transport.onGap((from, to) =>
+                  this.registry.withEventKey(`gap:${id}:${from}-${to}`, () =>
+                    this.registry.event(id, 'agent.error', { message: GAP_NOTE }),
+                  ),
+                ),
+              );
               m.proc = proc;
               return proc;
             },

@@ -10,7 +10,7 @@ import {
   type Platform,
 } from '@pocket-agent/protocol';
 import path from 'node:path';
-import { ApprovalBroker } from './approvals.js';
+import { ApprovalBroker, type RemoteDecision } from './approvals.js';
 import { Handover } from './sessions/handover.js';
 import { CommandRouter, type FullAck } from './command-router.js';
 import { runInstaller, type InstallResult } from './installers.js';
@@ -79,13 +79,14 @@ import {
   existingHost,
   listHosts,
   liveAckers,
+  answeredApprovals,
   probeHost,
   stopHost,
   type HostLauncher,
 } from './session-host/client.js';
 import { durableId, parseLineKey } from './session-host/acks.js';
 import { HOST_PROTOCOL, removeHostInfo, type HostSpec } from './session-host/protocol.js';
-import { claudeHostName } from './providers/claude-code/managed.js';
+import { claudeHostName, GAP_NOTE } from './providers/claude-code/managed.js';
 
 /** The Codex app-server's host (one per protocol version, so an older one never blocks a newer runtime). */
 const CODEX_HOST = `codex-p${HOST_PROTOCOL}`;
@@ -103,6 +104,7 @@ import type { WorkflowsFeature } from './scheduler/feature.js';
 import { createWorkflows, UNVERIFIED_AGENTS } from './scheduler/wiring.js';
 import { InflightCommands } from './inflight-commands.js';
 import { ExecutingCommands, SeenCommands } from './command-journal.js';
+import { ApprovalJournal } from './approval-journal.js';
 import { WorkflowChatTools } from './scheduler/chat-tools.js';
 import { claudeWorkflowAdapter } from './scheduler/adapters/claude.js';
 
@@ -241,6 +243,8 @@ export class AgentService {
   private stopping = false;
   /** Final command acks waiting for the server (event id → command): then off the running list. */
   private readonly finalAcks = new Map<string, string>();
+  /** Decisions from the phone, on disk until the server has the outcome (approval-journal.ts). */
+  private readonly decisions: ApprovalJournal;
   /** Approval decisions applied (by approval id): a re-sent one is never applied twice. */
   private readonly appliedDecisions = new Set<string>();
   /** Models Claude Code offers on this PC (read once after start). */
@@ -280,6 +284,7 @@ export class AgentService {
     const executing = new ExecutingCommands(opts.home);
     this.executing = executing;
     this.seenCommands = new SeenCommands(opts.home);
+    this.decisions = new ApprovalJournal(opts.home);
     for (const id of inflight.ids()) this.leftoverIds.add(id);
     const ack: FullAck = (commandId, status, extra = {}) => {
       const error = (extra as { error?: unknown }).error;
@@ -357,6 +362,13 @@ export class AgentService {
               launch: hosted.launch,
             }).then((c) => {
               c.transport.scope = (key, run) => this.registry.withEventKey(key, run);
+              c.transport.onGap((from, to) => {
+                for (const s of this.registry.live())
+                  if (s.provider === 'codex' && s.mode === 'managed')
+                    this.registry.withEventKey(`gap:${s.externalSessionId}:${from}-${to}`, () =>
+                      this.registry.event(s.externalSessionId, 'agent.error', { message: GAP_NOTE }),
+                    );
+              });
               return c.transport;
             })
         : (opts.codex ?? spawnAppServer),
@@ -794,6 +806,8 @@ export class AgentService {
       }
       if (msg.eventType === 'ack') {
         this.outbox.ack(msg.payload.ackEventId);
+        const confirmed = this.decisions.byAckEvent(msg.payload.ackEventId);
+        if (confirmed) this.decisions.done(confirmed.approvalId);
         const finished = this.finalAcks.get(msg.payload.ackEventId);
         if (finished) {
           this.finalAcks.delete(msg.payload.ackEventId);
@@ -890,11 +904,14 @@ export class AgentService {
       if (msg.eventType === 'approval.decision') {
         const p = msg.payload;
         // The same decision again (re-sent after a reconnect or a restart): applied once only.
-        if (this.appliedDecisions.has(p.approvalId)) {
-          this.enqueue(createEvent('approval.decision.ack', { approvalId: p.approvalId, result: 'applied' }));
+        if (
+          this.appliedDecisions.has(p.approvalId) ||
+          this.decisions.get(p.approvalId)?.state === 'applied'
+        ) {
+          this.ackDecision(p.approvalId, 'applied');
           return;
         }
-        const decision =
+        const decision: RemoteDecision =
           p.decision === 'allow'
             ? {
                 behavior: 'allow' as const,
@@ -902,23 +919,17 @@ export class AgentService {
                 ...(p.remember ? { remember: true } : {}),
               }
             : { behavior: 'deny' as const, message: p.message ?? 'Denied in Pocket Agent' };
+        // On disk from now until the server has the outcome: a restart in between loses nothing.
+        if (this.opts.sessionHosts)
+          this.decisions.received({
+            approvalId: p.approvalId,
+            requestId: p.requestId,
+            ...(msg.sessionId ? { sessionId: msg.sessionId } : {}),
+            decision,
+          });
         // With session hosts, a decision may arrive before the chat (picked up after a restart)
         // asks again: it is held a moment for it.
-        const holdMs = this.opts.sessionHosts ? 30_000 : 0;
-        this.approvals.offer(p.requestId, decision, holdMs, (applied) => {
-          if (applied) {
-            this.appliedDecisions.add(p.approvalId);
-            if (this.appliedDecisions.size > 1000)
-              this.appliedDecisions.delete(this.appliedDecisions.values().next().value!);
-          }
-          // "stale": nothing was waiting any more (answered on the PC / timed out) — never applied.
-          this.enqueue(
-            createEvent('approval.decision.ack', {
-              approvalId: p.approvalId,
-              result: applied ? 'applied' : 'stale',
-            }),
-          );
-        });
+        this.offerDecision(p.approvalId, p.requestId, decision, this.opts.sessionHosts ? 30_000 : 0);
       }
     });
   }
@@ -981,6 +992,46 @@ export class AgentService {
       }
       this.opts.log('info', `ending idle orphaned session host ${info.name}`);
       await stopHost(info).catch(() => undefined);
+    }
+  }
+
+  /** Gives a decision to the request it is for (now, or within `holdMs`), then confirms it. */
+  private offerDecision(
+    approvalId: string,
+    requestId: string,
+    decision: RemoteDecision,
+    holdMs: number,
+  ): void {
+    this.approvals.offer(requestId, decision, holdMs, (applied) => {
+      // "stale": nothing was waiting any more (answered on the PC / timed out) — never applied.
+      this.ackDecision(approvalId, applied ? 'applied' : 'stale');
+    });
+  }
+
+  private ackDecision(approvalId: string, result: 'applied' | 'stale'): void {
+    const event = createEvent('approval.decision.ack', { approvalId, result });
+    if (result === 'applied') {
+      this.appliedDecisions.add(approvalId);
+      if (this.appliedDecisions.size > 1000)
+        this.appliedDecisions.delete(this.appliedDecisions.values().next().value!);
+      this.decisions.applied(approvalId, event.eventId);
+    } else this.decisions.done(approvalId);
+    this.enqueue(event);
+  }
+
+  /**
+   * After a restart: decisions the last run received are settled. Applied ones are confirmed
+   * again (the confirmation may not have reached the server); ones whose answer a session host had
+   * already passed to its agent count as applied; the others wait for their chat to ask again.
+   */
+  private reconcileDecisions(): void {
+    for (const e of this.decisions.all()) {
+      if (e.state === 'applied' || answeredApprovals.has(e.requestId)) {
+        this.opts.log('info', `approval ${e.approvalId}: applied before the restart; confirming it`);
+        this.ackDecision(e.approvalId, 'applied');
+      } else {
+        this.offerDecision(e.approvalId, e.requestId, e.decision, 90_000);
+      }
     }
   }
 
@@ -1263,6 +1314,7 @@ export class AgentService {
     });
     this.restoreChats();
     this.reportInterrupted(new Set([...kept.running, ...keptClaude.running]));
+    if (this.opts.sessionHosts) this.reconcileDecisions();
     if (this.opts.sessionHosts) void this.sweepHosts(new Set(keptClaude.chats.map(claudeHostName)));
     this.link.start();
     if (this.opts.loadModels !== false) {

@@ -55,6 +55,8 @@ export const hostInfoFile = (home: string, name: string) => path.join(hostsDir(h
 /** What the agent process gets as its environment (the runtime's, written when it starts the host). */
 export const hostEnvFile = (home: string, name: string) => path.join(hostsDir(home), `${name}.env.json`);
 export const hostLogFile = (home: string, name: string) => path.join(hostsDir(home), `${name}.log`);
+/** Unacknowledged lines beyond what the host keeps in memory. */
+export const hostSpoolFile = (home: string, name: string) => path.join(hostsDir(home), `${name}.spool.jsonl`);
 
 const hash = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 16);
 

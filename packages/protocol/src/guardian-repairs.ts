@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { GuardianActionEnvelope } from './guardian-actions.js';
+import { GuardianActionEnvelope, GuardianRepairType } from './guardian-actions.js';
 
 /**
  * Guardian G3: repairs that need a fresh sign-in (design: the Guardian gist, g3-design.md). The
@@ -10,20 +10,8 @@ import { GuardianActionEnvelope } from './guardian-actions.js';
  *    installs a tarball whose sha512 the manifest lists.
  */
 
-/** Actions that need a fresh sign-in. */
-export const GuardianRepairType = z.enum([
-  /** Put the verified last known good version back (the Guardian's own journaled rollback). */
-  'rollback',
-  /** Install a specific version from npm, verified against the signed release manifest. */
-  'reinstall',
-  /** The same, to a newer version. */
-  'update',
-  /** Move one allow-listed state file aside (`*.broken-<time>`) and restart. */
-  'reset-state-file',
-  /** Reset config.json's apiUrl to the API the Guardian itself reaches. */
-  'fix-api-url',
-]);
-export type GuardianRepairType = z.infer<typeof GuardianRepairType>;
+// The repair types themselves (GuardianRepairType) are defined in guardian-actions.ts, next to the G2
+// types, so the shared history view can name both without a circular import.
 
 /** State files that may be reset; never credentials, the vault, pairing, chats or approvals. */
 export const RESETTABLE_STATE_FILES = [
@@ -82,8 +70,12 @@ export const ReleaseEntry = z.object({
   publishedAt: z.iso.datetime(),
   /** The oldest PC agent that can safely update to it in place. */
   minFrom: z.string().optional(),
+  /** Pulled after publishing: never installed again (the API refuses a reinstall or update to it). */
+  withdrawn: z.boolean().default(false),
 });
 export const ReleaseManifest = z.object({
+  /** Names what the release key signed: a manifest can never be mistaken for anything else. */
+  kind: z.literal('release-manifest'),
   v: z.literal(1),
   package: z.literal('@mrcodium/pocket-agent'),
   issuedAt: z.iso.datetime(),
@@ -95,4 +87,17 @@ export const SignedReleaseManifest = z.object({
   manifest: z.string().max(65536),
   signature: z.string().regex(/^[A-Za-z0-9+/=]{40,200}$/),
   keyId: z.string().regex(/^[A-Za-z0-9_-]{4,64}$/),
+});
+
+// ── The API's public keys (for a later pin update, G4; read-only, nothing secret) ──
+export const GUARDIAN_KEYS_PATH = '/guardian/keys';
+export const GuardianPublicKey = z.object({
+  keyId: z.string().regex(/^[A-Za-z0-9_-]{4,64}$/),
+  /** Ed25519, DER SPKI, base64. */
+  publicKey: z.string().regex(/^[A-Za-z0-9+/=]{40,80}$/),
+});
+/** Newest first; the first action key is the one signing now. */
+export const GuardianKeysResponse = z.object({
+  actions: z.array(GuardianPublicKey).min(1).max(10),
+  release: z.array(GuardianPublicKey).min(1).max(10),
 });

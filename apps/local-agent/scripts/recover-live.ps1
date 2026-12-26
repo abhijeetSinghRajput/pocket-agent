@@ -55,7 +55,7 @@ if (Test-Path $desiredFile) {
     if ($ds.state -eq 'stopped') { Log "Pocket Agent is stopped on purpose ($($ds.reason)); nothing to do"; exit 0 }
   } catch {}
 }
-if (Test-Path (Join-Path $home_ 'guardian\stateecovery.json')) { Log 'a Guardian rollback is in progress; nothing to do'; exit 0 }
+if (Test-Path (Join-Path $home_ 'guardian\state\recovery.json')) { Log 'a Guardian rollback is in progress; nothing to do'; exit 0 }
 $intentFile0 = Join-Path $home_ 'intent.json'
 $supervisionOff = $false
 if (Test-Path $intentFile0) { try { $supervisionOff = ((Get-Content -Raw $intentFile0 | ConvertFrom-Json).supervision -eq 'off') } catch {} }

@@ -9,9 +9,8 @@ import { testOverridesAllowed } from './trust.js';
  * public key (DER SubjectPublicKeyInfo, base64). Only an action signed by one of these is ever
  * run, so neither a database leak, a man in the middle nor a fake API can issue one.
  *
- * EMPTY ON PURPOSE for now: the production key is added here at release (its private half is an
- * environment secret of the API, never in git). Until then no production action can verify, and
- * the Guardian refuses every action it receives.
+ * The production key, pinned at release (3.18.1): its private half is an environment secret of
+ * the API, never in git. A new key reaches PCs in a new build (or G4's endorsed rotation).
  */
 export const PINNED_ACTION_KEYS: Readonly<Record<string, string>> = Object.freeze({
   'ga-2026-12': 'MCowBQYDK2VwAyEACIg7Ig9ICyxsU5tB4egRCvvOt66CezrRZS5YLj42u/A=',

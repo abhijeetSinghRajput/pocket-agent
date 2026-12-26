@@ -351,7 +351,7 @@ describe('the contract (the bundle repeats it)', () => {
     expect(ReleaseManifest.safeParse(JSON.parse(m.manifest)).success).toBe(true);
   });
   it('production pins no release key yet; the API host is pinned', () => {
-    expect(Object.keys(PINNED_RELEASE_KEYS)).toEqual([]);
+    expect(Object.keys(PINNED_RELEASE_KEYS)).toEqual(['gr-2026-12']);
     expect(PINNED_API_HOSTS).toContain('pocket-agent-api.onrender.com');
     expect(isPinnedApiUrl('https://pocket-agent-api.onrender.com')).toBe(true);
     expect(isPinnedApiUrl('http://pocket-agent-api.onrender.com')).toBe(false);
@@ -425,8 +425,8 @@ describe('the two keys never cross', () => {
   it('a manifest signed with the action key is refused; and the release keys are a separate set', () => {
     const { h } = makeHome();
     const rel = releaseKeys(h);
-    expect([...rel.keys()]).toEqual(['rel-key']);
-    expect([...actionKeys(h).keys()]).toEqual(['act-key']);
+    expect([...rel.keys()].sort()).toEqual(['gr-2026-12', 'rel-key']);
+    expect([...actionKeys(h).keys()].sort()).toEqual(['act-key', 'ga-2026-12']);
     const entry = [{ version: '3.20.0', integrity: integrityOf(tgz320) }];
     expect(verifyManifest(signManifest(entry), rel).ok).toBe(true);
     expect(
@@ -457,8 +457,8 @@ describe('test overrides are honoured only by a Guardian on a loopback API (M2)'
   it('a production endpoint ignores test-action-keys.json and test-release-keys.json', () => {
     const { h } = makeHome('https://pocket-agent-api.onrender.com');
     const logs: string[] = [];
-    expect(actionKeys(h, (m) => logs.push(m)).size).toBe(0);
-    expect(releaseKeys(h, (m) => logs.push(m)).size).toBe(0);
+    expect([...actionKeys(h, (m) => logs.push(m)).keys()]).toEqual(['ga-2026-12']);
+    expect([...releaseKeys(h, (m) => logs.push(m)).keys()]).toEqual(['gr-2026-12']);
     expect(logs.join('\n')).toMatch(/ignored/);
   });
   it('no guardian.json endpoint: config.json apiUrl decides', () => {
@@ -466,9 +466,9 @@ describe('test overrides are honoured only by a Guardian on a loopback API (M2)'
     const c = JSON.parse(readFileSync(guardianConfigFile(h), 'utf8'));
     delete c.endpoints;
     writeFileSync(guardianConfigFile(h), JSON.stringify(c));
-    expect(actionKeys(h).size).toBe(0); // config.json says https://wrong.example
+    expect([...actionKeys(h).keys()]).toEqual(['ga-2026-12']); // config.json says https://wrong.example
     writeFileSync(path.join(h, 'config.json'), JSON.stringify({ apiUrl: 'http://localhost:4000' }));
-    expect(actionKeys(h).size).toBe(1);
+    expect([...actionKeys(h).keys()].sort()).toEqual(['act-key', 'ga-2026-12']);
   });
 });
 

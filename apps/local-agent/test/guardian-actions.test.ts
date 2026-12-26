@@ -274,11 +274,11 @@ describe('the contract', () => {
     expect([...ACTION_TYPES]).toEqual(GuardianActionType.options);
     expect([GUARDIAN_DEVICE_HEADER, GUARDIAN_SIGNATURE_HEADER]).toEqual([P_DEVICE_HEADER, P_SIG_HEADER]);
   });
-  it('production pins no key yet (added at release): nothing verifies without a test key', () => {
-    expect(Object.keys(PINNED_ACTION_KEYS)).toEqual([]);
+  it('production pins only the release action key: a test-signed action never verifies without its test key', () => {
+    expect(Object.keys(PINNED_ACTION_KEYS)).toEqual(['ga-2026-12']);
     const h = makeHome();
     rmSync(testActionKeysFile(h));
-    expect(actionKeys(h).size).toBe(0);
+    expect([...actionKeys(h).keys()]).toEqual(['ga-2026-12']);
     const { signed } = signAction();
     expect(verifyAction(signed, DEVICE, actionKeys(h), Date.now())).toMatchObject({
       ok: false,
@@ -728,12 +728,12 @@ describe('the poll loop never hurts the rest', () => {
       await t.g.pollOnce();
       expect(t.auth).toEqual(['refused']);
     }
-    // No action key in effect (a production build before G2; the API can't sign either): the old
-    // rule, so a revoked PC is still stopped (the latch's two answers a minute apart still apply).
+    // Without the test key only the pinned production key is in effect: an unsigned revocation is
+    // still refused (the no-key fallback applies only to a build that pins no action key).
     rmSync(testActionKeysFile(h));
     const t = harness(h);
     t.polls.push('401-unsigned');
     await t.g.pollOnce();
-    expect(t.auth).toEqual(['revoked']);
+    expect(t.auth).toEqual(['refused']);
   });
 });

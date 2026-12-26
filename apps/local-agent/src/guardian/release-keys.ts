@@ -11,9 +11,8 @@ import { testOverridesAllowed } from './trust.js';
  * sign a manifest. A reinstall or update only installs a tarball whose hash a manifest signed by
  * one of these lists.
  *
- * EMPTY ON PURPOSE for now: the production key is added here at release (its private half is an
- * environment secret of the API, never in git). Until then no manifest verifies, and the Guardian
- * refuses every reinstall and update.
+ * The production key, pinned at release (3.18.1): its private half is an environment secret of
+ * the API, never in git.
  */
 export const PINNED_RELEASE_KEYS: Readonly<Record<string, string>> = Object.freeze({
   'gr-2026-12': 'MCowBQYDK2VwAyEAzeUJu8SWeX3Ec52IOvuvDkVjAPjFXcHwGTpJtZsBojU=',

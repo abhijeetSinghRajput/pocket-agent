@@ -9,6 +9,7 @@ import { AttachmentRefs } from './attachments.js';
 import { SessionCapabilities } from './capabilities.js';
 import { AgentConnectorRequested, AgentConnectorResolved, ConnectorAnswer } from './connector-requests.js';
 import { defineEvent } from './envelope.js';
+import { GuardianActionView } from './guardian-actions.js';
 import { ShellChunk, ShellInfo, ShellReadRequest, ShellReadResultPayload } from './shells.js';
 import { SUBAGENT_EVENTS_MAX, SUBAGENTS_MAX, SubagentEvent, SubagentInfo } from './subagents.js';
 import {
@@ -789,6 +790,12 @@ export const WorkflowRunProgressLive = defineEvent(
 export const WorkflowDraftChanged = defineEvent('workflow.draft.changed', WorkflowDraftChangedPayload);
 export const WorkflowAskChanged = defineEvent('workflow.ask.changed', WorkflowAskChangedPayload);
 
+/** A Guardian action (G2) was asked for, delivered or answered: the app updates it in place. */
+export const GuardianActionChanged = defineEvent(
+  'guardian.action.changed',
+  z.object({ deviceId: z.uuid(), action: GuardianActionView }),
+);
+
 export const BackendToWeb = z.discriminatedUnion('eventType', [
   DeviceStatusChanged,
   AgentStatusChanged,
@@ -806,5 +813,6 @@ export const BackendToWeb = z.discriminatedUnion('eventType', [
   WorkflowRunProgressLive,
   WorkflowDraftChanged,
   WorkflowAskChanged,
+  GuardianActionChanged,
 ]);
 export type BackendToWeb = z.infer<typeof BackendToWeb>;

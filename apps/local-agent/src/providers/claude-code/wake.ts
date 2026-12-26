@@ -434,7 +434,8 @@ export class IdleWake {
       w.current = null;
       this.onTurnEnd(sessionId);
       this.remember(sessionId, item, w.reply);
-      this.ack(item.commandId, 'Failed', { error: w.interrupted ? 'interrupted' : reason });
+      // It was running: it may have done part of its work (never "not run").
+      this.ack(item.commandId, 'Failed', { error: w.interrupted ? 'interrupted' : `${reason}_during_turn` });
     }
     if (w.interrupted) {
       this.registry.event(sessionId, 'agent.output', { role: 'system', text: 'Turn interrupted remotely' });

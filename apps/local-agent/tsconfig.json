@@ -1,5 +1,7 @@
 {
   "extends": "@pocket-agent/config/tsconfig.node.json",
   "compilerOptions": { "rootDir": ".", "outDir": "dist" },
-  "include": ["src", "test", "vitest.config.ts"]
+  "include": ["src", "test", "vitest.config.ts"],
+  // Runs the API from its own sources (tsx), checked by the API's own build.
+  "exclude": ["test/e2e/delivery-e2e.ts"]
 }

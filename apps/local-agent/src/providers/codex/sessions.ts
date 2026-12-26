@@ -581,7 +581,9 @@ export class CodexSessions implements ManagedRuntime {
     t.closed = true;
     if (t.mcp) this.integrations?.release(t.mcp.ref);
     this.cancelWaiting(t);
-    if (t.current?.commandId) this.ack(t.current.commandId, 'Failed', { error: `session_${reason}` });
+    // The one running when the chat ended may have done part of its work: never "not run".
+    if (t.current?.commandId)
+      this.ack(t.current.commandId, 'Failed', { error: `session_${reason}_during_turn` });
     for (const item of t.inbox)
       if (item.commandId) this.ack(item.commandId, 'Failed', { error: `session_${reason}` });
     t.inbox = [];

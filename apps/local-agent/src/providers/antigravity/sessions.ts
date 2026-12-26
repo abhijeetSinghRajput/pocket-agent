@@ -550,7 +550,9 @@ export class AcpSessions implements ManagedRuntime {
     if (c.closed) return;
     c.closed = true;
     if (c.mcp) this.integrations?.release(c.mcp.ref);
-    if (c.current?.commandId) this.ack(c.current.commandId, 'Failed', { error: `session_${reason}` });
+    // The one running when the chat ended may have done part of its work: never "not run".
+    if (c.current?.commandId)
+      this.ack(c.current.commandId, 'Failed', { error: `session_${reason}_during_turn` });
     for (const item of c.inbox)
       if (item.commandId) this.ack(item.commandId, 'Failed', { error: `session_${reason}` });
     c.inbox = [];

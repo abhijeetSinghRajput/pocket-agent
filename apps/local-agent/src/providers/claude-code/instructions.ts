@@ -158,7 +158,8 @@ export class ObservedInstructions {
 
   onSessionEnd(sessionId: string): void {
     this.clearStop(sessionId);
-    for (const id of this.inFlight.get(sessionId) ?? []) this.ack(id, 'Failed', { error: 'session_ended' });
+    for (const id of this.inFlight.get(sessionId) ?? [])
+      this.ack(id, 'Failed', { error: 'session_ended_during_turn' }); // it may have run in part
     for (const item of this.queues.get(sessionId) ?? [])
       this.ack(item.commandId, 'Failed', { error: 'session_ended' });
     this.inFlight.delete(sessionId);

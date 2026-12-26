@@ -121,3 +121,34 @@ describe('a Claude Code turn ends when Claude Code is idle, not at its first res
     expect(env?.['CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS']).toBe('1');
   });
 });
+
+describe('a chat that ends with messages in it', () => {
+  it('the running message is reported as cut short during its turn; a waiting one as never run', async () => {
+    const project = mkdtempSync(path.join(os.tmpdir(), 'pa-turn-end-'));
+    dirs.push(project);
+    const acks: Array<{ id: string; status: string; error?: string }> = [];
+    const managed = new ManagedSessions(
+      new SessionRegistry(() => undefined),
+      ((args: Parameters<QueryFn>[0]) =>
+        (async function* (): AsyncGenerator<SDKMessage> {
+          await (args.prompt as AsyncIterable<SDKUserMessage>)[Symbol.asyncIterator]().next();
+          yield asMsg({ type: 'system', subtype: 'init' });
+          // The turn runs until the chat is stopped.
+          await new Promise<void>((r) =>
+            args.options.abortController?.signal.addEventListener('abort', () => r()),
+          );
+        })() as unknown as Query) as QueryFn,
+      () => undefined,
+      ((id: string, status: string, extra?: { error?: string }) =>
+        acks.push({ id, status, ...(extra?.error ? { error: extra.error } : {}) })) as never,
+    );
+    const id = await managed.start({ projectPath: project, prompt: 'long', commandId: 'run' });
+    await tick();
+    managed.send(id, 'later', { commandId: 'wait', expiresAt: Date.now() + 60_000 });
+    await managed.stop(id);
+    await tick(50);
+    const failed = (c: string) => acks.find((a) => a.id === c && a.status === 'Failed')?.error;
+    expect(failed('run')).toMatch(/^session_\w+_during_turn$/);
+    expect(failed('wait')).toMatch(/^session_[a-z]+$/);
+  });
+});

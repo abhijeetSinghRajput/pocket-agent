@@ -750,7 +750,9 @@ export class ManagedSessions {
       m.closed = true;
       if (m.mcp) this.integrations?.release(m.mcp.ref);
       // Anything still waiting will never run.
-      if (m.current?.commandId) this.ack(m.current.commandId, 'Failed', { error: `session_${reason}` });
+      // The one running when the chat ended may have done part of its work: never "not run".
+      if (m.current?.commandId)
+        this.ack(m.current.commandId, 'Failed', { error: `session_${reason}_during_turn` });
       for (const item of m.inbox)
         if (item.commandId) this.ack(item.commandId, 'Failed', { error: `session_${reason}` });
       this.sessions.delete(id);

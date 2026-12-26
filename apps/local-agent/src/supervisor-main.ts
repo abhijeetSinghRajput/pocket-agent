@@ -12,6 +12,7 @@ import {
 import path from 'node:path';
 import { pidFileAgent, spawnBackground, writePidFile } from './background.js';
 import { readDesiredState } from './desired-state.js';
+import { ensureGuardianTask } from './guardian/install.js';
 import { InstanceLock, queryLock } from './instance-lock.js';
 import { callLocalAgent } from './local-client.js';
 import { agentHome } from './paths.js';
@@ -120,7 +121,23 @@ async function main(): Promise<void> {
   };
   process.on('SIGTERM', stop);
   process.on('SIGINT', stop);
+  // The other half of the mutual watch (see guardian/install.ts): the Guardian's task, if the user
+  // turned the Guardian on and it went missing. Once a minute; never its code or its process.
+  let guardianCheck = 0;
+  const checkGuardian = async () => {
+    const d = readDesiredState(home);
+    if (d.state === 'stopped' && d.reason && ['disconnect', 'uninstall', 'revoked'].includes(d.reason)) return;
+    const r = await ensureGuardianTask(home).catch((e: Error) => {
+      log('warn', `guardian task check: ${e.message}`);
+      return 'ok' as const;
+    });
+    if (r === 'restored') log('info', 'the Guardian task was missing: put back and started');
+  };
   for (;;) {
+    if (Date.now() - guardianCheck >= 60_000) {
+      guardianCheck = Date.now();
+      await checkGuardian();
+    }
     const r = await sup.tick().catch((e: Error) => {
       log('error', `supervisor tick: ${e.message}`);
       return 'idle' as const;

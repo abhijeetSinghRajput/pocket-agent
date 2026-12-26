@@ -1,0 +1,398 @@
+// The Guardian process: `node guardian.js --home <dir>`, started and kept alive by its own Task
+// Scheduler task, from its own copy of its code (see paths.ts). Node built-ins only. It works with
+// no network: its recovery is local; health reporting is read-only (G1). See brain.ts for the rules.
+import { createHash } from 'node:crypto';
+import {
+  appendFileSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  statfsSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import path from 'node:path';
+import { readDesiredState, resumeStarts } from '../desired-state.js';
+import { InstanceLock, queryLock, type LockState } from '../instance-lock.js';
+import { readIntent } from '../intent.js';
+import { processTable } from '../proc.js';
+import { ScheduledTask } from '../scheduled-task.js';
+import { readSupervisorConfig, supervisorScript } from '../supervisor-config.js';
+import {
+  decide,
+  observe,
+  type Action,
+  type BackupView,
+  type LockView,
+  type Memory,
+  type Snapshot,
+} from './brain.js';
+import { readGuardianConfig, type GuardianConfig } from './config.js';
+import { packageFingerprint, packageVersion } from './fingerprint.js';
+import {
+  guardianEventsFile,
+  guardianHealthFile,
+  guardianLogFile,
+  guardianMemoryFile,
+  guardianRecoveryFile,
+  guardianSlotDir,
+  packagePaths,
+} from './paths.js';
+import { readRecovery, runRollback, startRollback, versionRuns } from './rollback.js';
+
+export const GUARDIAN_VERSION = '1.0.0';
+const TICK_MS = Number(process.env['POCKET_AGENT_GUARDIAN_TICK_MS'] ?? 30_000);
+const MAX_LOG = 512 * 1024;
+/** Shorter waits for tests only (JSON with any of TIMING's fields); the defaults are the design's. */
+const timing = (() => {
+  try {
+    return {
+      ...TIMING,
+      ...(JSON.parse(process.env['POCKET_AGENT_GUARDIAN_TIMING'] ?? '{}') as Partial<typeof TIMING>),
+    };
+  } catch {
+    return TIMING;
+  }
+})();
+
+const arg = (n: string) => {
+  const i = process.argv.indexOf(n);
+  return i >= 0 ? process.argv[i + 1] : undefined;
+};
+
+function appendCapped(file: string, line: string): void {
+  try {
+    mkdirSync(path.dirname(file), { recursive: true });
+    if (existsSync(file) && statSync(file).size > MAX_LOG) renameSync(file, `${file}.1`);
+    appendFileSync(file, line);
+  } catch {
+    /* never stop for logging */
+  }
+}
+
+function writeJson(file: string, value: unknown): void {
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(`${file}.tmp`, JSON.stringify(value, null, 2));
+  renameSync(`${file}.tmp`, file);
+}
+
+const lockView = (l: LockState): LockView =>
+  l.state === 'held' ? { state: 'held', pid: l.info.pid, version: l.info.version } : { state: l.state };
+
+const sha = (file: string) => {
+  try {
+    return createHash('sha256').update(readFileSync(file)).digest('hex');
+  } catch {
+    return null;
+  }
+};
+
+/** Fingerprints are cached by the files' size and time (re-reading the package every tick costs). */
+const prints = new Map<string, { key: string; value: string | null }>();
+function cachedPrint(dir: string): string | null {
+  const stamp = (p: string) => {
+    try {
+      const s = statSync(p);
+      return `${s.size}:${s.mtimeMs}`;
+    } catch {
+      return '-';
+    }
+  };
+  const key = [
+    stamp(path.join(dir, 'package.json')),
+    stamp(path.join(dir, 'dist', 'cli.js')),
+    stamp(path.join(dir, 'dist')),
+    stamp(path.join(dir, 'node_modules', '.package-lock.json')),
+  ].join('|');
+  const hit = prints.get(dir);
+  if (hit?.key === key) return hit.value;
+  const value = packageFingerprint(dir);
+  prints.set(dir, { key, value });
+  return value;
+}
+
+async function main(): Promise<void> {
+  const home = path.resolve(arg('--home') ?? '');
+  const cfg0 = readGuardianConfig(home);
+  if (!cfg0) return; // not installed (or its config is gone): nothing to guard
+  let cfg: GuardianConfig = cfg0;
+  const log = (level: 'info' | 'warn' | 'error', msg: string) =>
+    appendCapped(
+      guardianLogFile(home),
+      `${new Date().toISOString()} ${level.toUpperCase().padEnd(5)} ${msg}\n`,
+    );
+  const event = (kind: string, detail: Record<string, unknown> = {}) =>
+    appendCapped(
+      guardianEventsFile(home),
+      `${JSON.stringify({ at: new Date().toISOString(), kind, ...detail })}\n`,
+    );
+  for (const s of [process.stdout, process.stderr]) s.on('error', () => undefined);
+  process.on('uncaughtException', (e) => log('error', `guardian: ${e.stack ?? e.message}`));
+  process.on('unhandledRejection', (e) => log('error', `guardian: ${String((e as Error)?.stack ?? e)}`));
+
+  const got = await InstanceLock.acquire(home, 'guardian', GUARDIAN_VERSION);
+  if (!('lock' in got)) return; // another Guardian guards this home
+  const lock = got.lock;
+  log('info', `guardian ${GUARDIAN_VERSION} started (PID ${process.pid}, home ${home})`);
+
+  let mem: Memory = { starts: [], bad: [] };
+  try {
+    mem = { ...mem, ...(JSON.parse(readFileSync(guardianMemoryFile(home), 'utf8')) as Memory) };
+  } catch {
+    /* first run */
+  }
+  const remember = () => writeJson(guardianMemoryFile(home), mem);
+  const supTask = () => new ScheduledTask(cfg.supervisorTask);
+  const ourSupervisor = path.join(guardianSlotDir(home, cfg.slot), 'supervisor.js');
+  let lastTick = Date.now();
+  let checkedRuns: boolean | undefined;
+
+  const snapshot = async (): Promise<Snapshot> => {
+    cfg = readGuardianConfig(home) ?? cfg;
+    const { pkgDir, cliPath } = packagePaths(cfg.prefix);
+    const desired = readDesiredState(home);
+    const [agent, supervisor] = await Promise.all([queryLock(home, 'agent'), queryLock(home, 'supervisor')]);
+    const supDown = supervisor.state === 'free';
+    const scriptHash = supDown ? sha(supervisorScript(home)) : null;
+    const known = [sha(path.join(pkgDir, 'dist', 'supervisor.js')), sha(ourSupervisor)].filter(Boolean);
+    const paused = !!desired.pauseUntil && Date.parse(desired.pauseUntil) > Date.now();
+    const backupsRoot = path.dirname(pkgDir);
+    const backups: BackupView[] = [];
+    try {
+      for (const n of readdirSync(backupsRoot)) {
+        if (!/^pocket-agent\.previous(-\d+)?$/.test(n)) continue;
+        const dir = path.join(backupsRoot, n);
+        backups.push({ dir, exists: true, version: packageVersion(dir), fingerprint: cachedPrint(dir) });
+      }
+    } catch {
+      /* no prefix */
+    }
+    let updateRunning = false;
+    if (paused) {
+      const table = await processTable();
+      updateRunning = table.some(
+        (p) =>
+          p.pid !== process.pid &&
+          ((/cli\.js"?\s+update(\s|$)/.test(p.cmd) && p.cmd.includes(cfg.prefix)) ||
+            (/npm-cli\.js/.test(p.cmd) && /\binstall\b/.test(p.cmd) && /pocket-agent/.test(p.cmd))),
+      );
+    }
+    const paired = (() => {
+      try {
+        const c = JSON.parse(readFileSync(path.join(home, 'config.json'), 'utf8')) as { revokedAt?: string };
+        if (c.revokedAt) return false;
+      } catch {
+        return false;
+      }
+      return existsSync(path.join(home, process.platform === 'win32' ? 'credentials.dpapi' : 'credentials'));
+    })();
+    return {
+      now: Date.now(),
+      intent: readIntent(home),
+      desired: {
+        state: desired.state,
+        ...(desired.reason ? { reason: desired.reason } : {}),
+        ...(desired.pauseUntil ? { pauseUntil: desired.pauseUntil } : {}),
+      },
+      paired,
+      agent: lockView(agent),
+      supervisor: lockView(supervisor),
+      // Asking Task Scheduler costs a process: only when the supervisor is down.
+      supervisorTask: supDown ? await supTask().status() : { installed: true },
+      supervisorScriptOk: !supDown || (!!scriptHash && known.includes(scriptHash)),
+      installed: {
+        exists: existsSync(cliPath),
+        version: packageVersion(pkgDir),
+        fingerprint: cachedPrint(pkgDir),
+        ...(checkedRuns !== undefined ? { runs: checkedRuns } : {}),
+      },
+      backups,
+      updateRunning,
+      recoveryPending: existsSync(guardianRecoveryFile(home)),
+    };
+  };
+
+  const health = (s: Snapshot, condition: string, note?: string) => {
+    let diskFreeMb: number | null = null;
+    try {
+      const f = statfsSync(home);
+      diskFreeMb = Math.round((f.bavail * f.bsize) / 1048576);
+    } catch {
+      /* unknown */
+    }
+    let hosts = 0;
+    try {
+      hosts = readdirSync(path.join(home, 'hosts')).filter(
+        (f) => f.endsWith('.json') && !f.endsWith('.env.json'),
+      ).length;
+    } catch {
+      /* none */
+    }
+    writeJson(guardianHealthFile(home), {
+      schema: 1,
+      at: new Date(s.now).toISOString(),
+      guardian: { version: GUARDIAN_VERSION, pid: process.pid },
+      condition,
+      ...(note ? { note } : {}),
+      desired: s.desired,
+      agent: s.agent,
+      supervisor: s.supervisor,
+      installed: { version: s.installed.version },
+      lastKnownGood: mem.lkg ? { version: mem.lkg.version, at: new Date(mem.lkg.at).toISOString() } : null,
+      sessionHosts: hosts,
+      diskFreeMb,
+    });
+  };
+
+  const act = async (a: Action, s: Snapshot): Promise<'exit' | void> => {
+    switch (a.kind) {
+      case 'exit':
+        log('info', 'guardian turned off: exiting');
+        return 'exit';
+      case 'remove-self':
+        log(
+          'info',
+          `Pocket Agent was ${a.reason === 'revoked' ? 'removed from the account' : a.reason === 'uninstall' ? 'uninstalled' : 'disconnected'}: removing the Guardian task and exiting`,
+        );
+        event('removed-self', { reason: a.reason });
+        await new ScheduledTask(cfg.guardianTask).remove().catch(() => false);
+        return 'exit';
+      case 'record-lkg':
+        mem.lkg = a.lkg;
+        log('info', `last known good: ${a.lkg.version}`);
+        event('last-known-good', { version: a.lkg.version });
+        return;
+      case 'restore-supervisor-script': {
+        mem.lastScriptRestore = s.now;
+        const { pkgDir } = packagePaths(cfg.prefix);
+        const fromPkg = path.join(pkgDir, 'dist', 'supervisor.js');
+        const source = s.installed.runs !== false && existsSync(fromPkg) ? fromPkg : ourSupervisor;
+        if (!existsSync(source)) return void log('warn', 'no good supervisor code to restore');
+        const target = supervisorScript(home);
+        mkdirSync(path.dirname(target), { recursive: true });
+        copyFileSync(source, `${target}.tmp`);
+        renameSync(`${target}.tmp`, target);
+        log(
+          'info',
+          `restored the supervisor's code from ${source === ourSupervisor ? "the Guardian's copy" : 'the installed package'}`,
+        );
+        event('restored-supervisor-script');
+        return;
+      }
+      case 'register-supervisor-task': {
+        mem.lastTaskRegister = s.now;
+        if (!readSupervisorConfig(home))
+          return void log(
+            'warn',
+            'supervisor task missing, and no supervisor.json for it to start the agent with',
+          );
+        const action = cfg.supervisorAction;
+        await supTask().install({ userId: cfg.userId, command: action.command, args: action.args });
+        log('info', `re-registered the "${cfg.supervisorTask}" task`);
+        event('registered-supervisor-task');
+        return;
+      }
+      case 'run-supervisor-task':
+        mem.lastTaskRun = s.now;
+        log('info', `supervisor not running: asking Task Scheduler to start "${cfg.supervisorTask}"`);
+        event('ran-supervisor-task');
+        await supTask().runNow();
+        return;
+      case 'resume-starts':
+        resumeStarts(home);
+        log('info', 'an update was cut short and the installed version runs: automatic starts resumed');
+        event('resumed-starts');
+        return;
+      case 'check-runs': {
+        const { cliPath, pkgDir } = packagePaths(cfg.prefix);
+        const v = packageVersion(pkgDir);
+        checkedRuns = !!v && (await versionRuns(cfg.nodePath, cliPath, v));
+        return;
+      }
+      case 'rollback': {
+        log('warn', `rolling back ${a.from ?? 'the broken install'} → ${a.to.version}: ${a.why}`);
+        event('rollback-started', { from: a.from, to: a.to.version, why: a.why });
+        const j = startRollback(
+          { home, prefix: cfg.prefix, nodePath: cfg.nodePath, log: (m) => log('info', m) },
+          a.from,
+          {
+            dir: a.to.dir,
+            version: a.to.version!,
+            fingerprint: a.to.fingerprint!,
+          },
+        );
+        await finishRollback(j);
+        return;
+      }
+      case 'resume-recovery': {
+        const j = readRecovery(home);
+        if (!j) return;
+        log('info', `finishing a rollback to ${j.to.version} (step ${j.step})`);
+        await finishRollback(j);
+        return;
+      }
+    }
+  };
+
+  const finishRollback = async (j: NonNullable<ReturnType<typeof readRecovery>>) => {
+    const r = await runRollback(
+      { home, prefix: cfg.prefix, nodePath: cfg.nodePath, log: (m) => log('info', m) },
+      j,
+    );
+    if (r.ok) {
+      mem.lastRollbackAt = Date.now();
+      if (r.from && !mem.bad.includes(r.from)) mem.bad.push(r.from);
+      event('rolled-back', { from: r.from, to: r.version });
+    } else if (!existsSync(guardianRecoveryFile(home))) {
+      mem.lastRollbackAt = Date.now();
+      log('warn', `rollback not done: ${r.reason}`);
+      event('rollback-not-done', { reason: r.reason });
+    }
+    checkedRuns = undefined;
+  };
+
+  let last = '';
+  for (;;) {
+    const started = Date.now();
+    try {
+      // Back from sleep: what was "down since" before is not evidence of anything now.
+      if (started - lastTick > Math.max(3 * TICK_MS, 120_000)) {
+        delete mem.agentDownSince;
+        delete mem.supervisorDownSince;
+        delete mem.pausedSince;
+        mem.starts = [];
+      }
+      lastTick = started;
+      let s = await snapshot();
+      mem = observe(mem, s, timing);
+      let d = decide(mem, s, timing);
+      if (d.actions.some((a) => a.kind === 'check-runs')) {
+        await act({ kind: 'check-runs' }, s);
+        s = await snapshot();
+        d = decide(mem, s, timing);
+      }
+      for (const a of d.actions) {
+        if (a.kind === 'check-runs') continue;
+        if ((await act(a, s)) === 'exit') {
+          remember();
+          lock.release();
+          process.exit(0);
+        }
+      }
+      if (!s.desired.pauseUntil) checkedRuns = undefined;
+      const line = `${d.condition}${d.note ? ` (${d.note})` : ''}`;
+      if (line !== last) log('info', `state: ${line}`);
+      last = line;
+      health(s, d.condition, d.note);
+      remember();
+    } catch (e) {
+      log('error', `guardian tick: ${(e as Error).message}`);
+    }
+    await new Promise((r) => setTimeout(r, Math.max(1_000, TICK_MS - (Date.now() - started))));
+  }
+}
+
+void main();

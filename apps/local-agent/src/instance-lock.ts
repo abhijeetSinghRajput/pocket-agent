@@ -13,7 +13,7 @@ import path from 'node:path';
  * Asking the lock who holds it returns the holder's own PID and version, which `stop`/`status`
  * use instead of trusting agent.pid.
  */
-export type LockRole = 'agent' | 'supervisor';
+export type LockRole = 'agent' | 'supervisor' | 'guardian';
 
 export interface LockInfo {
   role: LockRole;

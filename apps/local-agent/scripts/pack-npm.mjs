@@ -35,6 +35,8 @@ await build({
     supervisor: path.join(root, 'src/supervisor-main.ts'),
     // Session hosts (Phase 4a): keep an agent process running across runtime restarts.
     'session-host': path.join(root, 'src/session-host/host-main.ts'),
+    // The Guardian (Node built-ins only): copied out of the package into its own folder.
+    guardian: path.join(root, 'src/guardian/main.ts'),
   },
   outdir: path.join(out, 'dist'),
   bundle: true,

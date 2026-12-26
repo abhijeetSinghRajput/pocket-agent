@@ -38,6 +38,9 @@ import {
   supervisionStatus,
 } from './supervision.js';
 import { execFile, spawn, type SpawnOptions } from 'node:child_process';
+import { guardianStatus, installGuardian, removeGuardian, uninstallGuardian } from './guardian/install.js';
+import { guardianHealthFile } from './guardian/paths.js';
+import { readIntent, setIntent } from './intent.js';
 import {
   currentPlatform,
   DEFAULT_API_URL,
@@ -273,6 +276,7 @@ async function enableStartAtSignIn(): Promise<boolean> {
     return false;
   }
   requireStableInstall('Starting at sign-in');
+  setIntent(agentHome(), { supervision: 'on' });
   await installSupervision(supervisionContext());
   console.log(
     kind === 'wsl'
@@ -294,6 +298,8 @@ async function refreshSupervision(): Promise<void> {
     const sc = supervisionContext();
     const st = await supervisionStatus(sc);
     if (!st.task.installed && !(await legacyAutostartOn(sc))) return;
+    // Supervision set up before choices were recorded: it is on, by the user's earlier choice.
+    if (!readIntent(ctx.home).supervision) setIntent(ctx.home, { supervision: 'on' });
     const r = await installSupervision(sc);
     if (r !== 'unchanged')
       log(
@@ -519,6 +525,7 @@ async function disconnectThisPc(reason: 'disconnect' | 'uninstall' = 'disconnect
     }
   };
   setDesiredStopped(home, reason);
+  setIntent(home, { supervision: 'off', guardian: 'off' });
   if (supervisionKind()) {
     // First, so nothing starts the agent again while it is being stopped.
     await step('Start at sign-in', async () => {
@@ -535,6 +542,9 @@ async function disconnectThisPc(reason: 'disconnect' | 'uninstall' = 'disconnect
     const n = await stopHosts(home);
     return n ? `${n} session host(s) stopped` : 'none';
   });
+  await step('Guardian', async () =>
+    (await uninstallGuardian(home, defaultAgentHome()).catch(() => false)) ? 'removed' : 'was off',
+  );
   await step('Claude Code link', async () =>
     (await uninstallHooks(defaultSettingsPath())).removed ? 'removed' : 'was not set up',
   );
@@ -1352,6 +1362,54 @@ export function buildCli(): Command {
     });
 
   program
+    .command('guardian', { hidden: true })
+    .description('Experimental: the Guardian keeps Pocket Agent recoverable on its own (on|off|status)')
+    .argument('<state>', 'on, off or status')
+    .action(async (state: string) => {
+      const home = agentHome();
+      if (process.platform !== 'win32') fail('The Guardian is for Windows for now.');
+      if (state === 'on') {
+        requireStableInstall('The Guardian');
+        const whoami = await new Promise<string>((r) =>
+          execFile('whoami.exe', [], { windowsHide: true }, (_e, out) => r(String(out ?? '').trim())),
+        );
+        if (!whoami) fail('Could not tell which Windows user this is (whoami).');
+        const cfg = await installGuardian({
+          home,
+          defaultHome: defaultAgentHome(),
+          cliPath: CLI_PATH,
+          nodePath: process.execPath,
+          userId: whoami,
+          version,
+        });
+        console.log(`Guardian on (task "${cfg.guardianTask}"). It keeps Pocket Agent recoverable even when the agent itself can't run.`);
+      } else if (state === 'off') {
+        await removeGuardian(home, defaultAgentHome());
+        console.log('Guardian off. Nothing will turn it back on until you run: pocket-agent guardian on');
+      } else if (state === 'status') {
+        const st = await guardianStatus(home, defaultAgentHome());
+        let health: unknown = null;
+        try {
+          health = JSON.parse(readFileSync(guardianHealthFile(home), 'utf8'));
+        } catch {
+          /* not yet */
+        }
+        console.log(
+          JSON.stringify(
+            {
+              intent: st.intent ?? 'off',
+              task: st.task,
+              running: st.process.state === 'held' ? { pid: st.process.info.pid, version: st.process.info.version } : false,
+              health,
+            },
+            null,
+            2,
+          ),
+        );
+      } else fail('Use: pocket-agent guardian on | off | status');
+    });
+
+  program
     .command('session-hosts', { hidden: true })
     .description(
       'Experimental: keep Codex and Claude Code chats running across Pocket Agent restarts (on|off|status)',
@@ -1390,6 +1448,8 @@ export function buildCli(): Command {
   autostart.command('disable').action(async () => {
     try {
       const home = agentHome();
+      // Recorded first: the Guardian must not put back what the user turned off.
+      setIntent(home, { supervision: 'off' });
       const task = supervisionKind() ? await removeSupervision(supervisionContext()) : false;
       const runKey =
         supervisionKind() === 'windows'

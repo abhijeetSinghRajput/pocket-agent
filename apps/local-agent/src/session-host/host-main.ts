@@ -40,8 +40,11 @@ function launchOptions(): { spec: HostSpec; token: string } {
 }
 const { spec, token } = launchOptions();
 const version = arg('--version') ?? '0';
-/** No runtime for this long, and no turn running or approval waiting: the host ends (an orphan). */
-const IDLE_MS = Number(arg('--idle-ms') ?? 30 * 60_000);
+/**
+ * No runtime for this long, and no turn running or approval waiting: the host ends (an orphan).
+ * POCKET_AGENT_HOST_IDLE_MS (from the runtime's environment, read below) exists for tests.
+ */
+let IDLE_MS = Number(arg('--idle-ms') ?? 30 * 60_000);
 /**
  * A conversation that is active (a turn runs, an approval waits) is never ended for time alone,
  * however long its task takes, unless no runtime came back for this long (default 7 days).
@@ -58,6 +61,9 @@ function deliberatelyStopped(dir: string): boolean {
       keepChats?: boolean;
     };
     // "Stop" from the app stops only the runtime: its chats keep running here (orphan rules apply).
+    // Written as its own state (hosts before 3.18 end their chats on any `stopped`), or as 3.18.x
+    // wrote it (also what a rollback to an older runtime leaves: see desired-state.ts).
+    if (d.state === 'stopped-keep-chats') return false;
     if (d.state === 'stopped' && d.keepChats && d.reason === 'user_stop') return false;
     return d.state === 'stopped';
   } catch {
@@ -82,6 +88,8 @@ process.on('uncaughtException', (e) => log(`uncaught: ${e.stack ?? e.message}`))
 try {
   const env = JSON.parse(readFileSync(hostEnvFile(home, name), 'utf8')) as Record<string, string>;
   for (const [k, v] of Object.entries(env)) process.env[k] = v;
+  const idle = Number(process.env['POCKET_AGENT_HOST_IDLE_MS']);
+  if (!arg('--idle-ms') && Number.isFinite(idle) && idle > 0) IDLE_MS = idle;
 } catch {
   log('no environment file: the agent gets this process environment');
 }

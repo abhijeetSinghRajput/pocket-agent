@@ -86,7 +86,9 @@ const t = await startTestApp({
       .export({ format: 'der', type: 'pkcs8' })
       .toString('base64'),
     GUARDIAN_ACTION_KEY_ID: KEY_ID,
-    GUARDIAN_RELEASE_SIGNING_KEY: release.privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64'),
+    GUARDIAN_RELEASE_SIGNING_KEY: release.privateKey
+      .export({ format: 'der', type: 'pkcs8' })
+      .toString('base64'),
     GUARDIAN_RELEASE_KEY_ID: 'test-e2e-release',
   },
 });
@@ -227,7 +229,8 @@ try {
     check(s.view.status === 'done', JSON.stringify(s.view));
     await waitFor('agent stopped', async () => !(await pidOf('agent')), 90_000);
     check(
-      desired().state === 'stopped' &&
+      // Its own state on disk: hosts started by older versions end their chats on any "stopped".
+      desired().state === 'stopped-keep-chats' &&
         desired().reason === 'user_stop' &&
         (desired() as { keepChats?: boolean }).keepChats === true,
       JSON.stringify(desired()),

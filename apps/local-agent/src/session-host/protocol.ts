@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -86,6 +87,53 @@ export function writeHostInfo(home: string, info: HostInfo): void {
   const file = hostInfoFile(home, info.name);
   writeFileSync(`${file}.tmp`, JSON.stringify(info), { mode: 0o600 });
   renameSync(`${file}.tmp`, file);
+}
+
+/** Every host info file of this state folder (live or not: a host that crashed leaves its file). */
+export function hostInfos(home: string): HostInfo[] {
+  let names: string[];
+  try {
+    names = readdirSync(hostsDir(home)).filter((f) => f.endsWith('.json') && !f.endsWith('.env.json'));
+  } catch {
+    return [];
+  }
+  return names.map((f) => readHostInfo(home, f.replace(/\.json$/, ''))).filter((i): i is HostInfo => !!i);
+}
+
+const pidAlive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM';
+  }
+};
+
+/** Something listens on the pipe (a bare connect, closed at once: no hello, so no host takes it as a runtime). */
+function pipeHeld(pipe: string, timeoutMs: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const sock = net.connect(pipe);
+    const done = (v: boolean) => {
+      clearTimeout(t);
+      sock.removeAllListeners();
+      sock.on('error', () => undefined);
+      sock.destroy();
+      resolve(v);
+    };
+    const t = setTimeout(() => done(false), timeoutMs);
+    sock.once('connect', () => done(true));
+    sock.once('error', () => done(false));
+  });
+}
+
+/**
+ * The hosts that really run: their process is alive and their pipe is held. Not the info files
+ * (a crashed host, or one ended by its PC's shutdown, leaves its file behind).
+ */
+export async function liveHosts(home: string, timeoutMs = 1_000): Promise<HostInfo[]> {
+  const all = hostInfos(home).filter((i) => Number.isInteger(i.pid) && i.pid > 0 && pidAlive(i.pid));
+  const held = await Promise.all(all.map((i) => pipeHeld(i.pipe, timeoutMs)));
+  return all.filter((_, k) => held[k]);
 }
 
 export function removeHostInfo(home: string, name: string, pid: number): void {

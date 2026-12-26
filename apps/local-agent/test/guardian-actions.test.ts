@@ -18,7 +18,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { readDesiredState, setDesiredStopped } from '../src/desired-state.js';
+import { desiredStateFile, readDesiredState, setDesiredStopped } from '../src/desired-state.js';
 import {
   ACTION_TYPES,
   ACTIONS_OFF,
@@ -33,6 +33,7 @@ import {
   GUARDIAN_SIGNATURE_HEADER,
   GuardianActions,
   STOPPED_MID_ACTION,
+  STOPPED_ON_PURPOSE,
   UPDATE_RUNNING,
   verifyAction,
   type ActionContext,
@@ -510,6 +511,39 @@ describe('each action', () => {
     expect(result).toMatchObject({ outcome: 'done' });
   });
 
+  // 26 Dec 2026: hosts started by an older version (they keep their code) ended their chats at a
+  // stop like this one: they only check `state === 'stopped'` on disk.
+  it('stop: on disk it is not "stopped" (hosts of older versions end their chats on that)', async () => {
+    const h = makeHome();
+    const holder: { locks?: Record<LockRole, LockState> } = {};
+    const t = harness(h, {
+      askAgentToStop: async () => {
+        holder.locks!.agent = { state: 'free' };
+        return true;
+      },
+    });
+    holder.locks = t.locks;
+    t.polls.push([signAction({ type: 'stop' }, t.clock).signed]);
+    await t.g.pollOnce();
+    const disk = JSON.parse(readFileSync(desiredStateFile(h), 'utf8')) as { state: string };
+    expect(disk.state).toBe('stopped-keep-chats');
+    // What a 3.17.1 host does with it (host-main.ts, deliberatelyStopped): not stopped, chats kept.
+    expect(disk.state === 'stopped').toBe(false);
+  });
+
+  it('after a stop that keeps chats: restart refused (I2), start overrides it', async () => {
+    const h = makeHome();
+    setDesiredStopped(h, 'user_stop', { keepChats: true });
+    expect((await run(h, 'restart')).result).toMatchObject({
+      outcome: 'refused',
+      detail: STOPPED_ON_PURPOSE,
+    });
+    expect(readDesiredState(h)).toMatchObject({ state: 'stopped', keepChats: true });
+    const { result } = await run(h, 'start');
+    expect(readDesiredState(h)).toMatchObject({ state: 'running', reason: 'start' });
+    expect(result).toMatchObject({ outcome: 'done' });
+  });
+
   it('stop-all: the same, but the chats end too (no keepChats; the agent is asked not to keep them)', async () => {
     const h = makeHome();
     const keeps: boolean[] = [];
@@ -527,6 +561,8 @@ describe('each action', () => {
     await t.g.pollOnce();
     expect(readDesiredState(h)).toMatchObject({ state: 'stopped', reason: 'user_stop' });
     expect(readDesiredState(h).keepChats).toBeUndefined();
+    // On disk "stopped": every host, of any version, ends its chats.
+    expect(JSON.parse(readFileSync(desiredStateFile(h), 'utf8'))).toMatchObject({ state: 'stopped' });
     expect(keeps).toEqual([false]);
     expect(t.results()[0]).toMatchObject({ outcome: 'done' });
   });

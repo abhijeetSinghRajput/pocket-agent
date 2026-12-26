@@ -7,6 +7,14 @@
 //   npx tsx test/e2e/session-host-e2e.ts <package.tgz> <newer.tgz>
 //   E2E_TIMING=fast|real: accepted for uniformity; this suite has no deliberate long waits (its
 //   faults are instant and the rest is waiting for recovery), so the tiers run the same.
+//
+//   npx tsx test/e2e/session-host-e2e.ts <package.tgz> <newer.tgz> --stop-cycle <older.tgz>
+//   Instead: a prolonged "Stop" from the app (chats kept) and Start, with turns running in both
+//   stand-ins. The PC starts on <older.tgz> (e.g. 3.17.1, whose hosts end their chats on any
+//   `stopped` in desired-state.json), its turns' hosts are kept through the update to <package.tgz>,
+//   then Stop / Start: those turns too must complete once (26 Dec 2026). Then the same with hosts of
+//   the new version (a stop that outlasts the hosts' idle-orphan rule), and Stop All ending them.
+//   The stop lasts T.sessionHost.stoppedFor (fast 60 s, real 5 min).
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -16,15 +24,24 @@ import os from 'node:os';
 import path from 'node:path';
 import { createEvent } from '@pocket-agent/protocol';
 import { WebSocketServer, type WebSocket } from 'ws';
+import { readDesiredState, setDesiredRunning, setDesiredStopped } from '../../src/desired-state.js';
+import { askAgentToStop } from '../../src/guardian/actions.js';
 import { queryLock } from '../../src/instance-lock.js';
 import { defaultAgentHome } from '../../src/paths.js';
 import { ScheduledTask, taskName } from '../../src/scheduled-task.js';
 import { createSecretStore } from '../../src/secret-store.js';
+import { isAlive } from '../../src/proc.js';
 import { listHosts } from '../../src/session-host/client.js';
+import { hostLogFile, type HostInfo } from '../../src/session-host/protocol.js';
 import { cleanupIsolation, describeCleanup } from './cleanup.js';
-import { describeTiming } from './timing.js';
+import { describeTiming, T } from './timing.js';
 
-const [tgz, newerTgz] = process.argv.slice(2);
+const argv = process.argv.slice(2);
+const stopAt = argv.indexOf('--stop-cycle');
+/** --stop-cycle: the older package the PC starts on (see the top). */
+const LEGACY = stopAt >= 0 ? argv[stopAt + 1] : undefined;
+const [tgz, newerTgz] = argv.filter((_, i) => stopAt < 0 || (i !== stopAt && i !== stopAt + 1));
+if (stopAt >= 0 && !LEGACY) throw new Error('--stop-cycle needs the older package');
 if (!tgz || !newerTgz) throw new Error('usage: session-host-e2e.ts <package.tgz> <newer.tgz>');
 const ROOT = await mkdtemp(path.join(os.tmpdir(), 'pa-hoste2e-'));
 const HOME = path.join(ROOT, 'home');
@@ -48,6 +65,8 @@ const AGENT_ENV = {
   FAKE_RELEASE: RELEASE,
   FAKE_COUNTS: path.join(ROOT, 'codex'),
   FAKE_CLAUDE_LOG: path.join(ROOT, 'claude'),
+  // The hosts' idle-orphan rule, shortened so that a stop outlasts it (--stop-cycle only).
+  ...(LEGACY ? { POCKET_AGENT_HOST_IDLE_MS: String(T.sessionHost.hostIdleMs) } : {}),
 };
 const ENV: NodeJS.ProcessEnv = { ...process.env, POCKET_AGENT_HOME: HOME, ...AGENT_ENV };
 for (const k of ['POCKET_AGENT_MANAGED_SESSION', 'POCKET_AGENT_RUNTIME_PID', 'POCKET_AGENT_SHELL_OWNER'])
@@ -332,6 +351,287 @@ async function sample(label: string) {
   );
 }
 
+// ── --stop-cycle: Stop (chats kept) / Start with turns running ──
+type Turns = {
+  ids: Record<'claude-code' | 'codex', string>;
+  sessions: string[];
+  before: Record<'claude-code' | 'codex', number>;
+  /** Events from here on are this cycle's (the Codex stand-in names every thread thr-1). */
+  from: number;
+};
+/** A WAIT turn in each stand-in, both running. */
+async function startTurns(): Promise<Turns> {
+  await rm(RELEASE, { force: true });
+  const before = { 'claude-code': turnsOf('claude-code'), codex: turnsOf('codex') };
+  const from = stored.size;
+  const ids = {} as Turns['ids'];
+  for (const provider of ['claude-code', 'codex'] as const) {
+    const cmd = createEvent('command.execute', {
+      commandId: randomUUID(),
+      expiresAt: new Date(Date.now() + 1_800_000).toISOString(),
+      commandType: 'session.start',
+      ...(provider === 'codex' ? { provider: 'codex' } : {}),
+      projectPath: PROJECT,
+      text: `t${++nTurn} WAIT`,
+    });
+    ids[provider] = cmd.payload.commandId;
+    send(cmd);
+    await waitFor(`${provider} turn executing`, () => acks(ids[provider]).includes('Executing'), 60_000);
+    await waitFor(`${provider} turn running`, () => turnsOf(provider) === before[provider] + 1, 30_000);
+  }
+  // The chat of each turn: in its Executing ack.
+  const sessionOf = (id: string) =>
+    events('command.ack').find(
+      (f) =>
+        f.payload['commandId'] === id &&
+        f.payload['status'] === 'Executing' &&
+        f.payload['externalSessionId'],
+    )?.payload['externalSessionId'] as string | undefined;
+  const sessions = Object.values(ids).map(sessionOf);
+  check(sessions.every(Boolean), `no chat id in the Executing acks: ${JSON.stringify(sessions)}`);
+  return { ids, before, from, sessions: sessions as string[] };
+}
+const hostsText = (hs: HostInfo[]) => hs.map((h) => `${h.name}@${h.version}#${h.pid}`).join(', ');
+const hostLogTail = (name: string) => {
+  try {
+    return readFileSync(hostLogFile(HOME, name), 'utf8').trim().split('\n').slice(-3).join(' | ');
+  } catch {
+    return '(no log)';
+  }
+};
+/** The Guardian's "stop" / "stop-all" (actions.ts stopAgent): the user stop recorded, the agent asked to shut down. */
+async function stopFromApp(all: boolean) {
+  setDesiredStopped(HOME, 'user_stop', { keepChats: !all });
+  const asked = await askAgentToStop(HOME, !all);
+  check(asked, 'the agent did not take the shutdown request');
+  await waitFor('the agent stopped', async () => (await agentPid()) === null, 60_000);
+}
+/** The Guardian's "start": a user start; the supervisor starts the agent. */
+async function startFromApp() {
+  setDesiredRunning(HOME, 'start');
+  await backOnline(null, 120_000);
+}
+
+/**
+ * Stop (chats kept) for T.sessionHost.stoppedFor with both turns running, then Start. `release`:
+ * the turns end while the runtime is away (their events are replayed after Start), or after Start
+ * (the chats must be back as running). `idle`: a host with no turn, which must end by the idle
+ * rule during the stop (proof the stop outlasted it). ('during' only with hosts on the production
+ * idle rule: a turn that ends with no runtime makes its host idle, and the shortened rule would end it.)
+ */
+async function keepChatsCycle(
+  label: string,
+  turns: Turns,
+  opts: { release: 'during' | 'after'; idle?: string; expectOld?: string },
+) {
+  log(`▶ ${label}`);
+  try {
+    const all = listHosts(HOME);
+    const busy = all.filter((h) => h.name !== opts.idle);
+    if (opts.expectOld)
+      check(
+        busy.filter((h) => h.version === opts.expectOld).length >= 2,
+        `expected hosts of ${opts.expectOld} for both turns, have ${hostsText(all)}`,
+      );
+    if (opts.idle)
+      check(
+        all.some((h) => h.name === opts.idle),
+        `no idle host ${opts.idle}: ${hostsText(all)}`,
+      );
+    await stopFromApp(false);
+    const onDisk = JSON.parse(readFileSync(path.join(HOME, 'desired-state.json'), 'utf8')) as {
+      state: string;
+    };
+    check(onDisk.state === 'stopped-keep-chats', `desired-state.json says ${onDisk.state}`);
+    check(readDesiredState(HOME).state === 'stopped', 'not read back as stopped');
+    const t0 = Date.now();
+    let released = false;
+    while (Date.now() - t0 < T.sessionHost.stoppedFor) {
+      const p = await agentPid();
+      check(p === null, `the agent was started during the stop (PID ${p})`);
+      for (const h of busy)
+        check(isAlive(h.pid), `host ${h.name} (${h.version}) ended during the stop: ${hostLogTail(h.name)}`);
+      for (const id of Object.values(turns.ids))
+        check(
+          !acks(id).some((a) => !['Received', 'Delivered', 'Executing'].includes(a)),
+          `acks during the stop: ${acks(id).join(',')}`,
+        );
+      if (opts.release === 'during' && !released && Date.now() - t0 > T.sessionHost.stoppedFor / 2) {
+        await writeFile(RELEASE, 'go');
+        released = true;
+        log('  turns released while the runtime is stopped');
+      }
+      await sleep(2_000);
+    }
+    if (opts.idle) {
+      check(
+        !listHosts(HOME).some((h) => h.name === opts.idle),
+        `the idle host ${opts.idle} did not end by the ${T.sessionHost.hostIdleMs / 1000} s idle rule: ${hostLogTail(opts.idle)}`,
+      );
+      check(/orphaned: no runtime/.test(hostLogTail(opts.idle)), `idle host: ${hostLogTail(opts.idle)}`);
+    }
+    for (const h of busy)
+      check(!/ending|exit:/.test(hostLogTail(h.name)), `host ${h.name}: ${hostLogTail(h.name)}`);
+    const mark = stored.size;
+    await startFromApp();
+    const after = () => [...stored.values()].slice(mark);
+    // The chats are back, as they were (not ended, listed by the runtime after Start).
+    await waitFor(
+      'chats listed after Start',
+      () =>
+        turns.sessions.every((sid) =>
+          after().some(
+            (f) =>
+              (f.eventType === 'agent.sessions.snapshot' &&
+                (f.payload['sessions'] as Array<{ externalSessionId: string }>).some(
+                  (x) => x.externalSessionId === sid,
+                )) ||
+              (f.eventType === 'agent.session.updated' && f.sessionId === sid),
+          ),
+        ),
+      60_000,
+    );
+    if (opts.release === 'after') {
+      const snap = after()
+        .filter((f) => f.eventType === 'agent.sessions.snapshot')
+        .at(-1);
+      const st =
+        (snap?.payload['sessions'] as Array<{ externalSessionId: string; status: string }> | undefined) ?? [];
+      for (const sid of turns.sessions) {
+        const s = st.find((x) => x.externalSessionId === sid);
+        check(!s || s.status === 'Running', `chat ${sid} is ${s?.status} after Start (expected Running)`);
+      }
+      await writeFile(RELEASE, 'go');
+    }
+    for (const [provider, id] of Object.entries(turns.ids))
+      await waitFor(`${provider} turn completed`, () => acks(id).includes('Completed'), 180_000);
+    await sleep(2_000);
+    for (const [provider, id] of Object.entries(turns.ids) as Array<['claude-code' | 'codex', string]>) {
+      const a = acks(id);
+      check(
+        a.filter((x) => x === 'Completed').length === 1,
+        `${provider}: completed ${a.filter((x) => x === 'Completed').length}×`,
+      );
+      check(
+        !a.some((x) => x.includes('interrupted') || x.startsWith('Failed')),
+        `${provider} acks: ${a.join(',')}`,
+      );
+      check(
+        turnsOf(provider) === turns.before[provider] + 1,
+        `${provider}: the turn ran ${turnsOf(provider) - turns.before[provider]}×`,
+      );
+    }
+    for (const sid of turns.sessions) {
+      check(
+        ![...stored.values()]
+          .slice(turns.from)
+          .some((f) => f.eventType === 'agent.session.ended' && f.sessionId === sid),
+        `chat ${sid} was ended`,
+      );
+      const replies = [...stored.values()]
+        .slice(turns.from)
+        .filter((f) => f.eventType === 'agent.output')
+        .filter(
+          (f) =>
+            f.sessionId === sid &&
+            f.payload['role'] === 'assistant' &&
+            String(f.payload['text']).startsWith('done'),
+        );
+      check(replies.length === 1, `chat ${sid}: ${replies.length} replies`);
+    }
+    for (const h of busy) check(isAlive(h.pid), `host ${h.name} gone after Start`);
+    const d = `stopped ${Math.round(T.sessionHost.stoppedFor / 1000)} s (hosts ${hostsText(busy)}${opts.idle ? `; idle ${opts.idle} ended by the idle rule` : ''}); both turns completed once${opts.release === 'during' ? ' while stopped, replayed after Start' : ' after Start'}, not interrupted, not re-run, one reply each, chats kept`;
+    results.push(`PASS  ${label}\n      ${d}`);
+    log(`  ✓ ${d}`);
+  } catch (e) {
+    results.push(`FAIL  ${label}\n      ${(e as Error).message}`);
+    log(`  ✗ ${(e as Error).message}`);
+    await writeFile(RELEASE, 'go').catch(() => undefined);
+    if ((await agentPid()) === null) await startFromApp().catch(() => undefined);
+  }
+}
+
+async function stopCycles(baseVersion: string) {
+  // 1. Turns started under the older version; the PC updated with their hosts kept.
+  const old = await startTurns();
+  log(`turns running under ${baseVersion}: hosts ${hostsText(listHosts(HOME))}`);
+  const before = listHosts(HOME);
+  const u = await cli(['update', '--package', tgz!], 600_000);
+  if (u.code !== 0) {
+    results.push(`FAIL  Update ${baseVersion} → new with turns running\n      ${u.out.slice(-400)}`);
+    return;
+  }
+  await backOnline(null);
+  const newVersion = (await cli(['--version'])).out.trim();
+  const lock = await queryLock(HOME, 'agent');
+  const kept = before.every((h) => listHosts(HOME).some((x) => x.name === h.name && x.pid === h.pid));
+  results.push(
+    `${kept && lock.state === 'held' ? 'PASS' : 'FAIL'}  Update ${baseVersion} → ${newVersion} with turns running keeps their hosts\n      runtime ${lock.state === 'held' ? lock.info.version : lock.state}; hosts ${hostsText(listHosts(HOME))}`,
+  );
+  await keepChatsCycle(
+    `Mixed versions: Stop (chats kept) / Start with turns in ${baseVersion} hosts, runtime ${newVersion}`,
+    old,
+    {
+      release: 'during',
+      expectOld: baseVersion,
+    },
+  );
+
+  // 2. Hosts of the new version, a stop longer than their idle rule (one host idle).
+  await rm(RELEASE, { force: true });
+  const known = new Set(listHosts(HOME).map((h) => h.name));
+  const quick = createEvent('command.execute', {
+    commandId: randomUUID(),
+    expiresAt: new Date(Date.now() + 600_000).toISOString(),
+    commandType: 'session.start',
+    projectPath: PROJECT,
+    text: `t${++nTurn} quick`,
+  });
+  send(quick);
+  await waitFor('quick turn completed', () => acks(quick.payload.commandId).includes('Completed'), 60_000);
+  const idle = listHosts(HOME).find((h) => !known.has(h.name) && h.name.startsWith('claude-'));
+  const fresh = await startTurns();
+  await keepChatsCycle(
+    `New hosts: Stop (chats kept) longer than the hosts' idle rule (${T.sessionHost.hostIdleMs / 1000} s) / Start`,
+    fresh,
+    { release: 'after', ...(idle ? { idle: idle.name } : {}) },
+  );
+
+  // 3. Stop All: the chats end (hosts of every version), and nothing runs them again after Start.
+  const label = 'Stop All with turns running ends every host; nothing re-runs after Start';
+  log(`▶ ${label}`);
+  try {
+    const last = await startTurns();
+    const hosts = listHosts(HOME);
+    await stopFromApp(true);
+    await waitFor(
+      'every host ended',
+      () => listHosts(HOME).length === 0 && hosts.every((h) => !isAlive(h.pid)),
+      60_000,
+    );
+    await sleep(10_000);
+    check((await agentPid()) === null, 'the agent was started after Stop All');
+    await startFromApp();
+    await writeFile(RELEASE, 'go');
+    await sleep(10_000);
+    for (const [provider, id] of Object.entries(last.ids) as Array<['claude-code' | 'codex', string]>) {
+      check(!acks(id).includes('Completed'), `${provider}: completed after Stop All`);
+      check(
+        turnsOf(provider) === last.before[provider] + 1,
+        `${provider}: the turn ran ${turnsOf(provider) - last.before[provider]}×`,
+      );
+    }
+    const d = `${hosts.length} host(s) (${hostsText(hosts)}) ended; acks ${Object.values(last.ids)
+      .map((id) => acks(id).join('/'))
+      .join('; ')}`;
+    results.push(`PASS  ${label}\n      ${d}`);
+    log(`  ✓ ${d}`);
+  } catch (e) {
+    results.push(`FAIL  ${label}\n      ${(e as Error).message}`);
+    log(`  ✗ ${(e as Error).message}`);
+  }
+}
+
 try {
   await mkdir(HOME, { recursive: true });
   await mkdir(PROFILE, { recursive: true });
@@ -344,7 +644,7 @@ try {
     npmCli,
     'install',
     '-g',
-    tgz,
+    LEGACY ?? tgz,
     '--prefix',
     PREFIX,
     '--no-fund',
@@ -382,81 +682,84 @@ try {
   await sleep(5_000);
   await sample('Idle, no chats');
 
-  for (const provider of ['claude-code', 'codex'] as const) {
-    await scenario(provider, 'five crashes in a row mid-turn', {
-      fault: async () => {
-        for (let k = 0; k < 5; k++) {
+  if (LEGACY) await stopCycles(baseVersion);
+  else
+    for (const provider of ['claude-code', 'codex'] as const) {
+      await scenario(provider, 'five crashes in a row mid-turn', {
+        fault: async () => {
+          for (let k = 0; k < 5; k++) {
+            const p = (await agentPid())!;
+            await killOutright(p);
+            await backOnline(p);
+          }
+        },
+      });
+      await scenario(provider, 'runtime process tree killed mid-turn', {
+        fault: async () => {
+          const p = (await agentPid())!;
+          await killTree(p);
+          await backOnline(p);
+        },
+      });
+      await scenario(provider, 'runtime Job Object terminated mid-turn', {
+        fault: async () => {
+          const p = (await agentPid())!;
+          await killJob(p);
+          await backOnline(p);
+        },
+      });
+      await scenario(provider, 'approval pending across a crash, decided after (sent twice)', {
+        approve: true,
+        fault: async () => {
           const p = (await agentPid())!;
           await killOutright(p);
           await backOnline(p);
-        }
-      },
-    });
-    await scenario(provider, 'runtime process tree killed mid-turn', {
-      fault: async () => {
-        const p = (await agentPid())!;
-        await killTree(p);
-        await backOnline(p);
-      },
-    });
-    await scenario(provider, 'runtime Job Object terminated mid-turn', {
-      fault: async () => {
-        const p = (await agentPid())!;
-        await killJob(p);
-        await backOnline(p);
-      },
-    });
-    await scenario(provider, 'approval pending across a crash, decided after (sent twice)', {
-      approve: true,
-      fault: async () => {
-        const p = (await agentPid())!;
-        await killOutright(p);
-        await backOnline(p);
-      },
-    });
-    await scenario(
-      provider,
-      'network outage: turn ends offline, runtime crashes before the network returns',
-      {
-        fault: async () => {
-          offline = true;
-          for (const c of wss.clients) c.terminate();
-          await writeFile(RELEASE, 'go');
-          await sleep(3_000);
-          const p = (await agentPid())!;
-          await killOutright(p);
-          await waitFor(
-            'restarted while offline',
-            async () => {
-              const q = await agentPid();
-              return !!q && q !== p;
-            },
-            90_000,
-          );
-          await sleep(2_000);
-          offline = false;
-          await backOnline(null);
         },
-      },
-    );
-  }
+      });
+      await scenario(
+        provider,
+        'network outage: turn ends offline, runtime crashes before the network returns',
+        {
+          fault: async () => {
+            offline = true;
+            for (const c of wss.clients) c.terminate();
+            await writeFile(RELEASE, 'go');
+            await sleep(3_000);
+            const p = (await agentPid())!;
+            await killOutright(p);
+            await waitFor(
+              'restarted while offline',
+              async () => {
+                const q = await agentPid();
+                return !!q && q !== p;
+              },
+              90_000,
+            );
+            await sleep(2_000);
+            offline = false;
+            await backOnline(null);
+          },
+        },
+      );
+    }
   await sample(`After ${nTurn} chats (idle)`);
 
-  for (const provider of ['claude-code', 'codex'] as const) {
-    await scenario(provider, 'update to a newer version mid-turn', {
-      fault: async () => {
-        const r = await cli(['update', '--package', newerTgz], 600_000);
-        check(r.code === 0, `update failed: ${r.out.slice(-400)}`);
+  if (!LEGACY)
+    for (const provider of ['claude-code', 'codex'] as const) {
+      await scenario(provider, 'update to a newer version mid-turn', {
+        fault: async () => {
+          const r = await cli(['update', '--package', newerTgz], 600_000);
+          check(r.code === 0, `update failed: ${r.out.slice(-400)}`);
+          await backOnline(null);
+        },
+      });
+      if (provider === 'claude-code') {
+        // Back to the base version for the Codex round (through the same update path).
+        const r = await cli(['update', '--package', tgz], 600_000);
+        check(r.code === 0, `going back failed: ${r.out.slice(-200)}`);
         await backOnline(null);
-      },
-    });
-    if (provider === 'claude-code') {
-      // Back to the base version for the Codex round (through the same update path).
-      const r = await cli(['update', '--package', tgz], 600_000);
-      check(r.code === 0, `going back failed: ${r.out.slice(-200)}`);
-      await backOnline(null);
+      }
     }
-  }
 
   await sample('End, all chats idle');
   const before = listHosts(HOME);

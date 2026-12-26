@@ -17,6 +17,7 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { readDesiredState, resumeStarts, setDesiredStopped } from '../desired-state.js';
+import { liveHosts } from '../session-host/protocol.js';
 import { InstanceLock, queryLock, type LockState } from '../instance-lock.js';
 import { readIntent, setIntent } from '../intent.js';
 import { processTable } from '../proc.js';
@@ -186,6 +187,12 @@ async function main(): Promise<void> {
     /* first run */
   }
   const remember = () => writeJson(guardianMemoryFile(home), mem);
+  /** Session hosts that really run (process alive, pipe held), not their info files: a crashed one leaves its file. */
+  const liveHostCount = () =>
+    liveHosts(home).then(
+      (h) => h.length,
+      () => 0,
+    );
   const supTask = () => new ScheduledTask(cfg.supervisorTask);
   const ourSupervisor = path.join(guardianSlotDir(home, cfg.slot), 'supervisor.js');
   let lastTick = Date.now();
@@ -257,21 +264,13 @@ async function main(): Promise<void> {
     };
   };
 
-  const health = (s: Snapshot, condition: string, note?: string) => {
+  const health = (s: Snapshot, condition: string, note: string | undefined, hosts: number) => {
     let diskFreeMb: number | null = null;
     try {
       const f = statfsSync(home);
       diskFreeMb = Math.round((f.bavail * f.bsize) / 1048576);
     } catch {
       /* unknown */
-    }
-    let hosts = 0;
-    try {
-      hosts = readdirSync(path.join(home, 'hosts')).filter(
-        (f) => f.endsWith('.json') && !f.endsWith('.env.json'),
-      ).length;
-    } catch {
-      /* none */
     }
     const h: GuardianHealth = {
       schema: 1,
@@ -554,7 +553,7 @@ async function main(): Promise<void> {
     freshHealth: async () => {
       const s = await snapshot();
       const d = decide(observe(mem, s, timing), s, timing);
-      return health(s, d.condition, d.note);
+      return health(s, d.condition, d.note, await liveHostCount());
     },
     heartbeatNow: () => {
       nextBeat = 0;
@@ -615,7 +614,7 @@ async function main(): Promise<void> {
       const line = `${d.condition}${d.note ? ` (${d.note})` : ''}`;
       if (line !== last) log('info', `state: ${line}`);
       last = line;
-      void beat(health(s, d.condition, d.note));
+      void beat(health(s, d.condition, d.note, await liveHostCount()));
       remember();
     } catch (e) {
       log('error', `guardian tick: ${(e as Error).message}`);

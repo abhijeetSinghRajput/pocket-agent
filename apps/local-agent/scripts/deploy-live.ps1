@@ -141,6 +141,24 @@ try {
   exit 1
 }
 
+# A stop from the app that keeps chats is recorded as 'stopped-keep-chats' (3.18.2 on). A runtime
+# before that (the one installed now, whose own update runs below, or the one put back on a
+# failure) reads it as running and would start the agent: record it as 3.18.x did (stopped +
+# keepChats), which every version reads as stopped. See src/desired-state.ts (forOlderRuntime).
+$desiredFile0 = Join-Path $AgentHome 'desired-state.json'
+if (Test-Path $desiredFile0) {
+  try {
+    $ds0 = Get-Content -Raw $desiredFile0 | ConvertFrom-Json
+    if ($ds0.state -eq 'stopped-keep-chats') {
+      $ds0.state = 'stopped'
+      $ds0 | Add-Member -NotePropertyName reason -NotePropertyValue 'user_stop' -Force
+      $ds0 | Add-Member -NotePropertyName keepChats -NotePropertyValue $true -Force
+      [IO.File]::WriteAllText($desiredFile0, ($ds0 | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
+      Log 'the stop (chats kept) is recorded so that any version reads it'
+    }
+  } catch { Log "could not read desired-state.json: $($_.Exception.Message)" }
+}
+
 if ($ViaUpdate) {
   # 2'. The installed agent's own safe update, run here (outside any Pocket Agent chat).
   & $node $cli update --package $Tgz 2>&1 | ForEach-Object { Log "  update: $_" }

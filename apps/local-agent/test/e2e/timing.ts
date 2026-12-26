@@ -153,6 +153,18 @@ export const TABLE = {
     /** Unsigned / forged 401 revocations answered this long (the latch needs two a minute apart). */
     forgedRevocationFor: ms(150_000, 300_000),
   },
+  sessionHost: {
+    /**
+     * session-host-e2e --stop-cycle: how long a "stop" that keeps chats lasts with turns running in
+     * session hosts (a Claude Code and a Codex stand-in, also hosts of an older version).
+     */
+    stoppedFor: ms(60_000, 300_000),
+    /**
+     * The hosts' idle-orphan rule in that mode (POCKET_AGENT_HOST_IDLE_MS; 30 min in production):
+     * shorter than stoppedFor, so the stop outlasts it. An idle host must end by it; busy ones not.
+     */
+    hostIdleMs: ms(20_000, 60_000),
+  },
   rehearsal: {
     /** After a rollback turned the Guardian off: it must not come back in this window. */
     guardianOffStays: ms(25_000, 70_000),

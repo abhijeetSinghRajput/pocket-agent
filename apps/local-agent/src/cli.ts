@@ -26,7 +26,7 @@ import {
   stopRunning,
   writePidFile,
 } from './background.js';
-import { setDesiredRunning, setDesiredStopped } from './desired-state.js';
+import { keepsChats, readDesiredState, setDesiredRunning, setDesiredStopped } from './desired-state.js';
 import { InstanceLock, queryLock } from './instance-lock.js';
 import { outsideLauncher, stopHosts } from './session-host/client.js';
 import { insidePocketAgent, restartAgent, restartHelper, startAgent, stopAgent } from './lifecycle.js';
@@ -841,10 +841,15 @@ async function runChecks(full: boolean): Promise<Check[]> {
     return online.ok ? 'restarted; online' : 'restarted; still not online (see the log)';
   };
   if (!pid) {
+    // Stopped on purpose (also a "stop" from the app that keeps chats: never read as running).
+    const d = readDesiredState(ctx.home);
+    const onPurpose = d.state === 'stopped';
     checks.push({
       label: 'Background service',
-      mark: paired ? 'fail' : 'info',
-      detail: 'not running',
+      mark: paired && !onPurpose ? 'fail' : 'info',
+      detail: onPurpose
+        ? `stopped on purpose${keepsChats(d) ? ' (its chats keep running)' : ''}; start it with pocket-agent start --background`
+        : 'not running',
       ...(paired ? { fix: startFix } : {}),
     });
   } else {
@@ -980,6 +985,10 @@ export function buildCli(): Command {
             online: !!live?.connected,
             authProblem: !!(live as { authProblem?: boolean } | null)?.authProblem,
             supervised: (await queryLock(home, 'supervisor')).state !== 'free',
+            desired: (() => {
+              const d = readDesiredState(home);
+              return { state: d.state, reason: d.reason ?? null, keepChats: keepsChats(d) };
+            })(),
           }),
         );
       }

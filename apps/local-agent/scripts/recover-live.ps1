@@ -52,7 +52,8 @@ $desiredFile = Join-Path $home_ 'desired-state.json'
 if (Test-Path $desiredFile) {
   try {
     $ds = Get-Content -Raw $desiredFile | ConvertFrom-Json
-    if ($ds.state -eq 'stopped') { Log "Pocket Agent is stopped on purpose ($($ds.reason)); nothing to do"; exit 0 }
+    # 'stopped-keep-chats': a stop from the app that keeps chats running (3.18.2 on): stopped too.
+    if ($ds.state -eq 'stopped' -or $ds.state -eq 'stopped-keep-chats') { Log "Pocket Agent is stopped on purpose ($($ds.state), $($ds.reason)); nothing to do"; exit 0 }
   } catch {}
 }
 if (Test-Path (Join-Path $home_ 'guardian\state\recovery.json')) { Log 'a Guardian rollback is in progress; nothing to do'; exit 0 }

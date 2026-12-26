@@ -1030,7 +1030,7 @@ try {
     check(g.includes(`unknown key "${RELEASE_KEY_ID}"`) && g.includes('bad signature'), `guardian.log: ${g.slice(-600)}`);
     check(journalOf(a.id).length === 0 && journalOf(b.id).length === 0, 'journalled');
     check((await pidOf('agent')) === pid, 'the agent stopped');
-    check(readJson<{ state: string }>(path.join(HOME, 'desired-state.json'))?.state !== 'stopped', 'a stop was recorded');
+    check(!/^stopped/.test(readJson<{ state: string }>(path.join(HOME, 'desired-state.json'))?.state ?? ''), 'a stop was recorded');
     const events = readFileSync(guardianEventsFile(HOME), 'utf8');
     check((events.match(/"action-forged"/g) ?? []).length >= 2, 'no action-forged events');
     return `both refused ("unknown key", "bad signature"); agent PID ${pid} still running ${Math.round(T.guardianRepairs.forgedStays / 1000)} s later; not journalled`;

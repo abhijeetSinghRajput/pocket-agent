@@ -58,6 +58,8 @@ The deliberate waits:
 | guardian-repairs | the agent stays running after forged actions | 15 s | 45 s |
 | guardian-repairs | unsigned / forged 401 revocations answered | 150 s | 300 s |
 | deploy-rehearsal | Guardian stays off after a rollback | 25 s | 70 s |
+| session-host-stop | a "Stop" (chats kept) with turns running | 60 s | 5 min |
+| session-host-stop | the hosts' idle-orphan rule (`POCKET_AGENT_HOST_IDLE_MS`; 30 min in production) | 20 s | 60 s |
 | session-host, delivery, real-claude | (no deliberate long waits) | same | same |
 
 In `fast`, guardian-actions does not wait out the API's one-minute restart/stop gap. It moves its
@@ -73,6 +75,7 @@ A `fast` failure that passes in `real` is a timing bug in the product or the tes
 | --- | --- | --- |
 | `reliability-e2e` | base, newer, broken | P0: supervision without admin rights, crash / tree kill / Job Object → back online, the 24 Dec "stop; start" from inside the agent, restart from inside, three concurrent starts, stale PID, intentional stop respected (also across a supervisor restart), supervisor killed, auth failures retried, backend restart, update refused in a chat, update, broken update rolled back, revocation final, disconnect |
 | `session-host-e2e` | base, newer | Session hosts with Claude Code and Codex stand-ins: a turn survives 5 crashes, a tree kill, a Job Object, an approval across a crash, an outage plus a crash, and an update mid-turn. It completes once, its reply arrives once, and the approval is answered once |
+| `session-host-stop-e2e` | base, legacy (`--legacy-pkg`, default the 3.17.1 package in `%APPDATA%\PocketAgent\deploy-3.17.1`, only read) | `session-host-e2e.ts --stop-cycle`: a prolonged Stop (chats kept) and Start with turns running in both stand-ins. Mixed versions: the turns run in 3.17.1 hosts kept through the update to the base, and are released while stopped (their events replayed after Start). New hosts: the stop outlasts the hosts' idle rule (an idle host ends by it, busy ones don't), turns released after Start (chats listed as Running). Each turn completes once, never interrupted or re-run, one reply. Stop All ends every host and nothing re-runs |
 | `guardian-e2e` | base, newer | Guardian G1 (fake backend): own task and code, replaced on update, puts back the supervisor task and the supervisor puts back the Guardian's, all three killed at once, outage + 401s with no rollback, damaged runtime rolled back to the last known good with the chat kept, update cut short, Guardian killed mid-rollback, stop / autostart off / Guardian off respected, revocation |
 | `guardian-api-e2e` | base, **real API** | Guardian G1b: own key and signed heartbeats, keeps reporting with the runtime stopped or its credentials broken, recovery with the API unreachable, key registered later, refused heartbeats don't shut anything down, turned off from the app, device revoked with no runtime |
 | `guardian-actions-e2e` | base, **real API** | Guardian G2 remote actions: off until enabled on the PC, status, stop/start, restart when hung, repair-supervision, redacted diagnostics, Stop All (confirmed), off again |

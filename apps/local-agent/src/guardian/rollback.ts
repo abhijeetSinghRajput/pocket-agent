@@ -1,7 +1,13 @@
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { pauseStarts, readDesiredState, resumeStarts } from '../desired-state.js';
+import {
+  forOlderRuntime,
+  packageKnowsKeepChatsState,
+  pauseStarts,
+  readDesiredState,
+  resumeStarts,
+} from '../desired-state.js';
 import { InstanceLock, queryLock } from '../instance-lock.js';
 import { packageFingerprint, packageVersion } from './fingerprint.js';
 import { guardianRecoveryFile, packagePaths } from './paths.js';
@@ -11,7 +17,8 @@ import { guardianRecoveryFile, packagePaths } from './paths.js';
  * files on disk, so it can run again after a crash at any point (of the Guardian, or the PC) and
  * still end in one of two states: the known good version installed, or nothing changed.
  * Chats in session hosts are not touched (the supervisor's next agent picks them up), nor is any
- * state file: credentials, chats, queued messages and approvals stay as they are.
+ * state file: credentials, chats, queued messages and approvals stay as they are. (One exception:
+ * a "stop" that keeps chats is rewritten in the form an older runtime reads, see desired-state.ts.)
  */
 export interface RollbackJournal {
   op: 'rollback';
@@ -109,6 +116,12 @@ async function runRollbackLocked(deps: RollbackDeps, j: RollbackJournal): Promis
     j.step = s;
     save(deps.home, j);
   };
+  // A "stop" that keeps chats, as the version put back reads it (an older one would take this
+  // version's form for running and start the agent: see desired-state.ts).
+  const keepStopForTarget = () => {
+    if (packageKnowsKeepChatsState(existsSync(j.to.dir) ? j.to.dir : pkgDir)) return;
+    if (forOlderRuntime(deps.home)) deps.log(`the stop (chats kept) is recorded as ${j.to.version} reads it`);
+  };
   try {
     if (j.step === 'start') {
       // Nothing starts the agent while its files change (the supervisor honours the pause).
@@ -143,10 +156,12 @@ async function runRollbackLocked(deps: RollbackDeps, j: RollbackJournal): Promis
           restored: false,
         });
       }
+      keepStopForTarget();
       if (existsSync(pkgDir) && packageFingerprint(pkgDir) !== j.to.fingerprint) renameSync(pkgDir, j.broken);
       step('moved');
     }
     if (j.step === 'moved') {
+      keepStopForTarget();
       if (!existsSync(pkgDir)) renameSync(j.to.dir, pkgDir);
       step('restored');
     }

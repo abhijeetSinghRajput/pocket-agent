@@ -5,7 +5,7 @@ import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { rename, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { pauseStarts, resumeStarts } from './desired-state.js';
+import { forOlderRuntime, pauseStarts, resumeStarts } from './desired-state.js';
 import { InstanceLock } from './instance-lock.js';
 
 export const ANOTHER_UPDATE_RUNNING =
@@ -239,6 +239,9 @@ async function safeInstallLocked(o: SafeInstallOptions): Promise<SafeInstallResu
         });
       };
 
+  // A "stop" that keeps chats, recorded so that whatever version ends up installed reads it as
+  // stopped (the new one is only known once installed; see desired-state.ts).
+  if (forOlderRuntime(o.home)) o.log('the stop (chats kept) is recorded so that any version reads it');
   pauseStarts(o.home, 15 * 60_000);
   let installed: string;
   try {

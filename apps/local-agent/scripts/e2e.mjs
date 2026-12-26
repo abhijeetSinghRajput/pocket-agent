@@ -13,6 +13,9 @@
 //                  into %TEMP%\pa-e2e-pkgs. The "newer" (version+1, -p0test) and "broken"
 //                  (version+2, -broken, a cli.js that exits 1) variants are made from it there.
 //   --old-pkg      deploy-rehearsal-supervised only: the version deployed over (default: the base).
+//   --legacy-pkg   session-host-stop-e2e only: an older package whose session hosts end their chats
+//                  on any "stopped" (before 3.18). Default: the 3.17.1 package kept in
+//                  %APPDATA%\PocketAgent\deploy-3.17.1 (only read: npm installs it into the run's own prefix).
 //   --project      real-claude-turn-end only: the throwaway project folder (needs POCKET_AGENT_CLAUDE_PATH).
 //   --concurrency  suites at a time (default 4).
 //   --timeout-min  a suite running longer is ended and its leftovers swept (default 240).
@@ -53,6 +56,13 @@ const SUITES = {
     about: 'Session hosts (Claude Code + Codex stand-ins): turns survive crashes, tree kills, job objects, outages, updates; exactly once',
     needs: ['base', 'newer'],
     args: (p) => [p.base, p.newer],
+  },
+  'session-host-stop-e2e': {
+    about: 'Stop (chats kept) / Start, prolonged, turns running in both stand-ins, also in hosts of an older version kept through an update; Stop All ends them',
+    file: 'session-host-e2e',
+    needs: ['base', 'legacy'],
+    // (session-host-e2e's <newer.tgz> is not used in this mode)
+    args: (p) => [p.base, p.base, '--stop-cycle', p.legacy],
   },
   'guardian-e2e': {
     about: 'Guardian G1 against a fake backend: self-healing of tasks/processes, rollback of a damaged runtime, cut-short update, revocation',
@@ -213,6 +223,13 @@ if (needs.has('base')) {
   }
   if (needs.has('broken')) pkgs.broken = (await makeVariant(pkgs.base, 'broken')).tgz;
 }
+if (needs.has('legacy')) {
+  pkgs.legacy = path.resolve(
+    opt('legacy-pkg', '') ||
+      path.join(process.env.APPDATA ?? '', 'PocketAgent', 'deploy-3.17.1', 'mrcodium-pocket-agent-3.17.1.tgz'),
+  );
+  if (!existsSync(pkgs.legacy)) fail(`--legacy-pkg not found: ${pkgs.legacy}`);
+}
 
 // ── Sweeping what a suite announced as its root (only that) ──
 async function sweepRoot(root) {
@@ -287,7 +304,7 @@ async function runSuite(name) {
     env.WEB_ORIGINS ??= 'http://localhost:3000';
   }
   const logFile = path.join(LOGS_DIR, `${name}.log`);
-  const cmd = [process.execPath, TSX, path.join(E2E_DIR, `${name}.ts`), ...args];
+  const cmd = [process.execPath, TSX, path.join(E2E_DIR, `${spec.file ?? name}.ts`), ...args];
   if (dryRun) {
     console.log(`${name}: E2E_TIMING=${timing} ${cmd.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ')}`);
     return;

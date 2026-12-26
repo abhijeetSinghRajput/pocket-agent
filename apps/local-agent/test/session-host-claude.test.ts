@@ -580,18 +580,26 @@ describe('session host lifecycle', () => {
     sock.write(`${JSON.stringify({ type: 'user', message: { role: 'user', content: 'long WAIT' } })}\n`);
     await until(() => claudeLog(root).some((e) => e['turn']), 10_000, 'turn running');
     sock.destroy();
+    // As written now (its own state: hosts before 3.18 end their chats on any "stopped")...
+    await writeFile(
+      path.join(home, 'desired-state.json'),
+      JSON.stringify({ state: 'stopped-keep-chats', reason: 'user_stop', keepChats: true, at: '' }),
+    );
+    await new Promise((r) => setTimeout(r, 12_000)); // longer than the host's 10 s check
+    expect(readHostInfo(home, 'claude-k')).not.toBeNull();
+    // ...and as 3.18.x wrote it (also what a rollback to an older runtime leaves).
     await writeFile(
       path.join(home, 'desired-state.json'),
       JSON.stringify({ state: 'stopped', reason: 'user_stop', keepChats: true, at: '' }),
     );
-    await new Promise((r) => setTimeout(r, 15_000)); // longer than the host's 10 s check
+    await new Promise((r) => setTimeout(r, 12_000));
     expect(readHostInfo(home, 'claude-k')).not.toBeNull();
     await writeFile(
       path.join(home, 'desired-state.json'),
       JSON.stringify({ state: 'stopped', reason: 'user_stop', at: '' }),
     );
     await until(() => readHostInfo(home, 'claude-k') === null, 20_000, 'host ended');
-  }, 60_000);
+  }, 80_000);
 
   it('a host of another protocol version is left alone, not driven', async () => {
     const root = await tmp();

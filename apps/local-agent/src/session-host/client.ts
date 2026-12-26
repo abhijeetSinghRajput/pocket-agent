@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { mkdirSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import { PassThrough, Writable } from 'node:stream';
 import type { Transport } from '../providers/codex/rpc.js';
@@ -11,6 +11,7 @@ import {
   hostEnvFile,
   hostLaunchFile,
   hostPipe,
+  hostInfos,
   hostsDir,
   readHostInfo,
   type HostInfo,
@@ -343,13 +344,7 @@ export async function connectHost(opts: {
 
 /** Every host of this state folder (from their info files). */
 export function listHosts(home: string): HostInfo[] {
-  let names: string[];
-  try {
-    names = readdirSync(hostsDir(home)).filter((f) => f.endsWith('.json') && !f.endsWith('.env.json'));
-  } catch {
-    return [];
-  }
-  return names.map((f) => readHostInfo(home, f.replace(/\.json$/, ''))).filter((i): i is HostInfo => !!i);
+  return hostInfos(home);
 }
 
 /** Ends a host (and its agent process): through its pipe, else by its pid. */

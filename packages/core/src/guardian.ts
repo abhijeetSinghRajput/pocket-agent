@@ -48,7 +48,8 @@ export function guardianStatus(view: Pick<GuardianView, 'status'>): {
     case 'never-seen':
       return { tone: 'muted', label: 'Guardian set up, no report yet', withTime: false };
     case 'off':
-      return { tone: 'muted', label: 'No Guardian on this PC', withTime: false };
+      // Also a PC whose Guardian reports nothing yet (PC agents before 3.17.1): nothing is wrong.
+      return { tone: 'muted', label: 'No Guardian reports from this PC', withTime: false };
     case 'revoked':
       return { tone: 'muted', label: 'Guardian turned off from the app', withTime: false };
     case 'device-revoked':

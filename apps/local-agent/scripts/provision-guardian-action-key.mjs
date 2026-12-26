@@ -63,8 +63,16 @@ const release = releaseKeyId ? generateKeyPairSync('ed25519') : null;
 const releasePub = release
   ? release.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
   : null;
+// Where the public keys get pinned is checked BEFORE anything changes on Render: a failure here
+// leaves the service untouched (never keys set on the API that no PC build pins).
+const guardianSrc = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'guardian');
+const pins = [planPin(path.join(guardianSrc, 'action-keys.ts'), 'PINNED_ACTION_KEYS', keyId, pub)];
+if (release && releaseKeyId)
+  pins.push(
+    planPin(path.join(guardianSrc, 'release-keys.ts'), 'PINNED_RELEASE_KEYS', releaseKeyId, releasePub),
+  );
 if (!apply) {
-  console.log('dry run: nothing changed (add --apply)');
+  console.log(`dry run: nothing changed (add --apply); would pin ${pins.map((p) => p.id).join(', ')}`);
   process.exit(0);
 }
 await api('PUT', `/services/${service}/env-vars/GUARDIAN_ACTION_SIGNING_KEY`, {
@@ -82,23 +90,23 @@ if (release && releaseKeyId) {
   console.log(`set GUARDIAN_RELEASE_SIGNING_KEY and GUARDIAN_RELEASE_KEY_ID=${releaseKeyId}`);
 }
 
-function pin(file, constName, id, der) {
+function planPin(file, constName, id, der) {
   const src = readFileSync(file, 'utf8');
-  const re = new RegExp(
-    `(export const ${constName}: Readonly<Record<string, string>> = Object\.freeze\(\{)([^}]*)(\}\);)`,
-  );
-  const m = re.exec(src);
-  if (!m) throw new Error(`could not find ${constName} in ${file}`);
-  if (m[2].includes(JSON.stringify(id))) throw new Error(`${id} is already pinned in ${file}`);
-  const body = `${m[2].trimEnd()}
+  const head = `export const ${constName}: Readonly<Record<string, string>> = Object.freeze({`;
+  const at = src.indexOf(head);
+  const close = at < 0 ? -1 : src.indexOf('});', at + head.length);
+  if (at < 0 || close < 0) throw new Error(`could not find ${constName} in ${file}`);
+  const body = src.slice(at + head.length, close);
+  if (body.includes(JSON.stringify(id))) throw new Error(`${id} is already pinned in ${file}`);
+  const next = `${body.trimEnd()}
   ${JSON.stringify(id)}: ${JSON.stringify(der)},
 `;
-  writeFileSync(file, src.replace(re, `$1${body}$3`));
+  return { file, id, der, text: src.slice(0, at + head.length) + next + src.slice(close) };
+}
+function writePin(p) {
+  writeFileSync(p.file, p.text);
   console.log(
-    `pinned ${id} in ${path.basename(file)} (public key ${der.slice(0, 24)}…); earlier keys stay pinned`,
+    `pinned ${p.id} in ${path.basename(p.file)} (public key ${p.der.slice(0, 24)}…); earlier keys stay pinned`,
   );
 }
-const guardianSrc = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'guardian');
-pin(path.join(guardianSrc, 'action-keys.ts'), 'PINNED_ACTION_KEYS', keyId, pub);
-if (release && releaseKeyId)
-  pin(path.join(guardianSrc, 'release-keys.ts'), 'PINNED_RELEASE_KEYS', releaseKeyId, releasePub);
+for (const p of pins) writePin(p);

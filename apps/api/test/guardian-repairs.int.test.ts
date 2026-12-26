@@ -90,8 +90,9 @@ async function freshToken(u: { cookie: string; password: string }, app: TestApp 
   return StepUpResponse.parse(r.json()).stepUpToken;
 }
 
-async function pcWithGuardian(app: TestApp = t) {
-  const u = await createUserWithSession(app.ctx);
+/** A paired PC with a Guardian that has reported once; for a new user unless an owner is given. */
+async function pcWithGuardian(app: TestApp = t, owner?: Awaited<ReturnType<typeof createUserWithSession>>) {
+  const u = owner ?? (await createUserWithSession(app.ctx));
   const d = await pairDevice(app, u.cookie);
   const { publicKey, privateKey } = generateKeyPairSync('ed25519');
   const reg = await post(
@@ -755,5 +756,78 @@ describe('the release manifest', () => {
     expect(verify(null, Buffer.from(m.manifest), releaseKey.publicKey, forgedManifest)).toBe(false);
     const forgedAction = sign(null, Buffer.from(action!.action), releaseKey.privateKey);
     expect(verify(null, Buffer.from(action!.action), actionKey.publicKey, forgedAction)).toBe(false);
+  });
+});
+
+describe('GUARDIAN_ACTIONS_DEVICES (a controlled beta)', () => {
+  let beta: TestApp;
+  let list: Set<string>;
+  beforeAll(async () => {
+    beta = await startTestApp({
+      env: { ...enabled, GUARDIAN_ACTIONS_DEVICES: randomUUID() },
+      google: fakeGoogle,
+    });
+    list = beta.ctx.env.GUARDIAN_ACTIONS_DEVICES!;
+  });
+  afterAll(async () => {
+    await beta.close();
+  });
+
+  it('a repair only on a listed PC; the step-up, manifest, keys and admin releases stay global', async () => {
+    const owner = await createUserWithSession(beta.ctx);
+    const allowed = await pcWithGuardian(beta, owner);
+    const sibling = await pcWithGuardian(beta, owner);
+    const stranger = await pcWithGuardian(beta);
+    list.add(allowed.deviceId);
+    const offBody = (await get(beta, '/no-such-route')).json();
+    expect(offBody).toEqual({ error: 'not_found' });
+
+    // The step-up works for every user, a listed PC or not (its token is only usable on one).
+    const token = await freshToken(owner, beta);
+    const strangerToken = await freshToken(stranger.u, beta);
+
+    const ok = await allowed.repair({ type: 'rollback', stepUpToken: token });
+    expect(ok.statusCode).toBe(201);
+    expect(repairEnvelopes(await allowed.poll()).map((e) => e.type)).toEqual(['rollback']);
+
+    for (const [p, tok] of [
+      [sibling, token],
+      [stranger, strangerToken],
+    ] as const) {
+      for (const r of [
+        await p.repair({ type: 'rollback', stepUpToken: tok }),
+        await p.action('status'),
+        await get(beta, `/devices/${p.deviceId}/guardian/actions`, browser(p.u.cookie)),
+        await p.poll(),
+      ]) {
+        expect(r.statusCode).toBe(404);
+        expect(r.json()).toEqual(offBody);
+      }
+    }
+    expect(
+      await beta.ctx.prisma.guardianAction.count({
+        where: { deviceId: { in: [sibling.deviceId, stranger.deviceId] } },
+      }),
+    ).toBe(0);
+
+    expect((await get(beta, '/releases/manifest')).statusCode).toBe(200);
+    expect(GuardianKeysResponse.safeParse((await get(beta, '/guardian/keys')).json()).success).toBe(true);
+    const a = await admin(beta);
+    const added = await addRelease(
+      a.cookie,
+      { version: `9.${Date.now() % 1000}.0`, integrity: integrity(), publishedAt: new Date().toISOString() },
+      beta,
+    );
+    expect(added.statusCode).toBe(201);
+  });
+
+  it('unset: a repair on any PC of the user', async () => {
+    expect(t.ctx.env.GUARDIAN_ACTIONS_DEVICES).toBeUndefined();
+    const owner = await createUserWithSession(t.ctx);
+    const token = await freshToken(owner);
+    for (const p of [await pcWithGuardian(t, owner), await pcWithGuardian(t, owner)]) {
+      expect((await p.repair({ type: 'rollback', stepUpToken: token })).statusCode).toBe(201);
+      expect(repairEnvelopes(await p.poll())).toHaveLength(1);
+    }
   });
 });

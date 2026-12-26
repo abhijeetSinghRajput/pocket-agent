@@ -177,6 +177,24 @@ export const EnvSchema = z.object({
     .string()
     .regex(/^[A-Za-z0-9_-]{4,64}$/)
     .optional(),
+  /**
+   * A controlled beta: a comma-separated list of device ids (UUIDs). Set and non-empty, the
+   * device-scoped G2/G3 routes (the owner's actions, repairs, history and diagnostics download; the
+   * Guardian's poll, result and diagnostics upload) answer as if GUARDIAN_ACTIONS_ENABLED were off
+   * (404) for every other PC. Unset or empty: every PC. The public keys and manifest, the admin
+   * releases, the step-up and the signed revocation statements stay global.
+   */
+  GUARDIAN_ACTIONS_DEVICES: z
+    .string()
+    .optional()
+    .transform((v) =>
+      (v ?? '')
+        .split(',')
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean),
+    )
+    .pipe(z.array(z.uuid({ message: 'every entry must be a device id (UUID)' })))
+    .transform((ids) => (ids.length ? new Set(ids) : undefined)),
   /** How long a Guardian's poll is held open when nothing is waiting (at most the protocol's 25 s). */
   GUARDIAN_POLL_HOLD_MS: z.coerce.number().int().min(100).max(25_000).default(25_000),
   /** Parent domain for the session cookie in production (e.g. ".pocket-agent.app"); unset = host-only. */

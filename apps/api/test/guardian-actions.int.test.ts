@@ -69,8 +69,9 @@ function signed(key: KeyObject, body: Record<string, unknown>) {
 const post = (app: TestApp, url: string, payload: unknown, headers: Record<string, string> = {}) =>
   app.app.inject({ method: 'POST', url, payload: payload as object, headers });
 
-async function pcWithGuardian(app: TestApp = t) {
-  const u = await createUserWithSession(app.ctx);
+/** A paired PC with a Guardian that has reported once; for a new user unless an owner is given. */
+async function pcWithGuardian(app: TestApp = t, owner?: Awaited<ReturnType<typeof createUserWithSession>>) {
+  const u = owner ?? (await createUserWithSession(app.ctx));
   const d = await pairDevice(app, u.cookie);
   const { publicKey, privateKey } = generateKeyPairSync('ed25519');
   const reg = await post(
@@ -850,5 +851,178 @@ describe('security review items', () => {
         GUARDIAN_ACTION_SIGNING_KEYS: JSON.stringify([{ keyId: 'key-1', privateKey: RELEASE_KEY }]),
       }),
     ).toThrow(/must be a different key/);
+  });
+});
+
+describe('GUARDIAN_ACTIONS_DEVICES (a controlled beta)', () => {
+  const base = {
+    ...process.env,
+    WEB_ORIGINS: 'http://localhost:3000',
+    ...enabled,
+  };
+
+  it('parses a comma-separated list of device ids; unset or empty means every PC', () => {
+    expect(loadEnv(base).GUARDIAN_ACTIONS_DEVICES).toBeUndefined();
+    expect(loadEnv({ ...base, GUARDIAN_ACTIONS_DEVICES: '' }).GUARDIAN_ACTIONS_DEVICES).toBeUndefined();
+    expect(loadEnv({ ...base, GUARDIAN_ACTIONS_DEVICES: ' , ' }).GUARDIAN_ACTIONS_DEVICES).toBeUndefined();
+    const a = randomUUID();
+    const b = randomUUID();
+    const list = loadEnv({
+      ...base,
+      GUARDIAN_ACTIONS_DEVICES: ` ${a.toUpperCase()} ,${b},`,
+    }).GUARDIAN_ACTIONS_DEVICES;
+    expect(list && [...list].sort()).toEqual([a, b].sort());
+    let message = '';
+    try {
+      loadEnv({ ...base, GUARDIAN_ACTIONS_DEVICES: `${a},my-pc-name` });
+    } catch (err) {
+      expect(err).toBeInstanceOf(EnvError);
+      message = (err as Error).message;
+    }
+    expect(message).toMatch(/GUARDIAN_ACTIONS_DEVICES/);
+    expect(message).not.toContain('my-pc-name');
+  });
+
+  let beta: TestApp;
+  let list: Set<string>;
+  beforeAll(async () => {
+    // Started with a list (as production would be); the PCs are paired after, so the test adds them.
+    beta = await startTestApp({ env: { ...enabled, GUARDIAN_ACTIONS_DEVICES: randomUUID() } });
+    list = beta.ctx.env.GUARDIAN_ACTIONS_DEVICES!;
+    expect(list.size).toBe(1);
+  });
+  afterAll(async () => {
+    await beta.close();
+  });
+
+  const get = (url: string, cookie?: string) =>
+    beta.app.inject({ method: 'GET', url, headers: cookie ? browser(cookie) : {} });
+
+  it('only a listed PC has actions; another PC of the same user, or of another user, gets the switched-off 404', async () => {
+    const owner = await createUserWithSession(beta.ctx);
+    const allowed = await pcWithGuardian(beta, owner);
+    const sibling = await pcWithGuardian(beta, owner);
+    const stranger = await pcWithGuardian(beta);
+    list.add(allowed.deviceId);
+    // What a route that doesn't exist answers (the switch off).
+    const offBody = (await get('/no-such-route')).json();
+    expect(offBody).toEqual({ error: 'not_found' });
+
+    // The listed PC: everything works.
+    const c = await allowed.create('status');
+    expect(c.statusCode).toBe(201);
+    const actionId = GuardianActionView.parse((c.json() as { action: unknown }).action).id;
+    expect((await allowed.list()).map((a) => a.id)).toEqual([actionId]);
+    expect(envelopes(await allowed.poll()).map((e) => e.actionId)).toEqual([actionId]);
+    expect((await allowed.result(actionId)).statusCode).toBe(204);
+
+    for (const p of [sibling, stranger]) {
+      const id = randomUUID();
+      const answers = [
+        await p.create('status'),
+        await post(
+          beta,
+          `/devices/${p.deviceId}/guardian/repairs`,
+          {
+            type: 'rollback',
+            idempotencyKey: randomUUID(),
+            stepUpToken: randomBytes(32).toString('base64url'),
+          },
+          browser(p.u.cookie),
+        ),
+        await get(`/devices/${p.deviceId}/guardian/actions`, p.u.cookie),
+        await get(`/devices/${p.deviceId}/guardian/actions/${id}/diagnostics`, p.u.cookie),
+        // Before any other check: signed out, it is still not found (as with the switch off).
+        await get(`/devices/${p.deviceId}/guardian/actions`),
+        await p.poll(),
+        await p.result(id),
+        await p.diagnostics(id, 'bundle'),
+      ];
+      for (const r of answers) {
+        expect(r.statusCode).toBe(404);
+        expect(r.json()).toEqual(offBody);
+      }
+      // The G1b view and heartbeats are not part of the beta.
+      expect((await get(`/devices/${p.deviceId}/guardian`, p.u.cookie)).statusCode).toBe(200);
+    }
+    // Nothing was queued or recorded for them.
+    expect(
+      await beta.ctx.prisma.guardianAction.count({
+        where: { deviceId: { in: [sibling.deviceId, stranger.deviceId] } },
+      }),
+    ).toBe(0);
+    // A listed id is only a gate: the signature must still be that PC's Guardian's.
+    const forged = await post(beta, '/guardian/actions/poll', allowed.pollBody({}, sibling.key));
+    expect(forged.statusCode).toBe(401);
+    // Signed out, the listed PC's route exists (and asks for a sign-in).
+    expect((await get(`/devices/${allowed.deviceId}/guardian/actions`)).statusCode).toBe(401);
+    // The public keys and manifest stay global.
+    expect((await get('/guardian/keys')).statusCode).toBe(200);
+    expect((await get('/releases/manifest')).statusCode).toBe(200);
+  });
+
+  it('taken off the list, a PC stops getting the actions already queued for it', async () => {
+    const p = await pcWithGuardian(beta);
+    list.add(p.deviceId);
+    const c = await p.create('status');
+    expect(c.statusCode).toBe(201);
+    const actionId = GuardianActionView.parse((c.json() as { action: unknown }).action).id;
+    list.delete(p.deviceId);
+    expect((await p.poll()).statusCode).toBe(404);
+    expect((await p.result(actionId)).statusCode).toBe(404);
+    const row = await beta.ctx.prisma.guardianAction.findUniqueOrThrow({ where: { id: actionId } });
+    expect(row.status).toBe('pending');
+  });
+
+  it('M1: a PC not on the list is still told of its revocation with a signed statement', async () => {
+    const off = await pcWithGuardian(beta);
+    const removed = await pcWithGuardian(beta);
+    expect(list.has(off.deviceId) || list.has(removed.deviceId)).toBe(false);
+    const turnOff = await beta.app.inject({
+      method: 'POST',
+      url: `/devices/${off.deviceId}/guardian/revoke`,
+      headers: browser(off.u.cookie),
+    });
+    expect(turnOff.statusCode).toBeLessThan(300);
+    await beta.ctx.prisma.device.update({ where: { id: removed.deviceId }, data: { revokedAt: new Date() } });
+    for (const [p, reason] of [
+      [off, 'guardian_revoked'],
+      [removed, 'device_revoked'],
+    ] as const) {
+      const n = nonce();
+      const res = await post(
+        beta,
+        '/guardian/heartbeat',
+        signed(p.key, { deviceId: p.deviceId, ts: new Date().toISOString(), nonce: n, health: health() }),
+      );
+      expect(res.statusCode).toBe(401);
+      const body = res.json() as { error: string; revocation: unknown };
+      expect(body.error).toBe(reason);
+      const r = SignedGuardianRevocation.parse(body.revocation);
+      expect(
+        verify(null, Buffer.from(r.statement), server.publicKey, Buffer.from(r.signature, 'base64')),
+      ).toBe(true);
+      expect(GuardianRevocationStatement.parse(JSON.parse(r.statement))).toMatchObject({
+        kind: 'revocation',
+        deviceId: p.deviceId,
+        reason,
+        nonce: n,
+      });
+    }
+  });
+
+  it('unset: every PC, of every user, has actions', async () => {
+    expect(t.ctx.env.GUARDIAN_ACTIONS_DEVICES).toBeUndefined();
+    const owner = await createUserWithSession(t.ctx);
+    for (const p of [
+      await pcWithGuardian(t, owner),
+      await pcWithGuardian(t, owner),
+      await pcWithGuardian(t),
+    ]) {
+      const c = await p.create('status');
+      expect(c.statusCode).toBe(201);
+      expect(await p.list()).toHaveLength(1);
+      expect(envelopes(await p.poll())).toHaveLength(1);
+    }
   });
 });

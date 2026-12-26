@@ -109,6 +109,11 @@ export async function guardianActionRoutes(app: FastifyInstance, ctx: NotifyServ
   const signer = createActionSigner(ctx.env.GUARDIAN_ACTION_KEYS);
   const user = requireUser(ctx);
   const trusted = requireTrustedOrigin(ctx);
+  // The count only, never the ids.
+  app.log.info(
+    { allowedDevices: ctx.env.GUARDIAN_ACTIONS_DEVICES?.size ?? 'all' },
+    'guardian actions enabled',
+  );
 
   // Held polls on this instance, by device. An action created on any instance is announced over
   // Redis (CHANNELS.guardianActions) and wakes them here.
@@ -164,6 +169,44 @@ export async function guardianActionRoutes(app: FastifyInstance, ctx: NotifyServ
     const id = z.uuid().safeParse((params as { id?: unknown }).id);
     if (!id.success) return null;
     return ctx.prisma.device.findFirst({ where: { id: id.data, userId } });
+  };
+
+  /**
+   * GUARDIAN_ACTIONS_DEVICES (a controlled beta): a PC not on the list gets the answer it would get
+   * with the switch off, the not-found handler's 404, before anything else is checked. Read per
+   * request from the environment object (the tests change it; production sets it once).
+   */
+  const notListed = (deviceId: unknown) => {
+    const list = ctx.env.GUARDIAN_ACTIONS_DEVICES;
+    return !!list && !(typeof deviceId === 'string' && list.has(deviceId.toLowerCase()));
+  };
+  const hidden = (reply: FastifyReply) => {
+    reply.callNotFound();
+    return reply;
+  };
+  /** The owner's routes: the PC is the one in the path. */
+  const ownerGate = async (req: FastifyRequest, reply: FastifyReply) => {
+    if (notListed((req.params as { id?: unknown }).id)) return hidden(reply);
+  };
+  /**
+   * The Guardian's poll and result: the PC its signed payload says it is, read before the signature
+   * is checked. Only a gate: a listed id still has to be proven by that PC's Guardian key; anything
+   * that doesn't name a listed PC is not found.
+   */
+  const guardianGate = async (req: FastifyRequest, reply: FastifyReply) => {
+    if (!ctx.env.GUARDIAN_ACTIONS_DEVICES) return;
+    let claimed: unknown = null;
+    try {
+      const payload = (req.body as { payload?: unknown } | null)?.payload;
+      if (typeof payload === 'string') claimed = (JSON.parse(payload) as { deviceId?: unknown })?.deviceId;
+    } catch {
+      /* not found, below */
+    }
+    if (notListed(claimed)) return hidden(reply);
+  };
+  /** The diagnostics upload: the PC in its header, before the (large) body is read. */
+  const uploadGate = async (req: FastifyRequest, reply: FastifyReply) => {
+    if (notListed(req.headers[GUARDIAN_DEVICE_HEADER])) return hidden(reply);
   };
 
   // ───────────── The app (signed-in owner) ─────────────
@@ -333,7 +376,7 @@ export async function guardianActionRoutes(app: FastifyInstance, ctx: NotifyServ
 
   app.post(
     '/devices/:id/guardian/actions',
-    { preHandler: [trusted, user], config: limit(ctx, 20) },
+    { onRequest: ownerGate, preHandler: [trusted, user], config: limit(ctx, 20) },
     async (req, reply) => {
       const body = CreateGuardianActionRequest.safeParse(req.body);
       if (!body.success) return reply.code(400).send({ error: 'invalid_request' });
@@ -364,7 +407,7 @@ export async function guardianActionRoutes(app: FastifyInstance, ctx: NotifyServ
    */
   app.post(
     '/devices/:id/guardian/repairs',
-    { preHandler: [trusted, user], config: limit(ctx, 20) },
+    { onRequest: ownerGate, preHandler: [trusted, user], config: limit(ctx, 20) },
     async (req, reply) => {
       const body = CreateGuardianRepairRequest.safeParse(req.body);
       if (!body.success) return reply.code(400).send({ error: 'invalid_request' });
@@ -427,7 +470,7 @@ export async function guardianActionRoutes(app: FastifyInstance, ctx: NotifyServ
 
   app.get(
     '/devices/:id/guardian/actions',
-    { preHandler: user, config: limit(ctx, 60) },
+    { onRequest: ownerGate, preHandler: user, config: limit(ctx, 60) },
     async (req, reply) => {
       const device = await owned(req.params, req.user!.id);
       if (!device) return reply.code(404).send({ error: 'not_found' });
@@ -448,7 +491,7 @@ export async function guardianActionRoutes(app: FastifyInstance, ctx: NotifyServ
 
   app.get(
     '/devices/:id/guardian/actions/:actionId/diagnostics',
-    { preHandler: user, config: limit(ctx, 20) },
+    { onRequest: ownerGate, preHandler: user, config: limit(ctx, 20) },
     async (req, reply) => {
       const device = await owned(req.params, req.user!.id);
       const actionId = z.uuid().safeParse((req.params as { actionId?: unknown }).actionId);
@@ -540,61 +583,65 @@ export async function guardianActionRoutes(app: FastifyInstance, ctx: NotifyServ
     return out;
   };
 
-  app.post(GUARDIAN_ACTIONS_POLL_PATH, { config: limit(ctx, 30), bodyLimit: 4096 }, async (req, reply) => {
-    const r = await verifyGuardianSigned(ctx, req.body, GuardianPollPayload, {
-      maxPayload: 1024,
-      monotonic: 'guardianPollLastTs',
-      // A poll is presence too; the health it last reported stays as it was.
-      accept: (_poll, now) => ({ guardianSeenAt: now }),
-    });
-    if (!r.ok) return reply.code(r.status).send(r.body);
-    const deviceId = r.device.id;
-    const key = r.device.guardianPublicKey;
-    const deadline = Date.now() + ctx.env.GUARDIAN_POLL_HOLD_MS;
+  app.post(
+    GUARDIAN_ACTIONS_POLL_PATH,
+    { preValidation: guardianGate, config: limit(ctx, 30), bodyLimit: 4096 },
+    async (req, reply) => {
+      const r = await verifyGuardianSigned(ctx, req.body, GuardianPollPayload, {
+        maxPayload: 1024,
+        monotonic: 'guardianPollLastTs',
+        // A poll is presence too; the health it last reported stays as it was.
+        accept: (_poll, now) => ({ guardianSeenAt: now }),
+      });
+      if (!r.ok) return reply.code(r.status).send(r.body);
+      const deviceId = r.device.id;
+      const key = r.device.guardianPublicKey;
+      const deadline = Date.now() + ctx.env.GUARDIAN_POLL_HOLD_MS;
 
-    let woken = false;
-    let resume: (() => void) | null = null;
-    const wake = () => {
-      woken = true;
-      resume?.();
-    };
-    let gone = false;
-    reply.raw.once('close', () => {
-      if (!reply.raw.writableEnded) {
-        gone = true;
-        wake();
+      let woken = false;
+      let resume: (() => void) | null = null;
+      const wake = () => {
+        woken = true;
+        resume?.();
+      };
+      let gone = false;
+      reply.raw.once('close', () => {
+        if (!reply.raw.writableEnded) {
+          gone = true;
+          wake();
+        }
+      });
+      const set = waiters.get(deviceId) ?? new Set();
+      waiters.set(deviceId, set.add(wake));
+      try {
+        for (;;) {
+          woken = false;
+          // Nothing is claimed for a Guardian that has gone away (it would never see it).
+          if (gone) return reply.send({ actions: [] });
+          const actions = await claim(deviceId, key);
+          if (actions.length || closing || gone || Date.now() >= deadline) return reply.send({ actions });
+          await new Promise<void>((res) => {
+            const timer = setTimeout(res, Math.min(POLL_RECHECK_MS, Math.max(0, deadline - Date.now())));
+            resume = () => {
+              clearTimeout(timer);
+              res();
+            };
+            if (woken) resume();
+          });
+          resume = null;
+        }
+      } finally {
+        set.delete(wake);
+        if (!set.size && waiters.get(deviceId) === set) waiters.delete(deviceId);
       }
-    });
-    const set = waiters.get(deviceId) ?? new Set();
-    waiters.set(deviceId, set.add(wake));
-    try {
-      for (;;) {
-        woken = false;
-        // Nothing is claimed for a Guardian that has gone away (it would never see it).
-        if (gone) return reply.send({ actions: [] });
-        const actions = await claim(deviceId, key);
-        if (actions.length || closing || gone || Date.now() >= deadline) return reply.send({ actions });
-        await new Promise<void>((res) => {
-          const timer = setTimeout(res, Math.min(POLL_RECHECK_MS, Math.max(0, deadline - Date.now())));
-          resume = () => {
-            clearTimeout(timer);
-            res();
-          };
-          if (woken) resume();
-        });
-        resume = null;
-      }
-    } finally {
-      set.delete(wake);
-      if (!set.size && waiters.get(deviceId) === set) waiters.delete(deviceId);
-    }
-  });
+    },
+  );
 
   const actionIdOf = (params: unknown) => z.uuid().safeParse((params as { actionId?: unknown }).actionId);
 
   app.post(
     GUARDIAN_ACTIONS_RESULT_PATH(':actionId'),
-    { config: limit(ctx, 30), bodyLimit: 8192 },
+    { preValidation: guardianGate, config: limit(ctx, 30), bodyLimit: 8192 },
     async (req, reply) => {
       const actionId = actionIdOf(req.params);
       if (!actionId.success) return reply.code(404).send({ error: 'not_found' });
@@ -633,7 +680,7 @@ export async function guardianActionRoutes(app: FastifyInstance, ctx: NotifyServ
 
   app.post(
     GUARDIAN_DIAGNOSTICS_PATH(':actionId'),
-    { config: limit(ctx, 10), bodyLimit: DIAGNOSTICS_BODY_LIMIT },
+    { onRequest: uploadGate, config: limit(ctx, 10), bodyLimit: DIAGNOSTICS_BODY_LIMIT },
     async (req, reply) => {
       const actionId = actionIdOf(req.params);
       if (!actionId.success) return reply.code(404).send({ error: 'not_found' });

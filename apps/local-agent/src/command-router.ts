@@ -195,9 +195,16 @@ export class CommandRouter {
           : (running?.provider ?? 'claude-code');
       const other = this.other(provider);
       if (other === null) return fail('provider_not_available');
-      // A chat the last run left behind wakes up with its next message.
+      // A chat the last run left behind wakes up with its next message. One that is running here
+      // again (its agent kept going in a session host) is not dormant: its messages go to it.
+      const live =
+        !!msg.sessionId &&
+        (provider === 'claude-code'
+          ? this.deps.managed.isManaged(msg.sessionId)
+          : !!other?.isManaged(msg.sessionId));
+      if (live) this.deps.handover?.take(msg.sessionId!);
       const dormant =
-        p.commandType !== 'session.start' && msg.sessionId
+        !live && p.commandType !== 'session.start' && msg.sessionId
           ? this.deps.handover?.dormantChat(msg.sessionId)
           : undefined;
       if (dormant) return await this.wakeDormant(msg, dormant, model, turn, fail);

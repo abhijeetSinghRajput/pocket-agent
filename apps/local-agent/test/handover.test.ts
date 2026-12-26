@@ -95,6 +95,7 @@ describe('chats kept across a PC agent restart', () => {
         return 's1';
       },
       send: () => false,
+      isManaged: () => false,
     } as unknown as ManagedSessions;
     const policy: Policy = {
       projects: [],
@@ -142,5 +143,64 @@ describe('chats kept across a PC agent restart', () => {
     await router2.handle(stop);
     expect(acks.at(-1)).toMatchObject({ id: stop.payload.commandId, status: 'Completed' });
     expect(registry.get('s1')).toBeUndefined();
+  });
+
+  it('a chat left behind whose agent is running here again (session host) gets its message, never "session_running"', async () => {
+    const file = path.join(mkdtempSync(path.join(os.tmpdir(), 'pa-handover-')), 'managed-chats.json');
+    new Handover(file).track(started('s9', 'managed'));
+    const handover = new Handover(file);
+    handover.load();
+    const acks: Array<{ id: string; status: string; extra?: Record<string, unknown> }> = [];
+    const ack = (id: string, status: string, extra?: Record<string, unknown>) =>
+      acks.push({ id, status, ...(extra ? { extra } : {}) });
+    const registry = new SessionRegistry(() => undefined);
+    registry.announce(
+      {
+        externalSessionId: 's9',
+        provider: 'claude-code',
+        mode: 'managed',
+        projectPath: 'C:/work/api',
+        status: 'WaitingForInput',
+        capabilities: {
+          monitor: true,
+          remoteApproval: false,
+          instructAnytime: true,
+          instructBetweenTurns: true,
+          interrupt: true,
+        },
+      },
+      'managed',
+    );
+    const sent: string[] = [];
+    const managed = {
+      start: async () => {
+        throw new Error('session_running');
+      },
+      send: (_id: string, text: string) => {
+        sent.push(text);
+        return true;
+      },
+      isManaged: (id: string) => id === 's9',
+    } as unknown as ManagedSessions;
+    const policy: Policy = {
+      projects: [],
+      folderAccess: 'allowed',
+      observedInstructions: true,
+      shareAttachments: false,
+      remoteApproval: false,
+    };
+    const router = new CommandRouter({
+      registry,
+      managed,
+      observed: new ObservedInstructions(registry, ack as never),
+      handover,
+      policy: () => policy,
+      ack: ack as never,
+    });
+    const msg = cmd({ commandType: 'instruction', text: 'next one' }, 's9');
+    await router.handle(msg);
+    expect(sent).toEqual(['next one']);
+    expect(acks.some((a) => a.status === 'Failed')).toBe(false);
+    expect(handover.dormantChat('s9')).toBeUndefined();
   });
 });

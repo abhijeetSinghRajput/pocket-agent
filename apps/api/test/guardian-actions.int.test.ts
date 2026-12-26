@@ -238,6 +238,20 @@ describe('actions, from the app to the Guardian', () => {
     expect(envelopes(await p.poll())).toEqual([]);
   });
 
+  it('delivered but no result for 10 minutes: shown as failed, never handed out again', async () => {
+    const p = await pcWithGuardian();
+    const view = GuardianActionView.parse((await p.create('status')).json().action);
+    expect(envelopes(await p.poll())).toHaveLength(1);
+    await t.ctx.prisma.guardianAction.update({
+      where: { id: view.id },
+      data: { deliveredAt: new Date(Date.now() - 11 * 60_000) },
+    });
+    const after = (await p.list()).find((a) => a.id === view.id)!;
+    expect(after).toMatchObject({ status: 'failed' });
+    expect(after.detail).toMatch(/No result came back/);
+    expect(envelopes(await p.poll())).toEqual([]);
+  });
+
   it('the signature covers the exact text', async () => {
     const p = await pcWithGuardian();
     await p.create('status');

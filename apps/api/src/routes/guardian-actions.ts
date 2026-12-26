@@ -83,6 +83,9 @@ export function toGuardianActionView(a: ActionRow): GuardianActionView {
  * key, which it pins; it reports results and the diagnostics bundle, signed with its own key.
  * Behind GUARDIAN_ACTIONS_ENABLED: off, none of these routes exist (404).
  */
+/** A delivered action with no result after this long is shown as failed. */
+export const DELIVERED_NO_RESULT_MS = 10 * 60_000;
+
 export async function guardianActionRoutes(
   app: FastifyInstance,
   ctx: AppContext & { bus: Bus },
@@ -119,11 +122,27 @@ export async function guardianActionRoutes(
     );
 
   /** Pending actions past their time: expired, never delivered late. */
-  const expire = (deviceId: string, now: Date) =>
-    ctx.prisma.guardianAction.updateMany({
+  const expire = async (deviceId: string, now: Date) => {
+    const r = await ctx.prisma.guardianAction.updateMany({
       where: { deviceId, status: 'pending', expiresAt: { lte: now } },
       data: { status: 'expired', resultAt: now, detail: 'The PC did not pick it up in time.' },
     });
+    // Handed to the Guardian but no result for this long: the answer was lost on the way (it is
+    // never handed out again, so it can't run twice). Shown as failed instead of "delivered" forever.
+    await ctx.prisma.guardianAction.updateMany({
+      where: {
+        deviceId,
+        status: 'delivered',
+        deliveredAt: { lte: new Date(now.getTime() - DELIVERED_NO_RESULT_MS) },
+      },
+      data: {
+        status: 'failed',
+        resultAt: now,
+        detail: 'No result came back from the PC (it may still have run; it was not sent again).',
+      },
+    });
+    return r;
+  };
 
   const owned = async (params: unknown, userId: string) => {
     const id = z.uuid().safeParse((params as { id?: unknown }).id);
@@ -420,11 +439,9 @@ export async function guardianActionRoutes(
         data: { status: r.data.outcome, detail: r.data.detail, resultAt: r.now },
       });
       if (set.count === 0)
-        return reply
-          .code(409)
-          .send({
-            error: a.status === 'pending' || a.status === 'expired' ? 'not_delivered' : 'already_reported',
-          });
+        return reply.code(409).send({
+          error: a.status === 'pending' || a.status === 'expired' ? 'not_delivered' : 'already_reported',
+        });
       const updated = { ...a, status: r.data.outcome, detail: r.data.detail, resultAt: r.now };
       await audit(ctx.prisma, {
         userId: a.userId,

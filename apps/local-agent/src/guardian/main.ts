@@ -56,8 +56,9 @@ import {
   signHeartbeat,
 } from './identity.js';
 import type { GuardianHealth } from '@pocket-agent/protocol';
+import { GuardianActions } from './actions.js';
 
-export const GUARDIAN_VERSION = '1.0.0';
+export const GUARDIAN_VERSION = '1.1.0';
 const MAX_LOG = 512 * 1024;
 const arg = (n: string) => {
   const i = process.argv.indexOf(n);
@@ -265,6 +266,7 @@ async function main(): Promise<void> {
       diskFreeMb,
     };
     writeJson(guardianHealthFile(home), h);
+    lastHealth = h;
     return h;
   };
 
@@ -307,8 +309,19 @@ async function main(): Promise<void> {
     lock.release();
     process.exit(0);
   };
+  const readPairing = (): { deviceId?: string; apiUrl?: string; revokedAt?: string } => {
+    try {
+      return JSON.parse(readFileSync(path.join(home, 'config.json'), 'utf8')) as {
+        deviceId?: string;
+        apiUrl?: string;
+      };
+    } catch {
+      return {};
+    }
+  };
   let beating = false;
   let nextBeat = 0;
+  let lastHealth: GuardianHealth | null = null;
   let lastCondition = '';
   let lastOutcome = '';
   const beat = async (h: GuardianHealth) => {
@@ -320,12 +333,7 @@ async function main(): Promise<void> {
         return;
       }
       key ??= await loadGuardianKey(home);
-      let conf: { deviceId?: string; apiUrl?: string } = {};
-      try {
-        conf = JSON.parse(readFileSync(path.join(home, 'config.json'), 'utf8')) as typeof conf;
-      } catch {
-        /* unpaired */
-      }
+      const conf = readPairing();
       const url = cfg.endpoints?.[0] ?? conf.apiUrl;
       if (!key || !conf.deviceId || !url) {
         nextBeat = Date.now() + 10 * GUARDIAN_HEARTBEAT_MS;
@@ -468,6 +476,45 @@ async function main(): Promise<void> {
     delete mem.agentDownSince;
     mem.starts = [];
   };
+
+  // ── Remote actions (G2): their own loop, never awaited by recovery or heartbeats. Only when the
+  // PC's owner turned them on here (intent), the key is registered and the PC is paired.
+  const actions = new GuardianActions({
+    home,
+    guardianVersion: GUARDIAN_VERSION,
+    cfg: () => readGuardianConfig(home) ?? cfg,
+    identity: async () => {
+      if (!guardianKeyRegistered(home)) return null;
+      const conf = readPairing();
+      const url = cfg.endpoints?.[0] ?? conf.apiUrl;
+      const credentials = path.join(home, process.platform === 'win32' ? 'credentials.dpapi' : 'credentials');
+      if (!conf.deviceId || !url || conf.revokedAt || !existsSync(credentials)) return null;
+      key ??= await loadGuardianKey(home);
+      return key ? { apiUrl: url, deviceId: conf.deviceId, key } : null;
+    },
+    log,
+    event,
+    // The same latch as heartbeats: only a confirmed revocation, acted on in one place.
+    onAuth: async (o) => {
+      const verdict = latch.observe(o, Date.now());
+      if (verdict) await revoked(verdict);
+    },
+    freshHealth: async () => {
+      const s = await snapshot();
+      const d = decide(observe(mem, s, timing), s, timing);
+      return health(s, d.condition, d.note);
+    },
+    heartbeatNow: () => {
+      nextBeat = 0;
+      if (lastHealth) void beat(lastHealth);
+    },
+    onSupervisorRepair: () => {
+      mem.lastTaskRun = Date.now();
+      mem.lastTaskRegister = Date.now();
+    },
+    lastKnownGood: () => mem.lkg?.version ?? null,
+  });
+  void actions.run().catch((e: Error) => log('error', `remote actions stopped: ${e.message}`));
 
   let last = '';
   for (;;) {

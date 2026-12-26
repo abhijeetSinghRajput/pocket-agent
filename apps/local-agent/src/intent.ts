@@ -12,6 +12,12 @@ export interface Intent {
   supervision?: 'on' | 'off';
   /** The Guardian (independent recovery). */
   guardian?: 'on' | 'off';
+  /**
+   * Remote actions through the Guardian (G2: restart, start, stop, status, diagnostics, repair
+   * supervision from the app). Off unless the PC's owner turned them on here
+   * (`pocket-agent guardian actions on`): an account session alone can't act on this PC.
+   */
+  guardianActions?: 'on' | 'off';
   updatedAt?: string;
 }
 
@@ -23,9 +29,11 @@ export function readIntent(home: string): Intent {
     const ok = (v: unknown) => (v === 'on' || v === 'off' ? v : undefined);
     const supervision = ok(raw.supervision);
     const guardian = ok(raw.guardian);
+    const guardianActions = ok(raw.guardianActions);
     return {
       ...(supervision ? { supervision } : {}),
       ...(guardian ? { guardian } : {}),
+      ...(guardianActions ? { guardianActions } : {}),
       ...(typeof raw.updatedAt === 'string' ? { updatedAt: raw.updatedAt } : {}),
     };
   } catch {

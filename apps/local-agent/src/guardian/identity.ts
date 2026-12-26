@@ -105,16 +105,41 @@ export function guardianKeyRegistered(home: string): boolean {
   }
 }
 
-/** A signed heartbeat: the payload as JSON text, and its signature. */
-export function signHeartbeat(key: KeyObject, deviceId: string, health: GuardianHealth, now = new Date()) {
-  const payload: GuardianHeartbeatPayload = {
-    deviceId,
-    ts: now.toISOString(),
-    nonce: randomBytes(18).toString('base64url'),
-    health,
-  };
+/** A single-use nonce (24 base64url characters). */
+export const newNonce = () => randomBytes(18).toString('base64url');
+
+let lastSignedMs = 0;
+/**
+ * The time a signed request carries: never the same as or earlier than the previous one from this
+ * process (the API keeps the latest time it accepted, so two requests in the same millisecond
+ * would otherwise refuse each other).
+ */
+export function signingTime(now = new Date()): string {
+  const ms = Math.max(now.getTime(), lastSignedMs + 1);
+  lastSignedMs = ms;
+  return new Date(ms).toISOString();
+}
+
+/** Signs any payload object (heartbeat, poll, result, diagnostics): its JSON text and signature. */
+export function signPayload(key: KeyObject, payload: object): { payload: string; signature: string } {
   const text = JSON.stringify(payload);
   return { payload: text, signature: sign(null, Buffer.from(text, 'utf8'), key).toString('base64') };
+}
+
+/** A signed heartbeat: the payload as JSON text, and its signature. */
+export function signHeartbeat(key: KeyObject, deviceId: string, health: GuardianHealth, now = new Date()) {
+  const payload: GuardianHeartbeatPayload = { deviceId, ts: signingTime(now), nonce: newNonce(), health };
+  return signPayload(key, payload);
+}
+
+/** What a 401 from a Guardian route means (the same answers as for heartbeats). */
+export async function unauthorizedOutcome(res: Response): Promise<HeartbeatOutcome> {
+  const err = ((await res.json().catch(() => ({}))) as { error?: string }).error;
+  return err === 'device_revoked'
+    ? 'revoked'
+    : err === 'guardian_revoked'
+      ? 'guardian-revoked'
+      : 'not-registered';
 }
 
 export type HeartbeatOutcome =
@@ -133,14 +158,7 @@ export async function sendHeartbeat(
       signal: AbortSignal.timeout(10_000),
     });
     if (res.ok) return 'sent';
-    if (res.status === 401) {
-      const err = ((await res.json().catch(() => ({}))) as { error?: string }).error;
-      return err === 'device_revoked'
-        ? 'revoked'
-        : err === 'guardian_revoked'
-          ? 'guardian-revoked'
-          : 'not-registered';
-    }
+    if (res.status === 401) return await unauthorizedOutcome(res);
     return 'refused';
   } catch {
     return 'offline';

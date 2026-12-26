@@ -40,7 +40,13 @@ import {
 import { execFile, spawn, type SpawnOptions } from 'node:child_process';
 import { guardianStatus, installGuardian, removeGuardian, uninstallGuardian } from './guardian/install.js';
 import { guardianHealthFile } from './guardian/paths.js';
-import { ensureGuardianKey, registerGuardianKey, unregisterGuardianKey } from './guardian/identity.js';
+import {
+  ensureGuardianKey,
+  guardianKeyRegistered,
+  registerGuardianKey,
+  unregisterGuardianKey,
+} from './guardian/identity.js';
+import { ActionJournal, actionsJournalFile } from './guardian/actions.js';
 import { readIntent, setIntent } from './intent.js';
 import {
   currentPlatform,
@@ -1390,11 +1396,52 @@ export function buildCli(): Command {
 
   program
     .command('guardian', { hidden: true })
-    .description('Experimental: the Guardian keeps Pocket Agent recoverable on its own (on|off|status)')
-    .argument('<state>', 'on, off or status')
-    .action(async (state: string) => {
+    .description(
+      'Experimental: the Guardian keeps Pocket Agent recoverable on its own (on|off|status, actions on|off|status)',
+    )
+    .argument('<state>', 'on, off, status or actions')
+    .argument('[value]', 'for actions: on, off or status')
+    .action(async (state: string, value: string | undefined) => {
       const home = agentHome();
       if (process.platform !== 'win32') fail('The Guardian is for Windows for now.');
+      if (state === 'actions') {
+        // Remote actions (restart, start, stop, status, diagnostics, repair) from the app, through
+        // the Guardian. Off until the PC's owner turns them on here.
+        if (value === 'on') {
+          setIntent(home, { guardianActions: 'on' });
+          const intent = readIntent(home);
+          console.log(
+            intent.guardian === 'on'
+              ? 'Remote actions on: the Pocket Agent app can restart, start, stop, check and repair this PC through the Guardian, and collect redacted diagnostics. Turn them off with: pocket-agent guardian actions off'
+              : 'Remote actions on, recorded. They work once the Guardian is on: pocket-agent guardian on',
+          );
+        } else if (value === 'off') {
+          setIntent(home, { guardianActions: 'off' });
+          console.log('Remote actions off: the Guardian refuses every action from the app.');
+        } else if (value === 'status' || value === undefined) {
+          const intent = readIntent(home);
+          console.log(
+            JSON.stringify(
+              {
+                actions: intent.guardianActions ?? 'off',
+                guardian: intent.guardian ?? 'off',
+                keyRegistered: guardianKeyRegistered(home),
+                recent: new ActionJournal(actionsJournalFile(home), Date.now, true).recent(10).map((r) => ({
+                  actionId: r.actionId,
+                  type: r.type ?? null,
+                  outcome: r.outcome?.outcome ?? (r.started ? 'running' : null),
+                  detail: r.outcome?.detail ?? null,
+                  at: new Date(r.last).toISOString(),
+                  reported: !!r.done,
+                })),
+              },
+              null,
+              2,
+            ),
+          );
+        } else fail('Use: pocket-agent guardian actions on | off | status');
+        return;
+      }
       if (state === 'on') {
         requireStableInstall('The Guardian');
         const whoami = await new Promise<string>((r) =>
@@ -1473,7 +1520,7 @@ export function buildCli(): Command {
             2,
           ),
         );
-      } else fail('Use: pocket-agent guardian on | off | status');
+      } else fail('Use: pocket-agent guardian on | off | status | actions on|off|status');
     });
 
   program

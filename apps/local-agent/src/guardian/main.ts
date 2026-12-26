@@ -45,24 +45,28 @@ import {
 import { readRecovery, runRollback, startRollback, versionRuns } from './rollback.js';
 
 export const GUARDIAN_VERSION = '1.0.0';
-const TICK_MS = Number(process.env['POCKET_AGENT_GUARDIAN_TICK_MS'] ?? 30_000);
 const MAX_LOG = 512 * 1024;
-/** Shorter waits for tests only (JSON with any of TIMING's fields); the defaults are the design's. */
-const timing = (() => {
-  try {
-    return {
-      ...TIMING,
-      ...(JSON.parse(process.env['POCKET_AGENT_GUARDIAN_TIMING'] ?? '{}') as Partial<typeof TIMING>),
-    };
-  } catch {
-    return TIMING;
-  }
-})();
-
 const arg = (n: string) => {
   const i = process.argv.indexOf(n);
   return i >= 0 ? process.argv[i + 1] : undefined;
 };
+/**
+ * Shorter waits, for tests only: <home>/guardian/test-timing.json (or the environment variable)
+ * with any of TIMING's fields and tickMs. Nothing in Pocket Agent writes it; the defaults are the
+ * design's.
+ */
+const override = ((): Partial<typeof TIMING> & { tickMs?: number } => {
+  try {
+    const file = path.join(path.resolve(arg('--home') ?? ''), 'guardian', 'test-timing.json');
+    const raw =
+      process.env['POCKET_AGENT_GUARDIAN_TIMING'] ?? (existsSync(file) ? readFileSync(file, 'utf8') : '{}');
+    return JSON.parse(raw) as Partial<typeof TIMING> & { tickMs?: number };
+  } catch {
+    return {};
+  }
+})();
+const timing = { ...TIMING, ...override };
+const TICK_MS = override.tickMs ?? 30_000;
 
 function appendCapped(file: string, line: string): void {
   try {

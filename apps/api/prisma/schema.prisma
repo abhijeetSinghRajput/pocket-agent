@@ -99,6 +99,7 @@ model User {
   workflowDrafts       WorkflowDraft[]
   workflowAsks         WorkflowAsk[]
   skillBlobs           SkillBlob[]
+  guardianActions      GuardianAction[]
 
   @@map("users")
 }
@@ -224,6 +225,9 @@ model Device {
   /// The newest heartbeat time accepted: every heartbeat must be newer (replays refused even if the
   /// nonce store was lost, and on every API instance at once: it is one conditional write).
   guardianLastTs           DateTime?
+  /// The same for the Guardian's action polls (G2), kept apart from heartbeats: the two are sent
+  /// concurrently (a poll is held open up to 25 s), so one order across both can't be relied on.
+  guardianPollLastTs       DateTime?
   /// The owner turned this PC's Guardian off from the app: its key can't be registered again (not
   /// by the PC on its own) until the owner allows it. The revoked key is kept to tell its Guardian.
   guardianRevokedAt        DateTime?
@@ -232,15 +236,16 @@ model Device {
   createdAt                DateTime     @default(now())
   updatedAt                DateTime     @updatedAt
 
-  user           User              @relation(fields: [userId], references: [id], onDelete: Cascade)
-  sessions       AgentSession[]
-  events         AgentEvent[]
-  approvals      Approval[]
-  commands       Command[]
-  icons          IntegrationIcon[]
-  workflows      Workflow[]
-  workflowDrafts WorkflowDraft[]
-  workflowAsks   WorkflowAsk[]
+  user            User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sessions        AgentSession[]
+  events          AgentEvent[]
+  approvals       Approval[]
+  commands        Command[]
+  icons           IntegrationIcon[]
+  workflows       Workflow[]
+  workflowDrafts  WorkflowDraft[]
+  workflowAsks    WorkflowAsk[]
+  guardianActions GuardianAction[]
 
   @@index([userId])
   @@map("devices")
@@ -580,6 +585,67 @@ model Attachment {
   @@index([userId, createdAt])
   @@index([removedAt, createdAt])
   @@map("attachments")
+}
+
+/// Guardian G2: an action the owner asked a PC's Guardian to run (a fixed list, no shell). Signed by
+/// the API's action key when delivered; the Guardian pins that key. Kept 30 days, diagnostics 7.
+model GuardianAction {
+  id             String    @id @default(uuid(7)) @map("_id")
+  deviceId       String
+  /// Who asked.
+  userId         String
+  /// A GuardianActionType ('status', 'diagnostics', 'restart', 'start', 'stop', 'repair-supervision')
+  /// or, since G3, a GuardianRepairType ('rollback', 'reinstall', 'update', 'reset-state-file', 'fix-api-url').
+  type           String
+  params         Json      @default("{}")
+  /// G3 repairs only: when the owner signed in again (the step-up) for this action; carried in the envelope.
+  stepUpAt       DateTime?
+  /// pending | delivered | done | failed | refused | expired
+  status         String    @default("pending")
+  /// Client-supplied; makes retries safe.
+  idempotencyKey String
+  issuedAt       DateTime  @default(now())
+  /// Not delivered after this: expired, never run late.
+  expiresAt      DateTime
+  deliveredAt    DateTime?
+  resultAt       DateTime?
+  /// The Guardian's readable outcome (no secrets).
+  detail         String?
+  /// The redacted diagnostics bundle (diagnostics actions only, at most 1 MB), and when it came.
+  diagnostics    String?
+  diagnosticsAt  DateTime?
+
+  device Device @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, idempotencyKey])
+  @@index([deviceId, status, expiresAt])
+  @@index([deviceId, issuedAt])
+  @@index([issuedAt])
+  @@index([diagnosticsAt])
+  @@map("guardian_actions")
+}
+
+/// One published PC agent release (Guardian G3): what GET /releases/manifest signs. Added through
+/// POST /admin/releases by the publish step; the API never asks npm itself. Entries are never changed.
+model ReleaseManifestEntry {
+  id          String   @id @default(uuid(7)) @map("_id")
+  /// "3.17.1" (unique).
+  version     String   @unique
+  /// npm's integrity for the tarball: "sha512-<base64>".
+  integrity   String
+  publishedAt DateTime
+  /// The oldest PC agent that can safely update to it in place.
+  minFrom     String?
+  /// Which admin added it (audited too).
+  addedBy     String
+  /// Pulled after publishing: the API refuses a reinstall or update to it; the manifest says so.
+  withdrawn   Boolean  @default(false)
+  withdrawnAt DateTime?
+  createdAt   DateTime @default(now())
+
+  @@index([publishedAt])
+  @@map("release_manifest_entries")
 }
 
 model AuditLog {

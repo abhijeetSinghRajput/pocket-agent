@@ -18,6 +18,8 @@ import { clientGateway } from './realtime/client-gateway.js';
 import { approvalRoutes } from './routes/approvals.js';
 import { attachmentRoutes } from './routes/attachments.js';
 import { guardianRoutes } from './routes/guardian.js';
+import { guardianActionRoutes } from './routes/guardian-actions.js';
+import { guardianRepairRoutes } from './routes/guardian-repairs.js';
 import { cloudinaryStorage, type AttachmentStorage } from './attachments/storage.js';
 import { authRoutes } from './routes/auth.js';
 import { adminRoutes } from './routes/admin.js';
@@ -130,6 +132,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     await app.register(subagentRoutes, services);
     await app.register(shellRoutes, services);
     await app.register(guardianRoutes, services);
+    await app.register(guardianActionRoutes, services);
+    await app.register(guardianRepairRoutes, services);
     await app.register(workflowRoutes, services);
     await app.register(workflowJobs, services);
     await app.register(agentGateway, services);

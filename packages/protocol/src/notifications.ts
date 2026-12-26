@@ -59,6 +59,15 @@ export const NOTIFICATION_CATEGORIES = {
     /** Each workflow decides what it tells; not switched in the settings screen. */
     alwaysOn: true,
   },
+  pc_guardian: {
+    priority: 'high',
+    defaultEnabled: true,
+    label: 'PC Guardian',
+    description:
+      'A remote action or repair was requested on one of your PCs from your account, or its Guardian was turned off.',
+    /** Security-relevant: always told, on every device of the account (Guardian G2/G3). */
+    alwaysOn: true,
+  },
 } as const;
 
 /** Whether a category is never pushed (only listed in the app). */

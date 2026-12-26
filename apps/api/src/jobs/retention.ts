@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { AppContext } from '../context.js';
 import { deleteAgentEvents } from '../db/cascade.js';
+import { pruneGuardianActions } from '../routes/guardian-actions.js';
 
 const EVERY_MS = 6 * 60 * 60 * 1000;
 /** Small enough for one transaction on a shared Atlas cluster. */
@@ -65,6 +66,10 @@ export async function retentionJob(app: FastifyInstance, ctx: AppContext): Promi
     await pruneNotifications(ctx)
       .then((n) => n && app.log.info({ deleted: n }, 'pruned old notifications'))
       .catch((err: unknown) => app.log.warn({ err }, 'notification retention failed'));
+    // Guardian actions: 30 days of history, 24 hours of diagnostics bundles (whatever the flag says now).
+    await pruneGuardianActions(ctx)
+      .then((n) => n && app.log.info({ pruned: n }, 'pruned old Guardian actions and diagnostics'))
+      .catch((err: unknown) => app.log.warn({ err }, 'Guardian action retention failed'));
   };
   const first = setTimeout(() => void run(), 60_000);
   const timer = setInterval(() => void run(), EVERY_MS);

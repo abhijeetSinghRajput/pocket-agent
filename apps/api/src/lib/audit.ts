@@ -8,6 +8,9 @@ export type AuditAction =
   | 'user.login_failed'
   | 'user.google_linked'
   | 'user.logout'
+  // Guardian G3: the owner signed in again (method only, never the password, token or step-up token).
+  | 'auth.step_up'
+  | 'auth.step_up_failed'
   | 'device.pairing_code_created'
   | 'device.paired'
   | 'device.revoked'
@@ -17,6 +20,15 @@ export type AuditAction =
   | 'guardian.key_removed'
   | 'guardian.revoked'
   | 'guardian.allowed'
+  // Guardian G2 remote actions: type, ids and outcome only (never a diagnostics bundle).
+  | 'guardian.action_requested'
+  | 'guardian.action_result'
+  | 'guardian.diagnostics_received'
+  // Guardian G3 repairs: type and params (a version or a state file name), never the step-up token.
+  | 'guardian.repair_requested'
+  // A PC agent release added to the signed manifest (version and integrity).
+  | 'release.added'
+  | 'release.withdrawn'
   | 'command.created'
   | 'approval.decided'
   | 'approval.applied'
@@ -56,7 +68,8 @@ export interface AuditEntry {
   actorType: 'user' | 'device' | 'system';
   actorId?: string | null;
   action: AuditAction;
-  targetType: 'user' | 'device' | 'pairing_code' | 'command' | 'approval' | 'workflow' | 'workflow_draft';
+  targetType:
+    'user' | 'device' | 'pairing_code' | 'command' | 'approval' | 'workflow' | 'workflow_draft' | 'release';
   targetId?: string | null;
   metadata?: Prisma.InputJsonValue;
   ip?: string | null;

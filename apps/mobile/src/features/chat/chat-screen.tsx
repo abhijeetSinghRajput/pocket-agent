@@ -7,6 +7,7 @@ import {
   pendingQuestion,
   quickReplies,
   tokensText,
+  neverRan,
   type ChatItem,
 } from '@pocket-agent/core';
 import {
@@ -15,6 +16,7 @@ import {
   type AgentSessionDto,
   type AgentStatus,
   type AttachmentRef,
+  type CommandDto,
   type NotificationPage,
 } from '@pocket-agent/protocol';
 import { useQueryClient } from '@tanstack/react-query';
@@ -413,7 +415,7 @@ export function ChatScreen({ id, focus }: { id: string; focus?: string }) {
     [resend],
   );
   // A message the PC refused before it ran: the same words and files go once more, as a new message.
-  const sendAgain = useCallback(
+  const sendAgainMessage = useCallback(
     (item: Extract<ChatItem, { kind: 'user' }>) => {
       const key = newId();
       const files = item.attachments ?? [];
@@ -430,6 +432,11 @@ export function ChatScreen({ id, focus }: { id: string; focus?: string }) {
       });
     },
     [id, submit],
+  );
+  const pcVersion = pc?.agentVersion;
+  const sendAgain = useMemo(
+    () => ({ offer: (c: CommandDto) => neverRan(c, pcVersion), send: sendAgainMessage }),
+    [pcVersion, sendAgainMessage],
   );
   const items = useMemo(() => {
     // Messages you sent are listed separately; while older events aren't loaded yet, show only

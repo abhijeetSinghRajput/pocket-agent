@@ -120,9 +120,21 @@ describe('reconcileChatCommands', () => {
       expect(neverRan({ status: 'Failed', error })).toBe(true);
     expect(neverRan({ status: 'Expired', error: null })).toBe(true);
     // These may have run: running them again could do the work twice.
-    for (const error of ['interrupted_by_restart', 'outcome_unknown_after_restart', 'agent_error', null])
-      expect(neverRan({ status: 'Failed', error })).toBe(false);
+    for (const error of [
+      'interrupted_by_restart',
+      'outcome_unknown_after_restart',
+      'session_ended_during_turn',
+      'agent_error',
+      null,
+    ])
+      expect(neverRan({ status: 'Failed', error }, '3.16.2')).toBe(false);
     expect(neverRan({ status: 'Completed', error: null })).toBe(false);
+    // The chat ended: PCs before 3.16.2 said so for the running message too, so only a 3.16.2 PC's plain code is safe.
+    for (const error of ['session_ended', 'session_stopped', 'session_completed', 'session_error']) {
+      expect(neverRan({ status: 'Failed', error })).toBe(false);
+      expect(neverRan({ status: 'Failed', error }, '3.16.1')).toBe(false);
+      expect(neverRan({ status: 'Failed', error }, '3.16.2')).toBe(true);
+    }
   });
 
   it('matches an echo the PC cut short', () => {

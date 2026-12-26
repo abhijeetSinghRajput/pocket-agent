@@ -1,4 +1,4 @@
-import type { CommandDto, CommandStatus, TurnMode } from '@pocket-agent/protocol';
+import { versionBelow, type CommandDto, type CommandStatus, type TurnMode } from '@pocket-agent/protocol';
 import { agentName } from './providers.js';
 
 export const STATUS_LABEL: Record<CommandStatus, string> = {
@@ -49,6 +49,15 @@ const ERRORS: Record<string, string> = {
   session_stopped: 'The session was stopped before this ran.',
   session_completed: 'The session ended before this ran.',
   session_error: 'The session failed before this ran.',
+  // PC agents from 3.16.2: the message that was running when the chat ended (older PCs send the plain code for it too).
+  session_ended_during_turn: 'The chat ended while this was running; it may have done part of it.',
+  session_stopped_during_turn: 'The chat was stopped while this was running; it may have done part of it.',
+  session_completed_during_turn: 'The chat ended while this was running; it may have done part of it.',
+  session_error_during_turn: 'The chat failed while this was running; it may have done part of it.',
+  ended_during_turn: 'The chat ended while this was running; it may have done part of it.',
+  stopped_during_turn: 'The chat was stopped while this was running; it may have done part of it.',
+  completed_during_turn: 'The chat ended while this was running; it may have done part of it.',
+  error_during_turn: 'The chat failed while this was running; it may have done part of it.',
   expired: 'Not delivered in time, so it was never run.',
   provider_signed_out: 'This agent isn’t signed in on your PC. Sign in to it there, then send again.',
   // What Copilot says itself (PC agents before 2.19.0 passed it on as it was).
@@ -75,17 +84,37 @@ const NEVER_RAN = new Set([
   'model_not_available',
   'attachment_download_failed',
   'attachments_not_supported',
-  'session_ended',
-  'session_stopped',
-  'session_completed',
-  'session_error',
   'expired',
   'provider_signed_out',
 ]);
 
-/** True when the PC never ran the message: expired, or refused before it started (NEVER_RAN). */
-export const neverRan = (c: Pick<CommandDto, 'status' | 'error'>): boolean =>
-  c.status === 'Expired' || (c.status === 'Failed' && !!c.error && NEVER_RAN.has(c.error));
+/**
+ * The chat ended before the message ran. PC agents before 3.16.2 sent the same code for the message that was running
+ * at that moment (it may have done part of its work): from 3.16.2 that one gets `session_<reason>_during_turn`, and
+ * only then does the plain code mean "never ran".
+ */
+const NEVER_RAN_ON_SESSION_END = new Set([
+  'session_ended',
+  'session_stopped',
+  'session_completed',
+  'session_error',
+]);
+export const SESSION_END_CODES_AGENT_VERSION = '3.16.2';
+
+/**
+ * True when the PC never ran the message: expired, or refused before it started (NEVER_RAN). `agentVersion` is the
+ * PC's (unknown: the chat-ended codes count as "may have run", the safe side).
+ */
+export const neverRan = (c: Pick<CommandDto, 'status' | 'error'>, agentVersion?: string | null): boolean => {
+  if (c.status === 'Expired') return true;
+  if (c.status !== 'Failed' || !c.error) return false;
+  if (NEVER_RAN.has(c.error)) return true;
+  return (
+    NEVER_RAN_ON_SESSION_END.has(c.error) &&
+    !!agentVersion &&
+    !versionBelow(agentVersion, SESSION_END_CODES_AGENT_VERSION)
+  );
+};
 
 /** Commands shown as a small line in the chat rather than as a message. */
 export const isControl = (c: Pick<CommandDto, 'commandType'>) =>

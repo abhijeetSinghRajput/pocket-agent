@@ -830,7 +830,14 @@ export class GuardianActions {
         const res = await this.post(
           id,
           GUARDIAN_DIAGNOSTICS_PATH(actionId),
-          { deviceId: id.deviceId, actionId, ts: signingTime(), nonce: newNonce(), bundle },
+          // As text: what the API stores and the app shows (the bundle is ≤ 1 MB as JSON).
+          {
+            deviceId: id.deviceId,
+            actionId,
+            ts: signingTime(),
+            nonce: newNonce(),
+            bundle: JSON.stringify(bundle, null, 1),
+          },
           60_000,
         );
         if (res.ok) {

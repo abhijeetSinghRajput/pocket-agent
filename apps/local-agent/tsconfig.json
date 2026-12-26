@@ -3,5 +3,5 @@
   "compilerOptions": { "rootDir": ".", "outDir": "dist" },
   "include": ["src", "test", "vitest.config.ts"],
   // Runs the API from its own sources (tsx), checked by the API's own build.
-  "exclude": ["test/e2e/delivery-e2e.ts", "test/e2e/guardian-api-e2e.ts"]
+  "exclude": ["test/e2e/delivery-e2e.ts", "test/e2e/guardian-api-e2e.ts", "test/e2e/guardian-actions-e2e.ts"]
 }

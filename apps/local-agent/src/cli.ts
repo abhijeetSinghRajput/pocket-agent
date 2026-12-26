@@ -532,7 +532,7 @@ async function disconnectThisPc(reason: 'disconnect' | 'uninstall' = 'disconnect
     }
   };
   setDesiredStopped(home, reason);
-  setIntent(home, { supervision: 'off', guardian: 'off' });
+  setIntent(home, { supervision: 'off', guardian: 'off', guardianActions: 'off' });
   if (supervisionKind()) {
     // First, so nothing starts the agent again while it is being stopped.
     await step('Start at sign-in', async () => {

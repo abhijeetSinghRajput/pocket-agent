@@ -528,7 +528,11 @@ export class CodexSessions implements ManagedRuntime {
       if (item.permissionMode) t.mode = item.permissionMode;
       // session.start was already reported Executing; plain instructions are reported now.
       if (item.commandId && item.expiresAt !== undefined) this.ack(item.commandId, 'Executing');
-      this.registry.event(t.id, 'agent.output', { role: 'user', text: truncateMessage(item.text) });
+      this.registry.event(t.id, 'agent.output', {
+        role: 'user',
+        text: truncateMessage(item.text),
+        ...(item.commandId ? { commandId: item.commandId } : {}),
+      });
       this.registry.setStatus(t.id, 'Running', truncate(item.text.trim().split(/\r?\n/)[0] ?? '', 200));
       try {
         const client = await this.ensureClient();

@@ -679,7 +679,11 @@ export class ManagedSessions {
       m.interrupted = false;
       // session.start was already reported Executing; plain instructions are reported now.
       if (item.commandId && item.expiresAt !== undefined) this.ack(item.commandId, 'Executing');
-      this.registry.event(id, 'agent.output', { role: 'user', text: truncateMessage(item.text) });
+      this.registry.event(id, 'agent.output', {
+        role: 'user',
+        text: truncateMessage(item.text),
+        ...(item.commandId ? { commandId: item.commandId } : {}),
+      });
       this.registry.setStatus(id, 'Running', truncate(item.text.trim().split(/\r?\n/)[0] ?? '', 200));
       if (item.permissionMode) {
         await m.query?.setPermissionMode(item.permissionMode).catch((err: Error) => {

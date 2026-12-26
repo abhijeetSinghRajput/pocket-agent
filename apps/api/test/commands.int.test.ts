@@ -304,6 +304,29 @@ describe('command state machine on the server', () => {
     s.agent.ws.close();
   });
 
+  it('keeps the command a user message came from (PC agents from 3.16.2), so apps tie it by id', async () => {
+    const s = await setup();
+    const { command } = (await instruct(s, 'same text')).json() as { command: { id: string } };
+    await s.agent.send(
+      createEvent(
+        'agent.output',
+        { role: 'user', text: 'same text', commandId: command.id },
+        { sessionId: s.session.externalSessionId },
+      ),
+    );
+    await waitFor(
+      async () =>
+        (await t.ctx.prisma.agentEvent.count({
+          where: { sessionId: s.session.id, eventType: 'agent.output' },
+        })) > 0,
+    );
+    const stored = await t.ctx.prisma.agentEvent.findFirstOrThrow({
+      where: { sessionId: s.session.id, eventType: 'agent.output' },
+    });
+    expect((stored.payload as { commandId?: string }).commandId).toBe(command.id);
+    s.agent.ws.close();
+  });
+
   it('re-sends commands that were still pending when the PC reconnects', async () => {
     const s = await setup();
     const { command } = (await instruct(s, 'deliver me')).json() as { command: { id: string } };

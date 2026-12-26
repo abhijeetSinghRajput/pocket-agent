@@ -207,7 +207,12 @@ try {
     const s = await act('stop');
     check(s.view.status === 'done', JSON.stringify(s.view));
     await waitFor('agent stopped', async () => !(await pidOf('agent')), 90_000);
-    check(desired().state === 'stopped' && desired().reason === 'user_stop', JSON.stringify(desired()));
+    check(
+      desired().state === 'stopped' &&
+        desired().reason === 'user_stop' &&
+        (desired() as { keepChats?: boolean }).keepChats === true,
+      JSON.stringify(desired()),
+    );
     await sleep(30_000);
     check(!(await pidOf('agent')), 'something started it again');
     const g = await act('start');
@@ -271,6 +276,48 @@ try {
     );
     return `${Math.round(bundle.length / 1024)} KB, no device secret, token or user name`;
   });
+
+  await scenario(
+    'Stop All: refused without the explicit confirmation; with it, the runtime and its chats stop',
+    async () => {
+      await sleep(61_000); // one restart or stop a minute
+      const no = await appPost(`/devices/${paired.deviceId}/guardian/actions`, {
+        type: 'stop-all',
+        idempotencyKey: randomUUID(),
+      });
+      check(
+        no.statusCode === 400 && no.json().error === 'confirmation_required',
+        `without confirmation: ${no.statusCode} ${no.body}`,
+      );
+      const r = await appPost(`/devices/${paired.deviceId}/guardian/actions`, {
+        type: 'stop-all',
+        idempotencyKey: randomUUID(),
+        confirmStopAll: true,
+      });
+      check(r.statusCode === 201, `with confirmation: ${r.statusCode} ${r.body}`);
+      const id = (r.json() as { action: ActionView }).action.id;
+      await waitFor(
+        'stop-all result',
+        async () => {
+          const list = (await appGet(`/devices/${paired.deviceId}/guardian/actions`)).json() as {
+            actions: ActionView[];
+          };
+          return ['done', 'failed', 'refused'].includes(list.actions.find((a) => a.id === id)?.status ?? '');
+        },
+        120_000,
+      );
+      await waitFor('agent stopped', async () => !(await pidOf('agent')), 90_000);
+      check(
+        desired().state === 'stopped' && (desired() as { keepChats?: boolean }).keepChats === undefined,
+        JSON.stringify(desired()),
+      );
+      await sleep(61_000);
+      const g = await act('start');
+      check(g.view.status === 'done', JSON.stringify(g.view));
+      await waitFor('online', deviceOnline, 120_000);
+      return 'refused without confirmation (400 confirmation_required); with it: stopped, chats not kept; started again';
+    },
+  );
 
   await scenario('Remote actions turned off on the PC again: refused', async () => {
     check((await cli(['guardian', 'actions', 'off'])).code === 0, 'actions off failed');

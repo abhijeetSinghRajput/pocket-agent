@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { PROTOCOL_VERSION } from '@pocket-agent/protocol';
+import { deviceAuthHeader, PROTOCOL_VERSION } from '@pocket-agent/protocol';
 import { Command } from 'commander';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { readFile, rename, rm, stat } from 'node:fs/promises';
@@ -40,6 +40,7 @@ import {
 import { execFile, spawn, type SpawnOptions } from 'node:child_process';
 import { guardianStatus, installGuardian, removeGuardian, uninstallGuardian } from './guardian/install.js';
 import { guardianHealthFile } from './guardian/paths.js';
+import { ensureGuardianKey, registerGuardianKey, unregisterGuardianKey } from './guardian/identity.js';
 import { readIntent, setIntent } from './intent.js';
 import {
   currentPlatform,
@@ -1381,10 +1382,40 @@ export function buildCli(): Command {
           nodePath: process.execPath,
           userId: whoami,
           version,
+          ...((await loadConfig(home))?.apiUrl ? { apiUrl: (await loadConfig(home))!.apiUrl } : {}),
         });
-        console.log(`Guardian on (task "${cfg.guardianTask}"). It keeps Pocket Agent recoverable even when the agent itself can't run.`);
+        // Its own identity for reporting health (read-only): registered with this PC's credentials.
+        let reporting = 'health reporting starts when the PC agent next connects';
+        try {
+          await ensureGuardianKey(home);
+          const conf = await loadConfig(home);
+          const secret = await createSecretStore(home).load();
+          if (conf?.deviceId && conf.apiUrl && secret) {
+            const r = await registerGuardianKey({
+              home,
+              apiUrl: conf.apiUrl,
+              authorization: deviceAuthHeader(conf.deviceId, secret),
+              guardianVersion: cfg.version,
+            });
+            if (r.ok) reporting = 'it reports its health to your account (read-only)';
+          }
+        } catch {
+          /* the runtime registers it later */
+        }
+        console.log(
+          `Guardian on (task "${cfg.guardianTask}"). It keeps Pocket Agent recoverable even when the agent itself can't run; ${reporting}.`,
+        );
       } else if (state === 'off') {
         await removeGuardian(home, defaultAgentHome());
+        const conf = await loadConfig(home).catch(() => null);
+        const secret = await createSecretStore(home)
+          .load()
+          .catch(() => null);
+        if (conf?.deviceId && conf.apiUrl && secret)
+          await unregisterGuardianKey({
+            apiUrl: conf.apiUrl,
+            authorization: deviceAuthHeader(conf.deviceId, secret),
+          });
         console.log('Guardian off. Nothing will turn it back on until you run: pocket-agent guardian on');
       } else if (state === 'status') {
         const st = await guardianStatus(home, defaultAgentHome());
@@ -1399,7 +1430,10 @@ export function buildCli(): Command {
             {
               intent: st.intent ?? 'off',
               task: st.task,
-              running: st.process.state === 'held' ? { pid: st.process.info.pid, version: st.process.info.version } : false,
+              running:
+                st.process.state === 'held'
+                  ? { pid: st.process.info.pid, version: st.process.info.version }
+                  : false,
               health,
             },
             null,

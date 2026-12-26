@@ -16,6 +16,8 @@ export interface GuardianInstallContext {
   nodePath: string;
   userId: string;
   version: string;
+  /** Where the Guardian reports health (the API this PC is paired with). */
+  apiUrl?: string;
   run?: Run;
   systemRoot?: string;
 }
@@ -71,6 +73,7 @@ export async function installGuardian(ctx: GuardianInstallContext): Promise<Guar
     supervisorTask: supTask,
     guardianTask: gTask,
     guardianAction: gAction,
+    ...(ctx.apiUrl ? { endpoints: [ctx.apiUrl] } : {}),
     supervisorAction: windowsSupervisorAction(
       ctx.nodePath,
       supervisorScript(ctx.home),

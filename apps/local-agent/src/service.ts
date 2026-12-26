@@ -12,6 +12,9 @@ import {
 import path from 'node:path';
 import { ApprovalBroker, type RemoteDecision } from './approvals.js';
 import { Handover } from './sessions/handover.js';
+import { readGuardianConfig } from './guardian/config.js';
+import { guardianKeyRegistered, guardianPublicKeyFile, registerGuardianKey } from './guardian/identity.js';
+import { readIntent } from './intent.js';
 import { CommandRouter, type FullAck } from './command-router.js';
 import { runInstaller, type InstallResult } from './installers.js';
 import { isHelperSession } from './providers/claude-code/helper-sessions.js';
@@ -94,11 +97,11 @@ import { CodexSessions } from './providers/codex/sessions.js';
 import { readUsage } from './providers/claude-code/usage.js';
 import { readClaudeAccount } from './providers/claude-code/account.js';
 import os from 'node:os';
-import { watch as watch_, type FSWatcher } from 'node:fs';
+import { existsSync, watch as watch_, type FSWatcher } from 'node:fs';
 import { SessionRegistry, type SessionEventOut } from './sessions/registry.js';
 import { claudeBackgroundFile, claudeBackgroundTask, findClaudeTaskFile, Shells } from './shells.js';
 import { TerminalLauncher } from './terminal-launcher.js';
-import { WORKFLOWS_FEATURE } from '@pocket-agent/protocol';
+import { deviceAuthHeader, WORKFLOWS_FEATURE } from '@pocket-agent/protocol';
 import { allowedFolder } from './folder-access.js';
 import type { WorkflowsFeature } from './scheduler/feature.js';
 import { createWorkflows, UNVERIFIED_AGENTS } from './scheduler/wiring.js';
@@ -1257,6 +1260,30 @@ export class AgentService {
     );
   }
 
+  private async registerGuardianIfPending(): Promise<void> {
+    const home = this.opts.home;
+    if (
+      readIntent(home).guardian !== 'on' ||
+      !existsSync(guardianPublicKeyFile(home)) ||
+      guardianKeyRegistered(home)
+    )
+      return;
+    try {
+      const r = await registerGuardianKey({
+        home,
+        apiUrl: this.opts.apiUrl,
+        authorization: deviceAuthHeader(this.opts.deviceId, this.opts.secret),
+        guardianVersion: readGuardianConfig(home)?.version ?? 'unknown',
+      });
+      this.opts.log(
+        r.ok ? 'info' : 'warn',
+        r.ok ? 'Guardian key registered' : `Guardian key not registered (${r.status})`,
+      );
+    } catch (e) {
+      this.opts.log('warn', `Guardian key not registered: ${(e as Error).message}`);
+    }
+  }
+
   async start(): Promise<void> {
     const settings = this.opts.claudeDir
       ? path.join(this.opts.claudeDir, 'settings.json')
@@ -1322,6 +1349,9 @@ export class AgentService {
     if (this.opts.sessionHosts) this.reconcileDecisions();
     if (this.opts.sessionHosts) void this.sweepHosts(new Set(keptClaude.chats.map(claudeHostName)));
     this.link.start();
+    // The Guardian's key, if `guardian on` could not register it then (offline): this runtime holds
+    // the device credentials the API wants for that. Best effort; the Guardian works without it.
+    void this.registerGuardianIfPending();
     if (this.opts.loadModels !== false) {
       void this.loadModels().then(() => this.loadUsage());
       this.usageTimer = setInterval(() => void this.loadUsage(), 5 * 60_000);

@@ -1,7 +1,7 @@
 // The Guardian process: `node guardian.js --home <dir>`, started and kept alive by its own Task
 // Scheduler task, from its own copy of its code (see paths.ts). Node built-ins only. It works with
 // no network: its recovery is local; health reporting is read-only (G1). See brain.ts for the rules.
-import { createHash } from 'node:crypto';
+import { createHash, type KeyObject } from 'node:crypto';
 import {
   appendFileSync,
   copyFileSync,
@@ -43,6 +43,14 @@ import {
   packagePaths,
 } from './paths.js';
 import { readRecovery, runRollback, startRollback, versionRuns } from './rollback.js';
+import {
+  GUARDIAN_HEARTBEAT_MS,
+  guardianKeyRegistered,
+  loadGuardianKey,
+  sendHeartbeat,
+  signHeartbeat,
+} from './identity.js';
+import type { GuardianHealth } from '@pocket-agent/protocol';
 
 export const GUARDIAN_VERSION = '1.0.0';
 const MAX_LOG = 512 * 1024;
@@ -236,7 +244,7 @@ async function main(): Promise<void> {
     } catch {
       /* none */
     }
-    writeJson(guardianHealthFile(home), {
+    const h: GuardianHealth = {
       schema: 1,
       at: new Date(s.now).toISOString(),
       guardian: { version: GUARDIAN_VERSION, pid: process.pid },
@@ -249,7 +257,54 @@ async function main(): Promise<void> {
       lastKnownGood: mem.lkg ? { version: mem.lkg.version, at: new Date(mem.lkg.at).toISOString() } : null,
       sessionHosts: hosts,
       diskFreeMb,
-    });
+    };
+    writeJson(guardianHealthFile(home), h);
+    return h;
+  };
+
+  // ── Read-only health to the API (G1b), with the Guardian's own key. Never awaited by recovery:
+  // no network, a slow API or a refusal changes nothing in what the Guardian does locally.
+  let key: KeyObject | null | undefined;
+  let beating = false;
+  let nextBeat = 0;
+  let lastCondition = '';
+  let lastOutcome = '';
+  const beat = async (h: GuardianHealth) => {
+    if (beating || (Date.now() < nextBeat && h.condition === lastCondition)) return;
+    beating = true;
+    try {
+      if (!guardianKeyRegistered(home)) {
+        nextBeat = Date.now() + GUARDIAN_HEARTBEAT_MS;
+        return;
+      }
+      key ??= await loadGuardianKey(home);
+      let conf: { deviceId?: string; apiUrl?: string } = {};
+      try {
+        conf = JSON.parse(readFileSync(path.join(home, 'config.json'), 'utf8')) as typeof conf;
+      } catch {
+        /* unpaired */
+      }
+      const url = cfg.endpoints?.[0] ?? conf.apiUrl;
+      if (!key || !conf.deviceId || !url) {
+        nextBeat = Date.now() + 10 * GUARDIAN_HEARTBEAT_MS;
+        return;
+      }
+      const r = await sendHeartbeat(url, signHeartbeat(key, conf.deviceId, h));
+      lastCondition = h.condition;
+      // Sent or offline: the normal pace. Revoked: rarely (the runtime ends things). Unknown key:
+      // reload it later (it may have been made again and registered).
+      nextBeat =
+        Date.now() +
+        (r === 'revoked' ? 60 : r === 'sent' || r === 'offline' ? 1 : 10) * GUARDIAN_HEARTBEAT_MS;
+      if (r === 'not-registered') key = undefined;
+      if (r !== lastOutcome) log(r === 'sent' ? 'info' : 'warn', `health report: ${r}`);
+      lastOutcome = r;
+    } catch (e) {
+      nextBeat = Date.now() + GUARDIAN_HEARTBEAT_MS;
+      log('warn', `health report failed: ${(e as Error).message}`);
+    } finally {
+      beating = false;
+    }
   };
 
   const act = async (a: Action, s: Snapshot): Promise<'exit' | void> => {
@@ -391,7 +446,7 @@ async function main(): Promise<void> {
       const line = `${d.condition}${d.note ? ` (${d.note})` : ''}`;
       if (line !== last) log('info', `state: ${line}`);
       last = line;
-      health(s, d.condition, d.note);
+      void beat(health(s, d.condition, d.note));
       remember();
     } catch (e) {
       log('error', `guardian tick: ${(e as Error).message}`);

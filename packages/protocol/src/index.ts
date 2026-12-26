@@ -20,3 +20,4 @@ export * from './managed-oauth.js';
 export * from './connector-directory.js';
 export * from './connector-requests.js';
 export * from './workflows.js';
+export * from './guardian.js';

@@ -214,6 +214,13 @@ model Device {
   workflowSyncLock         Int          @default(0)
   workflowsSyncedAt        DateTime?
   lastHeartbeatAt          DateTime?
+  /// The PC's Guardian (G1b, read-only): its Ed25519 public key (DER SPKI, base64), registered by
+  /// the PC with its device credentials; its last signed heartbeat and the health it reported.
+  guardianPublicKey        String?
+  guardianKeyAt            DateTime?
+  guardianSeenAt           DateTime?
+  guardianVersion          String?
+  guardianHealth           Json?
   revokedAt                DateTime?
   createdAt                DateTime     @default(now())
   updatedAt                DateTime     @updatedAt

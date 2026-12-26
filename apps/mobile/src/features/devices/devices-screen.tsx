@@ -7,6 +7,7 @@ import { View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { AddDeviceSheet } from '@/features/devices/add-device-sheet';
 import { AwayMode } from '@/features/devices/away-mode';
+import { GuardianRow } from '@/features/devices/guardian';
 import { DeviceStatusBadge, PLATFORM } from '@/features/devices/device-status';
 import { apiRequest } from '@/lib/api';
 import { useDevices } from '@/lib/data';
@@ -94,6 +95,7 @@ function DeviceRow({
                 <AwayMode key={String(device.awayMode)} device={device} />
               </View>
             </GroupTile>
+            <GuardianRow device={device} />
             <GroupTile first={false} last={false}>
               <Press
                 accessibilityRole="button"

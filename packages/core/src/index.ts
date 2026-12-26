@@ -5,6 +5,7 @@ export * from './activity-groups.js';
 export * from './connector-identity.js';
 export * from './activity-highlights.js';
 export * from './commands.js';
+export * from './guardian.js';
 export * from './format.js';
 export * from './workers.js';
 export * from './defaults.js';

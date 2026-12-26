@@ -1,3 +1,4 @@
+import { createPrivateKey } from 'node:crypto';
 import { z } from 'zod';
 
 const LogLevel = z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']);
@@ -125,6 +126,26 @@ export const EnvSchema = z.object({
     .enum(['true', 'false'])
     .default('true')
     .transform((v) => v === 'true'),
+  /**
+   * Guardian G2 remote actions (restart, stop, diagnostics... from the app, through the PC's
+   * Guardian). Off by default: every G2 route answers 404.
+   */
+  GUARDIAN_ACTIONS_ENABLED: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
+  /**
+   * The API's action key: an Ed25519 private key (PKCS8 DER, base64) that signs every action; the
+   * Guardian pins its public key. A secret. Required when GUARDIAN_ACTIONS_ENABLED is true.
+   */
+  GUARDIAN_ACTION_SIGNING_KEY: z.string().min(1).optional(),
+  /** The id of that key, sent in each envelope (rotation). Required with the key. */
+  GUARDIAN_ACTION_KEY_ID: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{4,64}$/)
+    .optional(),
+  /** How long a Guardian's poll is held open when nothing is waiting (at most the protocol's 25 s). */
+  GUARDIAN_POLL_HOLD_MS: z.coerce.number().int().min(100).max(25_000).default(25_000),
   /** Parent domain for the session cookie in production (e.g. ".pocket-agent.app"); unset = host-only. */
   COOKIE_DOMAIN: z.string().optional(),
 });
@@ -156,6 +177,13 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     ...result.data,
     COOKIE_SECURE: result.data.COOKIE_SECURE ?? result.data.NODE_ENV === 'production',
   };
+  if (env.GUARDIAN_ACTIONS_ENABLED) {
+    // Checked here, so a misconfigured API refuses to start instead of failing its first action.
+    const problem = guardianSigningKeyProblem(env.GUARDIAN_ACTION_SIGNING_KEY);
+    if (problem) throw new EnvError([`GUARDIAN_ACTION_SIGNING_KEY: ${problem}`]);
+    if (!env.GUARDIAN_ACTION_KEY_ID)
+      throw new EnvError(['GUARDIAN_ACTION_KEY_ID: required when GUARDIAN_ACTIONS_ENABLED is true']);
+  }
   if (env.NODE_ENV === 'production') {
     const insecure = env.WEB_ORIGINS.filter((o) => !o.startsWith('https://'));
     if (insecure.length) throw new EnvError([`WEB_ORIGINS: production origins must use https`]);
@@ -164,4 +192,15 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
       throw new EnvError(['RATE_LIMIT_SCALE: cannot loosen limits in production']);
   }
   return env;
+}
+
+/** Why the action signing key can't be used (never its value), or null when it is an Ed25519 private key. */
+function guardianSigningKeyProblem(b64: string | undefined): string | null {
+  if (!b64) return 'required when GUARDIAN_ACTIONS_ENABLED is true';
+  try {
+    const key = createPrivateKey({ key: Buffer.from(b64, 'base64'), format: 'der', type: 'pkcs8' });
+    return key.asymmetricKeyType === 'ed25519' ? null : 'must be an Ed25519 key';
+  } catch {
+    return 'not a PKCS8 DER private key (base64)';
+  }
 }

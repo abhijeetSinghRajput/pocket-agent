@@ -12,6 +12,8 @@ export const CHANNELS = {
   authSessionEnded: 'auth-session-ended',
   /** payload: JSON { deviceId, frame } — send a command.execute frame to that device's connection. */
   agentCommands: 'agent-commands',
+  /** payload: deviceId — a Guardian action is waiting for that device (wakes its held poll). */
+  guardianActions: 'guardian-actions',
 } as const;
 type Channel = (typeof CHANNELS)[keyof typeof CHANNELS];
 

@@ -17,6 +17,10 @@ export type AuditAction =
   | 'guardian.key_removed'
   | 'guardian.revoked'
   | 'guardian.allowed'
+  // Guardian G2 remote actions: type, ids and outcome only (never a diagnostics bundle).
+  | 'guardian.action_requested'
+  | 'guardian.action_result'
+  | 'guardian.diagnostics_received'
   | 'command.created'
   | 'approval.decided'
   | 'approval.applied'

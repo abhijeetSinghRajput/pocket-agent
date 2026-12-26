@@ -1,5 +1,4 @@
 import {
-  GUARDIAN_CLOCK_SKEW_MS,
   GUARDIAN_HEARTBEAT_MS,
   GUARDIAN_HEARTBEAT_PATH,
   GUARDIAN_KEY_PATH,
@@ -10,13 +9,13 @@ import {
   GuardianKeyRequest,
   type GuardianView,
 } from '@pocket-agent/protocol';
-import { createPublicKey, verify, type KeyObject } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { authenticateDevice } from '../auth/device-auth.js';
 import { requireTrustedOrigin, requireUser } from '../auth/session.js';
-import { limit, redisKey, type AppContext } from '../context.js';
+import { limit, type AppContext } from '../context.js';
 import type { Device } from '../generated/prisma/client.js';
+import { ed25519PublicKey, verifyGuardianSigned } from '../guardian/signed.js';
 import { audit } from '../lib/audit.js';
 
 /**
@@ -29,15 +28,6 @@ export async function guardianRoutes(app: FastifyInstance, ctx: AppContext): Pro
   const user = requireUser(ctx);
   const trusted = requireTrustedOrigin(ctx);
 
-  const ed25519 = (b64: string | null | undefined): KeyObject | null => {
-    if (!b64) return null;
-    try {
-      const k = createPublicKey({ key: Buffer.from(b64, 'base64'), format: 'der', type: 'spki' });
-      return k.asymmetricKeyType === 'ed25519' ? k : null;
-    } catch {
-      return null;
-    }
-  };
   const deviceAuthFailed = (reason: string) => ({
     error: reason === 'revoked' ? 'device_revoked' : 'unauthorized',
   });
@@ -46,7 +36,7 @@ export async function guardianRoutes(app: FastifyInstance, ctx: AppContext): Pro
     const auth = await authenticateDevice(ctx, req.headers.authorization);
     if (!auth.ok) return reply.code(401).send(deviceAuthFailed(auth.reason));
     const body = GuardianKeyRequest.safeParse(req.body);
-    if (!body.success || !ed25519(body.data.publicKey))
+    if (!body.success || !ed25519PublicKey(body.data.publicKey))
       return reply.code(400).send({ error: 'invalid_request', message: 'Not an Ed25519 public key.' });
     // Turned off by the owner in the app: the PC can't turn it back on by itself.
     if (auth.device.guardianRevokedAt)
@@ -95,62 +85,16 @@ export async function guardianRoutes(app: FastifyInstance, ctx: AppContext): Pro
   });
 
   app.post(GUARDIAN_HEARTBEAT_PATH, { config: limit(ctx, 20), bodyLimit: 32_768 }, async (req, reply) => {
-    const unauthorized = () => reply.code(401).send({ error: 'unauthorized' });
-    const body = GuardianHeartbeatRequest.safeParse(req.body);
-    if (!body.success) return reply.code(400).send({ error: 'invalid_request' });
-    let raw: unknown;
-    try {
-      raw = JSON.parse(body.data.payload);
-    } catch {
-      return reply.code(400).send({ error: 'invalid_request' });
-    }
-    const hb = GuardianHeartbeatPayload.safeParse(raw);
-    if (!hb.success) return reply.code(400).send({ error: 'invalid_request' });
-    const device = await ctx.prisma.device.findUnique({ where: { id: hb.data.deviceId } });
-    if (!device) return unauthorized();
-    /** The signature over the exact payload text, with the given key. */
-    const signedBy = (b64: string | null | undefined) => {
-      const key = ed25519(b64);
-      return (
-        !!key &&
-        verify(null, Buffer.from(body.data.payload, 'utf8'), key, Buffer.from(body.data.signature, 'base64'))
-      );
-    };
-    // Told only to the real Guardian (its own signature): its owner turned it off in the app.
-    if (!device.guardianPublicKey && device.guardianRevokedAt && signedBy(device.guardianRevokedKey))
-      return reply.code(401).send({ error: 'guardian_revoked' });
-    if (!signedBy(device.guardianPublicKey)) return unauthorized();
-    // The PC was removed from the account (only its own signed Guardian learns it).
-    if (device.revokedAt) return reply.code(401).send({ error: 'device_revoked' });
-    const now = ctx.now().getTime();
-    if (Math.abs(Date.parse(hb.data.ts) - now) > GUARDIAN_CLOCK_SKEW_MS)
-      return reply.code(400).send({ error: 'clock_skew', serverTime: new Date(now).toISOString() });
-    // Single use, twice over. The nonce (fast, shared by every API instance through Redis)...
-    const fresh = await ctx.redis.set(
-      redisKey(ctx, 'guardian-nonce', device.id, hb.data.nonce),
-      '1',
-      'PX',
-      2 * GUARDIAN_CLOCK_SKEW_MS,
-      'NX',
-    );
-    if (fresh !== 'OK') return reply.code(409).send({ error: 'replayed' });
-    // ...and newer than every heartbeat accepted so far, in one conditional write: refused on any
-    // instance, even after the nonce store was lost (Redis restarted or flushed).
-    const ts = new Date(hb.data.ts);
-    const accepted = await ctx.prisma.device.updateMany({
-      where: {
-        id: device.id,
-        guardianPublicKey: device.guardianPublicKey,
-        OR: [{ guardianLastTs: { isSet: false } }, { guardianLastTs: null }, { guardianLastTs: { lt: ts } }],
-      },
-      data: {
-        guardianLastTs: ts,
-        guardianSeenAt: new Date(now),
-        guardianVersion: hb.data.health.guardian.version,
-        guardianHealth: hb.data.health,
-      },
+    const r = await verifyGuardianSigned(ctx, req.body, GuardianHeartbeatPayload, {
+      maxPayload: GuardianHeartbeatRequest.shape.payload.maxLength ?? 16_384,
+      monotonic: 'guardianLastTs',
+      accept: (hb, now) => ({
+        guardianSeenAt: now,
+        guardianVersion: hb.health.guardian.version,
+        guardianHealth: hb.health,
+      }),
     });
-    if (accepted.count === 0) return reply.code(409).send({ error: 'replayed' });
+    if (!r.ok) return reply.code(r.status).send(r.body);
     return reply.send({ ok: true, nextInMs: GUARDIAN_HEARTBEAT_MS });
   });
 

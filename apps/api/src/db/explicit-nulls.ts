@@ -33,6 +33,7 @@ export const OPTIONAL_FIELDS: Record<string, Record<string, string | null>> = {
     guardianVersion: null,
     guardianHealth: null,
     guardianLastTs: null,
+    guardianPollLastTs: null,
     guardianRevokedAt: null,
     guardianRevokedKey: null,
     revokedAt: null,
@@ -55,6 +56,7 @@ export const OPTIONAL_FIELDS: Record<string, Record<string, string | null>> = {
   NotificationSettings: { quietStart: null, quietEnd: null },
   PushSubscription: { userAgent: null, lastError: null, lastUsedAt: null },
   Attachment: { deviceId: null, readyAt: null, thumb: null, removedAt: null, usedAt: null },
+  GuardianAction: { deliveredAt: null, resultAt: null, detail: null, diagnostics: null, diagnosticsAt: null },
   AuditLog: { actorId: null, targetId: null, metadata: null, ip: null },
   Workflow: {
     activeRev: null,

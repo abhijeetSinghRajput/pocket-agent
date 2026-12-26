@@ -9,6 +9,7 @@ import { AttachmentRefs } from './attachments.js';
 import { SessionCapabilities } from './capabilities.js';
 import { AgentConnectorRequested, AgentConnectorResolved, ConnectorAnswer } from './connector-requests.js';
 import { defineEvent } from './envelope.js';
+import { GuardianActionView } from './guardian-actions.js';
 import { ShellChunk, ShellInfo, ShellReadRequest, ShellReadResultPayload } from './shells.js';
 import { SUBAGENT_EVENTS_MAX, SUBAGENTS_MAX, SubagentEvent, SubagentInfo } from './subagents.js';
 import {
@@ -147,6 +148,11 @@ export const AgentOutput = defineEvent(
     commandId: z.string().uuid().optional(),
     /** Photos/PDFs the user attached to this message on the PC (uploaded by the PC, opt-in). */
     attachments: AttachmentRefs.optional(),
+    /**
+     * The command a user message came from, when it was sent from Pocket Agent: apps tie the
+     * message to its command by this id, not by its text (PC agents from 3.16.2).
+     */
+    commandId: z.string().uuid().optional(),
   }),
 );
 export const AgentError = defineEvent('agent.error', z.object({ message: text }));
@@ -789,6 +795,12 @@ export const WorkflowRunProgressLive = defineEvent(
 export const WorkflowDraftChanged = defineEvent('workflow.draft.changed', WorkflowDraftChangedPayload);
 export const WorkflowAskChanged = defineEvent('workflow.ask.changed', WorkflowAskChangedPayload);
 
+/** A Guardian action (G2) was asked for, delivered or answered: the app updates it in place. */
+export const GuardianActionChanged = defineEvent(
+  'guardian.action.changed',
+  z.object({ deviceId: z.uuid(), action: GuardianActionView }),
+);
+
 export const BackendToWeb = z.discriminatedUnion('eventType', [
   DeviceStatusChanged,
   AgentStatusChanged,
@@ -806,5 +818,6 @@ export const BackendToWeb = z.discriminatedUnion('eventType', [
   WorkflowRunProgressLive,
   WorkflowDraftChanged,
   WorkflowAskChanged,
+  GuardianActionChanged,
 ]);
 export type BackendToWeb = z.infer<typeof BackendToWeb>;

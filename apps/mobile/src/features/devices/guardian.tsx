@@ -1,17 +1,26 @@
 import {
+  guardianActionButtons,
+  guardianActionError,
+  guardianActionOpen,
+  guardianActionStatusText,
+  guardianActionWords,
   guardianConditionText,
   guardianFacts,
   guardianOfflineNotice,
   guardianStatus,
   timeAgo,
+  type GuardianActionWords,
 } from '@pocket-agent/core';
-import { GuardianView, type DeviceDto } from '@pocket-agent/protocol';
+import { GuardianActionView, GuardianView, type DeviceDto } from '@pocket-agent/protocol';
 import { ChevronRight, ShieldCheck } from 'lucide-react-native';
 import { useCallback, useState } from 'react';
 import { View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { z } from 'zod';
-import { ApiClientError, apiRequest } from '@/lib/api';
+import { API_URL, ApiClientError, apiRequest, authHeaders } from '@/lib/api';
+import { useLiveRefresh } from '@/lib/live';
+import { newId } from '@/features/chat/upload';
+import { SelectTextSheet } from '@/features/chat/select-text-sheet';
 import { enter, exit, layout } from '@/lib/motion';
 import { usePoll } from '@/lib/query';
 import { useTheme } from '@/lib/theme';
@@ -19,8 +28,34 @@ import { Button, Dot, Press, T, buzz } from '@/ui/core';
 import { Notice } from '@/ui/feedback';
 import { GroupTile } from '@/ui/group-tile';
 import { Sheet } from '@/ui/sheet';
+import { ScrollView } from 'react-native';
 
 const GuardianResponse = z.object({ guardian: GuardianView });
+const GuardianActionResponse = z.object({ action: GuardianActionView });
+const GuardianActionsResponse = z.object({ actions: z.array(GuardianActionView) });
+
+/**
+ * The Guardian's remote actions for a PC (G2), newest first: refreshed by `guardian.action.changed`, polled every
+ * 10 s while shown as a net. `null` while the server has no G2 yet (404): nothing is offered.
+ */
+function useGuardianActions(deviceId: string) {
+  const fetcher = useCallback(
+    (signal: AbortSignal) =>
+      apiRequest(`/devices/${deviceId}/guardian/actions`, GuardianActionsResponse, { signal })
+        .then((r): GuardianActionView[] | null => r.actions)
+        .catch((err: unknown) => {
+          if (err instanceof ApiClientError && err.status === 404) return null;
+          throw err;
+        }),
+    [deviceId],
+  );
+  const poll = usePoll(['guardian-actions', deviceId], fetcher, 10_000, 10_000);
+  useLiveRefresh(
+    () => void poll.refresh(),
+    (e) => e.eventType === 'guardian.action.changed',
+  );
+  return poll;
+}
 
 /** Polled every 45 s while shown (no live event for it yet), live or not. */
 function useGuardian(deviceId: string) {
@@ -139,6 +174,59 @@ function GuardianSheet({
   const [busy, setBusy] = useState(false);
   const [confirmOff, setConfirmOff] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const actions = useGuardianActions(device.id);
+  const [asking, setAsking] = useState<GuardianActionWords | null>(null);
+  const [sending, setSending] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [diagnostics, setDiagnostics] = useState<string | null>(null);
+  const [loadingDiagnostics, setLoadingDiagnostics] = useState<string | null>(null);
+  const run = async (words: GuardianActionWords) => {
+    setAsking(null);
+    setSending(words.type);
+    setActionError(null);
+    try {
+      await apiRequest(`/devices/${device.id}/guardian/actions`, GuardianActionResponse, {
+        method: 'POST',
+        body: {
+          type: words.type,
+          idempotencyKey: newId(),
+          ...(words.type === 'stop-all' ? { confirmStopAll: true } : {}),
+        },
+      });
+      buzz(true);
+      void actions.refresh();
+    } catch (err) {
+      setActionError(guardianActionError((err as ApiClientError).code, (err as Error).message));
+      buzz(false);
+    } finally {
+      setSending(null);
+    }
+  };
+  const viewDiagnostics = async (a: GuardianActionView) => {
+    setLoadingDiagnostics(a.id);
+    setActionError(null);
+    try {
+      const res = await fetch(`${API_URL}/devices/${device.id}/guardian/actions/${a.id}/diagnostics`, {
+        headers: authHeaders(),
+      });
+      if (!res.ok)
+        throw new Error(
+          res.status === 404
+            ? 'The diagnostics are no longer kept (7 days).'
+            : 'Could not load the diagnostics.',
+        );
+      setDiagnostics(await res.text());
+    } catch (err) {
+      setActionError((err as Error).message);
+    } finally {
+      setLoadingDiagnostics(null);
+    }
+  };
+  const offered =
+    view.status === 'reachable' && actions.state.data
+      ? guardianActionButtons(view.health?.desired.state ?? null)
+      : [];
+  const history = actions.state.data ?? [];
   const line = guardianStatus(view);
   const offline = guardianOfflineNotice(view);
   const close = () => {
@@ -184,6 +272,92 @@ function GuardianSheet({
             value={view.runtime.online ? 'Connected now' : `Last seen ${timeAgo(view.runtime.lastSeenAt)}`}
           />
         </View>
+        {offered.length > 0 && (
+          <View style={{ gap: 8 }} testID="guardian-actions">
+            <T variant="smallMedium">Remote actions</T>
+            <T variant="caption" tone="muted">
+              Run by the Guardian on the PC, even while Pocket Agent is down. Needs `pocket-agent guardian
+              actions on` once on the PC.
+            </T>
+            {actionError && <Notice>{actionError}</Notice>}
+            {asking ? (
+              <Animated.View entering={enter.fade} exiting={exit.fade} style={{ gap: 10 }}>
+                <T variant="bodyMedium">{asking.confirm?.title ?? asking.label}</T>
+                <T variant="small" tone="muted">
+                  {asking.confirm?.body ?? asking.description}
+                </T>
+                <Button
+                  label={asking.confirm?.button ?? asking.label}
+                  variant={asking.destructive ? 'destructive' : 'primary'}
+                  size="lg"
+                  full
+                  testID={`guardian-action-confirm-${asking.type}`}
+                  onPress={() => void run(asking)}
+                />
+                <Button label="Cancel" variant="outline" size="lg" full onPress={() => setAsking(null)} />
+              </Animated.View>
+            ) : (
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                {offered.map((a) => (
+                  <Button
+                    key={a.type}
+                    label={a.label}
+                    variant={a.destructive ? 'destructive' : 'outline'}
+                    size="sm"
+                    loading={sending === a.type}
+                    disabled={sending !== null}
+                    testID={`guardian-action-${a.type}`}
+                    onPress={() => (a.confirm ? setAsking(a) : void run(a))}
+                  />
+                ))}
+              </View>
+            )}
+            {history.length > 0 && (
+              <View style={{ gap: 6, paddingTop: 4 }} testID="guardian-history">
+                {history.slice(0, 10).map((a) => (
+                  <View key={a.id} style={{ gap: 2 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                      <T variant="smallMedium">{guardianActionWords(a.type).label}</T>
+                      <T
+                        variant="small"
+                        tone={
+                          a.status === 'done'
+                            ? 'success'
+                            : a.status === 'failed' || a.status === 'refused' || a.status === 'expired'
+                              ? 'danger'
+                              : 'muted'
+                        }
+                        style={{ flex: 1 }}
+                        numberOfLines={1}
+                      >
+                        {guardianActionStatusText(a.status)}
+                        {guardianActionOpen(a) ? '…' : ''}
+                      </T>
+                      <T variant="caption" tone="muted">
+                        {timeAgo(a.resultAt ?? a.requestedAt)}
+                      </T>
+                    </View>
+                    {a.detail && (
+                      <T variant="caption" tone="muted" numberOfLines={3}>
+                        {a.detail}
+                      </T>
+                    )}
+                    {a.hasDiagnostics && (
+                      <Button
+                        label={loadingDiagnostics === a.id ? 'Loading…' : 'View diagnostics'}
+                        variant="outline"
+                        size="sm"
+                        loading={loadingDiagnostics === a.id}
+                        testID="guardian-diagnostics"
+                        onPress={() => void viewDiagnostics(a)}
+                      />
+                    )}
+                  </View>
+                ))}
+              </View>
+            )}
+          </View>
+        )}
         {view.status === 'revoked' ? (
           <Button
             label={busy ? 'Allowing…' : 'Allow Guardian'}
@@ -228,6 +402,11 @@ function GuardianSheet({
           </Animated.View>
         )}
       </Animated.View>
+      <SelectTextSheet
+        text={diagnostics ?? ''}
+        open={diagnostics !== null}
+        onClose={() => setDiagnostics(null)}
+      />
     </Sheet>
   );
 }

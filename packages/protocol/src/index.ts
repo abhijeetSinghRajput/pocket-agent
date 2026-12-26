@@ -7,6 +7,7 @@ export * from './enums.js';
 export * from './envelope.js';
 export * from './events.js';
 export * from './guardian.js';
+export * from './guardian-actions.js';
 export * from './health.js';
 export * from './notifications.js';
 export * from './sessions.js';

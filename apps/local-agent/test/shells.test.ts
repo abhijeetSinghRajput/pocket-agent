@@ -11,7 +11,9 @@ import {
   commandNeedle,
   findCommandProcess,
   MAX_CHUNK,
+  QUIET_END_MS,
   Shells,
+  taskEnd,
   type ProcessRow,
 } from '../src/shells.js';
 
@@ -198,5 +200,167 @@ describe('Claude Code background commands', () => {
     ).toBe('first\nsecond\n');
     // The same file again is the same shell.
     expect(shells.followClaude({ sessionId: 'chat-9', command, file }).shellId).toBe(info.shellId);
+  }, 20_000);
+});
+
+describe('Claude background commands tracked by tool-use id', () => {
+  const command = 'pnpm --filter e2e test --very-quiet';
+  function quietFile(content = 'starting\n') {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'pa-shell-'));
+    const file = path.join(dir, 'b1.output');
+    writeFileSync(file, content);
+    return file;
+  }
+  /** A clock the test moves (the follow / find timers still run on real time). */
+  function clock() {
+    let t = Date.now();
+    return { now: () => t, advance: (ms: number) => (t += ms) };
+  }
+
+  it('reads the exit code and status from a task notification', () => {
+    expect(taskEnd('completed', 'Background command "x" completed (exit code 0)')).toEqual({
+      status: 'exited',
+      exitCode: 0,
+    });
+    expect(taskEnd('failed', 'Background command "x" failed with exit code 2')).toEqual({
+      status: 'exited',
+      exitCode: 2,
+    });
+    expect(taskEnd('completed')).toEqual({ status: 'exited', exitCode: null });
+    expect(taskEnd('killed')).toEqual({ status: 'stopped', exitCode: null });
+    expect(taskEnd('stopped', 'exit code 1')).toEqual({ status: 'stopped', exitCode: null });
+    expect(taskEnd('running')).toBeUndefined();
+  });
+
+  it('ends on its task notification with the notified status, after reading the rest of its output', async () => {
+    const file = quietFile();
+    const { shells, sent } = make({ processes: async () => [], platform: 'linux', sessionLive: () => true });
+    const info = shells.followClaude({ sessionId: 'chat-1', command, file, toolUseId: 'toolu_A' });
+    appendFileSync(file, 'all passed\n');
+    // Another chat's notification for the same id isn't this shell's.
+    expect(shells.taskEnded('chat-2', 'toolu_A', 'completed')).toBe(false);
+    expect(
+      shells.taskEnded('chat-1', 'toolu_A', 'completed', 'Background command "e2e" completed (exit code 0)'),
+    ).toBe(true);
+    await until(() => shells.get(info.shellId)!.status !== 'running');
+    expect(shells.get(info.shellId)).toMatchObject({ status: 'exited', exitCode: 0, canStop: false });
+    expect(shells.read(info.shellId, 0)!.text).toBe('starting\nall passed\n');
+    expect(sent.filter((s) => s.type === 'shell.updated').map((s) => s.payload['status'])).toEqual([
+      'running',
+      'exited',
+    ]);
+
+    const killed = shells.followClaude({
+      sessionId: 'chat-1',
+      command,
+      file: quietFile(),
+      toolUseId: 'toolu_B',
+    });
+    shells.taskEnded('chat-1', 'toolu_B', 'killed');
+    await until(() => shells.get(killed.shellId)!.status !== 'running');
+    expect(shells.get(killed.shellId)).toMatchObject({ status: 'stopped', exitCode: null });
+  });
+
+  it('ends at once when its notification came before its file was followed', async () => {
+    const { shells } = make({ processes: async () => [], platform: 'linux', sessionLive: () => true });
+    expect(shells.taskEnded('chat-1', 'toolu_C', 'failed', 'failed with exit code 3')).toBe(false);
+    const info = shells.followClaude({
+      sessionId: 'chat-1',
+      command,
+      file: quietFile('boom\n'),
+      toolUseId: 'toolu_C',
+    });
+    await until(() => shells.get(info.shellId)!.status !== 'running');
+    expect(shells.get(info.shellId)).toMatchObject({ status: 'exited', exitCode: 3 });
+    expect(shells.read(info.shellId, 0)!.text).toBe('boom\n');
+  });
+
+  it('stays running past the quiet limit while its chat is open, and is lost once the chat ends', async () => {
+    const c = clock();
+    let live = true;
+    const { shells } = make({
+      processes: async () => [],
+      platform: 'linux',
+      now: c.now,
+      sessionLive: () => live,
+    });
+    const info = shells.followClaude({
+      sessionId: 'chat-1',
+      command,
+      file: quietFile(),
+      toolUseId: 'toolu_D',
+    });
+    // Without a tool-use id the old rule still applies: quiet for long, never found → lost.
+    const old = shells.followClaude({ sessionId: 'chat-1', command: 'other-quiet-thing', file: quietFile() });
+    await wait(800);
+    c.advance(QUIET_END_MS + 60_000);
+    await until(() => shells.get(old.shellId)!.status === 'lost');
+    await wait(1400); // a few follow ticks
+    expect(shells.get(info.shellId)!.status).toBe('running');
+    live = false;
+    await until(() => shells.get(info.shellId)!.status === 'lost');
+  }, 15_000);
+
+  it('is lost straight away when its chat ends (sessionEnded)', () => {
+    const { shells } = make({ processes: async () => [], platform: 'linux', sessionLive: () => true });
+    const info = shells.followClaude({
+      sessionId: 'chat-1',
+      command,
+      file: quietFile(),
+      toolUseId: 'toolu_E',
+    });
+    const other = shells.followClaude({
+      sessionId: 'chat-2',
+      command,
+      file: quietFile(),
+      toolUseId: 'toolu_F',
+    });
+    shells.sessionEnded('chat-1');
+    expect(shells.get(info.shellId)!.status).toBe('lost');
+    expect(shells.get(other.shellId)!.status).toBe('running');
+  });
+
+  it('is lost when its output file goes away', async () => {
+    const { rmSync } = await import('node:fs');
+    const file = quietFile();
+    const { shells } = make({ processes: async () => [], platform: 'linux', sessionLive: () => true });
+    const info = shells.followClaude({ sessionId: 'chat-1', command, file, toolUseId: 'toolu_G' });
+    rmSync(file);
+    await until(() => shells.get(info.shellId)!.status === 'lost');
+  });
+
+  it('adopts its process when it is found after the first minute', async () => {
+    const c = clock();
+    const { spawn } = await import('node:child_process');
+    const child = spawn(process.execPath, ['-e', 'setTimeout(()=>{},20000)'], { stdio: 'ignore' });
+    let rows: ProcessRow[] = [];
+    let asked = 0;
+    const { shells } = make({
+      processes: async () => {
+        asked++;
+        return rows;
+      },
+      platform: 'linux',
+      now: c.now,
+      sessionLive: () => true,
+    });
+    try {
+      const info = shells.followClaude({
+        sessionId: 'chat-1',
+        command,
+        file: quietFile(),
+        toolUseId: 'toolu_H',
+      });
+      await until(() => asked > 0);
+      c.advance(5 * 60_000); // well past the find window
+      rows = [{ pid: child.pid!, ppid: 1, commandLine: `bash -c "eval '${command}'"` }];
+      await until(() => shells.get(info.shellId)!.canStop, 10_000);
+      expect(shells.get(info.shellId)!.status).toBe('running');
+      // Found late, it can be stopped and ends as stopped.
+      expect(await shells.stop(info.shellId)).toBe(true);
+      expect(shells.get(info.shellId)!.status).toBe('stopped');
+    } finally {
+      child.kill();
+    }
   }, 20_000);
 });

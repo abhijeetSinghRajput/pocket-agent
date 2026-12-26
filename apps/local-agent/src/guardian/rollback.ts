@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pauseStarts, readDesiredState, resumeStarts } from '../desired-state.js';
-import { queryLock } from '../instance-lock.js';
+import { InstanceLock, queryLock } from '../instance-lock.js';
 import { packageFingerprint, packageVersion } from './fingerprint.js';
 import { guardianRecoveryFile, packagePaths } from './paths.js';
 
@@ -86,6 +86,20 @@ export function startRollback(
 
 /** Runs (or resumes) a rollback to its end. */
 export async function runRollback(deps: RollbackDeps, j: RollbackJournal): Promise<RollbackResult> {
+  // One change to the install at a time (see safeUpdate): an update running now wins.
+  const got = await InstanceLock.acquire(deps.home, 'update', 'guardian');
+  if (!('lock' in got)) {
+    if (j.step === 'start') rmSync(guardianRecoveryFile(deps.home), { force: true });
+    return { ok: false, reason: 'an update is changing the install; left to it', restored: false };
+  }
+  try {
+    return await runRollbackLocked(deps, j);
+  } finally {
+    got.lock.release();
+  }
+}
+
+async function runRollbackLocked(deps: RollbackDeps, j: RollbackJournal): Promise<RollbackResult> {
   const { pkgDir, cliPath } = packagePaths(deps.prefix);
   const done = (r: RollbackResult) => {
     rmSync(guardianRecoveryFile(deps.home), { force: true });

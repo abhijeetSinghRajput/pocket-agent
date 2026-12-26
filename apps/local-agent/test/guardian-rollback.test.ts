@@ -93,3 +93,21 @@ describe('rollback to the last known good install', () => {
     expect(packageVersion(t.p.pkgDir)).toBe('3.16.3');
   });
 });
+
+describe('a rollback never runs while an update changes the install', () => {
+  it('refuses, changes nothing, and leaves the update to finish', async () => {
+    const { InstanceLock } = await import('../src/instance-lock.js');
+    const t = setup();
+    const held = await InstanceLock.acquire(t.home, 'update', 'test-update');
+    if (!('lock' in held)) throw new Error('could not take the lock');
+    try {
+      const r = await runRollback(t.deps, startRollback(t.deps, '3.16.3', t.to));
+      expect(r).toMatchObject({ ok: false });
+      expect(packageVersion(t.p.pkgDir)).toBe('3.16.3');
+      expect(packageVersion(t.p.previous)).toBe('3.16.2');
+      expect(existsSync(guardianRecoveryFile(t.home))).toBe(false);
+    } finally {
+      held.lock.release();
+    }
+  });
+});

@@ -18,6 +18,7 @@ function snap(over: Partial<Snapshot> = {}): Snapshot {
     installed: { exists: true, version: '3.17.3', fingerprint: 'fp-new' },
     backups: [{ dir: 'C:/p/pocket-agent.previous', exists: true, version: '3.17.2', fingerprint: 'fp-good' }],
     updateRunning: false,
+    updateLocked: false,
     recoveryPending: false,
     ...over,
   };
@@ -241,5 +242,33 @@ describe('an older runtime under the Guardian (put back to 3.16.x)', () => {
     expect(olderThan('3.17.1-p0test', '3.17.0')).toBe(false);
     expect(olderThan('3.17.0', '3.17.0')).toBe(false);
     expect(olderThan('3.16.9', '3.17.0')).toBe(true);
+  });
+});
+
+describe('one change to the install at a time (an update vs the Guardian)', () => {
+  it('while someone holds the update lock, the Guardian does nothing, however long the agent is down', () => {
+    const s = (now: number) => snap({ now, agent: { state: 'free' }, updateLocked: true });
+    const { d } = run(mem(), [s(T0), s(T0 + 20 * MIN)]);
+    expect(d.actions).toEqual([]);
+    expect(d.condition).toBe('update-running');
+  });
+  it('the agent down before an update does not count after it: a fresh install is never rolled back at once', () => {
+    const down = (now: number, over: Partial<Snapshot> = {}) =>
+      snap({ now, agent: { state: 'free' }, ...over });
+    const pause = { state: 'running' as const, pauseUntil: new Date(T0 + 30 * MIN).toISOString() };
+    // Down for 10 minutes (e.g. an earlier problem), then an update runs (paused, locked)...
+    const seq = [
+      down(T0),
+      down(T0 + 10 * MIN),
+      down(T0 + 11 * MIN, { desired: pause, updateLocked: true, updateRunning: true }),
+      // ...the update has lifted the pause and is about to start the new version.
+      down(T0 + 12 * MIN),
+    ];
+    const { d } = run(mem(), seq);
+    expect(d.actions.map((a) => a.kind)).not.toContain('rollback');
+    expect(d.condition).toBe('agent-starting');
+    // Only if the new version then really doesn't start for the full wait.
+    const later = run(mem(), [...seq, down(T0 + 12 * MIN + TIMING.agentDownMs)]).d;
+    expect(later.actions.map((a) => a.kind)).toContain('rollback');
   });
 });

@@ -610,7 +610,31 @@ function spawnNpm(args: string[], opts: SpawnOptions) {
  * - the new install must answer `--version` (with the expected version) before it is kept;
  * - it must then come online within two minutes, else the previous install is put back.
  */
+/**
+ * One change to the install at a time: an update holds the `update` lock for its whole run (until
+ * the new version is online or the old one is back), and the Guardian takes the same lock to roll
+ * back, so the two can never undo each other's work (seen in a test on 26 Dec 2026).
+ */
 async function safeUpdate(
+  home: string,
+  spec: string,
+  target: string,
+): Promise<{ ok: boolean; message: string }> {
+  const got = await InstanceLock.acquire(home, 'update', version);
+  if (!('lock' in got))
+    return {
+      ok: false,
+      message:
+        'Another update or a recovery is changing Pocket Agent right now; nothing was changed. Try again in a few minutes.',
+    };
+  try {
+    return await safeUpdateLocked(home, spec, target);
+  } finally {
+    got.lock.release();
+  }
+}
+
+async function safeUpdateLocked(
   home: string,
   spec: string,
   target: string,
@@ -643,6 +667,8 @@ async function safeUpdate(
     }
   };
   const restore = async () => {
+    // Never remove the install without the backup to put back.
+    if (!existsSync(backup)) return installedVersion();
     await rm(pkgDir, { recursive: true, force: true }).catch(() => undefined);
     await rename(backup, pkgDir);
     await shimsBack();
@@ -1401,7 +1427,9 @@ export function buildCli(): Command {
             if (r.status === 403) {
               // Turned off in the app: only the app can allow it again.
               await removeGuardian(home, defaultAgentHome());
-              fail('The Guardian was turned off for this PC in the Pocket Agent app. Allow it there first, then run this again.');
+              fail(
+                'The Guardian was turned off for this PC in the Pocket Agent app. Allow it there first, then run this again.',
+              );
             }
           }
         } catch {

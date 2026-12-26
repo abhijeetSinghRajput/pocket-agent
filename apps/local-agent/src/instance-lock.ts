@@ -13,7 +13,8 @@ import path from 'node:path';
  * Asking the lock who holds it returns the holder's own PID and version, which `stop`/`status`
  * use instead of trusting agent.pid.
  */
-export type LockRole = 'agent' | 'supervisor' | 'guardian';
+/** update: held by `pocket-agent update` and by a Guardian rollback, so only one changes the install at a time. */
+export type LockRole = 'agent' | 'supervisor' | 'guardian' | 'update';
 
 export interface LockInfo {
   role: LockRole;

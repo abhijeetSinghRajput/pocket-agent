@@ -52,6 +52,8 @@ export interface Snapshot {
   backups: BackupView[];
   /** An update (pocket-agent update / npm install into the prefix) is running now. */
   updateRunning: boolean;
+  /** Someone holds the `update` lock (an update, or another Guardian's rollback): hands off. */
+  updateLocked: boolean;
   /** A recovery journal is there (a Guardian died during a recovery). */
   recoveryPending: boolean;
 }
@@ -170,6 +172,13 @@ export function observe(mem: Memory, s: Snapshot, t = TIMING): Memory {
     m.agentDownSince ??= s.now;
   }
   m.starts = m.starts.filter((x) => s.now - x.last < t.crashWindowMs);
+  // Time paused for an update, or while one holds the update lock, is not "the agent is down": the
+  // count starts again after it (else a fresh install could be rolled back the moment it starts).
+  const paused = !!s.desired.pauseUntil && Date.parse(s.desired.pauseUntil) > s.now;
+  if (paused || s.updateLocked) {
+    delete m.agentDownSince;
+    m.starts = [];
+  }
   if (s.supervisor.state === 'free') m.supervisorDownSince ??= s.now;
   else delete m.supervisorDownSince;
   if (s.desired.pauseUntil && Date.parse(s.desired.pauseUntil) > s.now) m.pausedSince ??= s.now;
@@ -194,6 +203,7 @@ export function decide(m: Memory, s: Snapshot, t = TIMING): Decision {
       condition: 'stopped-on-purpose',
     };
   // 2. An unfinished recovery.
+  if (s.updateLocked) return { actions: [], condition: 'update-running' };
   if (s.recoveryPending) return { actions: [{ kind: 'resume-recovery' }], condition: 'recovering' };
   // An older runtime (put back by hand, or by its own update rollback) doesn't record the user's
   // choices (its `autostart disable` doesn't): acting on them could undo one. Report only.

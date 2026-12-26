@@ -229,6 +229,7 @@ async function main(): Promise<void> {
       },
       backups,
       updateRunning,
+      updateLocked: (await queryLock(home, 'update')).state !== 'free',
       recoveryPending: existsSync(guardianRecoveryFile(home)),
     };
   };
@@ -463,6 +464,9 @@ async function main(): Promise<void> {
       event('rollback-not-done', { reason: r.reason });
     }
     checkedRuns = undefined;
+    // What was seen before the rollback says nothing about the version now installed.
+    delete mem.agentDownSince;
+    mem.starts = [];
   };
 
   let last = '';

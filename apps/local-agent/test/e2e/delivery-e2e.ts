@@ -214,6 +214,15 @@ try {
   await waitFor('PC online in the API', deviceOnline, 90_000);
   log(`online (${(await cli(['--version'])).out.trim()}), user ${user.id}`);
 
+  // The PC's project list reaches the API just after it connects (device.settings): wait for it.
+  await waitFor(
+    'project list at the API',
+    async () => {
+      const d = await t.ctx.prisma.device.findUniqueOrThrow({ where: { id: paired.deviceId } });
+      return JSON.stringify(d.projects).includes(JSON.stringify(PROJECT).slice(1, -1));
+    },
+    60_000,
+  );
   // A chat to talk to.
   const start = await post(`/devices/${paired.deviceId}/sessions`, {
     projectPath: PROJECT,

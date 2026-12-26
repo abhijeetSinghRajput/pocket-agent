@@ -5,7 +5,7 @@ import {
   GuardianHeartbeatPayload,
   GuardianHeartbeatRequest,
 } from '@pocket-agent/protocol';
-import { createPublicKey, verify } from 'node:crypto';
+import { createPublicKey, generateKeyPairSync, sign, verify } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -116,6 +116,49 @@ describe("the Guardian's identity", () => {
     expect(await sendHeartbeat('https://api.test', { payload: '{}', signature: 'x' }, revoked)).toBe(
       'revoked',
     );
+  });
+});
+
+describe('a heartbeat revocation must be proven by the action key (M1)', () => {
+  const api = generateKeyPairSync('ed25519');
+  const DEV = '0190c1a0-0000-7000-8000-000000000001';
+  const body = {
+    payload: JSON.stringify({ deviceId: DEV, nonce: 'n0nce-0123456789abcdef', ts: 'x' }),
+    signature: 'x',
+  };
+  const answer = (nonce: string, reason = 'guardian_revoked') =>
+    (async () => {
+      const statement = JSON.stringify({
+        kind: 'revocation',
+        deviceId: DEV,
+        reason,
+        nonce,
+        ts: new Date().toISOString(),
+      });
+      const revocation = {
+        statement,
+        signature: sign(null, Buffer.from(statement), api.privateKey).toString('base64'),
+        keyId: 'k-1',
+      };
+      return new Response(JSON.stringify({ error: reason, revocation }), { status: 401 });
+    }) as unknown as typeof fetch;
+  const keys = new Map([['k-1', api.publicKey]]);
+  it('signed for this heartbeat: counts; another nonce, another reason or no key pinned for it: does not', async () => {
+    expect(await sendHeartbeat('https://api.test', body, answer('n0nce-0123456789abcdef'), keys)).toBe(
+      'guardian-revoked',
+    );
+    expect(await sendHeartbeat('https://api.test', body, answer('other-nonce-000000000'), keys)).toBe(
+      'refused',
+    );
+    const unsigned = (async () =>
+      new Response(JSON.stringify({ error: 'device_revoked' }), { status: 401 })) as unknown as typeof fetch;
+    expect(await sendHeartbeat('https://api.test', body, unsigned, keys)).toBe('refused');
+    const other = new Map([['k-1', generateKeyPairSync('ed25519').publicKey]]);
+    expect(await sendHeartbeat('https://api.test', body, answer('n0nce-0123456789abcdef'), other)).toBe(
+      'refused',
+    );
+    // No action key pinned (before G2): the old rule.
+    expect(await sendHeartbeat('https://api.test', body, unsigned, new Map())).toBe('revoked');
   });
 });
 

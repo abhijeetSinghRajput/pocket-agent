@@ -2,7 +2,7 @@
 // inbound connection), runs only actions signed by a pinned API key, for this PC, unexpired and
 // never seen before, and reports a signed result. A fixed list, no shell, no file access. Node
 // built-ins only (types from the protocol): it is part of the Guardian's frozen bundle.
-import { createHash, verify, type KeyObject } from 'node:crypto';
+import { createHash, sign, verify, type KeyObject } from 'node:crypto';
 import {
   closeSync,
   copyFileSync,
@@ -56,6 +56,9 @@ export const GUARDIAN_ACTIONS_POLL_PATH = '/guardian/actions/poll';
 export const GUARDIAN_ACTIONS_RESULT_PATH = (actionId: string) => `/guardian/actions/${actionId}/result`;
 export const GUARDIAN_DIAGNOSTICS_PATH = (actionId: string) => `/guardian/actions/${actionId}/diagnostics`;
 export const GUARDIAN_POLL_HOLD_MS = 25_000;
+/** The diagnostics upload is raw signed bytes; these headers carry the device and the signature. */
+export const GUARDIAN_DEVICE_HEADER = 'x-pocket-device';
+export const GUARDIAN_SIGNATURE_HEADER = 'x-pocket-signature';
 export const GUARDIAN_ACTION_TTL_MS = 2 * 60_000;
 export const ACTION_TYPES: readonly GuardianActionType[] = [
   'status',
@@ -481,6 +484,38 @@ export class GuardianActions {
     });
   }
 
+  /**
+   * The one raw upload (diagnostics): the payload's exact JSON text as the body, the device id and
+   * the Ed25519 signature over those bytes in headers, so the API checks it before parsing.
+   */
+  private async postRaw(
+    id: Identity,
+    pathname: string,
+    payload: object,
+    timeoutMs: number,
+  ): Promise<Response> {
+    const bytes = Buffer.from(JSON.stringify(payload), 'utf8');
+    return this.fetchFn(new URL(pathname, id.apiUrl), {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/octet-stream',
+        [GUARDIAN_DEVICE_HEADER]: id.deviceId,
+        [GUARDIAN_SIGNATURE_HEADER]: sign(null, bytes, id.key).toString('base64'),
+      },
+      body: bytes,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  }
+
+  /** A 401 to a request this Guardian signed: a revocation counts only when the API proves it. */
+  private authOutcome(res: Response, id: Identity, payload: { nonce: string }): Promise<HeartbeatOutcome> {
+    return unauthorizedOutcome(res, {
+      deviceId: id.deviceId,
+      nonce: payload.nonce,
+      keys: actionKeys(this.ctx.home, (m) => this.ctx.log('warn', m)),
+    });
+  }
+
   // ── One poll ──
 
   /**
@@ -502,7 +537,7 @@ export class GuardianActions {
       const t0 = this.now();
       const res = await this.post(id, GUARDIAN_ACTIONS_POLL_PATH, payload, GUARDIAN_POLL_HOLD_MS + 15_000);
       if (res.status === 401) {
-        const o = await unauthorizedOutcome(res);
+        const o = await this.authOutcome(res, id, payload);
         await this.ctx.onAuth?.(o);
         return this.fail(o === 'revoked' || o === 'guardian-revoked' ? 70_000 : 60_000);
       }
@@ -569,22 +604,18 @@ export class GuardianActions {
     r: ActionResult,
   ): Promise<'acked' | 'dropped' | 'retry'> {
     try {
-      const res = await this.post(
-        id,
-        GUARDIAN_ACTIONS_RESULT_PATH(actionId),
-        {
-          deviceId: id.deviceId,
-          actionId,
-          ts: signingTime(),
-          nonce: newNonce(),
-          outcome: r.outcome,
-          detail: r.detail.slice(0, 500),
-        },
-        15_000,
-      );
+      const payload = {
+        deviceId: id.deviceId,
+        actionId,
+        ts: signingTime(),
+        nonce: newNonce(),
+        outcome: r.outcome,
+        detail: r.detail.slice(0, 500),
+      };
+      const res = await this.post(id, GUARDIAN_ACTIONS_RESULT_PATH(actionId), payload, 15_000);
       if (res.ok || res.status === 409) return 'acked'; // 409: it already has this result
       if (res.status === 404 || res.status === 410) return 'dropped';
-      if (res.status === 401) await this.ctx.onAuth?.(await unauthorizedOutcome(res));
+      if (res.status === 401) await this.ctx.onAuth?.(await this.authOutcome(res, id, payload));
       return 'retry';
     } catch {
       return 'retry';
@@ -960,19 +991,15 @@ export class GuardianActions {
     for (let attempt = 0; attempt < 3; attempt++) {
       if (attempt) await this.sleep(5_000 * attempt);
       try {
-        const res = await this.post(
-          id,
-          GUARDIAN_DIAGNOSTICS_PATH(actionId),
-          // As text: what the API stores and the app shows (the bundle is ≤ 1 MB as JSON).
-          {
-            deviceId: id.deviceId,
-            actionId,
-            ts: signingTime(),
-            nonce: newNonce(),
-            bundle: diagnosticsText(bundle),
-          },
-          60_000,
-        );
+        // As text: what the API stores and the app shows (the bundle is ≤ 1 MB as JSON).
+        const payload = {
+          deviceId: id.deviceId,
+          actionId,
+          ts: signingTime(),
+          nonce: newNonce(),
+          bundle: diagnosticsText(bundle),
+        };
+        const res = await this.postRaw(id, GUARDIAN_DIAGNOSTICS_PATH(actionId), payload, 60_000);
         if (res.ok) {
           const kb = Math.round(bytes / 1024);
           const cut = Object.values(bundle.truncated).reduce((n, x) => n + x, 0);
@@ -981,7 +1008,7 @@ export class GuardianActions {
             detail: `diagnostics uploaded (${kb} KB${cut ? `, ${cut} old log lines left out` : ''})`,
           };
         }
-        if (res.status === 401) await this.ctx.onAuth?.(await unauthorizedOutcome(res));
+        if (res.status === 401) await this.ctx.onAuth?.(await this.authOutcome(res, id, payload));
         last = `the API answered ${res.status}`;
         if (res.status === 413 || res.status === 400 || res.status === 404 || res.status === 409) break;
       } catch (e) {

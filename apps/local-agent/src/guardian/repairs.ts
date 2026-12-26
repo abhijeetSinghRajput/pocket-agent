@@ -157,7 +157,8 @@ export function verifyManifest(signed: unknown, keys: Map<string, KeyObject>): M
         VERSION_RE.test(r.version) &&
         typeof r.integrity === 'string' &&
         INTEGRITY_RE.test(r.integrity) &&
-        (r.minFrom === undefined || (typeof r.minFrom === 'string' && VERSION_RE.test(r.minFrom))),
+        (r.minFrom === undefined || (typeof r.minFrom === 'string' && VERSION_RE.test(r.minFrom))) &&
+        (r.withdrawn === undefined || typeof r.withdrawn === 'boolean'),
     )
   )
     return { ok: false, reason: 'the release manifest has an unexpected shape' };

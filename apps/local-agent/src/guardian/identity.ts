@@ -1,4 +1,11 @@
-import { createPrivateKey, generateKeyPairSync, randomBytes, sign, type KeyObject } from 'node:crypto';
+import {
+  createPrivateKey,
+  generateKeyPairSync,
+  randomBytes,
+  sign,
+  verify,
+  type KeyObject,
+} from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 // Types only: the Guardian bundle stays Node built-ins (the paths are pinned to the protocol by a test).
@@ -172,14 +179,80 @@ export async function readJsonCapped(res: Response, max = MAX_JSON_BODY): Promis
   }
 }
 
-/** What a 401 from a Guardian route means (the same answers as for heartbeats). */
-export async function unauthorizedOutcome(res: Response): Promise<HeartbeatOutcome> {
-  const err = ((await readJsonCapped(res)) as { error?: string } | undefined)?.error;
-  return err === 'device_revoked'
-    ? 'revoked'
-    : err === 'guardian_revoked'
-      ? 'guardian-revoked'
-      : 'not-registered';
+/** What a request the Guardian signed carried, to check a revocation answer against. */
+export interface RevocationCheck {
+  deviceId: string;
+  /** The nonce of the refused request: the API's statement must carry it. */
+  nonce: string;
+  /** The action keys in effect (actionKeys(home): the pinned ones, test keys on a loopback API). */
+  keys: Map<string, KeyObject>;
+}
+
+/**
+ * The API's signed revocation statement (protocol SignedGuardianRevocation): the exact JSON text
+ * {kind:'revocation', deviceId, reason, nonce, ts}, signed by an action key. True only when the
+ * signature verifies against `keys` and it is about this PC, this reason and this very request.
+ */
+export function verifyRevocation(revocation: unknown, reason: string, check: RevocationCheck): boolean {
+  const r = revocation as { statement?: unknown; signature?: unknown; keyId?: unknown } | null | undefined;
+  if (
+    !r ||
+    typeof r.statement !== 'string' ||
+    r.statement.length > 1024 ||
+    typeof r.signature !== 'string' ||
+    !/^[A-Za-z0-9+/=]{40,200}$/.test(r.signature) ||
+    typeof r.keyId !== 'string'
+  )
+    return false;
+  const key = check.keys.get(r.keyId);
+  if (!key) return false;
+  try {
+    if (!verify(null, Buffer.from(r.statement, 'utf8'), key, Buffer.from(r.signature, 'base64')))
+      return false;
+    const s = JSON.parse(r.statement) as Record<string, unknown>;
+    return (
+      s['kind'] === 'revocation' &&
+      typeof s['deviceId'] === 'string' &&
+      s['deviceId'].toLowerCase() === check.deviceId.toLowerCase() &&
+      s['reason'] === reason &&
+      s['nonce'] === check.nonce
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * What a 401 from a Guardian route means. A revocation counts (toward the RevocationLatch) only
+ * when the API proves it with a statement signed by a pinned action key for this request. While
+ * this Guardian pins no action key (a production build before remote actions go live, when the
+ * API has no key to sign with either), the old rule applies: the answer counts, and the latch's
+ * two answers a minute apart are the safeguard, so a revoked PC is still stopped. Once a key is
+ * pinned, an unsigned or badly signed revocation is ignored ('refused'): a fake API or a man in
+ * the middle can't make the Guardian give up. Without `check` (no request to bind to): the old rule.
+ */
+export async function unauthorizedOutcome(res: Response, check?: RevocationCheck): Promise<HeartbeatOutcome> {
+  const body = (await readJsonCapped(res)) as { error?: string; revocation?: unknown } | undefined;
+  const err = body?.error;
+  if (err !== 'device_revoked' && err !== 'guardian_revoked') return 'not-registered';
+  const outcome = err === 'device_revoked' ? 'revoked' : 'guardian-revoked';
+  if (!check || check.keys.size === 0) return outcome;
+  return verifyRevocation(body?.revocation, err, check) ? outcome : 'refused';
+}
+
+/** The deviceId and nonce of a signed `{ payload }` body (for checking the answer to it). */
+export function signedRequestOf(
+  body: { payload: string },
+  keys: Map<string, KeyObject>,
+): RevocationCheck | undefined {
+  try {
+    const p = JSON.parse(body.payload) as { deviceId?: unknown; nonce?: unknown };
+    return typeof p.deviceId === 'string' && typeof p.nonce === 'string'
+      ? { deviceId: p.deviceId, nonce: p.nonce, keys }
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export type HeartbeatOutcome =
@@ -196,6 +269,8 @@ export async function sendHeartbeat(
   apiUrl: string,
   body: { payload: string; signature: string },
   fetchFn: typeof fetch = fetch,
+  /** The action keys in effect: a revocation answer counts only when signed by one (see above). */
+  actionKeys?: Map<string, KeyObject>,
 ): Promise<HeartbeatOutcome> {
   try {
     const res = await fetchFn(new URL(GUARDIAN_HEARTBEAT_PATH, apiUrl), {
@@ -205,7 +280,8 @@ export async function sendHeartbeat(
       signal: AbortSignal.timeout(10_000),
     });
     if (res.ok) return 'sent';
-    if (res.status === 401) return await unauthorizedOutcome(res);
+    if (res.status === 401)
+      return await unauthorizedOutcome(res, actionKeys ? signedRequestOf(body, actionKeys) : undefined);
     if (res.status === 409) return 'replayed';
     return 'refused';
   } catch {

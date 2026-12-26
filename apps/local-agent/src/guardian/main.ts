@@ -61,6 +61,7 @@ import {
 } from './identity.js';
 import type { GuardianHealth } from '@pocket-agent/protocol';
 import { GuardianActions } from './actions.js';
+import { actionKeys } from './action-keys.js';
 
 export const GUARDIAN_VERSION = '1.1.0';
 const MAX_LOG = 512 * 1024;
@@ -377,7 +378,12 @@ async function main(): Promise<void> {
         nextBeat = Date.now() + 10 * GUARDIAN_HEARTBEAT_MS;
         return;
       }
-      const r = await sendHeartbeat(url, signHeartbeat(key, conf.deviceId, h));
+      const r = await sendHeartbeat(
+        url,
+        signHeartbeat(key, conf.deviceId, h),
+        fetch,
+        actionKeys(home, (m) => log('warn', m)),
+      );
       lastCondition = h.condition;
       replayed(r === 'replayed');
       // Sent or offline: the normal pace. Revoked: rarely (the runtime ends things). Unknown key:

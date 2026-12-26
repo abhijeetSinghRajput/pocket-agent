@@ -5,8 +5,11 @@ import {
   GUARDIAN_DIAGNOSTICS_MAX_BYTES as P_MAX,
   GUARDIAN_DIAGNOSTICS_PATH as P_DIAG,
   GUARDIAN_POLL_HOLD_MS as P_HOLD,
+  GUARDIAN_DEVICE_HEADER as P_DEVICE_HEADER,
+  GUARDIAN_SIGNATURE_HEADER as P_SIG_HEADER,
   GuardianActionEnvelope,
   GuardianActionResultPayload,
+  GuardianDiagnosticsPayload,
   GuardianActionType,
   GuardianPollPayload,
 } from '@pocket-agent/protocol';
@@ -25,7 +28,9 @@ import {
   GUARDIAN_ACTIONS_POLL_PATH,
   GUARDIAN_ACTIONS_RESULT_PATH,
   GUARDIAN_DIAGNOSTICS_PATH,
+  GUARDIAN_DEVICE_HEADER,
   GUARDIAN_POLL_HOLD_MS,
+  GUARDIAN_SIGNATURE_HEADER,
   GuardianActions,
   STOPPED_MID_ACTION,
   UPDATE_RUNNING,
@@ -137,7 +142,10 @@ interface Sent {
   path: string;
   payload: Record<string, unknown>;
   signatureOk: boolean;
+  raw: boolean;
+  device: string | null;
 }
+type Revocation401 = '401-signed' | '401-unsigned' | '401-rogue' | '401-wrong-nonce' | '401-other-pc';
 
 /** The fake API: queued poll answers, recorded requests, a fake clock, fake locks. */
 function harness(
@@ -146,7 +154,7 @@ function harness(
 ) {
   let clock = Date.now();
   const sent: Sent[] = [];
-  const polls: Array<unknown[] | Error | number> = [];
+  const polls: Array<unknown[] | Error | number | Revocation401> = [];
   const locks: Record<LockRole, LockState> = {
     agent: { state: 'held', info: { role: 'agent', pid: 100, version: '3.17.1', since: 0 } },
     supervisor: { state: 'held', info: { role: 'supervisor', pid: 50, version: '3.17.1', since: 0 } },
@@ -156,7 +164,15 @@ function harness(
   let resultStatus = opts.resultStatus ?? 204;
   const fetchFn = (async (url: URL | string, init?: RequestInit) => {
     const u = new URL(String(url));
-    const body = JSON.parse(String(init?.body ?? '{}')) as { payload: string; signature: string };
+    // The diagnostics upload is raw bytes, signed in a header; everything else is { payload, signature }.
+    const headers = new Headers(init?.headers);
+    const raw = headers.get('content-type') === 'application/octet-stream';
+    const body = raw
+      ? {
+          payload: Buffer.from(init!.body as Uint8Array).toString('utf8'),
+          signature: headers.get(GUARDIAN_SIGNATURE_HEADER) ?? '',
+        }
+      : (JSON.parse(String(init?.body ?? '{}')) as { payload: string; signature: string });
     const signatureOk = verify(
       null,
       Buffer.from(body.payload),
@@ -167,14 +183,35 @@ function harness(
       path: u.pathname,
       payload: JSON.parse(body.payload) as Record<string, unknown>,
       signatureOk,
+      raw,
+      device: headers.get(GUARDIAN_DEVICE_HEADER),
     });
     if (u.pathname === GUARDIAN_ACTIONS_POLL_PATH) {
       const next = polls.shift() ?? [];
       if (next instanceof Error) throw next;
-      if (typeof next === 'number')
-        return new Response(JSON.stringify(next === 401 ? { error: 'device_revoked' } : {}), {
-          status: next,
+      if (typeof next === 'string') {
+        // A 401 revoked: signed by the API's action key for this poll's nonce, unless the case says not.
+        const nonce =
+          next === '401-wrong-nonce' ? 'another-nonce-0000000' : String(sent.at(-1)!.payload['nonce']);
+        const statement = JSON.stringify({
+          kind: 'revocation',
+          deviceId: next === '401-other-pc' ? OTHER : DEVICE,
+          reason: 'device_revoked',
+          nonce,
+          ts: new Date().toISOString(),
         });
+        const key = next === '401-rogue' ? rogue.privateKey : api.privateKey;
+        const revocation = {
+          statement,
+          signature: sign(null, Buffer.from(statement), key).toString('base64'),
+          keyId: 'test-key',
+        };
+        return new Response(
+          JSON.stringify({ error: 'device_revoked', ...(next === '401-unsigned' ? {} : { revocation }) }),
+          { status: 401 },
+        );
+      }
+      if (typeof next === 'number') return new Response('{}', { status: next });
       return new Response(JSON.stringify({ actions: next }), { status: 200 });
     }
     if (u.pathname.endsWith('/result')) return new Response(null, { status: resultStatus });
@@ -235,6 +272,7 @@ describe('the contract', () => {
     ]);
     expect(DIAGNOSTICS_MAX_BYTES).toBe(P_MAX);
     expect([...ACTION_TYPES]).toEqual(GuardianActionType.options);
+    expect([GUARDIAN_DEVICE_HEADER, GUARDIAN_SIGNATURE_HEADER]).toEqual([P_DEVICE_HEADER, P_SIG_HEADER]);
   });
   it('production pins no key yet (added at release): nothing verifies without a test key', () => {
     expect(Object.keys(PINNED_ACTION_KEYS)).toEqual([]);
@@ -646,6 +684,10 @@ describe('each action', () => {
     writeFileSync(path.join(h, 'agent.log'), 'started\nghp_abcdefghijklmnopqrstuvwxyz0123456789\n');
     const { t, result } = await run(h, 'diagnostics');
     const up = t.sent.find((s) => s.path.endsWith('/diagnostics'))!;
+    // Raw bytes, the device and the signature over them in headers (the API checks before parsing).
+    expect(up.raw).toBe(true);
+    expect(up.device).toBe(DEVICE);
+    expect(GuardianDiagnosticsPayload.safeParse(up.payload).success).toBe(true);
     expect(up.signatureOk).toBe(true);
     expect(up.payload).toMatchObject({ deviceId: DEVICE });
     expect(up.path).toBe(GUARDIAN_DIAGNOSTICS_PATH(String(up.payload['actionId'])));
@@ -670,12 +712,28 @@ describe('the poll loop never hurts the rest', () => {
   it('a 401 revoked goes to the shared revocation latch (no shutdown logic of its own)', async () => {
     const h = makeHome();
     const t = harness(h);
-    t.polls.push(401);
+    t.polls.push('401-signed');
     expect(await t.g.pollOnce()).toBeGreaterThanOrEqual(60_000);
     expect(t.auth).toEqual(['revoked']);
     t.polls.push([]);
     await t.g.pollOnce();
     expect(t.auth).toEqual(['revoked', 'sent']);
     expect(existsSync(guardianConfigFile(h))).toBe(true);
+  });
+  it('a revocation counts only when signed by a pinned action key for this very request (M1)', async () => {
+    const h = makeHome();
+    for (const c of ['401-unsigned', '401-rogue', '401-wrong-nonce', '401-other-pc'] as const) {
+      const t = harness(h);
+      t.polls.push(c);
+      await t.g.pollOnce();
+      expect(t.auth).toEqual(['refused']);
+    }
+    // No action key in effect (a production build before G2; the API can't sign either): the old
+    // rule, so a revoked PC is still stopped (the latch's two answers a minute apart still apply).
+    rmSync(testActionKeysFile(h));
+    const t = harness(h);
+    t.polls.push('401-unsigned');
+    await t.g.pollOnce();
+    expect(t.auth).toEqual(['revoked']);
   });
 });

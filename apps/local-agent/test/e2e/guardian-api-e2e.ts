@@ -6,6 +6,7 @@
 //   NODE_ENV=test DATABASE_URL=... REDIS_URL=... npx tsx test/e2e/guardian-api-e2e.ts <package.tgz>
 //   E2E_TIMING=fast|real (default fast): the length of the deliberate waits, see timing.ts.
 import { execFile } from 'node:child_process';
+import { generateKeyPairSync } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import net from 'node:net';
@@ -71,7 +72,25 @@ const pidOf = async (role: LockRole) => {
 const kill = (pid: number) => run('taskkill.exe', ['/PID', String(pid), '/F'], process.env);
 
 // ── The real API behind a proxy we can unplug ──
-const t = await startTestApp();
+// The API signs revocation answers with its action key (M1) only when actions are on, and a
+// Guardian with a pinned production key ignores unsigned ones: so, as in production, the API runs
+// with actions on and a test key, and the Guardian is given that key (loopback API only).
+const signing = generateKeyPairSync('ed25519');
+const KEY_ID = 'test-g1b';
+const release = generateKeyPairSync('ed25519');
+const t = await startTestApp({
+  env: {
+    GUARDIAN_ACTIONS_ENABLED: 'true',
+    GUARDIAN_ACTION_SIGNING_KEY: signing.privateKey
+      .export({ format: 'der', type: 'pkcs8' })
+      .toString('base64'),
+    GUARDIAN_ACTION_KEY_ID: KEY_ID,
+    GUARDIAN_RELEASE_SIGNING_KEY: release.privateKey
+      .export({ format: 'der', type: 'pkcs8' })
+      .toString('base64'),
+    GUARDIAN_RELEASE_KEY_ID: 'test-g1b-release',
+  },
+});
 const apiPort = Number(new URL(t.baseUrl).port);
 const sockets = new Set<net.Socket>();
 let proxy: net.Server | null = null;
@@ -176,6 +195,12 @@ try {
   await waitFor('PC online', deviceOnline, 90_000);
   await mkdir(path.join(HOME, 'guardian'), { recursive: true });
   writeFileSync(path.join(HOME, 'guardian', 'test-timing.json'), JSON.stringify(T.guardianApi.timing));
+  writeFileSync(
+    path.join(HOME, 'guardian', 'test-action-keys.json'),
+    JSON.stringify({
+      [KEY_ID]: signing.publicKey.export({ format: 'der', type: 'spki' }).toString('base64'),
+    }),
+  );
 
   await scenario(
     'Guardian on: its own key is registered with the PC credentials, and signed heartbeats arrive',

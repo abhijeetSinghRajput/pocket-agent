@@ -2,7 +2,7 @@
 import { deviceAuthHeader, PROTOCOL_VERSION } from '@pocket-agent/protocol';
 import { Command } from 'commander';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { readFile, rename, rm, stat } from 'node:fs/promises';
+import { readFile, rm, stat } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -26,7 +26,7 @@ import {
   stopRunning,
   writePidFile,
 } from './background.js';
-import { pauseStarts, resumeStarts, setDesiredRunning, setDesiredStopped } from './desired-state.js';
+import { setDesiredRunning, setDesiredStopped } from './desired-state.js';
 import { InstanceLock, queryLock } from './instance-lock.js';
 import { outsideLauncher, stopHosts } from './session-host/client.js';
 import { insidePocketAgent, restartAgent, restartHelper, startAgent, stopAgent } from './lifecycle.js';
@@ -47,6 +47,7 @@ import {
   unregisterGuardianKey,
 } from './guardian/identity.js';
 import { ActionJournal, actionsJournalFile } from './guardian/actions.js';
+import { safeInstallPackage } from './install-core.js';
 import { readIntent, setIntent } from './intent.js';
 import {
   currentPlatform,
@@ -607,151 +608,50 @@ function spawnNpm(args: string[], opts: SpawnOptions) {
     : spawn('npm', args, opts);
 }
 
-/** Compares plain x.y.z versions: negative, 0 or positive. */
 /**
- * Replaces the installed version with `spec`, never leaving the PC without one that runs:
+ * Replaces the installed version with `spec` through the shared safe-install core (install-core.ts,
+ * the same path the Guardian's reinstall and update use), never leaving the PC without a version
+ * that runs:
+ * - one change to the install at a time (the `update` lock, also taken by a Guardian rollback);
  * - nothing starts the agent while files are replaced (the supervisor is paused);
- * - the running agent is stopped first; if it won't stop, nothing is changed;
+ * - the running agent is stopped first (chats kept); if it won't stop, nothing is changed;
  * - the current install is moved aside (one rename, same folder), not overwritten;
  * - the new install must answer `--version` (with the expected version) before it is kept;
  * - it must then come online within two minutes, else the previous install is put back.
- */
-/**
- * One change to the install at a time: an update holds the `update` lock for its whole run (until
- * the new version is online or the old one is back), and the Guardian takes the same lock to roll
- * back, so the two can never undo each other's work (seen in a test on 26 Dec 2026).
  */
 async function safeUpdate(
   home: string,
   spec: string,
   target: string,
 ): Promise<{ ok: boolean; message: string }> {
-  const got = await InstanceLock.acquire(home, 'update', version);
-  if (!('lock' in got))
-    return {
-      ok: false,
-      message:
-        'Another update or a recovery is changing Pocket Agent right now; nothing was changed. Try again in a few minutes.',
-    };
-  try {
-    return await safeUpdateLocked(home, spec, target);
-  } finally {
-    got.lock.release();
-  }
-}
-
-async function safeUpdateLocked(
-  home: string,
-  spec: string,
-  target: string,
-): Promise<{ ok: boolean; message: string }> {
   const ctx = setupContext();
   const pkgDir = path.resolve(path.dirname(CLI_PATH), '..');
-  let backup = `${pkgDir}.previous`;
-  const installedVersion = () =>
-    new Promise<string>((resolve) =>
-      execFile(process.execPath, [CLI_PATH, '--version'], { windowsHide: true, timeout: 60_000 }, (e, out) =>
-        resolve(e ? '' : String(out).trim()),
-      ),
-    );
-  // npm's command shims (Windows: <prefix>\pocket-agent[.cmd|.ps1]) move with the package: npm
-  // refuses to replace shims whose package is gone (EEXIST, seen on 25 Dec 2026).
-  const shims =
-    process.platform === 'win32'
-      ? ['pocket-agent', 'pocket-agent.cmd', 'pocket-agent.ps1'].map((n) =>
-          path.join(pkgDir, '..', '..', '..', n),
-        )
-      : [];
-  const shimsAside = async () => {
-    for (const f of shims) if (existsSync(f)) await rename(f, `${f}.previous`);
-  };
-  const shimsBack = async () => {
-    for (const f of shims) {
-      if (!existsSync(`${f}.previous`)) continue;
-      await rm(f, { force: true }).catch(() => undefined);
-      await rename(`${f}.previous`, f).catch(() => undefined);
-    }
-  };
-  const restore = async () => {
-    // Never remove the install without the backup to put back.
-    if (!existsSync(backup)) return installedVersion();
-    await rm(pkgDir, { recursive: true, force: true }).catch(() => undefined);
-    await rename(backup, pkgDir);
-    await shimsBack();
-    return installedVersion();
-  };
-  pauseStarts(home, 15 * 60_000);
-  let installed: string;
-  try {
-    try {
-      // Chats in session hosts keep running through the update.
-      await stopRunning(home, 20_000, true);
-    } catch (e) {
-      resumeStarts(home);
-      await startAgent(ctx).catch(() => undefined);
-      return {
-        ok: false,
-        message: `Could not stop the running agent, so nothing was changed: ${(e as Error).message}`,
-      };
-    }
-    await rm(backup, { recursive: true, force: true }).catch(() => undefined);
-    // An older backup still in use (Claude Code of a chat in a session host runs from it): kept,
-    // and this one goes beside it.
-    if (existsSync(backup)) backup = `${pkgDir}.previous-${Date.now()}`;
-    for (const f of shims) await rm(`${f}.previous`, { force: true }).catch(() => undefined);
-    try {
-      await rename(pkgDir, backup);
-      await shimsAside().catch(async (e: Error) => {
-        await rename(backup, pkgDir);
-        throw e;
-      });
-    } catch (e) {
-      resumeStarts(home);
-      await startAgent(ctx).catch(() => undefined);
-      return {
-        ok: false,
-        message: `Could not set the current version aside (${(e as Error).message}); nothing was changed.`,
-      };
-    }
-    // Twice at most: a virus scanner holding a fresh file can fail the first attempt.
-    let code = 1;
-    installed = '';
-    for (let attempt = 0; attempt < 2 && (code !== 0 || !installed); attempt++) {
-      code = await npmGlobal(['install', '-g', spec, '--no-fund', '--no-audit', '--loglevel=error']);
-      installed = code === 0 ? await installedVersion() : '';
-    }
-    if (code !== 0 || !installed || (target && installed !== target)) {
-      const back = await restore();
-      resumeStarts(home);
-      await startAgent(ctx).catch(() => undefined);
-      return {
-        ok: false,
-        message: `The update failed (${code !== 0 ? `npm exited with code ${code}` : `the new version did not run: ${installed || 'no answer'}`}); ${back ? `version ${back}` : 'the previous version'} was put back.`,
-      };
-    }
-  } finally {
-    resumeStarts(home);
-  }
-  const next = { ...ctx, version: installed };
-  await startAgent(next, { restart: true }).catch(() => undefined);
-  const deadline = Date.now() + 120_000;
-  while (Date.now() < deadline) {
-    const live = await liveStatus(home);
-    if (live?.connected && live.version === installed)
-      return {
-        ok: true,
-        message: `Updated to ${installed} and reconnected. (The previous version is kept in ${backup}.)`,
-      };
-    await new Promise((r) => setTimeout(r, 1_000));
-  }
-  // The new version runs but never came online: put the previous one back.
-  await stopRunning(home).catch(() => false);
-  const back = await restore().catch(() => '');
-  await startAgent(ctx, { restart: true }).catch(() => undefined);
-  return {
-    ok: false,
-    message: `Version ${installed} did not come online within two minutes; ${back ? `version ${back}` : 'the previous version'} was put back. Log: ${logFile(home)}`,
-  };
+  return safeInstallPackage({
+    home,
+    // <prefix>/node_modules/@mrcodium/pocket-agent (npm's command shims live in the prefix).
+    prefix: path.resolve(pkgDir, '..', '..', '..'),
+    pkgDir,
+    nodePath: process.execPath,
+    spec,
+    expectVersion: target,
+    lockVersion: version,
+    log: () => undefined,
+    stopAgent: (keepChats) => stopRunning(home, 20_000, keepChats),
+    // npm through the shell, with its output shown (as before the core existed).
+    npmInstall: (s) => npmGlobal(['install', '-g', s, '--no-fund', '--no-audit', '--loglevel=error']),
+    startAgent: (v, restart) =>
+      startAgent(v ? { ...ctx, version: v } : ctx, restart ? { restart: true } : {}),
+    waitOnline: async (installed) => {
+      const deadline = Date.now() + 120_000;
+      while (Date.now() < deadline) {
+        const live = await liveStatus(home);
+        if (live?.connected && live.version === installed) return true;
+        await new Promise((r) => setTimeout(r, 1_000));
+      }
+      return false;
+    },
+    notOnlineHint: `Log: ${logFile(home)}`,
+  });
 }
 
 function compareVersions(a: string, b: string): number {
@@ -1412,7 +1312,7 @@ export function buildCli(): Command {
           const intent = readIntent(home);
           console.log(
             intent.guardian === 'on'
-              ? 'Remote actions on: the Pocket Agent app can restart, start, stop, check and repair this PC through the Guardian, and collect redacted diagnostics. Turn them off with: pocket-agent guardian actions off'
+              ? 'Remote actions on: the Pocket Agent app can restart, start, stop, check and repair this PC through the Guardian, and collect redacted diagnostics. After a fresh sign-in in the app it can also roll back, reinstall or update Pocket Agent (versions verified against a signed release list), reset a state file or fix the API address. Turn them off with: pocket-agent guardian actions off'
               : 'Remote actions on, recorded. They work once the Guardian is on: pocket-agent guardian on',
           );
         } else if (value === 'off') {

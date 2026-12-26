@@ -222,7 +222,9 @@ try {
   });
   check(start.statusCode === 201, `start: ${start.statusCode} ${start.body}`);
   const startCmd = (start.json() as { command: Cmd }).command;
-  check((await finalStatus(startCmd.id)) === 'Completed', 'first turn did not complete');
+  const first = await finalStatus(startCmd.id);
+  const agentLog = readFileSync(path.join(HOME, 'agent.log'), 'utf8').split(String.fromCharCode(10));
+  check(first === 'Completed', `first turn: ${first}; agent log: ${agentLog.slice(-12).join(' | ')}`);
   chat = (await dbCommand(startCmd.id)).sessionId!;
   check(chat, 'no chat linked');
 

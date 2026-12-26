@@ -1,4 +1,4 @@
-import { ShellsChip } from '@/features/chat/shells';
+import { RunningShellsDot, ShellsChip } from '@/features/chat/shells';
 import {
   agentName,
   buildChat,
@@ -253,9 +253,18 @@ function Header({
       >
         <SessionAvatar session={s} size="sm" pip />
         <View style={{ flex: 1, minWidth: 0 }}>
-          <T variant="subheading" numberOfLines={1} accessibilityRole="header">
-            {s.projectName}
-          </T>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <T variant="subheading" numberOfLines={1} accessibilityRole="header" style={{ flexShrink: 1 }}>
+              {s.projectName}
+            </T>
+            {/* The agent waits, but something still runs for this chat on the PC. */}
+            {typingKind(s) === null && !s.endedAt && (
+              <RunningShellsDot
+                deviceId={s.deviceId}
+                owner={{ providerId: s.provider, sessionId: s.externalSessionId }}
+              />
+            )}
+          </View>
           {/* Under the name, only what the chat used so far (input + output, cache reads left
               out), when the PC says; how Claude is doing shows in the conversation. */}
           {s.inputTokens + s.outputTokens > 0 && (

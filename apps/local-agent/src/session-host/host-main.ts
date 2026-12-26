@@ -52,7 +52,13 @@ const ORPHAN_MAX_MS = Number(arg('--orphan-max-ms') ?? 7 * 24 * 60 * 60_000);
 function deliberatelyStopped(dir: string): boolean {
   if (!existsSync(dir)) return true;
   try {
-    const d = JSON.parse(readFileSync(path.join(dir, 'desired-state.json'), 'utf8')) as { state?: string };
+    const d = JSON.parse(readFileSync(path.join(dir, 'desired-state.json'), 'utf8')) as {
+      state?: string;
+      reason?: string;
+      keepChats?: boolean;
+    };
+    // "Stop" from the app stops only the runtime: its chats keep running here (orphan rules apply).
+    if (d.state === 'stopped' && d.keepChats && d.reason === 'user_stop') return false;
     return d.state === 'stopped';
   } catch {
     return false;

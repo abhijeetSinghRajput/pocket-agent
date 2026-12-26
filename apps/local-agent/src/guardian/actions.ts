@@ -48,6 +48,7 @@ export const ACTION_TYPES: readonly GuardianActionType[] = [
   'restart',
   'start',
   'stop',
+  'stop-all',
   'repair-supervision',
 ];
 
@@ -61,7 +62,7 @@ export const FUTURE_SKEW_MS = 5 * 60_000;
 /** A result not acknowledged within a day is given up. */
 export const RESULT_RETRY_MS = 24 * 60 * 60_000;
 const GONE_FOR_GOOD = new Set(['disconnect', 'uninstall', 'revoked']);
-const MUTATING = new Set<GuardianActionType>(['restart', 'start', 'stop', 'repair-supervision']);
+const MUTATING = new Set<GuardianActionType>(['restart', 'start', 'stop', 'stop-all', 'repair-supervision']);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const KEY_ID = /^[A-Za-z0-9_-]{4,64}$/;
 const SIGNATURE = /^[A-Za-z0-9+/=]{40,200}$/;
@@ -339,7 +340,7 @@ export interface ActionContext {
   run?: Run;
   lockOf?: (role: LockRole) => Promise<LockState>;
   /** Asks the running agent to shut down cleanly, chats in session hosts kept. */
-  askAgentToStop?: () => Promise<boolean>;
+  askAgentToStop?: (keepChats: boolean) => Promise<boolean>;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
   /** How long to wait for an effect (default 60 s), the supervisor (30 s), and between looks (1 s). */
@@ -578,7 +579,9 @@ export class GuardianActions {
       case 'start':
         return this.start();
       case 'stop':
-        return this.stopAgent();
+        return this.stopAgent(false);
+      case 'stop-all':
+        return this.stopAgent(true);
       case 'repair-supervision':
         return this.repairSupervision();
       case 'diagnostics':
@@ -698,12 +701,16 @@ export class GuardianActions {
     };
   }
 
-  private async stopAgent(): Promise<ActionResult> {
+  /**
+   * stop: only the runtime stops; chats in session hosts keep running (picked up when it starts
+   * again). stop-all (explicitly confirmed in the app): the chats end too.
+   */
+  private async stopAgent(all: boolean): Promise<ActionResult> {
     const d = readDesiredState(this.ctx.home);
     const gone = this.gone();
     if (gone) return { outcome: 'refused', detail: gone };
     // A user stop (from the app): it stays stopped, through sign-ins, until started again.
-    setDesiredStopped(this.ctx.home, 'user_stop');
+    setDesiredStopped(this.ctx.home, 'user_stop', { keepChats: !all });
     const agent = await this.lockOf('agent');
     if (agent.state === 'free')
       return {
@@ -712,13 +719,19 @@ export class GuardianActions {
       };
     // The agent is asked to shut down cleanly through its own local endpoint; chats in session
     // hosts keep running. Never killed.
-    const asked = await (this.ctx.askAgentToStop ?? (() => askAgentToStop(this.ctx.home)))().catch(
-      () => false,
-    );
+    const asked = await (this.ctx.askAgentToStop ?? ((keep: boolean) => askAgentToStop(this.ctx.home, keep)))(
+      !all,
+    ).catch(() => false);
     const freed = await this.waitFor(this.waits.effectMs, async () =>
       (await this.lockOf('agent')).state === 'free' ? true : null,
     );
-    if (freed) return { outcome: 'done', detail: 'stopped; it stays stopped until started again' };
+    if (freed)
+      return {
+        outcome: 'done',
+        detail: all
+          ? 'stopped, and its chats ended; it stays stopped until started again'
+          : 'stopped (its chats keep running); it stays stopped until started again',
+      };
     return {
       outcome: 'failed',
       detail: `stop recorded (it will not be started again), but the agent is still running after ${Math.round(this.waits.effectMs / 1000)} s${asked ? '' : ' (it did not answer)'}`,
@@ -860,9 +873,9 @@ export class GuardianActions {
 }
 
 /** Asks the running agent to shut down through its local endpoint (keeping chats). */
-export async function askAgentToStop(home: string): Promise<boolean> {
+export async function askAgentToStop(home: string, keepChats = true): Promise<boolean> {
   try {
-    const r = await callLocalAgent(home, 'POST', '/shutdown', { keepChats: true });
+    const r = await callLocalAgent(home, 'POST', '/shutdown', { keepChats });
     return r.status >= 200 && r.status < 300;
   } catch {
     return false;

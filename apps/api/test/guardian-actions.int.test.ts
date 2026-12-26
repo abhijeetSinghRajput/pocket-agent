@@ -252,6 +252,22 @@ describe('actions, from the app to the Guardian', () => {
     expect(envelopes(await p.poll())).toEqual([]);
   });
 
+  it('stop-all needs the explicit confirmation; then it is an action like stop', async () => {
+    const p = await pcWithGuardian();
+    const no = await p.create('stop-all');
+    expect(no.statusCode).toBe(400);
+    expect(no.json()).toMatchObject({ error: 'confirmation_required' });
+    const yes = await t.app.inject({
+      method: 'POST',
+      url: `/devices/${p.deviceId}/guardian/actions`,
+      headers: browser(p.u.cookie),
+      payload: { type: 'stop-all', idempotencyKey: randomUUID(), confirmStopAll: true },
+    });
+    expect(yes.statusCode).toBe(201);
+    const [env] = envelopes(await p.poll());
+    expect(env).toMatchObject({ type: 'stop-all' });
+  });
+
   it('the signature covers the exact text', async () => {
     const p = await pcWithGuardian();
     await p.create('status');

@@ -158,6 +158,12 @@ export async function guardianActionRoutes(
     async (req, reply) => {
       const body = CreateGuardianActionRequest.safeParse(req.body);
       if (!body.success) return reply.code(400).send({ error: 'invalid_request' });
+      // Ends the running AI sessions too: only after the app asked and the user confirmed.
+      if (body.data.type === 'stop-all' && body.data.confirmStopAll !== true)
+        return reply.code(400).send({
+          error: 'confirmation_required',
+          message: 'Stop all ends the running AI sessions on the PC: confirm it first.',
+        });
       const device = await owned(req.params, req.user!.id);
       if (!device) return reply.code(404).send({ error: 'not_found' });
       const userId = req.user!.id;
@@ -219,11 +225,11 @@ export async function guardianActionRoutes(
             error: 'guardian_rate_limited',
             message: `At most ${GUARDIAN_ACTIONS_PER_HOUR} actions an hour on one PC. Try again later.`,
           });
-        if (type === 'restart' || type === 'stop') {
+        if (type === 'restart' || type === 'stop' || type === 'stop-all') {
           const recent = await ctx.prisma.guardianAction.count({
             where: {
               deviceId: device.id,
-              type: { in: ['restart', 'stop'] },
+              type: { in: ['restart', 'stop', 'stop-all'] },
               issuedAt: { gt: new Date(now.getTime() - GUARDIAN_RESTART_STOP_GAP_MS) },
             },
           });

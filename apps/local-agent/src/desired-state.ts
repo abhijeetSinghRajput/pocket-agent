@@ -23,6 +23,12 @@ export interface DesiredState {
   restart?: { id: string; at: string };
   /** Don't start the agent until then (an update replacing its files). */
   pauseUntil?: string;
+  /**
+   * Stopped, but chats in session hosts keep running (a "stop" from the app: only the runtime
+   * stops). Without it, a stop ends them too ("stop all", `pocket-agent stop`). Disconnect,
+   * uninstall and revocation always end them.
+   */
+  keepChats?: boolean;
 }
 
 export const desiredStateFile = (home: string) => path.join(home, 'desired-state.json');
@@ -57,8 +63,18 @@ export function setDesiredRunning(home: string, reason: DesiredState['reason'] =
   return next;
 }
 
-export function setDesiredStopped(home: string, reason: StopReason): DesiredState {
-  const next: DesiredState = { state: 'stopped', reason, at: new Date().toISOString() };
+export function setDesiredStopped(
+  home: string,
+  reason: StopReason,
+  opts: { keepChats?: boolean } = {},
+): DesiredState {
+  const keep = opts.keepChats && reason === 'user_stop';
+  const next: DesiredState = {
+    state: 'stopped',
+    reason,
+    at: new Date().toISOString(),
+    ...(keep ? { keepChats: true } : {}),
+  };
   write(home, next);
   return next;
 }

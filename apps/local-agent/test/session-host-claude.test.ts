@@ -550,6 +550,49 @@ describe('session host lifecycle', () => {
     await until(() => readHostInfo(home, 'claude-y') === null, 20_000, 'host ended');
   }, 60_000);
 
+  it('a "stop" from the app keeps chats running; "stop all" ends them', async () => {
+    const root = await tmp();
+    const home = path.join(root, 'home');
+    const spec = Buffer.from(
+      JSON.stringify({ kind: 'claude', command: process.execPath, args: [fakeClaude], shell: false }),
+    ).toString('base64url');
+    await mkdir(path.join(home, 'hosts'), { recursive: true });
+    await writeFile(
+      path.join(home, 'hosts', 'claude-k.env.json'),
+      JSON.stringify({
+        ...process.env,
+        FAKE_RELEASE: path.join(root, 'never'),
+        FAKE_CLAUDE_LOG: path.join(root, 'claude.log'),
+      }),
+    );
+    const child = spawn(
+      process.execPath,
+      [tsx, hostMain, '--home', home, '--name', 'claude-k', '--spec', spec, '--token', 'tok'],
+      {
+        stdio: 'ignore',
+      },
+    );
+    cleanups.push(() => child.kill());
+    await until(() => !!readHostInfo(home, 'claude-k'), 15_000, 'host up');
+    const sock = net.connect(hostPipe(home, 'claude-k'));
+    await new Promise((r) => sock.on('connect', r));
+    sock.write(`${JSON.stringify({ h: 'hello', token: 'tok' })}\n`);
+    sock.write(`${JSON.stringify({ type: 'user', message: { role: 'user', content: 'long WAIT' } })}\n`);
+    await until(() => claudeLog(root).some((e) => e['turn']), 10_000, 'turn running');
+    sock.destroy();
+    await writeFile(
+      path.join(home, 'desired-state.json'),
+      JSON.stringify({ state: 'stopped', reason: 'user_stop', keepChats: true, at: '' }),
+    );
+    await new Promise((r) => setTimeout(r, 15_000)); // longer than the host's 10 s check
+    expect(readHostInfo(home, 'claude-k')).not.toBeNull();
+    await writeFile(
+      path.join(home, 'desired-state.json'),
+      JSON.stringify({ state: 'stopped', reason: 'user_stop', at: '' }),
+    );
+    await until(() => readHostInfo(home, 'claude-k') === null, 20_000, 'host ended');
+  }, 60_000);
+
   it('a host of another protocol version is left alone, not driven', async () => {
     const root = await tmp();
     const home = path.join(root, 'home');

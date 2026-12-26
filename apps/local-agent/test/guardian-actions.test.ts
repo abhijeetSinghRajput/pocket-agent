@@ -461,9 +461,30 @@ describe('each action', () => {
     t.polls.push([signed]);
     await t.g.pollOnce();
     const result = t.results()[0]!;
-    expect(readDesiredState(h)).toMatchObject({ state: 'stopped', reason: 'user_stop' });
+    expect(readDesiredState(h)).toMatchObject({ state: 'stopped', reason: 'user_stop', keepChats: true });
     expect(asked).toBe(1);
     expect(result).toMatchObject({ outcome: 'done' });
+  });
+
+  it('stop-all: the same, but the chats end too (no keepChats; the agent is asked not to keep them)', async () => {
+    const h = makeHome();
+    const keeps: boolean[] = [];
+    const holder: { locks?: Record<LockRole, LockState> } = {};
+    const t = harness(h, {
+      askAgentToStop: async (keep: boolean) => {
+        keeps.push(keep);
+        holder.locks!.agent = { state: 'free' };
+        return true;
+      },
+    });
+    holder.locks = t.locks;
+    const { signed } = signAction({ type: 'stop-all' }, t.clock);
+    t.polls.push([signed]);
+    await t.g.pollOnce();
+    expect(readDesiredState(h)).toMatchObject({ state: 'stopped', reason: 'user_stop' });
+    expect(readDesiredState(h).keepChats).toBeUndefined();
+    expect(keeps).toEqual([false]);
+    expect(t.results()[0]).toMatchObject({ outcome: 'done' });
   });
 
   it('stop/start/restart never override a disconnect, uninstall or revocation', async () => {

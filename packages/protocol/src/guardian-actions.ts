@@ -26,7 +26,10 @@ export const GuardianActionType = z.enum([
   'diagnostics',
   'restart',
   'start',
+  /** Only the runtime stops; chats in session hosts keep running. */
   'stop',
+  /** The runtime and its running AI sessions (explicitly confirmed in the app). */
+  'stop-all',
   'repair-supervision',
 ]);
 export type GuardianActionType = z.infer<typeof GuardianActionType>;
@@ -91,4 +94,9 @@ export const GuardianActionView = z.object({
   hasDiagnostics: z.boolean(),
 });
 export type GuardianActionView = z.infer<typeof GuardianActionView>;
-export const CreateGuardianActionRequest = z.object({ type: GuardianActionType, idempotencyKey: z.uuid() });
+export const CreateGuardianActionRequest = z.object({
+  type: GuardianActionType,
+  idempotencyKey: z.uuid(),
+  /** Required for stop-all: the app asked the user and they confirmed ending the running sessions. */
+  confirmStopAll: z.literal(true).optional(),
+});

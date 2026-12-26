@@ -43,10 +43,24 @@ const RECIPES: Record<string, WhoAmI> = {
   },
 };
 
-/** The recipe for a connector (by its directory id, e.g. "vercel"), if the server can say who signed in. */
+/** The servers' hosts: a connection added by address stores `remote:<host>` as its provider. */
+const HOSTS: Record<string, keyof typeof RECIPES> = {
+  'mcp.vercel.com': 'vercel',
+  'mcp.notion.com': 'notion',
+  'mcp.supabase.com': 'supabase',
+  'mcp.neon.tech': 'neon',
+  'mcp.netlify.com': 'netlify',
+};
+
+/**
+ * The recipe for a connection's provider, if its server can say who signed in: a directory id ("vercel",
+ * "remote:vercel") or the `remote:<host>` a server added by address stores ("remote:mcp.vercel.com": Vercel,
+ * Netlify, Neon and Supabase are directory entries, not registry connectors, so that is all they ever have).
+ */
 export function whoAmIFor(connectorId: string | null | undefined): WhoAmI | null {
   if (!connectorId) return null;
-  return RECIPES[connectorId] ?? RECIPES[connectorId.replace(/^remote:/, '')] ?? null;
+  const bare = connectorId.replace(/^remote:/, '').toLowerCase();
+  return RECIPES[bare] ?? RECIPES[HOSTS[bare] ?? ''] ?? null;
 }
 
 export interface WhoAmIAnswer {

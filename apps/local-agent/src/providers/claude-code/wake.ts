@@ -58,6 +58,14 @@ interface Woken {
   toolNames: Map<string, string>;
   /** Each turn's tokens (main agent, sub-agents and side calls), counted once; the process resumes the session. */
   tokens: SdkTurnTokens;
+  /**
+   * Claude Code reports when it is idle (session_state_changed): a turn ends then, not at its first
+   * result. A background task that finishes makes Claude Code run a turn of its own, and a message
+   * sent at that moment is answered in the same run, after a second result (as in managed.ts).
+   */
+  stateEvents: boolean;
+  /** How the current message's run ends, from its last result (applied when Claude Code is idle). */
+  outcome?: { outcome: 'Completed' | 'Failed'; error: string };
 }
 
 /** One exchange that happened outside the PC's own Claude Code window. */
@@ -242,6 +250,7 @@ export class IdleWake {
       reply: '',
       toolNames: new Map(),
       tokens: new SdkTurnTokens(sessionId, true),
+      stateEvents: false,
     };
     this.woken.set(sessionId, w);
     // While this process is open, the app can switch its mode and model at once (configure).
@@ -278,6 +287,8 @@ export class IdleWake {
           env: {
             ...shellOwnerEnv({ providerId: 'claude-code', sessionId }),
             POCKET_AGENT_MANAGED_SESSION: '1',
+            // "idle" when a run is really over (see Woken.stateEvents).
+            CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1',
           },
         },
       });
@@ -304,6 +315,8 @@ export class IdleWake {
       if (w.idleTimer) clearTimeout(w.idleTimer);
       w.current = item;
       w.reply = '';
+      // A result before this message belongs to a run of Claude Code's own, not to this message.
+      w.outcome = undefined;
       this.ack(item.commandId, 'Executing');
       this.registry.event(sessionId, 'agent.output', {
         role: 'user',
@@ -363,13 +376,32 @@ export class IdleWake {
         if (msg.type === 'assistant') {
           for (const b of msg.message.content) if (b.type === 'text' && b.text.trim()) w.reply = b.text;
         }
+        if (msg.type === 'system' && (msg.subtype as string) === 'session_state_changed') {
+          w.stateEvents = true;
+          // Idle: the run (the message's turn, and any turn of Claude Code's own) is over.
+          if ((msg as { state?: string }).state === 'idle') {
+            const end = w.outcome;
+            w.outcome = undefined;
+            // Ended only once a result came for it (a stray idle before that is not its end).
+            if (end && w.current) this.turnDone(sessionId, w, end.outcome, end.error);
+          }
+        }
         if (msg.type === 'result') {
           reportTurnUsage(this.registry, sessionId, w.tokens.turn(msg.modelUsage, msg.usage));
           if (msg.subtype !== 'success')
             this.registry.event(sessionId, 'agent.error', { message: `Turn ended: ${msg.subtype}` });
-          this.turnDone(sessionId, w, msg.subtype === 'success' ? 'Completed' : 'Failed', msg.subtype);
+          const end = {
+            outcome: msg.subtype === 'success' ? ('Completed' as const) : ('Failed' as const),
+            error: msg.subtype,
+          };
+          // The turn ends when Claude Code says it is idle (more may follow in this run).
+          if (w.stateEvents) w.outcome = end;
+          else this.turnDone(sessionId, w, end.outcome, end.error);
         }
       }
+      // The process exited after the message's result but before saying it was idle.
+      if (w.outcome && w.current) this.turnDone(sessionId, w, w.outcome.outcome, w.outcome.error);
+      w.outcome = undefined;
     } catch (err) {
       reason = w.interrupted ? 'interrupted' : w.abort.signal.aborted ? 'session_ended' : 'session_error';
       if (!w.abort.signal.aborted) {

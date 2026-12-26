@@ -28,6 +28,18 @@ if (-not $v -and (Test-Path $prev)) {
     if (Test-Path "$f.previous") { if (Test-Path $f) { Remove-Item -Force $f }; Move-Item -Force "$f.previous" $f }
   }
 }
+# An update that was cut short leaves automatic starts paused: lift that, the supervisor starts it.
+$desired = Join-Path $home_ 'desired-state.json'
+if (Test-Path $desired) {
+  try {
+    $d = Get-Content -Raw $desired | ConvertFrom-Json
+    if ($d.PSObject.Properties.Name -contains 'pauseUntil') {
+      $d.PSObject.Properties.Remove('pauseUntil')
+      [IO.File]::WriteAllText($desired, ($d | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
+      Log 'lifted the update pause'
+    }
+  } catch {}
+}
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $conhost = Join-Path $env:SystemRoot 'System32\conhost.exe'
 Set-ItemProperty -Path $runKey -Name $RunName -Value "`"$conhost`" --headless `"$node`" `"$cli`" start --background"

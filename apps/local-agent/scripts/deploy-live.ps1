@@ -20,7 +20,10 @@ param(
   [string]$Prefix = (Join-Path $env:APPDATA 'npm'),
   [string]$RunName = 'PocketAgent',
   [string]$NetTask = 'Pocket Agent recovery',
-  [int]$NetMinutes = 10
+  [int]$NetMinutes = 10,
+  # The installed version is supervised (3.16.0 and later): its own `pocket-agent update` does the
+  # update (pauses the supervisor, keeps the install aside, checks it, rolls back on failure).
+  [switch]$ViaUpdate
 )
 # Native tools write warnings to stderr; that must never abort a step half-way. Steps check results.
 $ErrorActionPreference = 'Continue'
@@ -105,6 +108,31 @@ try {
 } catch {
   Log "ABORT: could not register the safety net ($($_.Exception.Message)); nothing was changed"
   exit 1
+}
+
+if ($ViaUpdate) {
+  # 2'. The installed agent's own safe update, run here (outside any Pocket Agent chat).
+  & $node $cli update --package $Tgz 2>&1 | ForEach-Object { Log "  update: $_" }
+  $deadline = (Get-Date).AddSeconds(120)
+  $ok = $false
+  while ((Get-Date) -lt $deadline) {
+    $st = (& $node $cli status --json 2>$null | Out-String) | ConvertFrom-Json -ErrorAction SilentlyContinue
+    if ($st -and $st.online -and $st.version -eq $Expect) { $ok = $true; break }
+    Start-Sleep 2
+  }
+  if ($ok) {
+    Log "ONLINE with $Expect (supervised: $($st.supervised))"
+    Unregister-ScheduledTask -TaskName $NetTask -Confirm:$false -ErrorAction SilentlyContinue
+    Log 'safety net removed; done'
+  } else {
+    $v = (& $node $cli --version 2>$null | Out-String).Trim()
+    Log "not online with $Expect (installed: $v); the update put back what it could; safety net kept"
+    if ($v -ne $Expect -and (Online)) {
+      Unregister-ScheduledTask -TaskName $NetTask -Confirm:$false -ErrorAction SilentlyContinue
+      Log 'previous version online: safety net removed'
+    }
+  }
+  exit 0
 }
 
 try {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { decide, observe, TIMING, type Memory, type Snapshot } from '../src/guardian/brain.js';
+import { decide, observe, olderThan, TIMING, type Memory, type Snapshot } from '../src/guardian/brain.js';
 
-const LKG = { version: '3.16.2', fingerprint: 'fp-good', at: 0 };
+const LKG = { version: '3.17.2', fingerprint: 'fp-good', at: 0 };
 const T0 = 1_000_000_000;
 const MIN = 60_000;
 
@@ -11,12 +11,12 @@ function snap(over: Partial<Snapshot> = {}): Snapshot {
     intent: { supervision: 'on', guardian: 'on' },
     desired: { state: 'running' },
     paired: true,
-    agent: { state: 'held', pid: 100, version: '3.16.3' },
+    agent: { state: 'held', pid: 100, version: '3.17.3' },
     supervisor: { state: 'held', pid: 50 },
     supervisorTask: { installed: true, status: 'Running' },
     supervisorScriptOk: true,
-    installed: { exists: true, version: '3.16.3', fingerprint: 'fp-new' },
-    backups: [{ dir: 'C:/p/pocket-agent.previous', exists: true, version: '3.16.2', fingerprint: 'fp-good' }],
+    installed: { exists: true, version: '3.17.3', fingerprint: 'fp-new' },
+    backups: [{ dir: 'C:/p/pocket-agent.previous', exists: true, version: '3.17.2', fingerprint: 'fp-good' }],
     updateRunning: false,
     recoveryPending: false,
     ...over,
@@ -121,17 +121,17 @@ describe('the supervisor (through Task Scheduler only, after the task had its ch
 
 describe('last known good', () => {
   it('is a version that ran with the same process for 10 minutes', () => {
-    const s = (now: number) => snap({ now, agent: { state: 'held', pid: 7, version: '3.16.3' } });
+    const s = (now: number) => snap({ now, agent: { state: 'held', pid: 7, version: '3.17.3' } });
     const m0 = mem({ lkg: undefined });
     expect(run(m0, [s(T0), s(T0 + 9 * MIN)]).d.actions).toEqual([]);
     const { d } = run(m0, [s(T0), s(T0 + 10 * MIN)]);
     expect(d.actions).toEqual([
-      { kind: 'record-lkg', lkg: { version: '3.16.3', fingerprint: 'fp-new', at: T0 + 10 * MIN } },
+      { kind: 'record-lkg', lkg: { version: '3.17.3', fingerprint: 'fp-new', at: T0 + 10 * MIN } },
     ]);
   });
   it('a version rolled back from is never known good again', () => {
-    const s = (now: number) => snap({ now, agent: { state: 'held', pid: 7, version: '3.16.3' } });
-    expect(run(mem({ bad: ['3.16.3'] }), [s(T0), s(T0 + 30 * MIN)]).d.actions).toEqual([]);
+    const s = (now: number) => snap({ now, agent: { state: 'held', pid: 7, version: '3.17.3' } });
+    expect(run(mem({ bad: ['3.17.3'] }), [s(T0), s(T0 + 30 * MIN)]).d.actions).toEqual([]);
   });
 });
 
@@ -141,18 +141,18 @@ describe('rolling back: only when the agent cannot run, only to the verified kno
   it('a new version that never starts is rolled back after minutes, to .previous verified as known good', () => {
     expect(run(mem(), [down(T0), down(T0 + 2 * MIN)]).d.actions).toEqual([]);
     const { d } = run(mem(), [down(T0), down(T0 + 2 * MIN), down(T0 + TIMING.agentDownMs)]);
-    expect(d.actions).toMatchObject([{ kind: 'rollback', from: '3.16.3', to: { version: '3.16.2' } }]);
+    expect(d.actions).toMatchObject([{ kind: 'rollback', from: '3.17.3', to: { version: '3.17.2' } }]);
   });
   it('a crash loop (many short starts) is rolled back', () => {
     const seq = [0, 1, 2, 3].map((i) =>
-      snap({ now: T0 + i * 30_000, agent: { state: 'held', pid: 200 + i, version: '3.16.3' } }),
+      snap({ now: T0 + i * 30_000, agent: { state: 'held', pid: 200 + i, version: '3.17.3' } }),
     );
     const { d } = run(mem(), seq);
     expect(d.condition).toBe('crash-loop');
     expect(kinds(d)).toEqual(['rollback']);
   });
   it('a network outage or failed sign-in never rolls back: the agent keeps running (holds its lock)', () => {
-    const s = (now: number) => snap({ now, agent: { state: 'held', pid: 9, version: '3.16.3' } });
+    const s = (now: number) => snap({ now, agent: { state: 'held', pid: 9, version: '3.17.3' } });
     const { d } = run(
       mem(),
       Array.from({ length: 60 }, (_, i) => s(T0 + i * MIN)),
@@ -161,12 +161,12 @@ describe('rolling back: only when the agent cannot run, only to the verified kno
     expect(d.condition).toBe('ok');
   });
   it('a backup whose files differ from the known good install is not trusted', () => {
-    const backups = [{ dir: 'x', exists: true, version: '3.16.2', fingerprint: 'tampered' }];
+    const backups = [{ dir: 'x', exists: true, version: '3.17.2', fingerprint: 'tampered' }];
     const { d } = run(mem(), [down(T0, { backups }), down(T0 + 5 * MIN, { backups })]);
     expect(kinds(d)).toEqual([]);
   });
   it('the known good version itself not starting is not "fixed" by rolling back', () => {
-    const installed = { exists: true, version: '3.16.2', fingerprint: 'fp-good' };
+    const installed = { exists: true, version: '3.17.2', fingerprint: 'fp-good' };
     const { d } = run(mem(), [down(T0, { installed }), down(T0 + 5 * MIN, { installed })]);
     expect(d.actions).toEqual([]);
     expect(d.condition).toBe('needs-repair');
@@ -202,7 +202,7 @@ describe('an update that was cut short', () => {
     const d2 = run(mem(), [
       paused(T0),
       paused(T0 + 2 * MIN, {
-        installed: { exists: true, version: '3.16.3', fingerprint: 'fp-new', runs: true },
+        installed: { exists: true, version: '3.17.3', fingerprint: 'fp-new', runs: true },
       }),
     ]).d;
     expect(kinds(d2)).toEqual(['resume-starts']);
@@ -210,7 +210,7 @@ describe('an update that was cut short', () => {
   it('the installed version does not run: the verified known good one is put back', () => {
     const installed = { exists: false, version: null, fingerprint: null, runs: false };
     const { d } = run(mem(), [paused(T0, { installed }), paused(T0 + 2 * MIN, { installed })]);
-    expect(d.actions).toMatchObject([{ kind: 'rollback', to: { version: '3.16.2' } }]);
+    expect(d.actions).toMatchObject([{ kind: 'rollback', to: { version: '3.17.2' } }]);
   });
 });
 
@@ -219,5 +219,27 @@ describe('a recovery cut short', () => {
     expect(kinds(decide(mem(), snap({ recoveryPending: true, agent: { state: 'free' } })))).toEqual([
       'resume-recovery',
     ]);
+  });
+});
+
+describe('an older runtime under the Guardian (put back to 3.16.x)', () => {
+  it('only reports: never re-adds a task its autostart disable removed, never rolls back', () => {
+    const installed = { exists: true, version: '3.16.2', fingerprint: 'fp-old' };
+    const s = (now: number) =>
+      snap({
+        now,
+        installed,
+        supervisor: { state: 'free' },
+        supervisorTask: { installed: false },
+        agent: { state: 'free' },
+      });
+    const { d } = run(mem(), [s(T0), s(T0 + 20 * MIN)]);
+    expect(d.actions).toEqual([]);
+    expect(d.condition).toBe('runtime-too-old');
+  });
+  it('3.17.x and its pre-releases are not older', () => {
+    expect(olderThan('3.17.1-p0test', '3.17.0')).toBe(false);
+    expect(olderThan('3.17.0', '3.17.0')).toBe(false);
+    expect(olderThan('3.16.9', '3.17.0')).toBe(true);
   });
 });

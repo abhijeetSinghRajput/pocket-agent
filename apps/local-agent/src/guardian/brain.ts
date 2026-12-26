@@ -107,12 +107,29 @@ export type Condition =
   | 'agent-down'
   | 'crash-loop'
   | 'needs-repair'
-  | 'recovering';
+  | 'recovering'
+  /** The installed runtime predates the Guardian (no recorded choices): the Guardian only reports. */
+  | 'runtime-too-old';
 
 export interface Decision {
   actions: Action[];
   condition: Condition;
   note?: string;
+}
+
+/** The first runtime that records the user's choices (intent.json) the Guardian acts on. */
+export const MIN_RUNTIME = '3.17.0';
+
+/** a < b for versions like 3.16.2 / 3.17.1-p0test (a pre-release tag counts as its release). */
+export function olderThan(a: string, b: string): boolean {
+  const n = (v: string) =>
+    v
+      .split('-')[0]!
+      .split('.')
+      .map((x) => Number(x) || 0);
+  const [x, y] = [n(a), n(b)];
+  for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) < (y[i] ?? 0);
+  return false;
 }
 
 export const TIMING = {
@@ -178,6 +195,14 @@ export function decide(m: Memory, s: Snapshot, t = TIMING): Decision {
     };
   // 2. An unfinished recovery.
   if (s.recoveryPending) return { actions: [{ kind: 'resume-recovery' }], condition: 'recovering' };
+  // An older runtime (put back by hand, or by its own update rollback) doesn't record the user's
+  // choices (its `autostart disable` doesn't): acting on them could undo one. Report only.
+  if (s.installed.exists && s.installed.version && olderThan(s.installed.version, MIN_RUNTIME))
+    return {
+      actions: [],
+      condition: 'runtime-too-old',
+      note: `the installed ${s.installed.version} predates the Guardian (${MIN_RUNTIME})`,
+    };
 
   const actions: Action[] = [];
   // Known good: the installed version has run with the same process for a while.

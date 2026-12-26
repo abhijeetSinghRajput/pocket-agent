@@ -65,6 +65,8 @@ const TEST_TIMING = {
   rollbackEveryMs: 0,
 };
 
+/** GUARDIAN_E2E_PRODUCTION=1: the design's own waits (no test file); only the timing scenarios. */
+const PROD = process.env['GUARDIAN_E2E_PRODUCTION'] === '1';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const log = (m: string) => console.log(`${new Date().toISOString().slice(11, 19)} ${m}`);
 const run = (cmd: string, args: string[], env: NodeJS.ProcessEnv = ENV, timeoutMs = 600_000) =>
@@ -79,6 +81,7 @@ function check(c: unknown, m: string): asserts c {
 }
 async function waitFor(what: string, cond: () => boolean | Promise<boolean>, ms: number): Promise<number> {
   const t0 = Date.now();
+  if (PROD) ms *= 6;
   while (!(await cond())) {
     if (Date.now() - t0 > ms) throw new Error(`timed out (${Math.round(ms / 1000)} s) waiting for ${what}`);
     await sleep(500);
@@ -202,7 +205,10 @@ const acks = (id: string) =>
     .map((f) => String(f.payload['status']));
 
 const results: string[] = [];
+const TIMING_SCENARIOS =
+  /set up|Supervisor task deleted|Guardian task deleted|killed at the same moment|corrupted runtime|ran through the rollback|cut short/;
 async function scenario(name: string, fn: () => Promise<string>) {
+  if (PROD && !TIMING_SCENARIOS.test(name)) return;
   log(`▶ ${name}`);
   try {
     const d = await fn();
@@ -283,7 +289,11 @@ try {
   await cli(['start', '--background']);
   await waitFor('online', () => online(), 90_000);
   await mkdir(path.join(HOME, 'guardian'), { recursive: true });
-  writeFileSync(path.join(HOME, 'guardian', 'test-timing.json'), JSON.stringify(TEST_TIMING));
+  // Production: the design's waits; only the once-a-day rollback cap is lifted (two rollbacks are tested).
+  writeFileSync(
+    path.join(HOME, 'guardian', 'test-timing.json'),
+    JSON.stringify(PROD ? { rollbackEveryMs: 0 } : TEST_TIMING),
+  );
   const on = await cli(['guardian', 'on']);
   check(on.code === 0, `guardian on: ${on.out}`);
   await waitFor('guardian running', async () => !!(await pidOf('guardian')), 90_000);
@@ -558,7 +568,7 @@ try {
   await waitFor('guardian back (design timing)', async () => !!(await pidOf('guardian')), 120_000);
   await sleep(10_000);
   resources.push(`Guardian at idle (design timing, 30 s ticks): ${await sampleGuardian(180)}`);
-  writeFileSync(path.join(HOME, 'guardian', 'test-timing.json'), JSON.stringify(TEST_TIMING));
+  if (!PROD) writeFileSync(path.join(HOME, 'guardian', 'test-timing.json'), JSON.stringify(TEST_TIMING));
   await kill((await pidOf('guardian'))!);
   await waitFor('guardian back', async () => !!(await pidOf('guardian')), 120_000);
 

@@ -54,6 +54,37 @@ function ShimsBack {
   }
 }
 
+# A runtime older than 3.17.0 doesn't record the user's choices the Guardian acts on: when one is
+# put back, the Guardian is turned off (task removed, process stopped, choice recorded).
+function DisableGuardianIfOld {
+  $ver = (& $node $cli --version 2>$null | Out-String).Trim()
+  if (-not $ver) { return }
+  $p = @((($ver -split '-')[0]).Split('.') | ForEach-Object { [int]$_ })
+  if ($p[0] -gt 3 -or ($p[0] -eq 3 -and $p[1] -ge 17)) { return }
+  if ([IO.Path]::GetFullPath($AgentHome).ToLower() -eq [IO.Path]::GetFullPath((Join-Path $env:APPDATA 'PocketAgent')).ToLower()) {
+    $gTask = 'Pocket Agent Guardian'
+  } else {
+    $sha = [Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes([IO.Path]::GetFullPath($AgentHome).ToLower()))
+    $gTask = 'Pocket Agent Guardian ' + (($sha | ForEach-Object { $_.ToString('x2') }) -join '').Substring(0, 8)
+  }
+  $had = [bool](Get-ScheduledTask -TaskName $gTask -ErrorAction SilentlyContinue)
+  Unregister-ScheduledTask -TaskName $gTask -Confirm:$false -ErrorAction SilentlyContinue
+  Get-CimInstance Win32_Process -Filter "Name='node.exe'" |
+    Where-Object { $_.CommandLine -and $_.CommandLine -match 'guardian\.js' -and $_.CommandLine.Contains($AgentHome) } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+  $intentFile = Join-Path $AgentHome 'intent.json'
+  $i = @{}
+  if (Test-Path $intentFile) {
+    try { (Get-Content -Raw $intentFile | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $i[$_.Name] = $_.Value } } catch {}
+  }
+  if ($had -or $i['guardian'] -eq 'on') {
+    $i['guardian'] = 'off'
+    $i['updatedAt'] = (Get-Date).ToUniversalTime().ToString('o')
+    [IO.File]::WriteAllText($intentFile, ($i | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
+    Log "$ver predates the Guardian: Guardian task removed, Guardian stopped, recorded as off"
+  }
+}
+
 function AgentPids {
   Get-CimInstance Win32_Process -Filter "Name='node.exe'" |
     Where-Object { $_.CommandLine -and $_.CommandLine.Contains($cli) -and $_.CommandLine -match 'cli\.js"?\s+start(\s|$)' -and $_.CommandLine -notmatch '--background' } |
@@ -134,6 +165,7 @@ if ($ViaUpdate) {
   } else {
     $v = (& $node $cli --version 2>$null | Out-String).Trim()
     Log "not online with $Expect (installed: $v); the update put back what it could"
+    DisableGuardianIfOld
     $deadline = (Get-Date).AddSeconds(120)
     $back = $false
     while ($v -ne $Expect -and -not $back -and (Get-Date) -lt $deadline) { $back = Online; if (-not $back) { Start-Sleep 3 } }

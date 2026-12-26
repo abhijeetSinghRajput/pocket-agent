@@ -20,6 +20,9 @@ const arg = (n) => {
 const service = arg('--service');
 const keyId = arg('--key-id');
 const apply = process.argv.includes('--apply');
+const rotate = process.argv.includes('--rotate');
+/** Also a release key (G3): --release <keyId>. */
+const releaseKeyId = arg('--release');
 if (!service || !/^srv-[a-z0-9]+$/.test(service)) throw new Error('--service srv-… is required');
 if (!keyId || !/^[A-Za-z0-9_-]{4,64}$/.test(keyId))
   throw new Error('--key-id is required ([A-Za-z0-9_-]{4,64})');
@@ -50,8 +53,16 @@ console.log(
   `has GUARDIAN_ACTION_SIGNING_KEY: ${names.includes('GUARDIAN_ACTION_SIGNING_KEY')}; GUARDIAN_ACTIONS_ENABLED: ${names.includes('GUARDIAN_ACTIONS_ENABLED') ? 'set' : 'not set'}`,
 );
 
+if (names.includes('GUARDIAN_ACTION_SIGNING_KEY') && !rotate)
+  throw new Error(
+    'An action key is already set on this service: refusing to replace it (add --rotate to rotate; the old key stays pinned on PCs until they refresh).',
+  );
 const { publicKey, privateKey } = generateKeyPairSync('ed25519');
 const pub = publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+const release = releaseKeyId ? generateKeyPairSync('ed25519') : null;
+const releasePub = release
+  ? release.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
+  : null;
 if (!apply) {
   console.log('dry run: nothing changed (add --apply)');
   process.exit(0);
@@ -63,19 +74,31 @@ await api('PUT', `/services/${service}/env-vars/GUARDIAN_ACTION_KEY_ID`, { value
 console.log(
   `set GUARDIAN_ACTION_SIGNING_KEY and GUARDIAN_ACTION_KEY_ID=${keyId} on ${svc.name} (the private key was not shown or kept)`,
 );
+if (release && releaseKeyId) {
+  await api('PUT', `/services/${service}/env-vars/GUARDIAN_RELEASE_SIGNING_KEY`, {
+    value: release.privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64'),
+  });
+  await api('PUT', `/services/${service}/env-vars/GUARDIAN_RELEASE_KEY_ID`, { value: releaseKeyId });
+  console.log(`set GUARDIAN_RELEASE_SIGNING_KEY and GUARDIAN_RELEASE_KEY_ID=${releaseKeyId}`);
+}
 
-const keysFile = path.join(
-  path.dirname(fileURLToPath(import.meta.url)),
-  '..',
-  'src',
-  'guardian',
-  'action-keys.ts',
-);
-const src = readFileSync(keysFile, 'utf8');
-const next = src.replace(
-  /export const PINNED_ACTION_KEYS: Readonly<Record<string, string>> = Object\.freeze\(\{[^}]*\}\);/,
-  `export const PINNED_ACTION_KEYS: Readonly<Record<string, string>> = Object.freeze({\n  ${JSON.stringify(keyId)}: ${JSON.stringify(pub)},\n});`,
-);
-if (next === src) throw new Error('could not find PINNED_ACTION_KEYS to update');
-writeFileSync(keysFile, next);
-console.log(`pinned ${keyId} in src/guardian/action-keys.ts (public key ${pub.slice(0, 24)}…)`);
+function pin(file, constName, id, der) {
+  const src = readFileSync(file, 'utf8');
+  const re = new RegExp(
+    `(export const ${constName}: Readonly<Record<string, string>> = Object\.freeze\(\{)([^}]*)(\}\);)`,
+  );
+  const m = re.exec(src);
+  if (!m) throw new Error(`could not find ${constName} in ${file}`);
+  if (m[2].includes(JSON.stringify(id))) throw new Error(`${id} is already pinned in ${file}`);
+  const body = `${m[2].trimEnd()}
+  ${JSON.stringify(id)}: ${JSON.stringify(der)},
+`;
+  writeFileSync(file, src.replace(re, `$1${body}$3`));
+  console.log(
+    `pinned ${id} in ${path.basename(file)} (public key ${der.slice(0, 24)}…); earlier keys stay pinned`,
+  );
+}
+const guardianSrc = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'guardian');
+pin(path.join(guardianSrc, 'action-keys.ts'), 'PINNED_ACTION_KEYS', keyId, pub);
+if (release && releaseKeyId)
+  pin(path.join(guardianSrc, 'release-keys.ts'), 'PINNED_RELEASE_KEYS', releaseKeyId, releasePub);

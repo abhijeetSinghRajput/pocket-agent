@@ -47,6 +47,18 @@ function DisableGuardianIfOld {
 $running = Get-CimInstance Win32_Process -Filter "Name='node.exe'" |
   Where-Object { $_.CommandLine -and $_.CommandLine.Contains($cli) -and $_.CommandLine -match 'cli\.js"?\s+start(\s|$)' -and $_.CommandLine -notmatch '--background' }
 if ($running) { Log "agent running (PID $($running[0].ProcessId)); nothing to do"; exit 0 }
+# Never override what the user chose, or a recovery already under way.
+$desiredFile = Join-Path $home_ 'desired-state.json'
+if (Test-Path $desiredFile) {
+  try {
+    $ds = Get-Content -Raw $desiredFile | ConvertFrom-Json
+    if ($ds.state -eq 'stopped') { Log "Pocket Agent is stopped on purpose ($($ds.reason)); nothing to do"; exit 0 }
+  } catch {}
+}
+if (Test-Path (Join-Path $home_ 'guardian\stateecovery.json')) { Log 'a Guardian rollback is in progress; nothing to do'; exit 0 }
+$intentFile0 = Join-Path $home_ 'intent.json'
+$supervisionOff = $false
+if (Test-Path $intentFile0) { try { $supervisionOff = ((Get-Content -Raw $intentFile0 | ConvertFrom-Json).supervision -eq 'off') } catch {} }
 $v = $null
 if (Test-Path $cli) { $v = & $node $cli --version 2>$null }
 if (-not $v -and (Test-Path $prev)) {
@@ -73,6 +85,9 @@ if (Test-Path $desired) {
 DisableGuardianIfOld
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $conhost = Join-Path $env:SystemRoot 'System32\conhost.exe'
-Set-ItemProperty -Path $runKey -Name $RunName -Value "`"$conhost`" --headless `"$node`" `"$cli`" start --background"
+# The sign-in entry only where there is no supervisor task (deploy-live removes it on purpose when there is one).
+$supTaskName = if ([IO.Path]::GetFullPath($home_).ToLower() -eq [IO.Path]::GetFullPath((Join-Path $env:APPDATA 'PocketAgent')).ToLower()) { 'Pocket Agent' } else { $null }
+$hasTask = $supTaskName -and (Get-ScheduledTask -TaskName $supTaskName -ErrorAction SilentlyContinue)
+if (-not $hasTask -and -not $supervisionOff) { Set-ItemProperty -Path $runKey -Name $RunName -Value "`"$conhost`" --headless `"$node`" `"$cli`" start --background" }
 Start-Process -FilePath $node -ArgumentList "`"$cli`" start --background" -WindowStyle Hidden
 Log "started the agent ($(& $node $cli --version 2>$null))"

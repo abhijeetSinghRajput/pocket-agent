@@ -106,6 +106,26 @@ function statusLine(s: ShellInfo, now: number): string {
   return `${s.exitCode === null ? 'Finished' : s.exitCode === 0 ? 'Done' : `Exited ${s.exitCode}`}${took}`;
 }
 
+/**
+ * The header's "working under the hood" sign: a green pulse while the chat has a running shell (a
+ * background command, a test suite) and the agent itself waits, so a quiet chat never looks idle
+ * while the PC is busy for it. Nothing otherwise.
+ */
+export function RunningShellsDot({ deviceId, owner }: { deviceId: string; owner: ShellOwner }) {
+  const { c } = useTheme();
+  const { shells } = useShells(deviceId, owner);
+  const running = shells.filter((s) => s.status === 'running').length;
+  if (!running) return null;
+  return (
+    <View
+      accessibilityLabel={`${running} ${running === 1 ? 'command' : 'commands'} running on the PC`}
+      testID="shells-dot"
+    >
+      <Pulse color={c.success} />
+    </View>
+  );
+}
+
 /** The chip above the message box; renders only while the chat has a running shell. */
 export function ShellsChip({ deviceId, owner }: { deviceId: string; owner: ShellOwner }) {
   const { shells } = useShells(deviceId, owner);

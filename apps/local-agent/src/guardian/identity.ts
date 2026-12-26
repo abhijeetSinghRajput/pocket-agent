@@ -117,7 +117,8 @@ export function signHeartbeat(key: KeyObject, deviceId: string, health: Guardian
   return { payload: text, signature: sign(null, Buffer.from(text, 'utf8'), key).toString('base64') };
 }
 
-export type HeartbeatOutcome = 'sent' | 'offline' | 'not-registered' | 'revoked' | 'refused';
+export type HeartbeatOutcome =
+  'sent' | 'offline' | 'not-registered' | 'revoked' | 'guardian-revoked' | 'refused';
 
 export async function sendHeartbeat(
   apiUrl: string,
@@ -134,10 +135,38 @@ export async function sendHeartbeat(
     if (res.ok) return 'sent';
     if (res.status === 401) {
       const err = ((await res.json().catch(() => ({}))) as { error?: string }).error;
-      return err === 'device_revoked' ? 'revoked' : 'not-registered';
+      return err === 'device_revoked'
+        ? 'revoked'
+        : err === 'guardian_revoked'
+          ? 'guardian-revoked'
+          : 'not-registered';
     }
     return 'refused';
   } catch {
     return 'offline';
+  }
+}
+
+/**
+ * Acting on a revocation is final, so one answer is not enough: two in a row, at least a minute
+ * apart, both to this Guardian's own signed heartbeat (the API says it only to the real key). Any
+ * other answer in between (sent, offline, refused) starts over. A network outage or a failed
+ * sign-in can therefore never shut anything down.
+ */
+export class RevocationLatch {
+  private first: { kind: 'revoked' | 'guardian-revoked'; at: number } | null = null;
+  constructor(private readonly apartMs = 60_000) {}
+
+  observe(outcome: HeartbeatOutcome, now: number): 'device' | 'guardian' | null {
+    if (outcome !== 'revoked' && outcome !== 'guardian-revoked') {
+      this.first = null;
+      return null;
+    }
+    if (!this.first || this.first.kind !== outcome) {
+      this.first = { kind: outcome, at: now };
+      return null;
+    }
+    if (now - this.first.at < this.apartMs) return null;
+    return outcome === 'revoked' ? 'device' : 'guardian';
   }
 }

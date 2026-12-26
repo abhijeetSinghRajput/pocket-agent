@@ -71,10 +71,18 @@ export const GuardianKeyRequest = z.object({
 /** What the app sees about a PC's Guardian (read-only). */
 export const GuardianView = z.object({
   enabled: z.boolean(),
+  /**
+   * reachable: a heartbeat within GUARDIAN_REACHABLE_MS · stale: heard from before, not lately ·
+   * never-seen: key registered, no heartbeat yet · off: no Guardian · revoked: turned off in the
+   * app (the PC can't turn it back on alone) · device-revoked: the PC was removed.
+   */
+  status: z.enum(['reachable', 'stale', 'never-seen', 'off', 'revoked', 'device-revoked']),
   /** A heartbeat arrived within GUARDIAN_REACHABLE_MS. */
   reachable: z.boolean(),
   seenAt: z.iso.datetime().nullable(),
   version: z.string().nullable(),
   health: GuardianHealth.nullable(),
+  /** The runtime's own presence, separate from the Guardian's. */
+  runtime: z.object({ online: z.boolean(), lastSeenAt: z.iso.datetime().nullable() }),
 });
 export type GuardianView = z.infer<typeof GuardianView>;

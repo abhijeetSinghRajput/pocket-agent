@@ -1398,6 +1398,11 @@ export function buildCli(): Command {
               guardianVersion: cfg.version,
             });
             if (r.ok) reporting = 'it reports its health to your account (read-only)';
+            if (r.status === 403) {
+              // Turned off in the app: only the app can allow it again.
+              await removeGuardian(home, defaultAgentHome());
+              fail('The Guardian was turned off for this PC in the Pocket Agent app. Allow it there first, then run this again.');
+            }
           }
         } catch {
           /* the runtime registers it later */

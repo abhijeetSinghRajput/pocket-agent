@@ -1,4 +1,12 @@
-import { copyFileSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { queryLock, type LockState } from '../instance-lock.js';
 import { readIntent, setIntent } from '../intent.js';
@@ -57,7 +65,9 @@ export async function installGuardian(ctx: GuardianInstallContext): Promise<Guar
     throw new Error('This version of Pocket Agent has no Guardian (guardian.js missing).');
   const slot = 'a' as const;
   const dir = guardianSlotDir(ctx.home, slot);
-  copyAtomic(bundle, path.join(dir, 'guardian.js'));
+  const target = path.join(dir, 'guardian.js');
+  const changed = !existsSync(target) || !readFileSync(target).equals(readFileSync(bundle));
+  copyAtomic(bundle, target);
   if (existsSync(path.join(dist, 'supervisor.js')))
     copyAtomic(path.join(dist, 'supervisor.js'), path.join(dir, 'supervisor.js'));
   const supTask = taskName(ctx.home, ctx.defaultHome);
@@ -99,6 +109,11 @@ export async function installGuardian(ctx: GuardianInstallContext): Promise<Guar
     args: gAction.args,
     description: 'Pocket Agent Guardian: keeps Pocket Agent recoverable',
   });
+  // New Guardian code: the running one (old code; the task won't start a second) is stopped first.
+  if (changed) {
+    const l = await queryLock(ctx.home, 'guardian');
+    if (l.state === 'held') await killTree(l.info.pid).catch(() => undefined);
+  }
   await task.runNow();
   return cfg;
 }

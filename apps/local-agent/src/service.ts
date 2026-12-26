@@ -13,6 +13,8 @@ import path from 'node:path';
 import { ApprovalBroker, type RemoteDecision } from './approvals.js';
 import { Handover } from './sessions/handover.js';
 import { readGuardianConfig } from './guardian/config.js';
+import { removeGuardian } from './guardian/install.js';
+import { defaultAgentHome } from './paths.js';
 import { guardianKeyRegistered, guardianPublicKeyFile, registerGuardianKey } from './guardian/identity.js';
 import { readIntent } from './intent.js';
 import { CommandRouter, type FullAck } from './command-router.js';
@@ -1277,6 +1279,12 @@ export class AgentService {
         authorization: deviceAuthHeader(this.opts.deviceId, this.opts.secret),
         guardianVersion: readGuardianConfig(home)?.version ?? 'unknown',
       });
+      if (r.status === 403) {
+        // Turned off in the app: respected here, never registered again by the PC on its own.
+        await removeGuardian(home, defaultAgentHome()).catch(() => false);
+        this.opts.log('warn', 'The Guardian was turned off in the app: it stays off until allowed there');
+        return;
+      }
       this.opts.log(
         r.ok ? 'info' : 'warn',
         r.ok ? 'Guardian key registered' : `Guardian key not registered (${r.status})`,

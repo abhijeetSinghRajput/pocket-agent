@@ -15,6 +15,8 @@ export type AuditAction =
   | 'device.secret_rotated'
   | 'guardian.key_registered'
   | 'guardian.key_removed'
+  | 'guardian.revoked'
+  | 'guardian.allowed'
   | 'command.created'
   | 'approval.decided'
   | 'approval.applied'

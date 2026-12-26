@@ -319,6 +319,42 @@ try {
   resources.push(`Guardian at idle (5 s test ticks): ${await sampleGuardian(60)}`);
 
   await scenario(
+    'New Guardian code (after an update): "guardian on" replaces the running Guardian, one instance',
+    async () => {
+      const before = (await pidOf('guardian'))!;
+      // The copy differs from the installed package's (as after updating the runtime).
+      const slot = path.join(HOME, 'guardian', 'slot-a', 'guardian.js');
+      writeFileSync(
+        slot,
+        `${readFileSync(slot, 'utf8')}
+// older build
+`,
+      );
+      check((await cli(['guardian', 'on'])).code === 0, 'guardian on failed');
+      await waitFor(
+        'a new Guardian',
+        async () => {
+          const p = await pidOf('guardian');
+          return !!p && p !== before;
+        },
+        90_000,
+      );
+      const n = await run(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-Command',
+          `@(Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'node.exe' -and $_.CommandLine -and $_.CommandLine.Contains('${HOME}') -and $_.CommandLine -match 'guardian\.js' }).Count`,
+        ],
+        process.env,
+      );
+      check(n.out.trim() === '1', `${n.out.trim()} Guardian processes`);
+      check(!readFileSync(slot, 'utf8').includes('older build'), 'code not replaced');
+      return `Guardian ${before} replaced by ${await pidOf('guardian')} with the package's code; exactly one running`;
+    },
+  );
+
+  await scenario(
     'Supervisor task deleted and supervisor killed: the Guardian puts both back; the agent keeps running',
     async () => {
       const agent = await pidOf('agent');

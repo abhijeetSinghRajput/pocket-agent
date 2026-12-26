@@ -221,6 +221,13 @@ model Device {
   guardianSeenAt           DateTime?
   guardianVersion          String?
   guardianHealth           Json?
+  /// The newest heartbeat time accepted: every heartbeat must be newer (replays refused even if the
+  /// nonce store was lost, and on every API instance at once: it is one conditional write).
+  guardianLastTs           DateTime?
+  /// The owner turned this PC's Guardian off from the app: its key can't be registered again (not
+  /// by the PC on its own) until the owner allows it. The revoked key is kept to tell its Guardian.
+  guardianRevokedAt        DateTime?
+  guardianRevokedKey       String?
   revokedAt                DateTime?
   createdAt                DateTime     @default(now())
   updatedAt                DateTime     @updatedAt

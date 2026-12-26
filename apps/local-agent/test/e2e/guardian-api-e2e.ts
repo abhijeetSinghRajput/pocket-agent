@@ -34,7 +34,12 @@ const AGENT_ENV = {
   npm_config_prefix: PREFIX,
 };
 const ENV: NodeJS.ProcessEnv = { ...process.env, POCKET_AGENT_HOME: HOME, ...AGENT_ENV };
-for (const k of ['POCKET_AGENT_MANAGED_SESSION', 'POCKET_AGENT_RUNTIME_PID', 'POCKET_AGENT_SHELL_OWNER', 'NODE_ENV'])
+for (const k of [
+  'POCKET_AGENT_MANAGED_SESSION',
+  'POCKET_AGENT_RUNTIME_PID',
+  'POCKET_AGENT_SHELL_OWNER',
+  'NODE_ENV',
+])
   delete ENV[k];
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const log = (m: string) => console.log(`${new Date().toISOString().slice(11, 19)} ${m}`);
@@ -95,9 +100,20 @@ const apiUrl = `http://127.0.0.1:${proxyPort}`;
 const { cookie } = await createUserWithSession(t.ctx);
 const paired = await pairDevice(t, cookie);
 const view = async () =>
-  (await t.app.inject({ method: 'GET', url: `/devices/${paired.deviceId}/guardian`, headers: browser(cookie) })).json()
-    .guardian as { enabled: boolean; reachable: boolean; seenAt: string | null; health: { condition: string; agent: { state: string } } | null };
-const deviceOnline = async () => (await t.ctx.prisma.device.findUniqueOrThrow({ where: { id: paired.deviceId } })).status === 'Online';
+  (
+    await t.app.inject({
+      method: 'GET',
+      url: `/devices/${paired.deviceId}/guardian`,
+      headers: browser(cookie),
+    })
+  ).json().guardian as {
+    enabled: boolean;
+    reachable: boolean;
+    seenAt: string | null;
+    health: { condition: string; agent: { state: string } } | null;
+  };
+const deviceOnline = async () =>
+  (await t.ctx.prisma.device.findUniqueOrThrow({ where: { id: paired.deviceId } })).status === 'Online';
 const seenAfter = async (since: number) => {
   const v = await view();
   return !!v.seenAt && Date.parse(v.seenAt) > since;
@@ -120,11 +136,32 @@ try {
   await mkdir(HOME, { recursive: true });
   await mkdir(PROFILE, { recursive: true });
   const npmCli = path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
-  const i = await run(process.execPath, [npmCli, 'install', '-g', tgz, '--prefix', PREFIX, '--no-fund', '--no-audit', '--loglevel=error']);
+  const i = await run(process.execPath, [
+    npmCli,
+    'install',
+    '-g',
+    tgz,
+    '--prefix',
+    PREFIX,
+    '--no-fund',
+    '--no-audit',
+    '--loglevel=error',
+  ]);
   check(i.code === 0 && existsSync(CLI), `install failed: ${i.out.slice(-300)}`);
-  await writeFile(path.join(HOME, 'config.json'), JSON.stringify({ apiUrl, deviceId: paired.deviceId, deviceName: 'gapi-e2e', pairedAt: new Date().toISOString() }));
+  await writeFile(
+    path.join(HOME, 'config.json'),
+    JSON.stringify({
+      apiUrl,
+      deviceId: paired.deviceId,
+      deviceName: 'gapi-e2e',
+      pairedAt: new Date().toISOString(),
+    }),
+  );
   await createSecretStore(HOME).save(paired.deviceSecret);
-  await writeFile(path.join(HOME, 'policy.json'), JSON.stringify({ projects: [], folderAccess: 'allowed', remoteApproval: false }));
+  await writeFile(
+    path.join(HOME, 'policy.json'),
+    JSON.stringify({ projects: [], folderAccess: 'allowed', remoteApproval: false }),
+  );
   check((await cli(['autostart', 'enable'])).code === 0, 'autostart enable failed');
   const cfgFile = path.join(HOME, 'supervisor.json');
   const cfg = JSON.parse(await readFile(cfgFile, 'utf8')) as Record<string, unknown>;
@@ -134,24 +171,39 @@ try {
   await mkdir(path.join(HOME, 'guardian'), { recursive: true });
   writeFileSync(
     path.join(HOME, 'guardian', 'test-timing.json'),
-    JSON.stringify({ tickMs: 5_000, supervisorGraceMs: 20_000, taskRunEveryMs: 30_000, taskRegisterEveryMs: 20_000 }),
+    JSON.stringify({
+      tickMs: 5_000,
+      supervisorGraceMs: 20_000,
+      taskRunEveryMs: 30_000,
+      taskRegisterEveryMs: 20_000,
+    }),
   );
 
-  await scenario('Guardian on: its own key is registered with the PC credentials, and signed heartbeats arrive', async () => {
-    const t0 = Date.now();
-    const on = await cli(['guardian', 'on']);
-    check(on.code === 0 && on.out.includes('reports its health'), `guardian on: ${on.out}`);
-    const ms = await waitFor('first heartbeat', async () => (await view()).reachable, 60_000);
-    const v = await view();
-    check(v.health?.condition === 'ok', `health ${JSON.stringify(v.health)}`);
-    check(!readFileSync(path.join(HOME, 'guardian', 'state', 'key.dpapi'), 'utf8').includes('BEGIN'), 'private key in plain text');
-    return `registered; first heartbeat ${Math.round((Date.now() - t0) / 1000)} s after "guardian on" (${Math.round(ms / 1000)} s after registration); health "ok"`;
-  });
+  await scenario(
+    'Guardian on: its own key is registered with the PC credentials, and signed heartbeats arrive',
+    async () => {
+      const t0 = Date.now();
+      const on = await cli(['guardian', 'on']);
+      check(on.code === 0 && on.out.includes('reports its health'), `guardian on: ${on.out}`);
+      const ms = await waitFor('first heartbeat', async () => (await view()).reachable, 60_000);
+      const v = await view();
+      check(v.health?.condition === 'ok', `health ${JSON.stringify(v.health)}`);
+      check(
+        !readFileSync(path.join(HOME, 'guardian', 'state', 'key.dpapi'), 'utf8').includes('BEGIN'),
+        'private key in plain text',
+      );
+      return `registered; first heartbeat ${Math.round((Date.now() - t0) / 1000)} s after "guardian on" (${Math.round(ms / 1000)} s after registration); health "ok"`;
+    },
+  );
 
   await scenario('The runtime stopped on purpose: the Guardian keeps reporting, and says so', async () => {
     await cli(['stop']);
     await waitFor('stopped', async () => !(await pidOf('agent')), 60_000);
-    await waitFor('health says stopped', async () => (await view()).health?.condition === 'stopped-on-purpose', 90_000);
+    await waitFor(
+      'health says stopped',
+      async () => (await view()).health?.condition === 'stopped-on-purpose',
+      90_000,
+    );
     const v = await view();
     check(v.reachable && v.health?.agent.state === 'free', JSON.stringify(v));
     await cli(['start', '--background']);
@@ -173,16 +225,23 @@ try {
     return 'runtime refused by the API (wrong device secret), Guardian heartbeats still accepted; fixed and back online';
   });
 
-  await scenario('The API unreachable: local recovery still works, reporting resumes when it is back', async () => {
-    await unplug();
-    await run('schtasks.exe', ['/Delete', '/TN', TASK, '/F'], process.env);
-    await kill((await pidOf('supervisor'))!);
-    await waitFor('supervisor task back while the API is unreachable', async () => (await new ScheduledTask(TASK).status()).installed && !!(await pidOf('supervisor')), 180_000);
-    const since = Date.now();
-    await plug();
-    const ms = await waitFor('reporting again', () => seenAfter(since), 150_000);
-    return `supervisor task and supervisor restored with no API; reports again ${Math.round(ms / 1000)} s after the API came back`;
-  });
+  await scenario(
+    'The API unreachable: local recovery still works, reporting resumes when it is back',
+    async () => {
+      await unplug();
+      await run('schtasks.exe', ['/Delete', '/TN', TASK, '/F'], process.env);
+      await kill((await pidOf('supervisor'))!);
+      await waitFor(
+        'supervisor task back while the API is unreachable',
+        async () => (await new ScheduledTask(TASK).status()).installed && !!(await pidOf('supervisor')),
+        180_000,
+      );
+      const since = Date.now();
+      await plug();
+      const ms = await waitFor('reporting again', () => seenAfter(since), 150_000);
+      return `supervisor task and supervisor restored with no API; reports again ${Math.round(ms / 1000)} s after the API came back`;
+    },
+  );
 
   await scenario('Guardian off: the API stops counting it (key removed)', async () => {
     check((await cli(['guardian', 'off'])).code === 0, 'guardian off failed');
@@ -202,21 +261,126 @@ try {
     return `key registered by the runtime when it started again; heartbeats ${Math.round(ms / 1000)} s after the kill`;
   });
 
-  await scenario('Revocation: heartbeats refused, the Guardian removes itself', async () => {
-    const r = await t.app.inject({ method: 'POST', url: `/devices/${paired.deviceId}/revoke`, headers: browser(cookie) });
-    check(r.statusCode < 300, `revoke: ${r.statusCode} ${r.body}`);
-    await waitFor('agent stopped (revoked)', async () => !(await pidOf('agent')), 120_000);
-    await waitFor('Guardian gone', async () => !(await pidOf('guardian')) && !(await new ScheduledTask(GTASK).status()).installed, 120_000);
-    const v = await view();
-    check(!v.reachable || Date.now() - Date.parse(v.seenAt ?? '0') < 180_000, 'view');
-    return 'runtime stopped for good; Guardian task removed and process ended';
-  });
+  await scenario(
+    'Heartbeats refused for minutes (the API no longer knows the key): local recovery goes on, nothing is shut down',
+    async () => {
+      const real = (await t.ctx.prisma.device.findUniqueOrThrow({ where: { id: paired.deviceId } }))
+        .guardianPublicKey;
+      const { generateKeyPairSync } = await import('node:crypto');
+      const other = generateKeyPairSync('ed25519')
+        .publicKey.export({ format: 'der', type: 'spki' })
+        .toString('base64');
+      await t.ctx.prisma.device.update({
+        where: { id: paired.deviceId },
+        data: { guardianPublicKey: other },
+      });
+      await sleep(150_000);
+      await run('schtasks.exe', ['/Delete', '/TN', TASK, '/F'], process.env);
+      await kill((await pidOf('supervisor'))!);
+      await waitFor(
+        'supervisor task back',
+        async () => (await new ScheduledTask(TASK).status()).installed && !!(await pidOf('supervisor')),
+        180_000,
+      );
+      check(
+        !!(await pidOf('guardian')) && (await new ScheduledTask(GTASK).status()).installed,
+        'the Guardian shut itself down',
+      );
+      await t.ctx.prisma.device.update({ where: { id: paired.deviceId }, data: { guardianPublicKey: real } });
+      // The marker was dropped on refusal: the runtime registers the key again.
+      await kill((await pidOf('agent'))!);
+      await waitFor('reachable again', async () => (await view()).reachable, 180_000);
+      return '2.5 min of refused heartbeats: supervisor task still restored, Guardian kept running; key registered again by the runtime';
+    },
+  );
+
+  await scenario(
+    'Turned off by the owner in the app: the Guardian turns itself off; the PC cannot turn it back on',
+    async () => {
+      const r = await t.app.inject({
+        method: 'POST',
+        url: `/devices/${paired.deviceId}/guardian/revoke`,
+        headers: browser(cookie),
+      });
+      check(r.statusCode === 204, `revoke: ${r.statusCode}`);
+      const ms = await waitFor(
+        'Guardian off',
+        async () => !(await pidOf('guardian')) && !(await new ScheduledTask(GTASK).status()).installed,
+        300_000,
+      );
+      const intent = JSON.parse(readFileSync(path.join(HOME, 'intent.json'), 'utf8')) as {
+        guardian?: string;
+      };
+      check(intent.guardian === 'off', `intent ${JSON.stringify(intent)}`);
+      await kill((await pidOf('agent'))!); // a runtime start must not register it again
+      await waitFor('online', deviceOnline, 120_000);
+      await sleep(20_000);
+      check((await view()).status === 'revoked', `view ${JSON.stringify(await view())}`);
+      const on = await cli(['guardian', 'on']);
+      check(on.code !== 0 && on.out.includes('turned off for this PC'), `guardian on: ${on.out}`);
+      check(!(await new ScheduledTask(GTASK).status()).installed, 'guardian on installed it anyway');
+      await t.app.inject({
+        method: 'POST',
+        url: `/devices/${paired.deviceId}/guardian/allow`,
+        headers: browser(cookie),
+      });
+      const again = await cli(['guardian', 'on']);
+      check(again.code === 0 && again.out.includes('reports its health'), `guardian on: ${again.out}`);
+      await waitFor('reachable', async () => (await view()).reachable, 90_000);
+      return `Guardian off ${Math.round(ms / 1000)} s after the app turned it off; a runtime restart and "guardian on" could not bring it back; allowed again from the app, back on`;
+    },
+  );
+
+  await scenario(
+    'Device revoked while the runtime cannot run: the Guardian alone stops everything',
+    async () => {
+      const { renameSync } = await import('node:fs');
+      renameSync(CLI, `${CLI}.off`);
+      await kill((await pidOf('agent'))!);
+      await waitFor('PC offline', async () => !(await deviceOnline()), 120_000);
+      const r = await t.app.inject({
+        method: 'POST',
+        url: `/devices/${paired.deviceId}/revoke`,
+        headers: browser(cookie),
+      });
+      check(r.statusCode < 300, `revoke: ${r.statusCode}`);
+      const t0 = Date.now();
+      await waitFor(
+        'Guardian gone',
+        async () => !(await pidOf('guardian')) && !(await new ScheduledTask(GTASK).status()).installed,
+        300_000,
+      );
+      const ms = Date.now() - t0;
+      const desired = JSON.parse(readFileSync(path.join(HOME, 'desired-state.json'), 'utf8')) as {
+        state: string;
+        reason?: string;
+      };
+      check(
+        desired.state === 'stopped' && desired.reason === 'revoked',
+        `desired ${JSON.stringify(desired)}`,
+      );
+      check(!existsSync(path.join(HOME, 'credentials.dpapi')), 'credentials kept');
+      renameSync(`${CLI}.off`, CLI);
+      await sleep(70_000);
+      check(!(await pidOf('agent')), 'the agent was started after revocation');
+      return `with no runtime: confirmed twice, then credentials removed, desired "stopped (revoked)", Guardian task removed (${Math.round(ms / 1000)} s); nothing started afterwards`;
+    },
+  );
 } finally {
   log('cleanup');
   await cli(['disconnect', '--yes']).catch(() => undefined);
   for (const n of [TASK, GTASK]) await new ScheduledTask(n).remove().catch(() => false);
-  const procs = await run('powershell.exe', ['-NoProfile', '-Command', `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains('${ROOT}') -and $_.ProcessId -ne ${process.pid} } | ForEach-Object { $_.ProcessId }`], process.env);
-  for (const p of procs.out.split(/\s+/).filter(Boolean)) await run('taskkill.exe', ['/PID', p, '/T', '/F'], process.env);
+  const procs = await run(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-Command',
+      `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains('${ROOT}') -and $_.ProcessId -ne ${process.pid} } | ForEach-Object { $_.ProcessId }`,
+    ],
+    process.env,
+  );
+  for (const p of procs.out.split(/\s+/).filter(Boolean))
+    await run('taskkill.exe', ['/PID', p, '/T', '/F'], process.env);
   await unplug().catch(() => undefined);
   await t.close().catch(() => undefined);
   await sleep(1_000);

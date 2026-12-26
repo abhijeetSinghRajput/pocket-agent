@@ -16,9 +16,9 @@ import {
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
-import { readDesiredState, resumeStarts } from '../desired-state.js';
+import { readDesiredState, resumeStarts, setDesiredStopped } from '../desired-state.js';
 import { InstanceLock, queryLock, type LockState } from '../instance-lock.js';
-import { readIntent } from '../intent.js';
+import { readIntent, setIntent } from '../intent.js';
 import { processTable } from '../proc.js';
 import { ScheduledTask } from '../scheduled-task.js';
 import { readSupervisorConfig, supervisorScript } from '../supervisor-config.js';
@@ -46,6 +46,9 @@ import {
 import { readRecovery, runRollback, startRollback, versionRuns } from './rollback.js';
 import {
   GUARDIAN_HEARTBEAT_MS,
+  guardianKeyFile,
+  guardianPublicKeyFile,
+  RevocationLatch,
   guardianKeyRegistered,
   guardianRegisteredFile,
   loadGuardianKey,
@@ -267,6 +270,42 @@ async function main(): Promise<void> {
   // ── Read-only health to the API (G1b), with the Guardian's own key. Never awaited by recovery:
   // no network, a slow API or a refusal changes nothing in what the Guardian does locally.
   let key: KeyObject | null | undefined;
+  const latch = new RevocationLatch();
+  /**
+   * Confirmed: the PC was removed from the account, or its Guardian turned off in the app. Done
+   * here even when the runtime can't run (it would do the same on its own connection).
+   */
+  const revoked = async (what: 'device' | 'guardian') => {
+    if (what === 'device') {
+      // As the runtime does on revocation: credentials are dead, nothing starts it again.
+      for (const f of ['credentials.dpapi', 'credentials']) rmSync(path.join(home, f), { force: true });
+      try {
+        const file = path.join(home, 'config.json');
+        const c = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+        writeJson(file, { ...c, revokedAt: new Date().toISOString() });
+      } catch {
+        /* no config */
+      }
+      setDesiredStopped(home, 'revoked');
+      log(
+        'warn',
+        'this PC was removed from its account: credentials removed, nothing will start Pocket Agent again',
+      );
+    } else {
+      setIntent(home, { guardian: 'off' });
+      log(
+        'warn',
+        'the Guardian was turned off in the app: turning itself off (only the app can allow it again)',
+      );
+    }
+    event(what === 'device' ? 'device-revoked' : 'guardian-revoked');
+    for (const f of [guardianKeyFile(home), guardianPublicKeyFile(home), guardianRegisteredFile(home)])
+      rmSync(f, { force: true });
+    await new ScheduledTask(cfg.guardianTask).remove().catch(() => false);
+    remember();
+    lock.release();
+    process.exit(0);
+  };
   let beating = false;
   let nextBeat = 0;
   let lastCondition = '';
@@ -295,9 +334,15 @@ async function main(): Promise<void> {
       lastCondition = h.condition;
       // Sent or offline: the normal pace. Revoked: rarely (the runtime ends things). Unknown key:
       // reload it later (it may have been made again and registered).
+      const verdict = latch.observe(r, Date.now());
+      if (verdict) return void (await revoked(verdict));
+      // Sent or offline: the normal pace. A first revocation answer: asked again a minute later to
+      // be sure. Unknown key: reload it later (it may have been made again and registered).
       nextBeat =
         Date.now() +
-        (r === 'revoked' ? 60 : r === 'sent' || r === 'offline' ? 1 : 10) * GUARDIAN_HEARTBEAT_MS;
+        (r === 'revoked' || r === 'guardian-revoked'
+          ? 70_000
+          : (r === 'sent' || r === 'offline' ? 1 : 10) * GUARDIAN_HEARTBEAT_MS);
       if (r === 'not-registered') {
         // The API doesn't know this key (removed, or never accepted): the runtime registers it again.
         key = undefined;

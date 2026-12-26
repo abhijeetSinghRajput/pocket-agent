@@ -172,3 +172,117 @@ describe('the Guardian channel (read-only, G1b)', () => {
     expect(await p.view()).toMatchObject({ enabled: false, reachable: false });
   });
 });
+
+describe('replay protection holds across API instances and a lost nonce store', () => {
+  it('a heartbeat accepted by one instance is refused by another, and after Redis lost its nonces', async () => {
+    const second = await startTestApp(); // same database and Redis, its own process state
+    try {
+      const p = await pcWithGuardian();
+      const hb = heartbeat(p.d.deviceId, p.k.privateKey);
+      expect((await post('/guardian/heartbeat', hb)).statusCode).toBe(200);
+      const other = await second.app.inject({ method: 'POST', url: '/guardian/heartbeat', payload: hb });
+      expect(other.statusCode).toBe(409);
+      // The nonce store is wiped (Redis restarted / flushed): the heartbeat is still not newer.
+      for (const app of [t, second]) {
+        const keys = await app.ctx.redis.keys(`${app.ctx.env.REDIS_KEY_PREFIX}guardian-nonce*`);
+        if (keys.length) await app.ctx.redis.del(...keys);
+      }
+      expect((await post('/guardian/heartbeat', hb)).statusCode).toBe(409);
+      // An older one, signed now, is refused too (time only moves forward per Guardian).
+      const older = heartbeat(p.d.deviceId, p.k.privateKey, {
+        ts: new Date(Date.now() - 60_000).toISOString(),
+      });
+      expect((await post('/guardian/heartbeat', older)).statusCode).toBe(409);
+      // A newer one goes through on either instance.
+      const next = heartbeat(p.d.deviceId, p.k.privateKey, {
+        ts: new Date(Date.now() + 1_000).toISOString(),
+      });
+      expect(
+        (await second.app.inject({ method: 'POST', url: '/guardian/heartbeat', payload: next })).statusCode,
+      ).toBe(200);
+    } finally {
+      await second.close();
+    }
+  });
+});
+
+describe('the owner turns the Guardian off from the app', () => {
+  it('only its own Guardian is told; the PC cannot register a key again until the owner allows it', async () => {
+    const p = await pcWithGuardian();
+    const revoke = await t.app.inject({
+      method: 'POST',
+      url: `/devices/${p.d.deviceId}/guardian/revoke`,
+      headers: browser(p.u.cookie),
+    });
+    expect(revoke.statusCode).toBe(204);
+    const told = await post('/guardian/heartbeat', heartbeat(p.d.deviceId, p.k.privateKey));
+    expect(told.statusCode).toBe(401);
+    expect(told.json()).toMatchObject({ error: 'guardian_revoked' });
+    // Someone else's signature learns nothing.
+    const stranger = await post('/guardian/heartbeat', heartbeat(p.d.deviceId, guardianKey().privateKey));
+    expect(stranger.json()).toMatchObject({ error: 'unauthorized' });
+    // The PC (its runtime, with the device credentials) cannot turn it back on.
+    const again = await post(
+      '/agent/guardian/key',
+      { publicKey: guardianKey().publicKey, guardianVersion: '1' },
+      {
+        authorization: deviceAuthHeader(p.d.deviceId, p.d.deviceSecret),
+      },
+    );
+    expect(again.statusCode).toBe(403);
+    expect(again.json()).toMatchObject({ error: 'guardian_revoked' });
+    expect(await p.view()).toMatchObject({ status: 'revoked', enabled: false });
+    // Until the owner allows it.
+    expect(
+      (
+        await t.app.inject({
+          method: 'POST',
+          url: `/devices/${p.d.deviceId}/guardian/allow`,
+          headers: browser(p.u.cookie),
+        })
+      ).statusCode,
+    ).toBe(204);
+    const k2 = guardianKey();
+    expect(
+      (
+        await post(
+          '/agent/guardian/key',
+          { publicKey: k2.publicKey, guardianVersion: '1' },
+          { authorization: deviceAuthHeader(p.d.deviceId, p.d.deviceSecret) },
+        )
+      ).statusCode,
+    ).toBe(204);
+    expect((await post('/guardian/heartbeat', heartbeat(p.d.deviceId, k2.privateKey))).statusCode).toBe(200);
+  });
+  it('another user cannot turn it off', async () => {
+    const p = await pcWithGuardian();
+    const other = await createUserWithSession(t.ctx);
+    const r = await t.app.inject({
+      method: 'POST',
+      url: `/devices/${p.d.deviceId}/guardian/revoke`,
+      headers: browser(other.cookie),
+    });
+    expect(r.statusCode).toBe(404);
+  });
+});
+
+describe('Guardian presence, separate from the runtime', () => {
+  it('never-seen, reachable, then stale; the runtime has its own presence', async () => {
+    const p = await pcWithGuardian();
+    expect(await p.view()).toMatchObject({ status: 'never-seen', runtime: { online: false } });
+    expect((await post('/guardian/heartbeat', heartbeat(p.d.deviceId, p.k.privateKey))).statusCode).toBe(200);
+    expect(await p.view()).toMatchObject({ status: 'reachable', runtime: { online: false } });
+    await t.ctx.prisma.device.update({
+      where: { id: p.d.deviceId },
+      data: { guardianSeenAt: new Date(Date.now() - 10 * 60_000) },
+    });
+    const v = await p.view();
+    expect(v.status).toBe('stale');
+    expect(v.seenAt).not.toBeNull();
+  });
+  it('a removed PC shows as such', async () => {
+    const p = await pcWithGuardian();
+    await t.ctx.prisma.device.update({ where: { id: p.d.deviceId }, data: { revokedAt: new Date() } });
+    expect(await p.view()).toMatchObject({ status: 'device-revoked' });
+  });
+});

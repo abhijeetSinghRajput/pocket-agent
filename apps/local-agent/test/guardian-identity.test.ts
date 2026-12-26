@@ -118,3 +118,26 @@ describe("the Guardian's identity", () => {
     );
   });
 });
+
+describe('revocation is acted on only when confirmed', () => {
+  it('two answers in a row, a minute apart; anything else in between starts over', async () => {
+    const { RevocationLatch } = await import('../src/guardian/identity.js');
+    const l = new RevocationLatch(60_000);
+    expect(l.observe('revoked', 0)).toBeNull();
+    expect(l.observe('revoked', 30_000)).toBeNull(); // too soon
+    expect(l.observe('offline', 40_000)).toBeNull(); // starts over
+    expect(l.observe('revoked', 50_000)).toBeNull();
+    expect(l.observe('revoked', 111_000)).toBe('device');
+    const g = new RevocationLatch(60_000);
+    expect(g.observe('guardian-revoked', 0)).toBeNull();
+    expect(g.observe('revoked', 70_000)).toBeNull(); // a different answer: starts over
+    expect(g.observe('guardian-revoked', 80_000)).toBeNull();
+    expect(g.observe('guardian-revoked', 150_000)).toBe('guardian');
+  });
+  it('failed sign-ins and outages never count', async () => {
+    const { RevocationLatch } = await import('../src/guardian/identity.js');
+    const l = new RevocationLatch(60_000);
+    for (let i = 0; i < 100; i++)
+      expect(l.observe(i % 2 ? 'not-registered' : 'offline', i * 60_000)).toBeNull();
+  });
+});

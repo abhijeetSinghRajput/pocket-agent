@@ -217,6 +217,34 @@ describe('Claude Code chats across a runtime restart (session hosts)', () => {
     expect(outputs(t.backend, 'done 1')).toHaveLength(1);
   }, 90_000);
 
+  it('the next message to a chat picked up after a restart runs in it (not "session_running")', async () => {
+    const t = await setup();
+    const svc1 = await t.service();
+    const first = t.start('hello');
+    await until(() => t.backend.acks(first).includes('Completed'), 30_000, 'first turn');
+    const chat = String(t.backend.events('agent.output')[0]!['sessionId']);
+    await svc1.stop({ keepChats: true });
+    await t.service();
+    const next = createEvent(
+      'command.execute',
+      {
+        commandId: crypto.randomUUID(),
+        expiresAt: new Date(Date.now() + 300_000).toISOString(),
+        commandType: 'instruction',
+        text: 'and again',
+      },
+      { sessionId: chat },
+    );
+    t.backend.send(next);
+    await until(
+      () => t.backend.acks(next.payload.commandId).some((a) => a === 'Completed' || a.startsWith('Failed')),
+      30_000,
+      'second turn',
+    );
+    expect(t.backend.acks(next.payload.commandId)).toContain('Completed');
+    expect(claudeLog(t.root).filter((e) => e['start'])).toHaveLength(1); // the same Claude Code
+  }, 90_000);
+
   it('an approval asked before the restart is answered after it, exactly once', async () => {
     const t = await setup();
     const svc1 = await t.service();

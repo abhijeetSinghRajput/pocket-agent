@@ -941,7 +941,12 @@ export class AgentService {
    */
   private restoreChats(): void {
     for (const chat of this.handover.load()) {
-      if (this.registry.has(chat.id)) continue;
+      // Picked up already (its agent kept running in a session host): not waiting to be woken,
+      // else its next message would try to start it again (session_running, 26 Dec 2026).
+      if (this.registry.has(chat.id)) {
+        this.handover.take(chat.id);
+        continue;
+      }
       const capabilities =
         chat.provider === 'codex'
           ? this.codex.capabilities()

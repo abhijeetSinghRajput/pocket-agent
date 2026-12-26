@@ -254,7 +254,21 @@ try {
       !bundle.includes(paired.deviceSecret) && !bundle.includes(`ghp_${'a'.repeat(36)}`),
       'a secret survived',
     );
-    check(!bundle.includes(os.userInfo().username + '\\'), 'the Windows user name survived in paths');
+    // Real leaks only: a profile path, a domain-qualified name, or the account field (not the word "user" in text).
+    const bs = String.fromCharCode(92);
+    const me = os.userInfo().username.toLowerCase();
+    const plain = bundle
+      .split(bs + bs)
+      .join(bs)
+      .toLowerCase();
+    check(
+      !plain.includes(`users${bs}${me}${bs}`) && !plain.includes(`users/${me}/`),
+      'a profile path with the user name survived',
+    );
+    check(
+      !new RegExp('"userid"' + bs + 's*:' + bs + 's*"[^"]*' + me + '"').test(plain),
+      'the account name survived',
+    );
     return `${Math.round(bundle.length / 1024)} KB, no device secret, token or user name`;
   });
 

@@ -113,6 +113,17 @@ function readState(home: string, rel: string, red: (s: string) => string): strin
         /* keep the text (redacted) */
       }
     }
+    if (rel === 'guardian/guardian.json') {
+      // The Windows account the tasks run as: its value can be the bare user name (no path for the
+      // redactor to recognise it by).
+      try {
+        const c = JSON.parse(text) as { userId?: string };
+        if (c.userId) c.userId = '<user>';
+        text = JSON.stringify(c, null, 2);
+      } catch {
+        /* keep the text (redacted) */
+      }
+    }
     return red(text);
   } catch {
     return null;

@@ -122,15 +122,25 @@ if ($ViaUpdate) {
   }
   if ($ok) {
     Log "ONLINE with $Expect (supervised: $($st.supervised))"
+    # New supervisor code: the old supervisor exits and the task starts the new one (within a minute).
+    $deadline = (Get-Date).AddSeconds(150)
+    while (-not $st.supervised -and (Get-Date) -lt $deadline) {
+      Start-Sleep 3
+      $st = (& $node $cli status --json 2>$null | Out-String) | ConvertFrom-Json -ErrorAction SilentlyContinue
+    }
+    Log "supervised: $($st.supervised)"
     Unregister-ScheduledTask -TaskName $NetTask -Confirm:$false -ErrorAction SilentlyContinue
     Log 'safety net removed; done'
   } else {
     $v = (& $node $cli --version 2>$null | Out-String).Trim()
-    Log "not online with $Expect (installed: $v); the update put back what it could; safety net kept"
-    if ($v -ne $Expect -and (Online)) {
+    Log "not online with $Expect (installed: $v); the update put back what it could"
+    $deadline = (Get-Date).AddSeconds(120)
+    $back = $false
+    while ($v -ne $Expect -and -not $back -and (Get-Date) -lt $deadline) { $back = Online; if (-not $back) { Start-Sleep 3 } }
+    if ($back) {
       Unregister-ScheduledTask -TaskName $NetTask -Confirm:$false -ErrorAction SilentlyContinue
       Log 'previous version online: safety net removed'
-    }
+    } else { Log 'safety net kept' }
   }
   exit 0
 }

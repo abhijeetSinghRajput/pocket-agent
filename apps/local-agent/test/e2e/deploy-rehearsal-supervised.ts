@@ -162,9 +162,10 @@ try {
   await scenario('Deploy over the supervised version (its own safe update, from outside any chat)', async (s) => {
     const t0 = Date.now();
     await launchDeploy(s, newTgz);
-    await waitFor('deploy done', () => /safety net removed|safety net kept/.test(deployLog(s)), 900_000);
+    await waitFor('deploy done', () => /safety net removed|safety net kept|previous version online/.test(deployLog(s)), 900_000);
     check(deployLog(s).includes(`ONLINE with ${NEW}`), `deploy log: ${deployLog(s).slice(-500)}`);
     check(liveVersion() === NEW, `backend sees ${liveVersion()}`);
+    check(deployLog(s).includes('supervised: True'), 'the deploy did not see supervision back');
     check(await supervised(s), 'not supervised after the deploy');
     check(await taskExists(s.task), 'supervisor task gone');
     check(!(await taskExists(NET)), 'safety net left behind');
@@ -173,11 +174,12 @@ try {
 
   await scenario('Broken package: the previous version is put back and stays supervised', async (s) => {
     await launchDeploy(s, brokenTgz);
-    await waitFor('deploy done', () => /safety net removed|safety net kept/.test(deployLog(s)), 900_000);
+    await waitFor('deploy done', () => /safety net removed|safety net kept|previous version online/.test(deployLog(s)), 900_000);
     await waitFor(`${s.oldVersion} online`, () => liveVersion() === s.oldVersion, 120_000);
     const v = (await run(process.execPath, [s.cli, '--version'], s.env)).out.trim();
     check(v === s.oldVersion, `installed ${v}`);
-    check(await supervised(s), 'not supervised');
+    await waitFor('supervised', () => supervised(s), 120_000);
+    check(!(await taskExists(NET)), 'safety net left behind');
     return `rolled back to ${v}, online, supervised: ${deployLog(s).split('\n').filter(Boolean).at(-1)?.slice(33)}`;
   });
 

@@ -37,12 +37,18 @@ const verifier = () => firebaseGoogleVerifier(PROJECT, async () => ({ certs, max
 
 describe('Firebase "Sign in with Google" tokens', () => {
   it('accepts a valid token and returns the Google identity', async () => {
-    await expect(verifier()(token())).resolves.toEqual({
+    const id = await verifier()(token());
+    expect(id).toEqual({
       uid: 'uid-123',
       email: 'ada@example.com',
       name: 'Ada Lovelace',
       picture: 'https://lh3.googleusercontent.com/a/x',
+      authTime: expect.any(Number),
+      issuedAt: expect.any(Number),
     });
+    // auth_time, in ms (the step-up needs a real sign-in a moment ago, not a refreshed token).
+    expect(Math.abs(id.authTime! - Date.now())).toBeLessThan(5_000);
+    expect((await verifier()(token({ auth_time: undefined }))).authTime).toBeNull();
   });
 
   it.each([

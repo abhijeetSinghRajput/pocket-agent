@@ -4,22 +4,37 @@ import {
   GuardianActionEnvelope,
   GuardianActionView,
   GuardianPollResponse,
+  GuardianRevocationStatement,
   GuardianView,
+  SignedGuardianRevocation,
 } from '@pocket-agent/protocol';
 import { generateKeyPairSync, randomBytes, randomUUID, sign, verify, type KeyObject } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { EnvError, loadEnv } from '../src/env.js';
-import { browser, createUserWithSession, pairDevice, startTestApp, type TestApp } from './helpers.js';
+import {
+  browser,
+  createUserWithSession,
+  fakePush,
+  pairDevice,
+  startTestApp,
+  type TestApp,
+} from './helpers.js';
 
-// The API's action key, made for this run (as an environment secret would be).
+// The API's action key, made for this run (as an environment secret would be), and the G3 release
+// key the switch also requires (test/guardian-repairs.int.test.ts covers what it signs).
 const server = generateKeyPairSync('ed25519');
 const SIGNING_KEY = server.privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64');
+const RELEASE_KEY = generateKeyPairSync('ed25519')
+  .privateKey.export({ format: 'der', type: 'pkcs8' })
+  .toString('base64');
 const HOLD_MS = 3_000;
 const shared = `pocket-agent-test:${randomUUID()}:`;
 const enabled = {
   GUARDIAN_ACTIONS_ENABLED: 'true',
   GUARDIAN_ACTION_SIGNING_KEY: SIGNING_KEY,
   GUARDIAN_ACTION_KEY_ID: 'test-key-1',
+  GUARDIAN_RELEASE_SIGNING_KEY: RELEASE_KEY,
+  GUARDIAN_RELEASE_KEY_ID: 'test-release-1',
   GUARDIAN_POLL_HOLD_MS: String(HOLD_MS),
   // Every instance in this file shares Redis keys, as production instances do.
   REDIS_KEY_PREFIX: shared,
@@ -129,13 +144,37 @@ async function pcWithGuardian(app: TestApp = t) {
           detail,
         }),
       ),
-    diagnostics: (actionId: string, bundle: string, key: KeyObject = privateKey, asDevice = deviceId) =>
-      post(
-        app,
-        `/guardian/actions/${actionId}/diagnostics`,
-        signed(key, { deviceId: asDevice, actionId, ts: new Date().toISOString(), nonce: nonce(), bundle }),
-      ),
+    /** The raw upload: the payload text as the body, the device and signature in headers. */
+    diagnostics: (
+      actionId: string,
+      bundle: string,
+      key: KeyObject = privateKey,
+      asDevice = deviceId,
+      headerDevice = asDevice,
+    ) => {
+      const s = signed(key, {
+        deviceId: asDevice,
+        actionId,
+        ts: new Date().toISOString(),
+        nonce: nonce(),
+        bundle,
+      });
+      return rawUpload(app, actionId, s.payload, s.signature, headerDevice);
+    },
   };
+}
+
+function rawUpload(app: TestApp, actionId: string, body: string | Buffer, signature: string, device: string) {
+  return app.app.inject({
+    method: 'POST',
+    url: `/guardian/actions/${actionId}/diagnostics`,
+    payload: body,
+    headers: {
+      'content-type': 'application/octet-stream',
+      'x-pocket-device': device,
+      'x-pocket-signature': signature,
+    },
+  });
 }
 
 /** The envelopes of a poll answer, each checked against the API's public key. */
@@ -185,7 +224,13 @@ describe('the switch', () => {
   });
 
   it('on without a valid action key: the API refuses to start (and never prints the key)', () => {
-    const base = { ...process.env, WEB_ORIGINS: 'http://localhost:3000', GUARDIAN_ACTIONS_ENABLED: 'true' };
+    const base = {
+      ...process.env,
+      WEB_ORIGINS: 'http://localhost:3000',
+      GUARDIAN_ACTIONS_ENABLED: 'true',
+      GUARDIAN_RELEASE_SIGNING_KEY: RELEASE_KEY,
+      GUARDIAN_RELEASE_KEY_ID: 'test-release-1',
+    };
     expect(() => loadEnv({ ...base, GUARDIAN_ACTION_KEY_ID: 'key-1' })).toThrow(
       /GUARDIAN_ACTION_SIGNING_KEY/,
     );
@@ -431,7 +476,45 @@ describe('results and diagnostics, from the Guardian', () => {
     expect(raw.body).not.toContain('quoted');
   });
 
-  it('bundles are kept 7 days and actions 30', async () => {
+  it('the upload: signature over the raw bytes checked before anything is parsed; at most ~2.5 MB', async () => {
+    const p = await pcWithGuardian();
+    await p.create('diagnostics');
+    const [diag] = envelopes(await p.poll());
+    const id = diag!.actionId;
+    // Not JSON at all, with a forged signature: refused as unauthorized (it was never parsed).
+    const junk = Buffer.from('{not json'.repeat(1000));
+    const forged = sign(null, junk, generateKeyPairSync('ed25519').privateKey).toString('base64');
+    expect((await rawUpload(t, id, junk, forged, p.deviceId)).json()).toMatchObject({
+      error: 'unauthorized',
+    });
+    // Properly signed but not JSON: only then "invalid".
+    const real = sign(null, junk, p.key).toString('base64');
+    expect((await rawUpload(t, id, junk, real, p.deviceId)).statusCode).toBe(400);
+    // The header names one device, the signed payload another: refused.
+    const q = await pcWithGuardian();
+    expect((await p.diagnostics(id, 'logs', p.key, q.deviceId, p.deviceId)).statusCode).toBe(400);
+    // No device header, or the old wrapped JSON body: refused.
+    expect((await p.diagnostics(id, 'logs', p.key, p.deviceId, 'nope')).statusCode).toBe(400);
+    const wrapped = await post(
+      t,
+      `/guardian/actions/${id}/diagnostics`,
+      signed(p.key, {
+        deviceId: p.deviceId,
+        actionId: id,
+        ts: new Date().toISOString(),
+        nonce: nonce(),
+        bundle: 'x',
+      }),
+    );
+    expect(wrapped.statusCode).toBe(400); // not raw bytes: never looked at
+    // Over the body limit: refused before the route runs.
+    const huge = Buffer.alloc(Math.round(2.5 * GUARDIAN_DIAGNOSTICS_MAX_BYTES) + 10, 0x61);
+    expect((await rawUpload(t, id, huge, real, p.deviceId)).statusCode).toBe(413);
+    // And the real thing still works.
+    expect((await p.diagnostics(id, 'logs')).statusCode).toBe(204);
+  });
+
+  it('bundles are kept 24 hours and actions 30', async () => {
     const { pruneGuardianActions } = await import('../src/routes/guardian-actions.js');
     const p = await pcWithGuardian();
     await p.create('diagnostics');
@@ -439,8 +522,12 @@ describe('results and diagnostics, from the Guardian', () => {
     expect((await p.diagnostics(diag!.actionId, 'logs')).statusCode).toBe(204);
     await t.ctx.prisma.guardianAction.update({
       where: { id: diag!.actionId },
-      data: { diagnosticsAt: new Date(Date.now() - 8 * 86_400_000) },
+      data: { diagnosticsAt: new Date(Date.now() - 25 * 3_600_000) },
     });
+    // Past the window it is gone for the app at once, before the retention job even runs.
+    expect((await p.list()).find((a) => a.id === diag!.actionId)).toMatchObject({ hasDiagnostics: false });
+    const url = `/devices/${p.deviceId}/guardian/actions/${diag!.actionId}/diagnostics`;
+    expect((await t.app.inject({ method: 'GET', url, headers: browser(p.u.cookie) })).statusCode).toBe(404);
     const old = GuardianActionView.parse((await p.create('status')).json().action).id;
     await t.ctx.prisma.guardianAction.update({
       where: { id: old },
@@ -607,5 +694,161 @@ describe('the poll is signed like a heartbeat', () => {
       status: 'reachable',
       health: { condition: 'ok' },
     });
+  });
+});
+
+describe('security review items', () => {
+  it('M1: a revocation is told with a statement signed by the action key, carrying the request nonce', async () => {
+    const statementOf = (
+      res: { statusCode: number; json: () => unknown },
+      n: string,
+      reason: string,
+      id: string,
+    ) => {
+      expect(res.statusCode).toBe(401);
+      const body = res.json() as { error: string; revocation: unknown };
+      expect(body.error).toBe(reason);
+      const r = SignedGuardianRevocation.parse(body.revocation);
+      expect(r.keyId).toBe('test-key-1');
+      expect(
+        verify(null, Buffer.from(r.statement), server.publicKey, Buffer.from(r.signature, 'base64')),
+      ).toBe(true);
+      const st = GuardianRevocationStatement.parse(JSON.parse(r.statement));
+      expect(st).toMatchObject({ kind: 'revocation', deviceId: id, reason, nonce: n });
+      // Never mistaken for an action.
+      expect(GuardianActionEnvelope.safeParse(JSON.parse(r.statement)).success).toBe(false);
+    };
+    const removed = await pcWithGuardian();
+    await t.ctx.prisma.device.update({ where: { id: removed.deviceId }, data: { revokedAt: new Date() } });
+    const n1 = nonce();
+    statementOf(
+      await post(t, '/guardian/actions/poll', removed.pollBody({ nonce: n1 })),
+      n1,
+      'device_revoked',
+      removed.deviceId,
+    );
+
+    const off = await pcWithGuardian();
+    await t.app.inject({
+      method: 'POST',
+      url: `/devices/${off.deviceId}/guardian/revoke`,
+      headers: browser(off.u.cookie),
+    });
+    const n2 = nonce();
+    const hb = signed(off.key, {
+      deviceId: off.deviceId,
+      ts: new Date().toISOString(),
+      nonce: n2,
+      health: health(),
+    });
+    statementOf(await post(t, '/guardian/heartbeat', hb), n2, 'guardian_revoked', off.deviceId);
+    // A stranger's signature learns nothing, and gets no statement.
+    const stranger = await post(
+      t,
+      '/guardian/actions/poll',
+      off.pollBody({}, generateKeyPairSync('ed25519').privateKey),
+    );
+    expect(stranger.statusCode).toBe(401);
+    expect(stranger.json()).toEqual({ error: 'unauthorized' });
+  });
+
+  it('L4: registering a new key resets both signed channels (heartbeat and poll times)', async () => {
+    const p = await pcWithGuardian();
+    expect((await p.poll()).statusCode).toBe(200);
+    const before = await t.ctx.prisma.device.findUniqueOrThrow({ where: { id: p.deviceId } });
+    expect(before.guardianPollLastTs).not.toBeNull();
+    const reg = await post(
+      t,
+      '/agent/guardian/key',
+      {
+        publicKey: generateKeyPairSync('ed25519')
+          .publicKey.export({ format: 'der', type: 'spki' })
+          .toString('base64'),
+        guardianVersion: '1.0.1',
+      },
+      { authorization: deviceAuthHeader(p.d.deviceId, p.d.deviceSecret) },
+    );
+    expect(reg.statusCode).toBe(204);
+    const after = await t.ctx.prisma.device.findUniqueOrThrow({ where: { id: p.deviceId } });
+    expect(after.guardianLastTs).toBeNull();
+    expect(after.guardianPollLastTs).toBeNull();
+  });
+
+  it('L7: an action request and turning the Guardian off notify the account (once each, pushed)', async () => {
+    const push = fakePush();
+    const withPush = await startTestApp({ env: enabled, push: push.sender });
+    try {
+      const p = await pcWithGuardian(withPush);
+      await withPush.ctx.prisma.pushSubscription.create({
+        data: { userId: p.u.user.id, platform: 'android', token: `tok-${randomUUID()}` },
+      });
+      const key = randomUUID();
+      expect((await p.create('restart', key)).statusCode).toBe(201);
+      expect((await p.create('restart', key)).statusCode).toBe(200); // a retry: no second notification
+      await withPush.app.inject({
+        method: 'POST',
+        url: `/devices/${p.deviceId}/guardian/revoke`,
+        headers: browser(p.u.cookie),
+      });
+      const notes = await withPush.ctx.prisma.notification.findMany({
+        where: { userId: p.u.user.id },
+        orderBy: { createdAt: 'asc' },
+      });
+      expect(notes.map((n) => n.type)).toEqual(['pc_guardian', 'pc_guardian']);
+      expect(notes[0]!.body).toMatch(/A restart on Test PC/);
+      expect(notes[1]!.title).toMatch(/Guardian on your PC was turned off/);
+      expect(push.sent).toHaveLength(2);
+    } finally {
+      await withPush.close();
+    }
+  });
+
+  it('M4: a list of action keys; the newest signs; the single-key pair still works', () => {
+    const base = {
+      ...process.env,
+      WEB_ORIGINS: 'http://localhost:3000',
+      GUARDIAN_ACTIONS_ENABLED: 'true',
+      GUARDIAN_RELEASE_SIGNING_KEY: RELEASE_KEY,
+      GUARDIAN_RELEASE_KEY_ID: 'test-release-1',
+    };
+    const older = generateKeyPairSync('ed25519')
+      .privateKey.export({ format: 'der', type: 'pkcs8' })
+      .toString('base64');
+    const env = loadEnv({
+      ...base,
+      GUARDIAN_ACTION_SIGNING_KEYS: JSON.stringify([
+        { keyId: 'new-1', privateKey: SIGNING_KEY },
+        { keyId: 'old-1', privateKey: older },
+      ]),
+    });
+    expect(env.GUARDIAN_ACTION_KEYS.map((k) => k.keyId)).toEqual(['new-1', 'old-1']);
+    expect(
+      loadEnv({ ...base, GUARDIAN_ACTION_SIGNING_KEY: SIGNING_KEY, GUARDIAN_ACTION_KEY_ID: 'one-1' })
+        .GUARDIAN_ACTION_KEYS,
+    ).toEqual([{ keyId: 'one-1', privateKey: SIGNING_KEY }]);
+    expect(() => loadEnv({ ...base, GUARDIAN_ACTION_SIGNING_KEYS: 'nope' })).toThrow(EnvError);
+    expect(() => loadEnv({ ...base, GUARDIAN_ACTION_SIGNING_KEYS: '[]' })).toThrow(EnvError);
+    expect(() =>
+      loadEnv({
+        ...base,
+        GUARDIAN_ACTION_SIGNING_KEYS: JSON.stringify([{ keyId: 'bad-1', privateKey: 'bm90IGEga2V5' }]),
+      }),
+    ).toThrow(/GUARDIAN_ACTION_SIGNING_KEYS\[0\]\.privateKey/);
+    expect(() =>
+      loadEnv({
+        ...base,
+        GUARDIAN_ACTION_SIGNING_KEYS: JSON.stringify([
+          { keyId: 'same-1', privateKey: SIGNING_KEY },
+          { keyId: 'same-1', privateKey: older },
+        ]),
+      }),
+    ).toThrow(/repeated/);
+    // The release key may not be one of the action keys.
+    expect(() =>
+      loadEnv({
+        ...base,
+        GUARDIAN_ACTION_SIGNING_KEYS: JSON.stringify([{ keyId: 'key-1', privateKey: RELEASE_KEY }]),
+      }),
+    ).toThrow(/must be a different key/);
   });
 });

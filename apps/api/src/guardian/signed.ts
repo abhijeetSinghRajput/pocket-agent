@@ -3,6 +3,7 @@ import { createPublicKey, verify, type KeyObject } from 'node:crypto';
 import { z } from 'zod';
 import { redisKey, type AppContext } from '../context.js';
 import type { Device, Prisma } from '../generated/prisma/client.js';
+import { createActionSigner, type ActionSigner } from './action-key.js';
 
 /** An Ed25519 public key (DER SPKI, base64), or null when it isn't one. */
 export function ed25519PublicKey(b64: string | null | undefined): KeyObject | null {
@@ -25,6 +26,56 @@ export type GuardianSigned<T> =
   | { ok: true; device: Device; data: T; now: Date }
   | { ok: false; status: number; body: Record<string, unknown> };
 
+type Opts<T> = {
+  maxPayload: number;
+  monotonic?: MonotonicField;
+  /** Written together with the monotonic time (e.g. presence). */
+  accept?: (data: T, now: Date) => Prisma.DeviceUpdateManyMutationInput;
+};
+
+const fail = (status: number, body: Record<string, unknown>) => ({ ok: false as const, status, body });
+const invalid = () => fail(400, { error: 'invalid_request' });
+const unauthorized = () => fail(401, { error: 'unauthorized' });
+const SIGNATURE_RE = /^[A-Za-z0-9+/=]{40,200}$/;
+
+/** Signs revocation statements with the newest action key, when the API has one (G2 on). */
+const revocationSigners = new WeakMap<object, ActionSigner | null>();
+function revocationSigner(ctx: AppContext): ActionSigner | null {
+  let s = revocationSigners.get(ctx.env);
+  if (s === undefined) {
+    s = ctx.env.GUARDIAN_ACTION_KEYS.length ? createActionSigner(ctx.env.GUARDIAN_ACTION_KEYS) : null;
+    revocationSigners.set(ctx.env, s);
+  }
+  return s;
+}
+
+/**
+ * A 401 telling a Guardian it was revoked, with (G2 on) a statement signed by the action key that
+ * carries this request's nonce: the Guardian pins that key, so only the real API can make it stop.
+ */
+function revoked(
+  ctx: AppContext,
+  reason: 'device_revoked' | 'guardian_revoked',
+  deviceId: string,
+  nonce: string,
+) {
+  const signer = revocationSigner(ctx);
+  return fail(401, {
+    error: reason,
+    ...(signer
+      ? {
+          revocation: signer.signRevocation({
+            kind: 'revocation',
+            deviceId,
+            reason,
+            nonce,
+            ts: ctx.now().toISOString(),
+          }),
+        }
+      : {}),
+  });
+}
+
 /**
  * Checks a request the Guardian signed with its own key: `{ payload, signature }`, where payload is
  * JSON text and signature its Ed25519 signature (base64). In order: the payload parses as `schema`;
@@ -39,21 +90,10 @@ export async function verifyGuardianSigned<T extends Stamped>(
   ctx: AppContext,
   rawBody: unknown,
   schema: z.ZodType<T>,
-  opts: {
-    maxPayload: number;
-    monotonic?: MonotonicField;
-    /** Written together with the monotonic time (e.g. presence). */
-    accept?: (data: T, now: Date) => Prisma.DeviceUpdateManyMutationInput;
-  },
+  opts: Opts<T>,
 ): Promise<GuardianSigned<T>> {
-  const fail = (status: number, body: Record<string, unknown>) => ({ ok: false as const, status, body });
-  const invalid = () => fail(400, { error: 'invalid_request' });
-  const unauthorized = () => fail(401, { error: 'unauthorized' });
   const body = z
-    .object({
-      payload: z.string().max(opts.maxPayload),
-      signature: z.string().regex(/^[A-Za-z0-9+/=]{40,200}$/),
-    })
+    .object({ payload: z.string().max(opts.maxPayload), signature: z.string().regex(SIGNATURE_RE) })
     .safeParse(rawBody);
   if (!body.success) return invalid();
   let raw: unknown;
@@ -64,23 +104,75 @@ export async function verifyGuardianSigned<T extends Stamped>(
   }
   const parsed = schema.safeParse(raw);
   if (!parsed.success) return invalid();
-  const data = parsed.data;
-  const device = await ctx.prisma.device.findUnique({ where: { id: data.deviceId } });
+  const device = await ctx.prisma.device.findUnique({ where: { id: parsed.data.deviceId } });
   if (!device) return unauthorized();
-  /** The signature over the exact payload text, with the given key. */
-  const signedBy = (b64: string | null | undefined) => {
+  const who = whoSigned(device, Buffer.from(body.data.payload, 'utf8'), body.data.signature);
+  return accepted(ctx, device, who, parsed.data, opts);
+}
+
+/**
+ * The same checks for a large upload (the diagnostics bundle), cheapest first: the device id comes
+ * from a header and the signature over the RAW body bytes is checked before anything is parsed,
+ * so an unsigned or forged body of megabytes is never JSON-parsed.
+ */
+export async function verifyGuardianSignedRaw<T extends Stamped>(
+  ctx: AppContext,
+  headers: { deviceId: unknown; signature: unknown },
+  rawBody: unknown,
+  schema: z.ZodType<T>,
+  opts: Opts<T>,
+): Promise<GuardianSigned<T>> {
+  const deviceId = z.uuid().safeParse(headers.deviceId);
+  const signature = z.string().regex(SIGNATURE_RE).safeParse(headers.signature);
+  if (!deviceId.success || !signature.success || !Buffer.isBuffer(rawBody)) return invalid();
+  if (rawBody.length > opts.maxPayload) return fail(413, { error: 'too_large' });
+  const device = await ctx.prisma.device.findUnique({ where: { id: deviceId.data } });
+  if (!device) return unauthorized();
+  const who = whoSigned(device, rawBody, signature.data);
+  if (who === 'nobody') return unauthorized();
+  // Signed by this PC's Guardian (current or revoked key): only now is the text parsed.
+  let raw: unknown;
+  try {
+    raw = JSON.parse(rawBody.toString('utf8'));
+  } catch {
+    return invalid();
+  }
+  const parsed = schema.safeParse(raw);
+  if (!parsed.success || parsed.data.deviceId !== device.id) return invalid();
+  return accepted(ctx, device, who, parsed.data, opts);
+}
+
+type Signer = 'current' | 'revoked' | 'nobody';
+
+/** Which of the device's Guardian keys signed the exact bytes. */
+function whoSigned(device: Device, bytes: Buffer, signatureB64: string): Signer {
+  const by = (b64: string | null | undefined) => {
     const key = ed25519PublicKey(b64);
-    return (
-      !!key &&
-      verify(null, Buffer.from(body.data.payload, 'utf8'), key, Buffer.from(body.data.signature, 'base64'))
-    );
+    if (!key) return false;
+    try {
+      return verify(null, bytes, key, Buffer.from(signatureB64, 'base64'));
+    } catch {
+      return false;
+    }
   };
+  if (by(device.guardianPublicKey)) return 'current';
   // Told only to the real Guardian (its own signature): its owner turned it off in the app.
-  if (!device.guardianPublicKey && device.guardianRevokedAt && signedBy(device.guardianRevokedKey))
-    return fail(401, { error: 'guardian_revoked' });
-  if (!signedBy(device.guardianPublicKey)) return unauthorized();
+  if (!device.guardianPublicKey && device.guardianRevokedAt && by(device.guardianRevokedKey))
+    return 'revoked';
+  return 'nobody';
+}
+
+async function accepted<T extends Stamped>(
+  ctx: AppContext,
+  device: Device,
+  who: Signer,
+  data: T,
+  opts: Opts<T>,
+): Promise<GuardianSigned<T>> {
+  if (who === 'revoked') return revoked(ctx, 'guardian_revoked', device.id, data.nonce);
+  if (who === 'nobody') return unauthorized();
   // The PC was removed from the account (only its own signed Guardian learns it).
-  if (device.revokedAt) return fail(401, { error: 'device_revoked' });
+  if (device.revokedAt) return revoked(ctx, 'device_revoked', device.id, data.nonce);
   const now = ctx.now();
   if (Math.abs(Date.parse(data.ts) - now.getTime()) > GUARDIAN_CLOCK_SKEW_MS)
     return fail(400, { error: 'clock_skew', serverTime: now.toISOString() });
@@ -98,7 +190,7 @@ export async function verifyGuardianSigned<T extends Stamped>(
     // instance, even after the nonce store was lost (Redis restarted or flushed).
     const field = opts.monotonic;
     const ts = new Date(data.ts);
-    const accepted = await ctx.prisma.device.updateMany({
+    const won = await ctx.prisma.device.updateMany({
       where: {
         id: device.id,
         guardianPublicKey: device.guardianPublicKey,
@@ -106,7 +198,7 @@ export async function verifyGuardianSigned<T extends Stamped>(
       },
       data: { ...opts.accept?.(data, now), [field]: ts },
     });
-    if (accepted.count === 0) return fail(409, { error: 'replayed' });
+    if (won.count === 0) return fail(409, { error: 'replayed' });
   }
   return { ok: true, device, data, now };
 }

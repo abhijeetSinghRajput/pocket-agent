@@ -10,6 +10,7 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   statfsSync,
   statSync,
   writeFileSync,
@@ -46,6 +47,7 @@ import { readRecovery, runRollback, startRollback, versionRuns } from './rollbac
 import {
   GUARDIAN_HEARTBEAT_MS,
   guardianKeyRegistered,
+  guardianRegisteredFile,
   loadGuardianKey,
   sendHeartbeat,
   signHeartbeat,
@@ -296,7 +298,11 @@ async function main(): Promise<void> {
       nextBeat =
         Date.now() +
         (r === 'revoked' ? 60 : r === 'sent' || r === 'offline' ? 1 : 10) * GUARDIAN_HEARTBEAT_MS;
-      if (r === 'not-registered') key = undefined;
+      if (r === 'not-registered') {
+        // The API doesn't know this key (removed, or never accepted): the runtime registers it again.
+        key = undefined;
+        rmSync(guardianRegisteredFile(home), { force: true });
+      }
       if (r !== lastOutcome) log(r === 'sent' ? 'info' : 'warn', `health report: ${r}`);
       lastOutcome = r;
     } catch (e) {

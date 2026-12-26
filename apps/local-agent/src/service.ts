@@ -1260,6 +1260,8 @@ export class AgentService {
     );
   }
 
+  private guardianKeyTimer: NodeJS.Timeout | null = null;
+
   private async registerGuardianIfPending(): Promise<void> {
     const home = this.opts.home;
     if (
@@ -1352,6 +1354,8 @@ export class AgentService {
     // The Guardian's key, if `guardian on` could not register it then (offline): this runtime holds
     // the device credentials the API wants for that. Best effort; the Guardian works without it.
     void this.registerGuardianIfPending();
+    this.guardianKeyTimer = setInterval(() => void this.registerGuardianIfPending(), 10 * 60_000);
+    this.guardianKeyTimer.unref?.();
     if (this.opts.loadModels !== false) {
       void this.loadModels().then(() => this.loadUsage());
       this.usageTimer = setInterval(() => void this.loadUsage(), 5 * 60_000);
@@ -1438,6 +1442,7 @@ export class AgentService {
     this.antigravityWatch.stop();
     if (this.expiryTimer) clearInterval(this.expiryTimer);
     if (this.usageTimer) clearInterval(this.usageTimer);
+    if (this.guardianKeyTimer) clearInterval(this.guardianKeyTimer);
     if (this.sessionsTimer) clearInterval(this.sessionsTimer);
     if (this.agentsTimer) clearInterval(this.agentsTimer);
     for (const w of this.signInWatchers) w.close();

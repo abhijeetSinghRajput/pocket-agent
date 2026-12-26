@@ -6,6 +6,7 @@ import { killTree } from '../proc.js';
 import { ScheduledTask, taskName, windowsSupervisorAction, type Run } from '../scheduled-task.js';
 import { supervisorScript } from '../supervisor-config.js';
 import { readGuardianConfig, type GuardianConfig } from './config.js';
+import { guardianRegisteredFile } from './identity.js';
 import { guardianConfigFile, guardianDir, guardianSlotDir, guardianTaskName } from './paths.js';
 
 export interface GuardianInstallContext {
@@ -105,6 +106,8 @@ export async function installGuardian(ctx: GuardianInstallContext): Promise<Guar
 /** Turns the Guardian off: the choice is recorded first, so nothing puts it back. */
 export async function removeGuardian(home: string, defaultHome: string, run?: Run): Promise<boolean> {
   setIntent(home, { guardian: 'off' });
+  // Its key is removed from the API too (by the caller): it must be registered again when turned on.
+  rmSync(guardianRegisteredFile(home), { force: true });
   const removed = await new ScheduledTask(guardianTaskName(home, defaultHome), run)
     .remove()
     .catch(() => false);

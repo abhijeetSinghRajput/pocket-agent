@@ -64,7 +64,7 @@ import type { GuardianHealth } from '@pocket-agent/protocol';
 import { GuardianActions } from './actions.js';
 import { actionKeys } from './action-keys.js';
 
-export const GUARDIAN_VERSION = '1.2.0';
+export const GUARDIAN_VERSION = '1.2.1';
 const MAX_LOG = 512 * 1024;
 const arg = (n: string) => {
   const i = process.argv.indexOf(n);

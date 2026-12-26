@@ -1,3 +1,4 @@
+import { GuardianActionView } from './guardian-actions.js';
 import { z } from 'zod';
 import { ApprovalDto, IntegrationPreview, QuestionAnswers } from './approvals.js';
 import {
@@ -150,6 +151,12 @@ export const AgentOutput = defineEvent(
   }),
 );
 export const AgentError = defineEvent('agent.error', z.object({ message: text }));
+
+/** A Guardian action (G2) was asked for, delivered or answered: the app updates it in place. */
+export const GuardianActionChanged = defineEvent(
+  'guardian.action.changed',
+  z.object({ deviceId: z.uuid(), action: GuardianActionView }),
+);
 
 /** Longest reply text a draft carries (a longer reply stops updating there until it is final). */
 export const DRAFT_TEXT_MAX = 24_000;
@@ -791,6 +798,7 @@ export const WorkflowAskChanged = defineEvent('workflow.ask.changed', WorkflowAs
 
 export const BackendToWeb = z.discriminatedUnion('eventType', [
   DeviceStatusChanged,
+  GuardianActionChanged,
   AgentStatusChanged,
   AgentEventCreated,
   CommandStatusChanged,

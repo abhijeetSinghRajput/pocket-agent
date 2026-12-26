@@ -309,6 +309,8 @@ export async function decideApproval(
     data: {
       decision: input.decision,
       decisionMessage: message,
+      ...(answers ? { decisionAnswers: answers } : {}),
+      ...(remember ? { decisionRemember: true } : {}),
       decidedByUserId: input.userId,
       decidedAt: now,
     },
@@ -357,6 +359,39 @@ export async function decideApproval(
   });
   await notifyApproval(ctx, updated, 'approval.updated');
   return updated;
+}
+
+/**
+ * Decisions made but not yet applied by the PC (it went away right after: a restart, a crash):
+ * sent again when it connects. The PC applies each once (by approval id) and acknowledges it.
+ */
+export async function resendDecisions(ctx: Services, deviceId: string): Promise<number> {
+  const due = await ctx.prisma.approval.findMany({
+    where: { deviceId, status: 'Pending', decision: { not: null }, expiresAt: { gt: ctx.now() } },
+    include: { session: true },
+    take: 100,
+  });
+  for (const a of due) {
+    const frame = BackendToAgent.parse(
+      createEvent(
+        'approval.decision',
+        {
+          approvalId: a.id,
+          requestId: a.requestId,
+          decision: a.decision as 'allow' | 'deny',
+          ...(a.decisionMessage ? { message: a.decisionMessage } : {}),
+          // The whole decision, as it was first sent.
+          ...(a.decisionAnswers && typeof a.decisionAnswers === 'object'
+            ? { answers: a.decisionAnswers as Record<string, string> }
+            : {}),
+          ...(a.decisionRemember ? { remember: true } : {}),
+        },
+        { deviceId: a.deviceId, sessionId: a.session.externalSessionId },
+      ),
+    );
+    await ctx.bus.publish(CHANNELS.agentCommands, JSON.stringify({ deviceId: a.deviceId, frame }));
+  }
+  return due.length;
 }
 
 /** The PC reports whether it applied the decision. */

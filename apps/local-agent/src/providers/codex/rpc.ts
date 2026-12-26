@@ -265,6 +265,17 @@ export function spawnLines(
     onClose: (l) => void closeListeners.push(l),
     close: () => {
       child.stdin.end();
+      // Through a shell (npm's .cmd shims on Windows) the child is cmd.exe: ending only it leaves
+      // the agent behind it running, orphaned. The whole tree goes, then the child itself.
+      if (shell && process.platform === 'win32' && child.pid && child.exitCode === null) {
+        const tk = spawn('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], {
+          stdio: 'ignore',
+          windowsHide: true,
+        });
+        tk.on('error', () => child.kill());
+        tk.on('exit', () => child.kill());
+        return;
+      }
       child.kill();
     },
   };

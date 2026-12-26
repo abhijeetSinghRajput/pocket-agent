@@ -58,6 +58,42 @@ export interface SafeInstallResult {
   message: string;
 }
 
+/**
+ * rename(), retried on Windows while something holds a file in the folder for a moment (a virus
+ * scanner or the indexer reading a freshly installed file: EPERM, EACCES, EBUSY), as graceful-fs
+ * does for npm. Not retried when the target exists (that is not transient) or on other systems.
+ * A lasting holder (a process whose current folder is inside) still fails, after `budgetMs`.
+ */
+export async function renameRetrying(
+  from: string,
+  to: string,
+  o: {
+    budgetMs?: number;
+    platform?: NodeJS.Platform;
+    rename?: (from: string, to: string) => Promise<void>;
+    sleep?: (ms: number) => Promise<void>;
+    exists?: (file: string) => boolean;
+  } = {},
+): Promise<void> {
+  const doRename = o.rename ?? rename;
+  const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const exists = o.exists ?? existsSync;
+  const budget = o.budgetMs ?? 15_000;
+  let waited = 0;
+  for (let delay = 50; ; delay = Math.min(delay * 2, 1_000)) {
+    try {
+      return await doRename(from, to);
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      const transient = code === 'EPERM' || code === 'EACCES' || code === 'EBUSY';
+      if ((o.platform ?? process.platform) !== 'win32' || !transient || waited >= budget || exists(to))
+        throw e;
+      await sleep(delay);
+      waited += delay;
+    }
+  }
+}
+
 /** The package folder and its command shims for an npm prefix (shims only on Windows). */
 export function installPaths(
   prefix: string,
@@ -168,20 +204,20 @@ async function safeInstallLocked(o: SafeInstallOptions): Promise<SafeInstallResu
   // npm's command shims (Windows: <prefix>\pocket-agent[.cmd|.ps1]) move with the package: npm
   // refuses to replace shims whose package is gone (EEXIST, seen on 25 Dec 2026).
   const shimsAside = async () => {
-    for (const f of shims) if (existsSync(f)) await rename(f, `${f}.previous`);
+    for (const f of shims) if (existsSync(f)) await renameRetrying(f, `${f}.previous`);
   };
   const shimsBack = async () => {
     for (const f of shims) {
       if (!existsSync(`${f}.previous`)) continue;
       await rm(f, { force: true }).catch(() => undefined);
-      await rename(`${f}.previous`, f).catch(() => undefined);
+      await renameRetrying(`${f}.previous`, f).catch(() => undefined);
     }
   };
   const restore = async () => {
     // Never remove the install without the backup to put back.
     if (!existsSync(backup)) return version();
     await rm(pkgDir, { recursive: true, force: true }).catch(() => undefined);
-    await rename(backup, pkgDir);
+    await renameRetrying(backup, pkgDir);
     await shimsBack();
     return version();
   };
@@ -224,9 +260,9 @@ async function safeInstallLocked(o: SafeInstallOptions): Promise<SafeInstallResu
     if (existsSync(backup)) backup = `${pkgDir}.previous-${Date.now()}`;
     for (const f of shims) await rm(`${f}.previous`, { force: true }).catch(() => undefined);
     try {
-      await rename(pkgDir, backup);
+      await renameRetrying(pkgDir, backup);
       await shimsAside().catch(async (e: Error) => {
-        await rename(backup, pkgDir);
+        await renameRetrying(backup, pkgDir);
         throw e;
       });
     } catch (e) {

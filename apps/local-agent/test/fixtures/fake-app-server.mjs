@@ -52,6 +52,9 @@ function runTurn(turn, input) {
 }
 
 process.stdin.setEncoding('utf8');
+// Its client is gone (stdin closed): it ends, like the real app-server, even with a turn still
+// waiting for FAKE_RELEASE (else it ran on forever, orphaned, its cwd keeping the test root).
+process.stdin.on('end', () => process.exit(0));
 process.stdin.on('data', (c) => {
   buf += c;
   for (let i = buf.indexOf('\n'); i >= 0; i = buf.indexOf('\n')) {

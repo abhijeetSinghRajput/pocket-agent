@@ -101,6 +101,16 @@ const codexCounts = () => {
   }
   return t;
 };
+/**
+ * Every fake app-server this run started (its counts file is named by its pid). A host's childPid is
+ * cmd.exe (the .cmd shim), not the app-server behind it, whose command line doesn't name the root.
+ */
+const codexPids = () =>
+  existsSync(ROOT)
+    ? readdirSync(ROOT)
+        .filter((x) => /^codex\.\d+$/.test(x))
+        .map((x) => Number(x.slice('codex.'.length)))
+    : [];
 
 // ── Fake backend ──
 const DEVICE = randomUUID();
@@ -287,6 +297,24 @@ async function usage(pids: number[]): Promise<Array<{ pid: number; mb: number; n
       return { pid: Number(pid), mb: Number(mb), name: name ?? '' };
     });
 }
+/** Those of `pids` still running fake-app-server.mjs (a reused pid is never taken for one). */
+async function liveFakes(pids: number[]): Promise<number[]> {
+  if (!pids.length) return [];
+  const r = await run(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-Command',
+      `Get-CimInstance Win32_Process -Filter "${pids.map((p) => `ProcessId=${p}`).join(' OR ')}" | Where-Object { $_.CommandLine -like '*fake-app-server.mjs*' } | ForEach-Object { $_.ProcessId }`,
+    ],
+    process.env,
+  );
+  return r.out
+    .trim()
+    .split(/\r?\n/)
+    .map((l) => Number(l.trim()))
+    .filter((n) => Number.isInteger(n) && n > 0);
+}
 const resources: string[] = [];
 async function sample(label: string) {
   const a = await agentPid();
@@ -437,7 +465,10 @@ try {
   check(r.code === 0, 'disconnect failed');
   await waitFor('every host ended', () => listHosts(HOME).length === 0, 30_000);
   await sleep(2_000);
-  const still = await usage(pids);
+  const still = [
+    ...(await usage(pids)),
+    ...(await liveFakes(codexPids())).map((pid) => ({ pid, name: 'fake-app-server' })),
+  ];
   results.push(
     still.length
       ? `FAIL  Disconnect ends every session host and agent process\n      still running: ${still.map((s) => `${s.name}(${s.pid})`).join(', ')}`
@@ -451,6 +482,9 @@ try {
     await run('taskkill.exe', ['/PID', String(h.pid), '/T', '/F'], process.env);
   const a = await agentPid();
   if (a) await run('taskkill.exe', ['/PID', String(a), '/T', '/F'], process.env);
+  // This run's fake app-servers that outlived their hosts (their current folder is in the root).
+  for (const pid of await liveFakes(codexPids()))
+    await run('taskkill.exe', ['/PID', String(pid), '/T', '/F'], process.env);
   // Only this run's task and processes (own task name, own root), nothing else.
   log(describeCleanup(await cleanupIsolation(ROOT, [TASK])));
   for (const c of wss.clients) c.terminate();

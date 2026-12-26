@@ -701,6 +701,8 @@ export class AgentService {
         this.link.send(createEvent(type, payload));
       },
       log: opts.log,
+      // A quiet background command stays running while its chat is open (see followClaude).
+      sessionLive: (sessionId) => this.registry.has(sessionId),
     });
     this.ingest = new IngestServer(opts.home, {
       hook: (p) => this.hooks.handle(p),
@@ -1084,11 +1086,28 @@ export class AgentService {
 
   /** A Claude Code background command started: follow its output file (a live shell). */
   private followBackgroundShell(event: SessionEventOut): void {
-    if (event.eventType !== 'agent.tool.completed' || !event.sessionId) return;
+    if (!event.sessionId) return;
     const sessionId = event.sessionId;
+    if (event.eventType === 'agent.worker.updated') {
+      // Claude's task notification: a background command it started has ended.
+      const w = event.payload as { toolUseId?: unknown; status?: unknown; summary?: unknown };
+      if (typeof w.toolUseId === 'string' && typeof w.status === 'string' && w.status !== 'running')
+        this.shells.taskEnded(
+          sessionId,
+          w.toolUseId,
+          w.status === 'done' ? 'completed' : w.status,
+          typeof w.summary === 'string' ? w.summary : null,
+        );
+      return;
+    }
+    if (event.eventType === 'agent.session.ended') {
+      this.shells.sessionEnded(sessionId);
+      return;
+    }
+    if (event.eventType !== 'agent.tool.completed') return;
     const owner = { providerId: 'claude-code' as const, sessionId };
     if (!this.registry.ownsShell(owner)) return;
-    const p = event.payload as { toolName?: string; input?: string; output?: string };
+    const p = event.payload as { toolUseId?: string; toolName?: string; input?: string; output?: string };
     if (p.toolName !== 'Bash' || typeof p.output !== 'string') return;
     // Managed chats see the file in the result's text; hooks give only the task id.
     const named = claudeBackgroundFile(p.output);
@@ -1110,6 +1129,7 @@ export class AgentService {
         command,
         file,
         cwd: session.projectPath,
+        ...(typeof p.toolUseId === 'string' && p.toolUseId ? { toolUseId: p.toolUseId } : {}),
       });
     });
   }

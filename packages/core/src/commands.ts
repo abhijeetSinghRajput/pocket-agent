@@ -25,10 +25,13 @@ export const STATUS_TONE: Record<CommandStatus, Tone> = {
 const ERRORS: Record<string, string> = {
   device_offline: 'Your PC is offline. Nothing was sent.',
   session_not_found: 'The session is no longer running on your PC.',
+  session_running: 'Your PC was still busy with the message before this one, so this one was not run.',
+  provider_not_available: 'That agent is not available on your PC, so the message was not run.',
   instructions_disabled_on_pc: 'Instructions to this session are turned off on your PC.',
   hooks_not_connected:
     'This session started before Pocket Agent hooks were installed; restart it on your PC.',
-  project_not_allowed: 'That folder can’t be opened from here (a system or hidden folder, or not allowed on the PC).',
+  project_not_allowed:
+    'That folder can’t be opened from here (a system or hidden folder, or not allowed on the PC).',
   not_a_managed_session: 'Only sessions started by Pocket Agent can be controlled this way.',
   interrupted: 'Interrupted before it finished.',
   // PC agents from 3.16.0: the agent restarted (update, restart, crash) while this ran or waited.
@@ -58,6 +61,31 @@ export function commandError(c: Pick<CommandDto, 'status' | 'error'>): string | 
   if (c.status !== 'Failed') return null;
   return (c.error && ERRORS[c.error]) || c.error || 'Failed';
 }
+
+/** Refusals that mean the PC never started on the message (so it was never echoed, and can simply be sent again). */
+const NEVER_RAN = new Set([
+  'device_offline',
+  'session_running',
+  'session_not_found',
+  'instructions_disabled_on_pc',
+  'hooks_not_connected',
+  'project_not_allowed',
+  'not_a_managed_session',
+  'provider_not_available',
+  'model_not_available',
+  'attachment_download_failed',
+  'attachments_not_supported',
+  'session_ended',
+  'session_stopped',
+  'session_completed',
+  'session_error',
+  'expired',
+  'provider_signed_out',
+]);
+
+/** True when the PC never ran the message: expired, or refused before it started (NEVER_RAN). */
+export const neverRan = (c: Pick<CommandDto, 'status' | 'error'>): boolean =>
+  c.status === 'Expired' || (c.status === 'Failed' && !!c.error && NEVER_RAN.has(c.error));
 
 /** Commands shown as a small line in the chat rather than as a message. */
 export const isControl = (c: Pick<CommandDto, 'commandType'>) =>

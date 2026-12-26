@@ -46,7 +46,15 @@ import {
 } from '@/features/chat/waiting';
 import { ChatConnectorsProvider } from '@/features/chat/chat-connectors';
 import { ChatPlace } from '@/features/chat/chat-place';
-import { AgentName, ChatMessages, EditContext, RetryContext, WaitingReason } from '@/features/chat/messages';
+import {
+  AgentName,
+  ChatMessages,
+  EditContext,
+  RetryContext,
+  SendAgainContext,
+  WaitingReason,
+} from '@/features/chat/messages';
+import { newId } from '@/features/chat/upload';
 import { SessionInfo } from '@/features/chat/session-info';
 import { thumbUrl } from '@/features/chat/sent-attachments';
 import { SessionAvatar } from '@/features/sessions/badges';
@@ -404,6 +412,25 @@ export function ChatScreen({ id, focus }: { id: string; focus?: string }) {
     (key: string) => (key.startsWith('wait-') ? retryWaiting(key.slice(5)) : resend(key.slice(4))),
     [resend],
   );
+  // A message the PC refused before it ran: the same words and files go once more, as a new message.
+  const sendAgain = useCallback(
+    (item: Extract<ChatItem, { kind: 'user' }>) => {
+      const key = newId();
+      const files = item.attachments ?? [];
+      submit({
+        key,
+        path: `/sessions/${id}/instructions`,
+        body: {
+          text: item.text,
+          idempotencyKey: key,
+          ...(files.length ? { attachmentIds: files.map((f) => f.id) } : {}),
+        },
+        text: item.text,
+        files,
+      });
+    },
+    [id, submit],
+  );
   const items = useMemo(() => {
     // Messages you sent are listed separately; while older events aren't loaded yet, show only
     // the ones from the loaded stretch, so your messages and Claude's replies always line up.
@@ -668,7 +695,8 @@ export function ChatScreen({ id, focus }: { id: string; focus?: string }) {
                 <ChatPlace.Provider value={place}>
                   <WaitingReason.Provider value={waitingReason}>
                     <RetryContext.Provider value={retry}>
-                      <EditContext.Provider value={editWaiting}>
+                      <SendAgainContext.Provider value={sendAgain}>
+                        <EditContext.Provider value={editWaiting}>
                         <ChatMessages
                           items={shown}
                           search={
@@ -708,7 +736,8 @@ export function ChatScreen({ id, focus }: { id: string; focus?: string }) {
                             ) : undefined
                           }
                         />
-                      </EditContext.Provider>
+                        </EditContext.Provider>
+                      </SendAgainContext.Provider>
                     </RetryContext.Provider>
                   </WaitingReason.Provider>
                 </ChatPlace.Provider>

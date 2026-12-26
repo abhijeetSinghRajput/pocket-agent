@@ -2,6 +2,7 @@ import {
   agentName,
   clockTime,
   commandError,
+  neverRan,
   controlText,
   dayLabel,
   daysAgo,
@@ -361,6 +362,14 @@ function questionsText(questions: AskedQuestion[]): string {
 export const RetryContext = createContext<(key: string) => void>(() => undefined);
 
 /**
+ * Sends once more, as a new message, one the PC refused before it ran (same words and files). Given
+ * by the chat around the list (none: no "Send again").
+ */
+export const SendAgainContext = createContext<
+  ((item: Extract<ChatItem, { kind: 'user' }>) => void) | null
+>(null);
+
+/**
  * Edits a message Claude hasn't started on: it is taken back and its text goes into the message
  * box. Given by the chat around the list (none: no Edit).
  */
@@ -383,6 +392,7 @@ function UserMessage({ item }: { item: Of<'user'> }) {
   };
   const cmd = item.command;
   const retry = useContext(RetryContext);
+  const sendAgain = useContext(SendAgainContext);
   const editMessage = useContext(EditContext);
   // Waiting for Claude (or not sent at all): it can still be edited. On its way: not yet.
   const editable = !!editMessage && isQueued(item) && (!!cmd || (!!item.local && item.local !== 'sending'));
@@ -517,6 +527,22 @@ function UserMessage({ item }: { item: Of<'user'> }) {
           <T variant="caption" tone="danger" style={{ fontSize: 11, textAlign: 'right' }}>
             {err}
           </T>
+        </Animated.View>
+      )}
+      {cmd && sendAgain && neverRan(cmd) && (
+        <Animated.View entering={enter.fade}>
+          <Press
+            accessibilityRole="button"
+            accessibilityLabel="Send again"
+            onPress={() => sendAgain(item)}
+            scale={0.96}
+            hitSlop={8}
+            testID="send-again"
+          >
+            <T variant="captionMedium" style={{ fontSize: 12, textAlign: 'right' }}>
+              Send again
+            </T>
+          </Press>
         </Animated.View>
       )}
       {item.local === 'waiting' && <WaitingNote />}

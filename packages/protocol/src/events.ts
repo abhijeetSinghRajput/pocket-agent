@@ -140,6 +140,8 @@ export const AgentOutput = defineEvent(
   z.object({
     role: z.enum(['assistant', 'user', 'system']),
     text: z.string().max(MAX_MESSAGE_TEXT),
+    /** A user message sent from the app: the command it is the PC's echo of (PC agents from 3.16.2). */
+    commandId: z.string().uuid().optional(),
     /** Photos/PDFs the user attached to this message on the PC (uploaded by the PC, opt-in). */
     attachments: AttachmentRefs.optional(),
   }),

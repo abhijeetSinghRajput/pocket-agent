@@ -1,5 +1,5 @@
 import type { AgentEventDto, CommandDto } from '@pocket-agent/protocol';
-import { isControl } from './commands.js';
+import { isControl, neverRan } from './commands.js';
 import { spanText } from './format.js';
 import { AttachmentRefs, WITHDRAWN, type AttachmentRef } from '@pocket-agent/protocol';
 import {
@@ -159,6 +159,8 @@ export type ChatItem =
       text: string;
       /** Set when the message was sent from Pocket Agent (carries its delivery status). */
       command?: CommandDto;
+      /** The PC's echo of a message sent from the app: the command it ran (PC agents from 3.16.2). */
+      commandId?: string;
       /** Photos/PDFs sent with it (from the app, or attached in the editor). */
       attachments?: AttachmentRef[];
       /**
@@ -356,9 +358,11 @@ export function isQueued(item: ChatItem): boolean {
   if (item.kind !== 'user') return false;
   // Not confirmed yet (or not sent): it waits with the others, under everything.
   if (item.local) return true;
+  // Drawn from its command (`cmd-`), or that row under the key of the bubble shown while sending
+  // (`out-`, see the outbox's rekey): not the PC's echo of it (the agent has started on an echo).
   return (
     !!item.command &&
-    item.key.startsWith('cmd-') &&
+    (item.key.startsWith('cmd-') || item.key.startsWith('out-')) &&
     (item.command.status === 'Pending' ||
       item.command.status === 'Delivered' ||
       item.command.status === 'Accepted')
@@ -444,11 +448,13 @@ export function buildChat(
             previous.attachments = [...(previous.attachments ?? []), ...attachments];
             break;
           }
+          const commandId = str(p['commandId']);
           const item: Extract<ChatItem, { kind: 'user' }> = {
             kind: 'user',
             key: e.id,
             at,
             text,
+            ...(commandId ? { commandId } : {}),
             ...(attachments ? { attachments } : {}),
           };
           userItems.push(item);
@@ -711,47 +717,74 @@ export function buildChat(
 /** Statuses an echoed message has outgrown: the PC only echoes it once Claude runs it. */
 const TAKEN_BY_ECHO = new Set<CommandDto['status']>(['Pending', 'Delivered', 'Accepted']);
 
+/**
+ * Attaches each command to its echo among `userItems` (mutated in place) and returns the rows of the
+ * commands that have none: controls, and messages still on the way or failed.
+ *
+ * An echo that names its command (`commandId`, PC agents from 3.16.2) belongs to that command,
+ * whatever its words. Only echoes without one (older PCs) are matched by their words, and there a
+ * message the PC never ran (`neverRan`: refused before it started, or expired) claims none, and
+ * messages that failed while running claim theirs only after every message that ran: otherwise a
+ * failed message took the echo of an identical later resend (the same words, no upper bound on the
+ * time) and the resend was drawn as an extra bubble, as if sent twice.
+ */
 export function reconcileChatCommands(
   userItems: Extract<ChatItem, { kind: 'user' }>[],
   commands: CommandDto[],
 ): ChatItem[] {
   const claimed = new Set<object>();
   const extra: ChatItem[] = [];
-  for (const c of [...commands].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))) {
+  const own = (c: CommandDto): ChatItem => ({
+    kind: 'user',
+    key: `cmd-${c.id}`,
+    at: c.createdAt,
+    text: c.text ?? '',
+    command: c,
+    ...(c.attachments.length ? { attachments: c.attachments } : {}),
+  });
+  const take = (echo: Extract<ChatItem, { kind: 'user' }>, c: CommandDto) => {
+    claimed.add(echo);
+    // The PC echoes a message when Claude starts on it: it is running, even if a status report
+    // that says so hasn't reached this list yet (it isn't "Sending…", or waiting at the bottom).
+    echo.command = TAKEN_BY_ECHO.has(c.status) ? { ...c, status: 'Executing' } : c;
+    // The same message keeps the same key before and after the PC echoes it (a new key would
+    // redraw its bubble: a flicker).
+    echo.key = `cmd-${c.id}`;
+    if (c.attachments.length) echo.attachments = c.attachments;
+  };
+  const byWords = (c: CommandDto) => {
+    const text = c.text ?? '';
+    const echo = userItems.find(
+      (u) =>
+        !claimed.has(u) &&
+        !u.command &&
+        !u.commandId &&
+        Date.parse(u.at) >= Date.parse(c.createdAt) - 60_000 &&
+        sameText(u.text, text),
+    );
+    if (echo) take(echo, c);
+    else extra.push(own(c));
+  };
+  const ordered = [...commands].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  const unmatched: CommandDto[] = [];
+  for (const c of ordered) {
     // Taken back to be edited: it is in the message box again, not in the chat.
     if (c.status === 'Failed' && c.error === WITHDRAWN) continue;
     if (isControl(c)) {
       extra.push({ kind: 'control', key: `cmd-${c.id}`, at: c.createdAt, command: c });
       continue;
     }
-    const text = c.text ?? '';
-    const echo = userItems.find(
-      (u) =>
-        !claimed.has(u) &&
-        !u.command &&
-        Date.parse(u.at) >= Date.parse(c.createdAt) - 60_000 &&
-        sameText(u.text, text),
-    );
-    if (echo) {
-      claimed.add(echo);
-      // The PC echoes a message when Claude starts on it: it is running, even if a status report
-      // that says so hasn't reached this list yet (it isn't "Sending…", or waiting at the bottom).
-      echo.command = TAKEN_BY_ECHO.has(c.status) ? { ...c, status: 'Executing' } : c;
-      // The same message keeps the same key before and after the PC echoes it (a new key would
-      // redraw its bubble: a flicker).
-      echo.key = `cmd-${c.id}`;
-      if (c.attachments.length) echo.attachments = c.attachments;
-    } else {
-      extra.push({
-        kind: 'user',
-        key: `cmd-${c.id}`,
-        at: c.createdAt,
-        text,
-        command: c,
-        ...(c.attachments.length ? { attachments: c.attachments } : {}),
-      });
-    }
+    const named = userItems.find((u) => !claimed.has(u) && !u.command && u.commandId === c.id);
+    if (named) take(named, c);
+    else unmatched.push(c);
   }
+  const failedWhileRunning: CommandDto[] = [];
+  for (const c of unmatched) {
+    if (neverRan(c)) extra.push(own(c));
+    else if (c.status === 'Failed') failedWhileRunning.push(c);
+    else byWords(c);
+  }
+  failedWhileRunning.forEach(byWords);
   return extra;
 }
 

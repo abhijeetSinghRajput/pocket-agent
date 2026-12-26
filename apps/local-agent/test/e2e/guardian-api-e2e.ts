@@ -4,6 +4,7 @@
 // or its credentials broken; recovery works with the API unreachable; revocation ends it.
 //
 //   NODE_ENV=test DATABASE_URL=... REDIS_URL=... npx tsx test/e2e/guardian-api-e2e.ts <package.tgz>
+//   E2E_TIMING=fast|real (default fast): the length of the deliberate waits, see timing.ts.
 import { execFile } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -16,6 +17,8 @@ import { queryLock, type LockRole } from '../../src/instance-lock.js';
 import { defaultAgentHome } from '../../src/paths.js';
 import { ScheduledTask, taskName } from '../../src/scheduled-task.js';
 import { createSecretStore } from '../../src/secret-store.js';
+import { cleanupIsolation, describeCleanup } from './cleanup.js';
+import { describeTiming, T } from './timing.js';
 
 const [tgz] = process.argv.slice(2);
 if (!tgz) throw new Error('usage: guardian-api-e2e.ts <package.tgz>');
@@ -109,6 +112,7 @@ const view = async () =>
   ).json().guardian as {
     enabled: boolean;
     reachable: boolean;
+    status?: string;
     seenAt: string | null;
     health: { condition: string; agent: { state: string } } | null;
   };
@@ -135,6 +139,8 @@ async function scenario(name: string, fn: () => Promise<string>) {
 try {
   await mkdir(HOME, { recursive: true });
   await mkdir(PROFILE, { recursive: true });
+  log(`root ${ROOT}`);
+  log(describeTiming());
   const npmCli = path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
   const i = await run(process.execPath, [
     npmCli,
@@ -169,15 +175,7 @@ try {
   await cli(['start', '--background']);
   await waitFor('PC online', deviceOnline, 90_000);
   await mkdir(path.join(HOME, 'guardian'), { recursive: true });
-  writeFileSync(
-    path.join(HOME, 'guardian', 'test-timing.json'),
-    JSON.stringify({
-      tickMs: 5_000,
-      supervisorGraceMs: 20_000,
-      taskRunEveryMs: 30_000,
-      taskRegisterEveryMs: 20_000,
-    }),
-  );
+  writeFileSync(path.join(HOME, 'guardian', 'test-timing.json'), JSON.stringify(T.guardianApi.timing));
 
   await scenario(
     'Guardian on: its own key is registered with the PC credentials, and signed heartbeats arrive',
@@ -274,7 +272,7 @@ try {
         where: { id: paired.deviceId },
         data: { guardianPublicKey: other },
       });
-      await sleep(150_000);
+      await sleep(T.guardianApi.refusedHeartbeats);
       await run('schtasks.exe', ['/Delete', '/TN', TASK, '/F'], process.env);
       await kill((await pidOf('supervisor'))!);
       await waitFor(
@@ -290,7 +288,7 @@ try {
       // The marker was dropped on refusal: the runtime registers the key again.
       await kill((await pidOf('agent'))!);
       await waitFor('reachable again', async () => (await view()).reachable, 180_000);
-      return '2.5 min of refused heartbeats: supervisor task still restored, Guardian kept running; key registered again by the runtime';
+      return `${Math.round(T.guardianApi.refusedHeartbeats / 1000)} s of refused heartbeats: supervisor task still restored, Guardian kept running; key registered again by the runtime`;
     },
   );
 
@@ -314,7 +312,7 @@ try {
       check(intent.guardian === 'off', `intent ${JSON.stringify(intent)}`);
       await kill((await pidOf('agent'))!); // a runtime start must not register it again
       await waitFor('online', deviceOnline, 120_000);
-      await sleep(20_000);
+      await sleep(T.guardianApi.revokedViewSettle);
       check((await view()).status === 'revoked', `view ${JSON.stringify(await view())}`);
       const on = await cli(['guardian', 'on']);
       check(on.code !== 0 && on.out.includes('turned off for this PC'), `guardian on: ${on.out}`);
@@ -361,7 +359,7 @@ try {
       );
       check(!existsSync(path.join(HOME, 'credentials.dpapi')), 'credentials kept');
       renameSync(`${CLI}.off`, CLI);
-      await sleep(70_000);
+      await sleep(T.guardianApi.revokedStays);
       check(!(await pidOf('agent')), 'the agent was started after revocation');
       return `with no runtime: confirmed twice, then credentials removed, desired "stopped (revoked)", Guardian task removed (${Math.round(ms / 1000)} s); nothing started afterwards`;
     },
@@ -369,18 +367,8 @@ try {
 } finally {
   log('cleanup');
   await cli(['disconnect', '--yes']).catch(() => undefined);
-  for (const n of [TASK, GTASK]) await new ScheduledTask(n).remove().catch(() => false);
-  const procs = await run(
-    'powershell.exe',
-    [
-      '-NoProfile',
-      '-Command',
-      `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains('${ROOT}') -and $_.ProcessId -ne ${process.pid} } | ForEach-Object { $_.ProcessId }`,
-    ],
-    process.env,
-  );
-  for (const p of procs.out.split(/\s+/).filter(Boolean))
-    await run('taskkill.exe', ['/PID', p, '/T', '/F'], process.env);
+  // Only this run's tasks and processes (own task names, own root), nothing else.
+  log(describeCleanup(await cleanupIsolation(ROOT, [TASK, GTASK])));
   await unplug().catch(() => undefined);
   await t.close().catch(() => undefined);
   await sleep(1_000);

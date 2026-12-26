@@ -3,6 +3,7 @@
 // Every action is triggered from "the app" (the API's user routes) with the runtime unavailable.
 //
 //   NODE_ENV=test DATABASE_URL=... REDIS_URL=... npx tsx test/e2e/guardian-actions-e2e.ts <package.tgz>
+//   E2E_TIMING=fast|real (default fast): the length of the deliberate waits, see timing.ts.
 import { execFile } from 'node:child_process';
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -15,6 +16,8 @@ import { queryLock, type LockRole } from '../../src/instance-lock.js';
 import { defaultAgentHome } from '../../src/paths.js';
 import { ScheduledTask, taskName } from '../../src/scheduled-task.js';
 import { createSecretStore } from '../../src/secret-store.js';
+import { cleanupIsolation, describeCleanup } from './cleanup.js';
+import { describeTiming, T } from './timing.js';
 
 const [tgz] = process.argv.slice(2);
 if (!tgz) throw new Error('usage: guardian-actions-e2e.ts <package.tgz>');
@@ -74,6 +77,8 @@ const desired = () =>
 // ── The real API, with actions on and a test signing key ──
 const signing = generateKeyPairSync('ed25519');
 const KEY_ID = 'test-e2e';
+// The API (G3) also wants a separate release-manifest key when actions are on; unused here.
+const release = generateKeyPairSync('ed25519');
 const t = await startTestApp({
   env: {
     GUARDIAN_ACTIONS_ENABLED: 'true',
@@ -81,6 +86,8 @@ const t = await startTestApp({
       .export({ format: 'der', type: 'pkcs8' })
       .toString('base64'),
     GUARDIAN_ACTION_KEY_ID: KEY_ID,
+    GUARDIAN_RELEASE_SIGNING_KEY: release.privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64'),
+    GUARDIAN_RELEASE_KEY_ID: 'test-e2e-release',
   },
 });
 const { cookie } = await createUserWithSession(t.ctx);
@@ -125,6 +132,19 @@ async function act(type: string, ms = 120_000): Promise<{ view: ActionView; late
   return { view: view!, latencyMs: Date.now() - t0 };
 }
 
+/**
+ * The API allows one restart/stop a minute per PC. real: wait the minute out. fast: age this
+ * test's earlier restart/stop actions in its own test database by that minute instead; the API's
+ * rule runs unchanged on what it then sees.
+ */
+async function restartStopGap() {
+  if (T.guardianActions.restartStopGapSleep > 0) return sleep(T.guardianActions.restartStopGapSleep);
+  await t.ctx.prisma.guardianAction.updateMany({
+    where: { deviceId: paired.deviceId, type: { in: ['restart', 'stop', 'stop-all'] } },
+    data: { issuedAt: new Date(Date.now() - 61_000) },
+  });
+}
+
 const results: string[] = [];
 async function scenario(name: string, fn: () => Promise<string>) {
   log(`▶ ${name}`);
@@ -141,6 +161,8 @@ async function scenario(name: string, fn: () => Promise<string>) {
 try {
   await mkdir(HOME, { recursive: true });
   await mkdir(PROFILE, { recursive: true });
+  log(`root ${ROOT}`);
+  log(describeTiming());
   const npmCli = path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
   const i = await run(process.execPath, [
     npmCli,
@@ -175,10 +197,7 @@ try {
   await cli(['start', '--background']);
   await waitFor('PC online', deviceOnline, 90_000);
   await mkdir(path.join(HOME, 'guardian'), { recursive: true });
-  writeFileSync(
-    path.join(HOME, 'guardian', 'test-timing.json'),
-    JSON.stringify({ tickMs: 5_000, supervisorGraceMs: 20_000 }),
-  );
+  writeFileSync(path.join(HOME, 'guardian', 'test-timing.json'), JSON.stringify(T.guardianActions.timing));
   // The API's test action key, pinned for this test only (production keys are compiled in).
   writeFileSync(
     path.join(HOME, 'guardian', 'test-action-keys.json'),
@@ -213,7 +232,7 @@ try {
         (desired() as { keepChats?: boolean }).keepChats === true,
       JSON.stringify(desired()),
     );
-    await sleep(30_000);
+    await sleep(T.guardianActions.stoppedStays);
     check(!(await pidOf('agent')), 'something started it again');
     const g = await act('start');
     check(g.view.status === 'done', JSON.stringify(g.view));
@@ -222,7 +241,7 @@ try {
   });
 
   await scenario('restart when the runtime is hung (killed, supervisor down too): back online', async () => {
-    await sleep(61_000); // one restart or stop a minute (the stop above)
+    await restartStopGap(); // one restart or stop a minute (the stop above)
     await kill((await pidOf('supervisor'))!);
     await kill((await pidOf('agent'))!);
     const { view, latencyMs } = await act('restart', 180_000);
@@ -280,7 +299,7 @@ try {
   await scenario(
     'Stop All: refused without the explicit confirmation; with it, the runtime and its chats stop',
     async () => {
-      await sleep(61_000); // one restart or stop a minute
+      await restartStopGap(); // one restart or stop a minute
       const no = await appPost(`/devices/${paired.deviceId}/guardian/actions`, {
         type: 'stop-all',
         idempotencyKey: randomUUID(),
@@ -311,7 +330,7 @@ try {
         desired().state === 'stopped' && (desired() as { keepChats?: boolean }).keepChats === undefined,
         JSON.stringify(desired()),
       );
-      await sleep(61_000);
+      await restartStopGap();
       const g = await act('start');
       check(g.view.status === 'done', JSON.stringify(g.view));
       await waitFor('online', deviceOnline, 120_000);
@@ -328,18 +347,8 @@ try {
 } finally {
   log('cleanup');
   await cli(['disconnect', '--yes']).catch(() => undefined);
-  for (const n of [TASK, GTASK]) await new ScheduledTask(n).remove().catch(() => false);
-  const procs = await run(
-    'powershell.exe',
-    [
-      '-NoProfile',
-      '-Command',
-      `Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'node.exe' -and $_.CommandLine -and $_.CommandLine.Contains('${ROOT}') } | ForEach-Object { $_.ProcessId }`,
-    ],
-    process.env,
-  );
-  for (const p of procs.out.split(/\s+/).filter(Boolean))
-    await run('taskkill.exe', ['/PID', p, '/T', '/F'], process.env);
+  // Only this run's tasks and processes (own task names, own root), nothing else.
+  log(describeCleanup(await cleanupIsolation(ROOT, [TASK, GTASK])));
   await t.close().catch(() => undefined);
   await sleep(1_000);
   await rm(ROOT, { recursive: true, force: true }).catch(() => undefined);

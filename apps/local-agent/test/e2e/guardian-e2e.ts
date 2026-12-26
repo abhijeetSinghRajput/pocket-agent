@@ -4,6 +4,8 @@
 // tasks. Never touches the live install.
 //
 //   npx tsx test/e2e/guardian-e2e.ts <package.tgz> <newer.tgz>
+//   E2E_TIMING=fast|real (default fast): the length of the deliberate waits and of the Guardian's
+//   test ticks, see timing.ts. GUARDIAN_E2E_PRODUCTION=1: the Guardian's own production waits.
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -21,6 +23,8 @@ import { defaultAgentHome } from '../../src/paths.js';
 import { ScheduledTask, taskName } from '../../src/scheduled-task.js';
 import { createSecretStore } from '../../src/secret-store.js';
 import { listHosts } from '../../src/session-host/client.js';
+import { cleanupIsolation, describeCleanup } from './cleanup.js';
+import { describeTiming, T } from './timing.js';
 
 const [tgz, newerTgz] = process.argv.slice(2);
 if (!tgz || !newerTgz) throw new Error('usage: guardian-e2e.ts <package.tgz> <newer.tgz>');
@@ -52,18 +56,11 @@ for (const k of [
   'NODE_ENV',
 ])
   delete ENV[k];
-// Shorter waits than the design's (minutes) so the run takes ~30 min; the rules are the same.
-const TEST_TIMING = {
-  tickMs: 5_000,
-  stableMs: 60_000,
-  supervisorGraceMs: 20_000,
-  taskRunEveryMs: 30_000,
-  taskRegisterEveryMs: 20_000,
-  agentDownMs: 45_000,
-  crashWindowMs: 5 * 60_000,
-  interruptedMs: 30_000,
-  rollbackEveryMs: 0,
-};
+// Shorter waits than the design's (minutes); the rules are the same. The values per tier are in
+// timing.ts (real: ~30 min for the run; fast: shorter still).
+const TEST_TIMING = T.guardian.timing;
+const sec = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
+const secs = (ms: number) => `${Math.round(ms / 1000)} s`;
 
 /** GUARDIAN_E2E_PRODUCTION=1: the design's own waits (no test file); only the timing scenarios. */
 const PROD = process.env['GUARDIAN_E2E_PRODUCTION'] === '1';
@@ -91,10 +88,6 @@ async function waitFor(what: string, cond: () => boolean | Promise<boolean>, ms:
 const pidOf = async (role: LockRole) => {
   const l = await queryLock(HOME, role);
   return l.state === 'held' ? l.info.pid : null;
-};
-const versionOf = async (role: LockRole) => {
-  const l = await queryLock(HOME, role);
-  return l.state === 'held' ? l.info.version : null;
 };
 const kill = (pid: number, tree = false) =>
   run('taskkill.exe', ['/PID', String(pid), ...(tree ? ['/T'] : []), '/F'], process.env);
@@ -219,7 +212,6 @@ async function scenario(name: string, fn: () => Promise<string>) {
     log(`  ✗ ${(e as Error).message}`);
   }
 }
-const sec = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 async function sampleGuardian(seconds: number) {
   const pid = await pidOf('guardian');
   if (!pid) return 'guardian not running';
@@ -249,6 +241,8 @@ try {
   await mkdir(HOME, { recursive: true });
   await mkdir(PROFILE, { recursive: true });
   await mkdir(PROJECT, { recursive: true });
+  log(`root ${ROOT}`);
+  log(describeTiming());
   const npmCli = path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
   const i = await run(process.execPath, [
     npmCli,
@@ -312,11 +306,13 @@ try {
         `task runs ${st.task.command}`,
       );
       check(!st.task.command?.includes('node_modules'), 'the task runs code from the npm install');
-      await waitFor('last known good recorded', () => memory().lkg?.version === BASE, 150_000);
+      await waitFor('last known good recorded', () => memory().lkg?.version === BASE, T.guardian.lkgRecorded);
       return `own task, own code (${path.join('guardian', 'slot-a', 'guardian.js')}), last known good ${BASE} recorded after a stable run`;
     },
   );
-  resources.push(`Guardian at idle (5 s test ticks): ${await sampleGuardian(60)}`);
+  resources.push(
+    `Guardian at idle (${(TEST_TIMING.tickMs ?? 30_000) / 1000} s test ticks): ${await sampleGuardian(T.guardian.idleSampleSec)}`,
+  );
 
   await scenario(
     'New Guardian code (after an update): "guardian on" replaces the running Guardian, one instance',
@@ -344,7 +340,7 @@ try {
         [
           '-NoProfile',
           '-Command',
-          `@(Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'node.exe' -and $_.CommandLine -and $_.CommandLine.Contains('${HOME}') -and $_.CommandLine -match 'guardian\.js' }).Count`,
+          `@(Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'node.exe' -and $_.CommandLine -and $_.CommandLine.Contains('${HOME}') -and $_.CommandLine -match 'guardian\\.js' }).Count`,
         ],
         process.env,
       );
@@ -426,10 +422,10 @@ try {
       const before = events().length;
       const port = backend.port;
       await stopBackend();
-      await sleep(70_000);
+      await sleep(T.guardian.outage);
       await startBackend(port);
-      backend.rejectUntil = Date.now() + 70_000;
-      await sleep(75_000);
+      backend.rejectUntil = Date.now() + T.guardian.rejectFor;
+      await sleep(T.guardian.rejectObserve);
       await waitFor('back online', () => online(BASE), 180_000);
       const after = events().slice(before);
       check(
@@ -437,7 +433,7 @@ try {
         `rolled back: ${JSON.stringify(after)}`,
       );
       check(packageVersion(PKG.pkgDir) === BASE, 'installed version changed');
-      return `70 s offline + 70 s of 401s: no rollback, ${BASE} still installed, back online`;
+      return `${secs(T.guardian.outage)} offline + ${secs(T.guardian.rejectFor)} of 401s: no rollback, ${BASE} still installed, back online`;
     },
   );
 
@@ -567,43 +563,45 @@ try {
   await scenario('Stopped on purpose: nothing starts it', async () => {
     await cli(['stop']);
     await waitFor('stopped', async () => !(await pidOf('agent')), 60_000);
-    await sleep(90_000);
+    await sleep(T.guardian.stoppedStays);
     check(!(await pidOf('agent')), 'the agent was started again');
     await cli(['start', '--background']);
     await waitFor('online', () => online(), 120_000);
-    return 'stayed stopped for 90 s (longer than every Guardian wait), started again when asked';
+    return `stayed stopped for ${secs(T.guardian.stoppedStays)} (longer than every Guardian wait), started again when asked`;
   });
 
   await scenario(
     'Start at sign-in turned off: the Guardian does not put the supervisor task back',
     async () => {
       check((await cli(['autostart', 'disable'])).code === 0, 'autostart disable failed');
-      await sleep(90_000);
+      await sleep(T.guardian.autostartOffStays);
       check(!(await taskInstalled(TASK)), 'the supervisor task was put back');
       check((await cli(['autostart', 'enable'])).code === 0, 'autostart enable failed');
       const c2 = JSON.parse(await readFile(cfgFile, 'utf8')) as Record<string, unknown>;
       await writeFile(cfgFile, JSON.stringify({ ...c2, env: AGENT_ENV }, null, 2));
       await waitFor('supervisor running', async () => !!(await pidOf('supervisor')), 120_000);
-      return 'task stayed removed for 90 s; turned back on when asked';
+      return `task stayed removed for ${secs(T.guardian.autostartOffStays)}; turned back on when asked`;
     },
   );
 
   await scenario('Guardian turned off: the supervisor does not bring it back', async () => {
     check((await cli(['guardian', 'off'])).code === 0, 'guardian off failed');
     await waitFor('guardian stopped', async () => !(await pidOf('guardian')), 30_000);
-    await sleep(100_000);
+    await sleep(T.guardian.guardianOffStays);
     check(!(await taskInstalled(GTASK)) && !(await pidOf('guardian')), 'the Guardian came back');
     check((await cli(['guardian', 'on'])).code === 0, 'guardian on failed');
     await waitFor('guardian running', async () => !!(await pidOf('guardian')), 90_000);
-    return 'stayed off for 100 s; on again when asked';
+    return `stayed off for ${secs(T.guardian.guardianOffStays)}; on again when asked`;
   });
 
   // Idle cost with the design's own timing (30 s ticks): restart the Guardian without the test file.
   await rm(path.join(HOME, 'guardian', 'test-timing.json'), { force: true });
   await kill((await pidOf('guardian'))!);
   await waitFor('guardian back (design timing)', async () => !!(await pidOf('guardian')), 120_000);
-  await sleep(10_000);
-  resources.push(`Guardian at idle (design timing, 30 s ticks): ${await sampleGuardian(180)}`);
+  await sleep(T.guardian.designIdleSettle);
+  resources.push(
+    `Guardian at idle (design timing, 30 s ticks): ${await sampleGuardian(T.guardian.designIdleSampleSec)}`,
+  );
   if (!PROD) writeFileSync(path.join(HOME, 'guardian', 'test-timing.json'), JSON.stringify(TEST_TIMING));
   await kill((await pidOf('guardian'))!);
   await waitFor('guardian back', async () => !!(await pidOf('guardian')), 120_000);
@@ -619,26 +617,17 @@ try {
         async () => !(await pidOf('guardian')) && !(await taskInstalled(GTASK)),
         120_000,
       );
-      await sleep(60_000);
+      await sleep(T.guardian.revokedStays);
       check(!(await pidOf('agent')) && !(await pidOf('guardian')), 'something came back after revocation');
-      return 'agent stopped, Guardian task removed, nothing restarted for 60 s';
+      return `agent stopped, Guardian task removed, nothing restarted for ${secs(T.guardian.revokedStays)}`;
     },
   );
 } finally {
   log('cleanup');
   backend.revoked = false;
   await cli(['disconnect', '--yes']).catch(() => undefined);
-  for (const n of [TASK, GTASK]) await new ScheduledTask(n).remove().catch(() => false);
-  const procs = await run(
-    'powershell.exe',
-    [
-      '-NoProfile',
-      '-Command',
-      `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains('${ROOT}') -and $_.ProcessId -ne ${process.pid} } | ForEach-Object { $_.ProcessId }`,
-    ],
-    process.env,
-  );
-  for (const p of procs.out.split(/\s+/).filter(Boolean)) await kill(Number(p), true);
+  // Only this run's tasks and processes (own task names, own root), nothing else.
+  log(describeCleanup(await cleanupIsolation(ROOT, [TASK, GTASK])));
   await stopBackend().catch(() => undefined);
   await sleep(1_000);
   await rm(ROOT, { recursive: true, force: true }).catch(() => undefined);

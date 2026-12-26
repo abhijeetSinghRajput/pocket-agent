@@ -1,0 +1,149 @@
+// The two timing tiers of the real-process e2e suites. Every deliberate wait a suite makes (an
+// outage it keeps up, a "stays stopped" window, the Guardian's test-timing.json) comes from here,
+// so no suite hardcodes a number and the two tiers are easy to compare.
+//
+//   E2E_TIMING=fast   (default) short waits: a routine regression run. Every assertion is the same;
+//                     the proofs are shorter (an outage of 20 s instead of 70 s, and so on).
+//   E2E_TIMING=real   the design's waits: what the suites did before the switch existed, for the
+//                     final run before a release. GUARDIAN_E2E_PRODUCTION=1 implies it (and keeps
+//                     its own meaning in guardian-e2e: the Guardian's production waits, no test file).
+//
+// Timeouts (how long a suite waits for something that must happen) are not here: they are
+// maximums, the same in both tiers, except the few that follow a wait from this table.
+export type Tier = 'fast' | 'real';
+
+const requested = process.env['E2E_TIMING'];
+if (requested !== undefined && requested !== 'fast' && requested !== 'real')
+  throw new Error(`E2E_TIMING must be "fast" or "real" (got "${requested}")`);
+export const TIER: Tier =
+  requested === 'real' || process.env['GUARDIAN_E2E_PRODUCTION'] === '1' ? 'real' : 'fast';
+
+/** The Guardian's <home>/guardian/test-timing.json (any of the brain's TIMING fields + tickMs). */
+export interface GuardianTestTiming {
+  tickMs?: number;
+  stableMs?: number;
+  supervisorGraceMs?: number;
+  taskRunEveryMs?: number;
+  taskRegisterEveryMs?: number;
+  agentDownMs?: number;
+  crashWindowMs?: number;
+  crashLivedMs?: number;
+  interruptedMs?: number;
+  rollbackEveryMs?: number;
+}
+
+type Pair<T> = { fast: T; real: T };
+const ms = (fast: number, real: number): Pair<number> => ({ fast, real });
+
+/** Every wait, fast and real side by side (milliseconds unless the name says otherwise). */
+export const TABLE = {
+  reliability: {
+    /** After `stop`: how long the agent is watched to stay stopped. */
+    stoppedStays: ms(8_000, 15_000),
+    /** After the supervisor was killed and came back: the agent must still not be started. */
+    stoppedAfterSupervisorRestart: ms(5_000, 8_000),
+    /** The fake backend answers 401 this long. */
+    authRejectFor: ms(20_000, 40_000),
+    /** How far into the rejections the agent is checked to be alive. */
+    authRejectObserve: ms(15_000, 35_000),
+    /** The fake backend is down this long. */
+    backendDown: ms(10_000, 20_000),
+    /** After revocation made the agent exit: nothing may start it in this window. */
+    revokedStays: ms(8_000, 15_000),
+  },
+  guardian: {
+    /** The Guardian's test-timing.json for guardian-e2e (real = the suite's values before the tiers). */
+    timing: {
+      fast: {
+        tickMs: 5_000,
+        stableMs: 30_000,
+        supervisorGraceMs: 10_000,
+        taskRunEveryMs: 15_000,
+        taskRegisterEveryMs: 10_000,
+        agentDownMs: 15_000,
+        crashWindowMs: 90_000,
+        interruptedMs: 15_000,
+        rollbackEveryMs: 0,
+      },
+      real: {
+        tickMs: 5_000,
+        stableMs: 60_000,
+        supervisorGraceMs: 20_000,
+        taskRunEveryMs: 30_000,
+        taskRegisterEveryMs: 20_000,
+        agentDownMs: 45_000,
+        crashWindowMs: 5 * 60_000,
+        interruptedMs: 30_000,
+        rollbackEveryMs: 0,
+      },
+    } as Pair<GuardianTestTiming>,
+    /** Timeout for "last known good recorded" (follows stableMs). */
+    lkgRecorded: ms(90_000, 150_000),
+    /** Seconds the idle Guardian is sampled for CPU/memory with the test ticks. */
+    idleSampleSec: ms(20, 60),
+    /** The fake backend is down this long (must outlast every Guardian wait that could roll back). */
+    outage: ms(20_000, 70_000),
+    /** Then it answers 401 this long... */
+    rejectFor: ms(20_000, 70_000),
+    /** ...and the suite waits this long before expecting the agent back online. */
+    rejectObserve: ms(25_000, 75_000),
+    /** After `stop`: the agent is watched to stay stopped (longer than every Guardian wait). */
+    stoppedStays: ms(30_000, 90_000),
+    /** After `autostart disable`: the supervisor task must not come back. */
+    autostartOffStays: ms(30_000, 90_000),
+    /** After `guardian off`: the Guardian must not come back (the supervisor checks its task every 60 s). */
+    guardianOffStays: ms(65_000, 100_000),
+    /** Settle after restarting the Guardian with the design's own ticks, then the sample length (s). */
+    designIdleSettle: ms(10_000, 10_000),
+    designIdleSampleSec: ms(60, 180),
+    /** After revocation: nothing may come back in this window. */
+    revokedStays: ms(20_000, 60_000),
+  },
+  guardianApi: {
+    /** The Guardian's test-timing.json for guardian-api-e2e. */
+    timing: {
+      fast: { tickMs: 5_000, supervisorGraceMs: 10_000, taskRunEveryMs: 15_000, taskRegisterEveryMs: 10_000 },
+      real: { tickMs: 5_000, supervisorGraceMs: 20_000, taskRunEveryMs: 30_000, taskRegisterEveryMs: 20_000 },
+    } as Pair<GuardianTestTiming>,
+    /** Heartbeats refused (unknown key) this long before local recovery is exercised. */
+    refusedHeartbeats: ms(45_000, 150_000),
+    /** After the Guardian was turned off from the app and the runtime restarted: settle before reading the view. */
+    revokedViewSettle: ms(10_000, 20_000),
+    /** After the device was revoked with no runtime: nothing may start in this window. */
+    revokedStays: ms(25_000, 70_000),
+  },
+  guardianActions: {
+    /** The Guardian's test-timing.json for guardian-actions-e2e. */
+    timing: {
+      fast: { tickMs: 5_000, supervisorGraceMs: 10_000 },
+      real: { tickMs: 5_000, supervisorGraceMs: 20_000 },
+    } as Pair<GuardianTestTiming>,
+    /** After a remote stop: the agent is watched to stay stopped. */
+    stoppedStays: ms(10_000, 30_000),
+    /**
+     * The API allows one restart/stop a minute. real: wait it out. fast (0): the suite ages the
+     * earlier actions in its own test database instead, so the API's rule is exercised unchanged.
+     */
+    restartStopGapSleep: ms(0, 61_000),
+  },
+  rehearsal: {
+    /** After a rollback turned the Guardian off: it must not come back in this window. */
+    guardianOffStays: ms(25_000, 70_000),
+  },
+} as const;
+
+type Resolved<S> = S extends Pair<infer V> ? V : { [K in keyof S]: Resolved<S[K]> };
+function resolve<S>(section: S, tier: Tier): Resolved<S> {
+  if (section && typeof section === 'object' && 'fast' in section && 'real' in section)
+    return (section as unknown as Pair<unknown>)[tier] as Resolved<S>;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(section as Record<string, unknown>)) out[k] = resolve(v, tier);
+  return out as Resolved<S>;
+}
+
+/** The waits of the current tier. */
+export const T = resolve(TABLE, TIER);
+
+/** One line for a suite's log. */
+export const describeTiming = (): string =>
+  `timing ${TIER}${process.env['GUARDIAN_E2E_PRODUCTION'] === '1' ? ' (GUARDIAN_E2E_PRODUCTION)' : ''}`;

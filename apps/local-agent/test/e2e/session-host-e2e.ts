@@ -5,6 +5,8 @@
 // crash during it, and an update mid-turn. Isolated: own state folder, profile, npm prefix, task.
 //
 //   npx tsx test/e2e/session-host-e2e.ts <package.tgz> <newer.tgz>
+//   E2E_TIMING=fast|real: accepted for uniformity; this suite has no deliberate long waits (its
+//   faults are instant and the rest is waiting for recovery), so the tiers run the same.
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -19,6 +21,8 @@ import { defaultAgentHome } from '../../src/paths.js';
 import { ScheduledTask, taskName } from '../../src/scheduled-task.js';
 import { createSecretStore } from '../../src/secret-store.js';
 import { listHosts } from '../../src/session-host/client.js';
+import { cleanupIsolation, describeCleanup } from './cleanup.js';
+import { describeTiming } from './timing.js';
 
 const [tgz, newerTgz] = process.argv.slice(2);
 if (!tgz || !newerTgz) throw new Error('usage: session-host-e2e.ts <package.tgz> <newer.tgz>');
@@ -304,6 +308,8 @@ try {
   await mkdir(HOME, { recursive: true });
   await mkdir(PROFILE, { recursive: true });
   await mkdir(PROJECT, { recursive: true });
+  log(`root ${ROOT}`);
+  log(describeTiming());
   await writeFile(FAKE_CODEX, `@"${process.execPath}" "${path.join(FIX, 'fake-app-server.mjs')}" %*\r\n`);
   const npmCli = path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
   const i = await run(process.execPath, [
@@ -445,6 +451,8 @@ try {
     await run('taskkill.exe', ['/PID', String(h.pid), '/T', '/F'], process.env);
   const a = await agentPid();
   if (a) await run('taskkill.exe', ['/PID', String(a), '/T', '/F'], process.env);
+  // Only this run's task and processes (own task name, own root), nothing else.
+  log(describeCleanup(await cleanupIsolation(ROOT, [TASK])));
   for (const c of wss.clients) c.terminate();
   server.close();
   await sleep(1_000);

@@ -5,6 +5,7 @@
 //
 //   node scripts/pack-npm.mjs && (cd npm && npm pack)
 //   npx tsx test/e2e/reliability-e2e.ts <path-to-tgz> [<newer-tgz> <broken-tgz>]
+//   E2E_TIMING=fast|real (default fast): the length of the deliberate waits, see timing.ts.
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
@@ -18,6 +19,8 @@ import { queryLock } from '../../src/instance-lock.js';
 import { defaultAgentHome } from '../../src/paths.js';
 import { ScheduledTask, taskName } from '../../src/scheduled-task.js';
 import { createSecretStore } from '../../src/secret-store.js';
+import { cleanupIsolation, describeCleanup } from './cleanup.js';
+import { describeTiming, T } from './timing.js';
 
 const [tgz, newerTgz, brokenTgz] = process.argv.slice(2);
 if (!tgz || !existsSync(tgz)) throw new Error('usage: reliability-e2e.ts <tgz> [<newer-tgz> <broken-tgz>]');
@@ -224,6 +227,8 @@ async function cleanup(): Promise<void> {
     if (a) await killTree(a.pid);
     await sleep(500);
   }
+  // Only this run's task and processes (by its own task name and its own root), nothing else.
+  log(describeCleanup(await cleanupIsolation(ROOT, [TASK])));
   await stopBackend().catch(() => undefined);
   await rm(ROOT, { recursive: true, force: true }).catch(() => undefined);
 }
@@ -232,6 +237,7 @@ async function cleanup(): Promise<void> {
 process.on('SIGINT', () => void cleanup().then(() => process.exit(130)));
 try {
   log(`root ${ROOT}`);
+  log(describeTiming());
   log(`task "${TASK}" (the real one, "Pocket Agent", is never touched)`);
   await mkdir(PROFILE, { recursive: true });
   await startBackend();
@@ -438,19 +444,19 @@ try {
     async () => {
       const r = await cli(['stop']);
       check(r.code === 0 && r.out.includes('stays stopped'), `stop: ${r.out}`);
-      await sleep(15_000);
+      await sleep(T.reliability.stoppedStays);
       check(!(await agent()), 'agent was started again');
       const sup = await supervisor();
       check(sup, 'supervisor not running');
       await killTree(sup.pid);
       await waitFor('supervisor back', supervisor, 90_000);
-      await sleep(8_000);
+      await sleep(T.reliability.stoppedAfterSupervisorRestart);
       check(!(await agent()), 'agent started by the new supervisor');
       const t0 = Date.now();
       await cli(['start', '--background']);
       const on = await onlineAfter(t0);
       pid = on.value.pid;
-      return `stayed stopped for 15 s and across a supervisor restart; start brought it back in ${on.ms} ms`;
+      return `stayed stopped for ${T.reliability.stoppedStays / 1000} s and across a supervisor restart; start brought it back in ${on.ms} ms`;
     },
   );
 
@@ -484,10 +490,10 @@ try {
   });
 
   await scenario('Temporary authentication failures: retried, never exits', async () => {
-    backend.rejectUntil = Date.now() + 40_000;
+    backend.rejectUntil = Date.now() + T.reliability.authRejectFor;
     for (const c of backend.live) c.ws.terminate();
     const t0 = Date.now();
-    await sleep(35_000);
+    await sleep(T.reliability.authRejectObserve);
     check((await agent())?.pid === pid, 'the agent exited during the rejections');
     const on = await onlineAfter(t0, undefined, 180_000);
     check(on.value.pid === pid, 'agent was replaced');
@@ -498,10 +504,10 @@ try {
     return `same agent (PID ${pid}) reconnected ${Math.round((Date.now() - t0) / 1000)} s after the rejections began; ${logTail.length} rejection(s) logged`;
   });
 
-  await scenario('Backend restart (server down 20 s) → reconnects', async () => {
+  await scenario(`Backend restart (server down ${T.reliability.backendDown / 1000} s) → reconnects`, async () => {
     const port = backend.port;
     await stopBackend();
-    await sleep(20_000);
+    await sleep(T.reliability.backendDown);
     const t0 = Date.now();
     backend.connections = [];
     await startBackend(port);
@@ -545,7 +551,7 @@ try {
     backend.revoked = true;
     for (const c of backend.live) c.ws.terminate();
     await waitFor('agent exit', async () => !(await agent()), 120_000);
-    await sleep(15_000);
+    await sleep(T.reliability.revokedStays);
     check(!(await agent()), 'agent was started again after revocation');
     const desired = JSON.parse(await readFile(path.join(HOME, 'desired-state.json'), 'utf8')) as {
       state: string;

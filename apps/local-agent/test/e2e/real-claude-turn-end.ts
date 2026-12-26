@@ -4,11 +4,16 @@
 // its own answer is there (the premature "completed" of 26 Dec 2026).
 //
 //   POCKET_AGENT_CLAUDE_PATH=<claude.exe> npx tsx test/e2e/real-claude-turn-end.ts <project dir>
+//   E2E_TIMING=fast|real: accepted for uniformity; the waits here follow the real background task
+//   (sleep 12) and are the same in both tiers.
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import { ManagedSessions, type QueryFn } from '../../src/providers/claude-code/managed.js';
 import { SessionRegistry, type SessionEventOut } from '../../src/sessions/registry.js';
+import { describeTiming } from './timing.js';
 
 const project = process.argv[2]!;
+if (!project) throw new Error('usage: real-claude-turn-end.ts <project dir>');
+console.log(describeTiming());
 const t0 = Date.now();
 const T = () => `${((Date.now() - t0) / 1000).toFixed(1).padStart(5)}s`;
 const events: Array<SessionEventOut & { seenAt: number }> = [];

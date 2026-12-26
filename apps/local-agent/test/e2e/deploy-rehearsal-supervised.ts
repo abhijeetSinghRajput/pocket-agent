@@ -3,8 +3,9 @@
 // backend. Never touches the live install, its task, Run entry or state folder.
 //
 //   npx tsx test/e2e/deploy-rehearsal-supervised.ts <old.tgz> <new.tgz> <broken.tgz> <newVersion>
+//   E2E_TIMING=fast|real (default fast): the length of the deliberate waits, see timing.ts.
 import { execFile } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
@@ -14,15 +15,19 @@ import { createEvent } from '@pocket-agent/protocol';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { queryLock } from '../../src/instance-lock.js';
 import { defaultAgentHome } from '../../src/paths.js';
-import { ScheduledTask, taskName } from '../../src/scheduled-task.js';
+import { taskName } from '../../src/scheduled-task.js';
 import { createSecretStore } from '../../src/secret-store.js';
 import { guardianTaskName } from '../../src/guardian/paths.js';
+import { cleanupIsolation, describeCleanup } from './cleanup.js';
+import { describeTiming, T } from './timing.js';
 
 const [oldTgz = '', newTgz = '', brokenTgz = '', NEW = ''] = process.argv.slice(2);
 if (!oldTgz || !newTgz || !brokenTgz || !NEW)
   throw new Error('usage: <old.tgz> <new.tgz> <broken.tgz> <newVersion>');
 const SCRIPTS = path.join(import.meta.dirname, '..', '..', 'scripts');
-const NET = 'Pocket Agent rehearsal recovery';
+/** The deploy's safety-net task, one per setup (like the supervisor's: a hash of the state folder). */
+const netTaskName = (home: string) =>
+  `Pocket Agent rehearsal recovery ${createHash('sha256').update(path.resolve(home).toLowerCase()).digest('hex').slice(0, 8)}`;
 const npmCli = path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const log = (m: string) => console.log(`${new Date().toISOString().slice(11, 19)} ${m}`);
@@ -83,6 +88,7 @@ interface Setup {
   cli: string;
   env: NodeJS.ProcessEnv;
   task: string;
+  net: string;
   oldVersion: string;
 }
 
@@ -105,6 +111,8 @@ async function setup(): Promise<Setup> {
     delete env[k];
   const task = taskName(home, defaultAgentHome());
   check(task !== 'Pocket Agent', 'would use the real task');
+  const net = netTaskName(home);
+  log(`root ${root}`);
   const i = await run(
     process.execPath,
     [npmCli, 'install', '-g', oldTgz, '--prefix', prefix, '--no-fund', '--no-audit', '--loglevel=error'],
@@ -137,7 +145,7 @@ async function setup(): Promise<Setup> {
   await run(process.execPath, [cli, 'start', '--background'], env);
   const oldVersion = (await run(process.execPath, [cli, '--version'], env)).out.trim();
   await waitFor(`${oldVersion} online`, () => liveVersion() === oldVersion, 90_000);
-  return { root, home, prefix, cli, env, task, oldVersion };
+  return { root, home, prefix, cli, env, task, net, oldVersion };
 }
 
 /** deploy-live.ps1 -ViaUpdate, created by WMI (outside this process tree), with the isolated profile. */
@@ -145,7 +153,7 @@ async function launchDeploy(s: Setup, tgz: string): Promise<number> {
   const vars = ['USERPROFILE', 'HOME', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME']
     .map((k) => `set "${k}=${s.env[k]}"`)
     .join('&& ');
-  const ps = `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${path.join(SCRIPTS, 'deploy-live.ps1')}" -Tgz "${tgz}" -Expect ${NEW} -AgentHome "${s.home}" -Prefix "${s.prefix}" -RunName PocketAgent-rehearsal -NetTask "${NET}" -NetMinutes 30 -ViaUpdate`;
+  const ps = `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${path.join(SCRIPTS, 'deploy-live.ps1')}" -Tgz "${tgz}" -Expect ${NEW} -AgentHome "${s.home}" -Prefix "${s.prefix}" -RunName PocketAgent-rehearsal -NetTask "${s.net}" -NetMinutes 30 -ViaUpdate`;
   const cmdline = `cmd.exe /c "${vars}&& ${ps}"`;
   const r = await run('powershell.exe', [
     '-NoProfile',
@@ -163,14 +171,8 @@ const supervised = async (s: Setup) => (await queryLock(s.home, 'supervisor')).s
 
 async function teardown(s: Setup) {
   await run(process.execPath, [s.cli, 'disconnect', '--yes'], s.env).catch(() => undefined);
-  for (const n of [s.task, NET]) await run('schtasks.exe', ['/Delete', '/TN', n, '/F']);
-  const procs = await run('powershell.exe', [
-    '-NoProfile',
-    '-Command',
-    `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains('${s.root}') } | ForEach-Object { $_.ProcessId }`,
-  ]);
-  for (const pid of procs.out.split(/\s+/).filter(Boolean))
-    await run('taskkill.exe', ['/PID', pid, '/T', '/F']);
+  // Only this setup's tasks and processes (own task names, own root), nothing else.
+  log(describeCleanup(await cleanupIsolation(s.root, [s.task, s.net])));
   await sleep(1_000);
   await rm(s.root, { recursive: true, force: true }).catch(() => undefined);
 }
@@ -195,6 +197,7 @@ async function scenario(name: string, fn: (s: Setup) => Promise<string>) {
 }
 
 try {
+  log(describeTiming());
   await scenario(
     'Deploy over the supervised version (its own safe update, from outside any chat)',
     async (s) => {
@@ -210,7 +213,7 @@ try {
       check(deployLog(s).includes('supervised: True'), 'the deploy did not see supervision back');
       check(await supervised(s), 'not supervised after the deploy');
       check(await taskExists(s.task), 'supervisor task gone');
-      check(!(await taskExists(NET)), 'safety net left behind');
+      check(!(await taskExists(s.net)), 'safety net left behind');
       return `${s.oldVersion} → ${NEW} online and supervised in ${Math.round((Date.now() - t0) / 1000)} s; safety net removed`;
     },
   );
@@ -226,7 +229,7 @@ try {
     const v = (await run(process.execPath, [s.cli, '--version'], s.env)).out.trim();
     check(v === s.oldVersion, `installed ${v}`);
     await waitFor('supervised', () => supervised(s), 120_000);
-    check(!(await taskExists(NET)), 'safety net left behind');
+    check(!(await taskExists(s.net)), 'safety net left behind');
     return `rolled back to ${v}, online, supervised: ${deployLog(s).split('\n').filter(Boolean).at(-1)?.slice(33)}`;
   });
 
@@ -286,12 +289,12 @@ try {
           guardian?: string;
         };
         check(intent.guardian === 'off', `intent ${JSON.stringify(intent)}`);
-        await sleep(70_000);
+        await sleep(T.rehearsal.guardianOffStays);
         check(
           !(await taskExists(gTask)) && (await queryLock(s.home, 'guardian')).state !== 'held',
           'the Guardian came back',
         );
-        return `${NEW} + Guardian → ${NEW} broken → ${s.oldVersion} put back: Guardian task removed, process stopped, recorded off; still off 70 s later`;
+        return `${NEW} + Guardian → ${NEW} broken → ${s.oldVersion} put back: Guardian task removed, process stopped, recorded off; still off ${Math.round(T.rehearsal.guardianOffStays / 1000)} s later`;
       },
     );
 
@@ -309,7 +312,7 @@ try {
       '-Command',
       `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains('${s.prefix}') -and $_.CommandLine -match 'npm' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force; $_.ProcessId }`,
     ]);
-    check(await taskExists(NET), 'safety net not registered');
+    check(await taskExists(s.net), 'safety net not registered');
     await sleep(3_000);
     // What the safety-net task runs (here at once, with the isolated profile).
     const env = {

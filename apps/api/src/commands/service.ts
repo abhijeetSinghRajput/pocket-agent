@@ -314,6 +314,38 @@ export async function applyCommandAck(
 }
 
 /**
+ * The first PC agent that records the turns it runs (executing-commands.json, 3.16.0) and so
+ * reports, after a restart or update, each one it lost as `interrupted_by_restart`.
+ */
+export const EXECUTING_JOURNAL_AGENT_VERSION = '3.16.0';
+
+/**
+ * A runtime from before EXECUTING_JOURNAL_AGENT_VERSION can't say which of its turns a restart cut
+ * short, and an Executing command is never expired here: its turns stayed Executing forever (found
+ * upgrading 3.15.9 to 3.18.2, 27 Dec 2026). When such a PC connects again, every command it had
+ * Executing before this connection opened is failed as `interrupted_by_restart`, exactly as a newer
+ * runtime reports it. PCs that ran a newer runtime last time report their own; nothing changes for
+ * them. Returns how many were closed.
+ */
+export async function failTurnsOfPreJournalRuntime(
+  ctx: Services,
+  device: { id: string },
+  previousAgentVersion: string | null | undefined,
+  openedAt: Date,
+): Promise<number> {
+  // Unknown (never connected before): it ran nothing we could have recorded as Executing.
+  if (!previousAgentVersion || !versionBelow(previousAgentVersion, EXECUTING_JOURNAL_AGENT_VERSION)) return 0;
+  const stuck = await ctx.prisma.command.findMany({
+    where: { deviceId: device.id, status: 'Executing', createdAt: { lt: openedAt } },
+    select: { id: true },
+    take: 500,
+  });
+  for (const c of stuck)
+    await applyCommandAck(ctx, device, { commandId: c.id, status: 'Failed', error: 'interrupted_by_restart' });
+  return stuck.length;
+}
+
+/**
  * Commands still waiting when their time is up never run. An instruction the PC already has
  * (Delivered / Accepted: queued behind Claude's current task) is the exception: it waits for as
  * long as that task takes, and the PC reports when it runs, or fails if the session ends first.

@@ -30,7 +30,7 @@ import { authenticateDevice } from '../auth/device-auth.js';
 import { redisKey, type AppContext } from '../context.js';
 import { Prisma, type Device } from '../generated/prisma/client.js';
 import { applyDecisionAck, resendDecisions } from '../approvals/service.js';
-import { applyCommandAck, resendPending } from '../commands/service.js';
+import { applyCommandAck, failTurnsOfPreJournalRuntime, resendPending } from '../commands/service.js';
 import { pcAnswered } from '../devices/ask-pc.js';
 import { integrationAnswerId, storeIcon, storeSnapshot } from '../integrations/service.js';
 import type { PushSender } from '../notifications/push.js';
@@ -230,6 +230,11 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
     },
     (socket, req) => {
       const device = authed.get(req)!;
+      // The version this PC ran on its previous connection (read at sign-in, before this one
+      // records its own), and when this connection opened: see failTurnsOfPreJournalRuntime.
+      const previousAgentVersion = device.agentVersion;
+      const openedAt = ctx.now();
+      let interruptedChecked = false;
       const connId = randomUUID();
       const log = app.log.child({ deviceId: device.id, connId });
 
@@ -311,6 +316,13 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
           // device.connected announces itself below; a heartbeat announces a revival.
           if (!(await touch(fields, msg.eventType === 'device.heartbeat'))) return closeRevoked(socket);
           if (msg.eventType === 'device.connected') {
+            if (!interruptedChecked) {
+              interruptedChecked = true;
+              // Before anything is sent to this runtime (so nothing it starts now is touched).
+              await failTurnsOfPreJournalRuntime(ctx, device, previousAgentVersion, openedAt).catch((e) =>
+                log.warn({ err: e }, 'could not close turns left by an older runtime'),
+              );
+            }
             void deviceChanged(device.id);
             // PCs that can be managed from the app learn that this server can (Milestone 4).
             if (!versionBelow(msg.payload.agentVersion, INTEGRATIONS_AGENT_VERSION)) {

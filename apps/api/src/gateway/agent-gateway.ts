@@ -319,7 +319,7 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
             if (!interruptedChecked) {
               interruptedChecked = true;
               // Before anything is sent to this runtime (so nothing it starts now is touched).
-              await failTurnsOfPreJournalRuntime(ctx, device, previousAgentVersion, openedAt).catch((e) =>
+              await failTurnsOfPreJournalRuntime(ctx, device, previousAgentVersion, openedAt, msg.payload.agentVersion).catch((e) =>
                 log.warn({ err: e }, 'could not close turns left by an older runtime'),
               );
             }

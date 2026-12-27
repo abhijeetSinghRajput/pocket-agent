@@ -78,11 +78,14 @@ describe('turns left Executing by a runtime from before 3.16', () => {
     agent.ws.close();
   });
 
-  it('also when it reconnects on the same old version (a 3.15.x restart)', async () => {
+  it('are left alone when the same old version connects again (it may be the same process after a network drop)', async () => {
     const { d, running } = await turnRunningOn('3.15.9');
     const agent = await connectAgent(t, d);
     await hello(agent, '3.15.9');
-    await waitFor(async () => (await dbCommand(running)).status === 'Failed');
+    expect((await dbCommand(running)).status).toBe('Executing');
+    // ...and its own later report still lands (the turn really was running).
+    await agent.send(ackCmd(running, 'Completed'));
+    await waitFor(async () => (await dbCommand(running)).status === 'Completed');
     agent.ws.close();
   });
 

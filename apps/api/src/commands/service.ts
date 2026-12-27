@@ -324,17 +324,24 @@ export const EXECUTING_JOURNAL_AGENT_VERSION = '3.16.0';
  * short, and an Executing command is never expired here: its turns stayed Executing forever (found
  * upgrading 3.15.9 to 3.18.2, 27 Dec 2026). When such a PC connects again, every command it had
  * Executing before this connection opened is failed as `interrupted_by_restart`, exactly as a newer
- * runtime reports it. PCs that ran a newer runtime last time report their own; nothing changes for
- * them. Returns how many were closed.
+ * runtime reports it, but only when it connects again on 3.16 or later (an update): the same old
+ * version reconnecting may be the same process after a network drop. PCs that ran a newer runtime
+ * last time report their own; nothing changes for them. Returns how many were closed.
  */
 export async function failTurnsOfPreJournalRuntime(
   ctx: Services,
   device: { id: string },
   previousAgentVersion: string | null | undefined,
   openedAt: Date,
+  agentVersion: string,
 ): Promise<number> {
   // Unknown (never connected before): it ran nothing we could have recorded as Executing.
   if (!previousAgentVersion || !versionBelow(previousAgentVersion, EXECUTING_JOURNAL_AGENT_VERSION)) return 0;
+  // Only an update to a journaling runtime proves the old runtime and its turns are gone (runtimes
+  // before 3.16 had no session hosts). The same old version connecting again may be the very same
+  // process after a network drop, with its turn still running: never failed from here. (A 3.15.x
+  // crash without an update stays as it was before; that version can't tell us either way.)
+  if (versionBelow(agentVersion, EXECUTING_JOURNAL_AGENT_VERSION)) return 0;
   const stuck = await ctx.prisma.command.findMany({
     where: { deviceId: device.id, status: 'Executing', createdAt: { lt: openedAt } },
     select: { id: true },

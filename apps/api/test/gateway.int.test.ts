@@ -127,9 +127,12 @@ describe('agent link', () => {
     const headers = { authorization: deviceAuthHeader(d.deviceId, d.deviceSecret) };
     const first = connect(headers);
     await first.opened;
+    // Going Online is written after the socket opens: wait for it, or the check below races it.
+    await waitFor(async () => (await status(d.deviceId)) === 'Online');
     const second = connect(headers);
     await second.opened;
     expect((await first.closed).code).toBe(WS_CLOSE.REPLACED);
+    await new Promise((r) => setTimeout(r, 300)); // let any (wrong) Offline from the old socket's close land
     expect(await status(d.deviceId)).toBe('Online'); // the replacement keeps the device online
     second.ws.close();
   });

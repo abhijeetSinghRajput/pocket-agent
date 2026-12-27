@@ -89,6 +89,23 @@ describe('turns left Executing by a runtime from before 3.16', () => {
     agent.ws.close();
   });
 
+  it('a turn left by a 3.15.x crash (same-version reconnects) is closed once that PC updates', async () => {
+    const { d, running } = await turnRunningOn('3.15.9');
+    // Restarted (or reconnected) on the same old version, more than once: left alone each time.
+    for (let i = 0; i < 2; i++) {
+      const again = await connectAgent(t, d);
+      await hello(again, '3.15.9');
+      expect((await dbCommand(running)).status).toBe('Executing');
+      again.ws.close();
+    }
+    // Then updated: the old runtime is gone for sure, its turn closed.
+    const agent = await connectAgent(t, d);
+    await hello(agent, '3.18.3');
+    await waitFor(async () => (await dbCommand(running)).status === 'Failed');
+    expect(await dbCommand(running)).toMatchObject({ status: 'Failed', error: 'interrupted_by_restart' });
+    agent.ws.close();
+  });
+
   it('are left alone for a PC that ran 3.16 or later (it reports its own)', async () => {
     for (const version of ['3.16.0', '3.18.2']) {
       const { d, running } = await turnRunningOn(version);

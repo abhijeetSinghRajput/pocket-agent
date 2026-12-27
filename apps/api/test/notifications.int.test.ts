@@ -93,7 +93,12 @@ describe('notifications', () => {
 
     await waitFor(async () => sentTo(token).length > 0);
     await tab.next((m) => m['eventType'] === 'notification.created');
-    const page = await list(u.cookie);
+    // The push result is written to the notification after the send returns: wait for it, not just the send.
+    let page = await list(u.cookie);
+    await waitFor(async () => {
+      page = await list(u.cookie);
+      return page.notifications.some((n) => n.category === 'permission_required' && n.push.sent > 0);
+    });
     const perm = page.notifications.filter((n) => n.category === 'permission_required');
     expect(perm).toHaveLength(1);
     const chat = await t.ctx.prisma.agentSession.findFirstOrThrow({

@@ -17,6 +17,7 @@ import {
   pairDevice,
   sessionStarted,
   startTestApp,
+  waitFor,
   type TestApp,
 } from './helpers.js';
 
@@ -281,6 +282,8 @@ describe('attachments', () => {
     const a = await user();
     const { signed, publicId } = await upload(a.cookie);
     const id = signed.attachment.id;
+    // The preview is cached in the background after the upload completes: let it land first (30 days on, it has).
+    await waitFor(async () => !!(await t.ctx.prisma.attachment.findUniqueOrThrow({ where: { id } })).thumb);
     await t.ctx.prisma.attachment.update({
       where: { id },
       data: { createdAt: new Date(Date.now() - 31 * 86_400_000), usedAt: new Date() },

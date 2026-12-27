@@ -447,9 +447,12 @@ describe('MCP integration approvals (preview, owner decision option A)', () => {
       ),
     );
     let approval: ReturnType<typeof ApprovalListResponse.parse>['approvals'][number] | undefined;
+    // status=all: the pending list hides one that already expired (the 300 ms one, on a slow machine).
     await waitFor(async () => {
       const list = ApprovalListResponse.parse(
-        (await t.app.inject({ method: 'GET', url: '/approvals', headers: { cookie: s.cookie } })).json(),
+        (
+          await t.app.inject({ method: 'GET', url: '/approvals?status=all', headers: { cookie: s.cookie } })
+        ).json(),
       );
       approval = list.approvals.find((a) => a.requestId === requestId);
       return !!approval;

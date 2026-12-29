@@ -11,6 +11,13 @@ export const EnvSchema = z.object({
   DATABASE_URL: z
     .string()
     .refine((v) => /^mongodb(\+srv)?:\/\//.test(v), 'must be a mongodb:// or mongodb+srv:// URL'),
+  /**
+   * Compresses what is sent to and from the database (outbound bytes are what the host bills). For
+   * these small commands zlib gives the least bytes, and costs less CPU than zstd.
+   * Agreed when connecting: a server without it is simply used uncompressed. A `compressors` in
+   * DATABASE_URL wins.
+   */
+  DATABASE_COMPRESSION: z.enum(['zstd', 'snappy', 'zlib', 'off']).default('zlib'),
   REDIS_URL: z.string().refine((v) => /^rediss?:\/\//.test(v), 'must be a redis:// or rediss:// URL'),
   WEB_ORIGINS: z
     .string()
@@ -238,6 +245,11 @@ export class EnvError extends Error {
   }
 }
 
+function compressed(url: string, compressor: string): string {
+  if (compressor === 'off' || /[?&]compressors=/i.test(url)) return url;
+  return `${url}${url.includes('?') ? '&' : '?'}compressors=${compressor}`;
+}
+
 /** Parses and validates configuration. Error messages name the variable, never its value. */
 export function loadEnv(source: Record<string, string | undefined> = process.env): Env {
   // The hosted release opts in by default. Each flag can still be disabled independently.
@@ -254,6 +266,7 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
   }
   const env: Env = {
     ...result.data,
+    DATABASE_URL: compressed(result.data.DATABASE_URL, result.data.DATABASE_COMPRESSION),
     COOKIE_SECURE: result.data.COOKIE_SECURE ?? result.data.NODE_ENV === 'production',
     GUARDIAN_ACTION_KEYS: [],
   };

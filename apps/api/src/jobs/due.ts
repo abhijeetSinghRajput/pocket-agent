@@ -53,7 +53,7 @@ export function dueJob(app: FastifyInstance, ctx: Pick<AppContext, 'prisma' | 'n
     if (closed || t >= wakeAt) return;
     clearTimeout(timer);
     wakeAt = t;
-    timer = setTimeout(fire, t - performance.now());
+    timer = setTimeout(fire, Math.max(0, t - performance.now()));
     timer.unref();
   };
   /** The earliest time this job was told about, until it was dealt with. */

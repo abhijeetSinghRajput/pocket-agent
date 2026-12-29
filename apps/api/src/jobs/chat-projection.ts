@@ -170,7 +170,7 @@ export async function chatProjectionJob(app: FastifyInstance, ctx: AppContext): 
     if (closed || at >= dueAt) return;
     clearTimeout(timer);
     dueAt = at;
-    timer = setTimeout(run, at - performance.now());
+    timer = setTimeout(run, Math.max(0, at - performance.now()));
     timer.unref();
   };
   const run = () => {

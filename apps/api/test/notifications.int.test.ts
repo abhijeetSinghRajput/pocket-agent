@@ -93,6 +93,8 @@ describe('notifications', () => {
 
     await waitFor(async () => sentTo(token).length > 0);
     await tab.next((m) => m['eventType'] === 'notification.created');
+    // How the push went is written after it is sent.
+    await waitFor(async () => (await list(u.cookie)).notifications.some((n) => n.push.sent > 0));
     const page = await list(u.cookie);
     const perm = page.notifications.filter((n) => n.category === 'permission_required');
     expect(perm).toHaveLength(1);

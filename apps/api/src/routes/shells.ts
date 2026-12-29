@@ -13,6 +13,7 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { requireTrustedOrigin, requireUser } from '../auth/session.js';
 import { limit, type AppContext } from '../context.js';
+import { NO_MIRROR } from '../db/device-fields.js';
 import { askPc, pcOnline } from '../devices/ask-pc.js';
 import type { Bus } from '../realtime/bus.js';
 import { PC_NO_ANSWER } from './devices.js';
@@ -46,7 +47,7 @@ export async function shellRoutes(app: FastifyInstance, ctx: AppContext & { bus:
     userId: string,
     deviceId: string,
   ): Promise<{ id: string } | null> {
-    const device = await ctx.prisma.device.findFirst({ where: { id: deviceId, userId } });
+    const device = await ctx.prisma.device.findFirst({ where: { id: deviceId, userId }, omit: NO_MIRROR });
     const fail = (code: number, error: string, message: string) => {
       void reply.code(code).send({ error, message });
       return null;

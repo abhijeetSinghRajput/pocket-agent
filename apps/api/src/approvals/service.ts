@@ -7,6 +7,7 @@ import {
   type ApprovalStatus,
 } from '@pocket-agent/protocol';
 import { redisKey } from '../context.js';
+import { NO_MIRROR } from '../db/device-fields.js';
 import type { Approval, AgentSession, Device, Prisma } from '../generated/prisma/client.js';
 import { audit } from '../lib/audit.js';
 import { CHANNELS, notifyUser } from '../realtime/bus.js';
@@ -265,7 +266,7 @@ export async function decideApproval(
 ): Promise<ApprovalRow> {
   const a = await ctx.prisma.approval.findFirst({
     where: { id: input.approvalId, userId: input.userId },
-    include: { ...approvalInclude, device: true, session: true },
+    include: { ...approvalInclude, device: { omit: NO_MIRROR }, session: true },
   });
   if (!a) throw new DecisionError('not_found', 'Not found', 404);
   if (a.decision) throw new DecisionError('already_decided', 'This request was already answered.');

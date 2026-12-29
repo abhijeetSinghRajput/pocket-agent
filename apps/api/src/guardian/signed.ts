@@ -2,7 +2,8 @@ import { GUARDIAN_CLOCK_SKEW_MS } from '@pocket-agent/protocol';
 import { createPublicKey, verify, type KeyObject } from 'node:crypto';
 import { z } from 'zod';
 import { redisKey, type AppContext } from '../context.js';
-import type { Device, Prisma } from '../generated/prisma/client.js';
+import { NO_REPORTS, type DeviceNoReports } from '../db/device-fields.js';
+import type { Prisma } from '../generated/prisma/client.js';
 import { createActionSigner, type ActionSigner } from './action-key.js';
 
 /** An Ed25519 public key (DER SPKI, base64), or null when it isn't one. */
@@ -23,7 +24,7 @@ type Stamped = { deviceId: string; ts: string; nonce: string };
 export type MonotonicField = 'guardianLastTs' | 'guardianPollLastTs';
 
 export type GuardianSigned<T> =
-  | { ok: true; device: Device; data: T; now: Date }
+  | { ok: true; device: DeviceNoReports; data: T; now: Date }
   | { ok: false; status: number; body: Record<string, unknown> };
 
 type Opts<T> = {
@@ -104,7 +105,10 @@ export async function verifyGuardianSigned<T extends Stamped>(
   }
   const parsed = schema.safeParse(raw);
   if (!parsed.success) return invalid();
-  const device = await ctx.prisma.device.findUnique({ where: { id: parsed.data.deviceId } });
+  const device = await ctx.prisma.device.findUnique({
+    where: { id: parsed.data.deviceId },
+    omit: NO_REPORTS,
+  });
   if (!device) return unauthorized();
   const who = whoSigned(device, Buffer.from(body.data.payload, 'utf8'), body.data.signature);
   return accepted(ctx, device, who, parsed.data, opts);
@@ -126,7 +130,7 @@ export async function verifyGuardianSignedRaw<T extends Stamped>(
   const signature = z.string().regex(SIGNATURE_RE).safeParse(headers.signature);
   if (!deviceId.success || !signature.success || !Buffer.isBuffer(rawBody)) return invalid();
   if (rawBody.length > opts.maxPayload) return fail(413, { error: 'too_large' });
-  const device = await ctx.prisma.device.findUnique({ where: { id: deviceId.data } });
+  const device = await ctx.prisma.device.findUnique({ where: { id: deviceId.data }, omit: NO_REPORTS });
   if (!device) return unauthorized();
   const who = whoSigned(device, rawBody, signature.data);
   if (who === 'nobody') return unauthorized();
@@ -145,7 +149,7 @@ export async function verifyGuardianSignedRaw<T extends Stamped>(
 type Signer = 'current' | 'revoked' | 'nobody';
 
 /** Which of the device's Guardian keys signed the exact bytes. */
-function whoSigned(device: Device, bytes: Buffer, signatureB64: string): Signer {
+function whoSigned(device: DeviceNoReports, bytes: Buffer, signatureB64: string): Signer {
   const by = (b64: string | null | undefined) => {
     const key = ed25519PublicKey(b64);
     if (!key) return false;
@@ -164,7 +168,7 @@ function whoSigned(device: Device, bytes: Buffer, signatureB64: string): Signer 
 
 async function accepted<T extends Stamped>(
   ctx: AppContext,
-  device: Device,
+  device: DeviceNoReports,
   who: Signer,
   data: T,
   opts: Opts<T>,

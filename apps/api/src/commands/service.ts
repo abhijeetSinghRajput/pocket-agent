@@ -16,6 +16,7 @@ import {
   WITHDRAWN,
 } from '@pocket-agent/protocol';
 import { redisKey, type AppContext } from '../context.js';
+import { NO_MIRROR } from '../db/device-fields.js';
 import { Prisma, type Command } from '../generated/prisma/client.js';
 import { askPc, pcOnline } from '../devices/ask-pc.js';
 import { audit } from '../lib/audit.js';
@@ -347,7 +348,10 @@ export type WithdrawResult =
  * and leaves the chat.
  */
 export async function withdrawCommand(ctx: Services, userId: string, id: string): Promise<WithdrawResult> {
-  const c = await ctx.prisma.command.findFirst({ where: { id, userId }, include: { device: true } });
+  const c = await ctx.prisma.command.findFirst({
+    where: { id, userId },
+    include: { device: { omit: NO_MIRROR } },
+  });
   if (!c) return { ok: false, status: 404, error: 'not_found', message: 'Not found.' };
   const started = {
     ok: false as const,

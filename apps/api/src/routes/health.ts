@@ -11,6 +11,8 @@ export interface HealthDeps {
   probes: { database: Probe; redis: Probe };
   /** Per-probe timeout so a hung dependency cannot hang the health check. */
   timeoutMs?: number;
+  /** How long a reachable database is taken as still reachable (default: asked every time). */
+  databaseFreshMs?: number;
 }
 
 async function check(probe: Probe, timeoutMs: number): Promise<DependencyHealth> {
@@ -35,24 +37,30 @@ async function check(probe: Probe, timeoutMs: number): Promise<DependencyHealth>
 
 export async function healthRoutes(app: FastifyInstance, deps: HealthDeps): Promise<void> {
   const timeoutMs = deps.timeoutMs ?? 2_000;
+  const freshMs = deps.databaseFreshMs ?? 0;
+  let lastUp: { at: number; health: DependencyHealth } | undefined;
+  /** Only "up" is remembered: a database that is down is asked again on every request. */
+  const database = async (): Promise<DependencyHealth> => {
+    if (lastUp && performance.now() - lastUp.at < freshMs) return lastUp.health;
+    const health = await check(deps.probes.database, timeoutMs);
+    lastUp = health.status === 'up' ? { at: performance.now(), health } : undefined;
+    return health;
+  };
 
   /** Liveness: the process is up. Never touches dependencies. */
   app.get('/health/live', async () => ({ status: 'ok' }));
 
   /** Readiness: dependencies reachable. 503 when degraded so load balancers stop routing. */
   app.get('/health', async (_req, reply) => {
-    const [database, redis] = await Promise.all([
-      check(deps.probes.database, timeoutMs),
-      check(deps.probes.redis, timeoutMs),
-    ]);
-    const ok = database.status === 'up' && redis.status === 'up';
+    const [db, redis] = await Promise.all([database(), check(deps.probes.redis, timeoutMs)]);
+    const ok = db.status === 'up' && redis.status === 'up';
     const body: HealthResponse = {
       status: ok ? 'ok' : 'degraded',
       service: 'pocket-agent-api',
       version: deps.version,
       ...(deps.commit ? { commit: deps.commit.slice(0, 12) } : {}),
       uptimeSeconds: Math.round(process.uptime()),
-      checks: { database, redis },
+      checks: { database: db, redis },
     };
     return reply.code(ok ? 200 : 503).send(body);
   });

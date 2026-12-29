@@ -4,10 +4,13 @@ import { EnvError, loadEnv } from './env.js';
 import { ensureIndexes } from './db/indexes.js';
 import { createPrisma, createRedis, pingDatabase } from './infra.js';
 import { createFcmSender } from './notifications/push.js';
+import { Traffic } from './lib/traffic.js';
 import { LOG_REDACT_PATHS, LOG_SERIALIZERS } from './lib/privacy.js';
 
 /** Hard limit on a graceful shutdown. */
 const SHUTDOWN_DEADLINE_MS = 10_000;
+/** Render asks /health every few seconds; the database is asked at most this often while it is up. */
+const DATABASE_FRESH_MS = 30_000;
 
 const { version } = createRequire(import.meta.url)('../package.json') as { version: string };
 
@@ -23,7 +26,8 @@ async function main(): Promise<void> {
     throw err;
   }
 
-  const prisma = createPrisma(env.DATABASE_URL);
+  const traffic = env.TRAFFIC_REPORT_ENABLED ? new Traffic() : undefined;
+  const prisma = createPrisma(env.DATABASE_URL, traffic && ((text) => traffic.query(text)));
   // Partial unique indexes prisma db push cannot create (idempotent). Without them some uniqueness
   // rules would not hold, so the API does not start if this fails.
   await ensureIndexes(prisma);
@@ -46,12 +50,13 @@ async function main(): Promise<void> {
     health: {
       version,
       ...(process.env.RENDER_GIT_COMMIT ? { commit: process.env.RENDER_GIT_COMMIT } : {}),
+      databaseFreshMs: DATABASE_FRESH_MS,
       probes: {
         database: () => pingDatabase(prisma),
         redis: () => redis.ping(),
       },
     },
-    ctx: { env, prisma, redis, now: () => new Date() },
+    ctx: { env, prisma, redis, now: () => new Date(), ...(traffic ? { traffic } : {}) },
     push: createFcmSender(env.FCM_SERVICE_ACCOUNT_FILE, (m) => console.warn(m)),
   });
   if (!env.FCM_SERVICE_ACCOUNT_FILE)

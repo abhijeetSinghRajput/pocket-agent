@@ -111,7 +111,7 @@ export async function notifyFromEvents(ctx: NotifyServices, events: BackendToWeb
     if (e.eventType === 'approval.created') {
       const a = await ctx.prisma.approval.findUnique({
         where: { id: e.payload.approvalId },
-        include: { session: true, device: true },
+        include: { session: true, device: { select: { name: true } } },
       });
       if (!a) continue;
       const asking = a.toolName === 'AskUserQuestion';
@@ -147,7 +147,7 @@ export async function notifyFromEvents(ctx: NotifyServices, events: BackendToWeb
     if (e.eventType === 'agent.status.changed' && e.sessionId) {
       const s = await ctx.prisma.agentSession.findUnique({
         where: { id: e.sessionId },
-        include: { device: true },
+        include: { device: { select: { userId: true, name: true, awayMode: true } } },
       });
       if (!s) continue;
       const agent = agentName(s.provider);
@@ -273,6 +273,7 @@ export async function notifyOfflineDevices(ctx: NotifyServices): Promise<number>
       revokedAt: null,
       lastHeartbeatAt: { lt: new Date(now - OFFLINE_NOTIFY_AFTER_MS), gt: new Date(now - 24 * 3600_000) },
     },
+    select: { id: true, userId: true, name: true, lastHeartbeatAt: true },
     take: 200,
   });
   // One notification per offline episode: skip the ones already sent, in one query.

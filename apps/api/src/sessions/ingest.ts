@@ -14,7 +14,7 @@ import {
 } from '../approvals/service.js';
 import type { AppContext } from '../context.js';
 import type { AgentSession, Prisma } from '../generated/prisma/client.js';
-import { enqueueChatProjection } from '../jobs/chat-projection.js';
+import { enqueueChatProjection, wakeChatProjection } from '../jobs/chat-projection.js';
 
 export class InvalidAgentEvent extends Error {}
 
@@ -106,7 +106,7 @@ export async function ingestSessionEvent(
     throw new InvalidAgentEvent('payload.externalSessionId does not match envelope sessionId');
   }
 
-  return ctx.prisma.$transaction(async (tx) => {
+  const out = await ctx.prisma.$transaction(async (tx) => {
     if (await tx.agentEvent.findUnique({ where: { eventId: msg.eventId }, select: { id: true } })) {
       return []; // replay of an event we already stored
     }
@@ -272,6 +272,9 @@ export async function ingestSessionEvent(
     }
     return out;
   }, TX_OPTIONS);
+  // Only once the event is committed, so the job finds it.
+  wakeChatProjection(ctx.prisma);
+  return out;
 }
 
 async function applySnapshot(

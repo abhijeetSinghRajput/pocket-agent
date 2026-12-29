@@ -31,6 +31,11 @@ export const EnvSchema = z.object({
     .enum(['true', 'false'])
     .default('false')
     .transform((v) => v === 'true'),
+  /** Log outbound bytes by operation every 15 minutes (names and sizes only). */
+  TRAFFIC_REPORT_ENABLED: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((v) => v === 'true'),
   CHAT_PROJECTION_INCREMENTAL_ENABLED: z
     .enum(['true', 'false'])
     .default('false')

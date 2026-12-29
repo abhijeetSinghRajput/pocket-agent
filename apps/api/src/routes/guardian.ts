@@ -14,6 +14,7 @@ import { z } from 'zod';
 import { authenticateDevice } from '../auth/device-auth.js';
 import { requireTrustedOrigin, requireUser } from '../auth/session.js';
 import { limit } from '../context.js';
+import { NO_MIRROR } from '../db/device-fields.js';
 import type { Device } from '../generated/prisma/client.js';
 import { ed25519PublicKey, verifyGuardianSigned } from '../guardian/signed.js';
 import { audit } from '../lib/audit.js';
@@ -57,6 +58,7 @@ export async function guardianRoutes(app: FastifyInstance, ctx: NotifyServices):
         guardianLastTs: null,
         guardianPollLastTs: null,
       },
+      select: { id: true },
     });
     await audit(ctx.prisma, {
       userId: auth.device.userId,
@@ -75,6 +77,7 @@ export async function guardianRoutes(app: FastifyInstance, ctx: NotifyServices):
     await ctx.prisma.device.update({
       where: { id: auth.device.id },
       data: { guardianPublicKey: null, guardianKeyAt: null, guardianSeenAt: null, guardianHealth: null },
+      select: { id: true },
     });
     await audit(ctx.prisma, {
       userId: auth.device.userId,
@@ -104,7 +107,7 @@ export async function guardianRoutes(app: FastifyInstance, ctx: NotifyServices):
   const owned = async (params: unknown, userId: string) => {
     const id = z.uuid().safeParse((params as { id?: unknown }).id);
     if (!id.success) return null;
-    return ctx.prisma.device.findFirst({ where: { id: id.data, userId } });
+    return ctx.prisma.device.findFirst({ where: { id: id.data, userId }, omit: NO_MIRROR });
   };
 
   // The owner turns the PC's Guardian off from the app (a lost PC, or not wanted): its key stops
@@ -125,6 +128,7 @@ export async function guardianRoutes(app: FastifyInstance, ctx: NotifyServices):
           guardianKeyAt: null,
           guardianHealth: null,
         },
+        select: { id: true },
       });
       await audit(ctx.prisma, {
         userId: device.userId,
@@ -158,6 +162,7 @@ export async function guardianRoutes(app: FastifyInstance, ctx: NotifyServices):
       await ctx.prisma.device.update({
         where: { id: device.id },
         data: { guardianRevokedAt: null, guardianRevokedKey: null },
+        select: { id: true },
       });
       await audit(ctx.prisma, {
         userId: device.userId,

@@ -28,6 +28,7 @@ import { randomUUID } from 'node:crypto';
 import type { WebSocket } from 'ws';
 import { authenticateDevice } from '../auth/device-auth.js';
 import { redisKey, type AppContext } from '../context.js';
+import type { DeviceNoReports } from '../db/device-fields.js';
 import { Prisma, type Device } from '../generated/prisma/client.js';
 import { applyDecisionAck, resendDecisions } from '../approvals/service.js';
 import { applyCommandAck, resendPending } from '../commands/service.js';
@@ -106,7 +107,7 @@ function isHeartbeat(raw: Buffer): boolean {
 export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): Promise<void> {
   const instanceId = randomUUID();
   const sockets = new Map<string, WebSocket>();
-  const authed = new WeakMap<FastifyRequest, Device>();
+  const authed = new WeakMap<FastifyRequest, DeviceNoReports>();
   const presenceKey = (deviceId: string) => redisKey(ctx, 'presence', deviceId);
   /** The device's newest connection (any instance): only it may mark the device offline. */
   const ownerKey = (deviceId: string) => redisKey(ctx, 'conn', deviceId);
@@ -124,7 +125,10 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
 
   const send = (socket: WebSocket, msg: unknown) => {
     // Outgoing messages are validated too, so a server bug can't emit an off-contract frame.
-    socket.send(JSON.stringify(BackendToAgent.parse(msg)));
+    const parsed = BackendToAgent.parse(msg);
+    const frame = JSON.stringify(parsed);
+    socket.send(frame);
+    ctx.traffic?.add(`ws pc ${parsed.eventType}`, Buffer.byteLength(frame));
   };
 
   const closeRevoked = (socket: WebSocket) => {
@@ -136,7 +140,10 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
   };
 
   const deviceChanged = async (deviceId: string) => {
-    const d = await ctx.prisma.device.findUnique({ where: { id: deviceId } });
+    const d = await ctx.prisma.device.findUnique({
+      where: { id: deviceId },
+      select: { userId: true, status: true, lastHeartbeatAt: true, revokedAt: true },
+    });
     if (!d) return;
     await notifyUser(
       ctx.bus,
@@ -460,7 +467,10 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
         }
         if (msg.eventType === 'integration.icon') {
           // The stored version is the one this PC reported on connect (the row is reloaded for it).
-          const fresh = await ctx.prisma.device.findUnique({ where: { id: device.id } });
+          const fresh = await ctx.prisma.device.findUnique({
+            where: { id: device.id },
+            select: { id: true, agentVersion: true, revokedAt: true },
+          });
           if (fresh && !fresh.revokedAt) await storeIcon(ctx, fresh, msg.payload);
           return;
         }

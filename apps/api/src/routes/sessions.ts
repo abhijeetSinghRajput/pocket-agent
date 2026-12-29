@@ -13,13 +13,29 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { requireTrustedOrigin, requireUser } from '../auth/session.js';
 import { limit, type AppContext } from '../context.js';
-import { byPosition, findInChunks, onDevicesOf } from '../db/lookups.js';
-import { rawDate, rawIds } from '../db/raw.js';
+import { byPosition, onDevicesOf } from '../db/lookups.js';
+import { fromRawDate, rawDate } from '../db/raw.js';
 import type { AgentEvent, AgentSession, Device, Prisma } from '../generated/prisma/client.js';
 
 const IdParam = z.object({ id: z.uuid() });
 /** Finished workers stay listed for a day. */
 const WORKER_WINDOW_MS = 24 * 60 * 60 * 1000;
+/** What buildWorkers (@pocket-agent/core) reads of an event. */
+const WORKER_FIELDS = {
+  sessionId: 1,
+  eventType: 1,
+  createdAt: 1,
+  ...Object.fromEntries(
+    ['toolUseId', 'toolName', 'input', 'role', 'text', 'status', 'summary'].map((f) => [`payload.${f}`, 1]),
+  ),
+} as const;
+type RawWorkerEvent = {
+  _id: string;
+  sessionId: string;
+  eventType: string;
+  payload?: Record<string, unknown>;
+  createdAt: unknown;
+};
 const PageQuery = z.object({
   before: z.uuid().optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
@@ -184,16 +200,17 @@ export async function sessionRoutes(app: FastifyInstance, ctx: AppContext): Prom
     // aren't chats. One still running stays (it can be messaged).
     const blank = sessions.filter((s) => s.endedAt && !s.currentTask).map((s) => s.id);
     const said = blank.length
-      ? new Set(
+      ? // Raw: Prisma's `distinct` reads every matching event here and drops the repeats itself.
+        new Set(
           (
-            await ctx.prisma.agentEvent.findMany({
-              where: { sessionId: { in: blank }, eventType: { in: CONVERSATION_EVENTS } },
-              select: { sessionId: true },
-              distinct: ['sessionId'],
-            })
-          ).map((e) => e.sessionId),
+            (await ctx.prisma.$runCommandRaw({
+              distinct: 'agent_events',
+              key: 'sessionId',
+              query: { sessionId: { $in: blank }, eventType: { $in: CONVERSATION_EVENTS } },
+            })) as { values: string[] }
+          ).values,
         )
-      : new Set<string | null>();
+      : new Set<string>();
     const empty = new Set(blank.filter((id) => !said.has(id)));
     return { sessions: sessions.filter((s) => !empty.has(s.id)).map(toSessionDto) };
   });
@@ -268,7 +285,9 @@ export async function sessionRoutes(app: FastifyInstance, ctx: AppContext): Prom
       include: { device: { select: { name: true } } },
     });
     if (!sessions.length) return { workers: [] };
-    // Filtering on fields inside the payload needs a raw query; it finds the ids.
+    // Raw: it filters on fields inside the payload, and returns only the ones buildWorkers reads (a
+    // tool's output can be large). One query: sending thousands of ids back to load the rows was half
+    // of the API's outbound traffic (audit 2026-12-28).
     const matched = await ctx.prisma.agentEvent.findRaw({
       filter: {
         sessionId: { $in: sessions.map((s) => s.id) },
@@ -285,22 +304,28 @@ export async function sessionRoutes(app: FastifyInstance, ctx: AppContext): Prom
         ],
       },
       // Newest first so the cap drops the oldest, then back to oldest first for buildWorkers.
-      options: { sort: { createdAt: -1 }, limit: 5000, projection: { _id: 1 } },
+      options: { sort: { createdAt: -1 }, limit: 5000, projection: WORKER_FIELDS },
     });
-    const events = await findInChunks(rawIds(matched), (ids) =>
-      ctx.prisma.agentEvent.findMany({ where: { id: { in: ids } } }),
-    );
+    const events = (matched as unknown as RawWorkerEvent[]).map((e) => ({
+      id: e._id,
+      sessionId: e.sessionId,
+      eventType: e.eventType,
+      payload: e.payload ?? {},
+      createdAt: fromRawDate(e.createdAt),
+    }));
     events.sort(byPosition);
-    const bySession = new Map<string, AgentEvent[]>();
+    const bySession = new Map<string, AgentEventDto[]>();
     for (const e of events) {
-      if (!e.sessionId) continue;
-      bySession.set(e.sessionId, [...(bySession.get(e.sessionId) ?? []), e]);
+      const list = bySession.get(e.sessionId);
+      const dto = { ...e, createdAt: e.createdAt.toISOString() };
+      if (list) list.push(dto);
+      else bySession.set(e.sessionId, [dto]);
     }
     const workers: WorkerListResponse['workers'] = [];
     for (const s of sessions) {
       const list = bySession.get(s.id);
       if (!list) continue;
-      for (const w of buildWorkers(list.map((e) => toEventDto(e)))) {
+      for (const w of buildWorkers(list)) {
         if (w.status !== 'running' && Date.parse(w.finishedAt ?? w.startedAt) < day.getTime()) continue;
         workers.push({
           ...w,

@@ -13,6 +13,7 @@ import { commandExpiryJob } from './jobs/command-expiry.js';
 import { retentionJob } from './jobs/retention.js';
 import { NO_PUSH, type PushSender } from './notifications/push.js';
 import { offlineNotifierJob } from './notifications/triggers.js';
+import { trafficReport } from './lib/traffic.js';
 import { createBus } from './realtime/bus.js';
 import { clientGateway } from './realtime/client-gateway.js';
 import { approvalRoutes } from './routes/approvals.js';
@@ -80,6 +81,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(cookie);
   app.decorateRequest('user', null);
 
+  if (deps.ctx?.traffic) trafficReport(app, deps.ctx.traffic);
   await app.register(healthRoutes, deps.health);
   // Without the database (unit tests of the HTTP shell) it runs unthrottled; otherwise below.
   if (deps.updates && !deps.ctx) await app.register(updatesRoutes, deps.updates);

@@ -11,6 +11,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { requireUser } from '../auth/session.js';
 import { limit, type AppContext } from '../context.js';
+import { NO_MIRROR } from '../db/device-fields.js';
 import { onDevicesOf } from '../db/lookups.js';
 import { askPc, pcOnline } from '../devices/ask-pc.js';
 import type { Bus } from '../realtime/bus.js';
@@ -41,7 +42,7 @@ export async function subagentRoutes(app: FastifyInstance, ctx: AppContext & { b
         reply.code(code).send({ error, message });
       const s = await ctx.prisma.agentSession.findFirst({
         where: { id: p.data.id, ...(await onDevicesOf(ctx.prisma, req.user!.id)) },
-        include: { device: true },
+        include: { device: { omit: NO_MIRROR } },
       });
       if (!s) return reply.code(404).send({ error: 'not_found' });
       if (s.device.revokedAt) return fail(409, 'device_revoked', 'This device was revoked.');

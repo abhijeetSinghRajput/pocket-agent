@@ -24,7 +24,8 @@ import { z } from 'zod';
 import { requireTrustedOrigin, requireUser } from '../auth/session.js';
 import { verifyStepUp } from '../auth/step-up.js';
 import { limit, redisKey, type AppContext } from '../context.js';
-import { Prisma, type Device, type GuardianAction } from '../generated/prisma/client.js';
+import { NO_MIRROR, type DeviceNoMirror } from '../db/device-fields.js';
+import { Prisma, type GuardianAction } from '../generated/prisma/client.js';
 import { createActionSigner } from '../guardian/action-key.js';
 import { verifyGuardianSigned, verifyGuardianSignedRaw } from '../guardian/signed.js';
 import { audit, type AuditAction } from '../lib/audit.js';
@@ -168,7 +169,7 @@ export async function guardianActionRoutes(app: FastifyInstance, ctx: NotifyServ
   const owned = async (params: unknown, userId: string) => {
     const id = z.uuid().safeParse((params as { id?: unknown }).id);
     if (!id.success) return null;
-    return ctx.prisma.device.findFirst({ where: { id: id.data, userId } });
+    return ctx.prisma.device.findFirst({ where: { id: id.data, userId }, omit: NO_MIRROR });
   };
 
   /**
@@ -229,7 +230,7 @@ export async function guardianActionRoutes(app: FastifyInstance, ctx: NotifyServ
    * at most GUARDIAN_ACTIONS_PER_HOUR an hour per PC and one restart-class action a minute, held
    * under a per-PC lock so two requests at once can't both pass the limits.
    */
-  const enqueue = async (req: FastifyRequest, reply: FastifyReply, device: Device, q: Queued) => {
+  const enqueue = async (req: FastifyRequest, reply: FastifyReply, device: DeviceNoMirror, q: Queued) => {
     const userId = req.user!.id;
     const { type, idempotencyKey } = q;
 

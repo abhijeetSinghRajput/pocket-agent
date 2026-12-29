@@ -4,8 +4,13 @@ import { retryWriteConflicts } from './db/write-conflicts.js';
 import { PrismaClient } from './generated/prisma/client.js';
 
 /** DATABASE_URL is a MongoDB connection string; the database must be a replica set (transactions). */
-export function createPrisma(databaseUrl: string): PrismaClient {
-  return retryWriteConflicts(storeExplicitNulls(new PrismaClient({ datasourceUrl: databaseUrl })));
+export function createPrisma(databaseUrl: string, onQuery?: (text: string) => void): PrismaClient {
+  const client = new PrismaClient({
+    datasourceUrl: databaseUrl,
+    log: onQuery ? [{ emit: 'event', level: 'query' }] : [],
+  });
+  if (onQuery) client.$on('query', (e) => onQuery(e.query));
+  return retryWriteConflicts(storeExplicitNulls(client));
 }
 
 /** The /health database probe: a round trip to the server. */

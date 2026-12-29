@@ -9,7 +9,7 @@ import type { Prisma } from '../generated/prisma/client.js';
 import { byPosition, findInChunks, onDevicesOf } from '../db/lookups.js';
 import { fromRawNumber } from '../db/raw.js';
 import { isUniqueViolation } from '../db/errors.js';
-import { replayNextChatProjection } from '../jobs/chat-projection.js';
+import { replayNextChatProjection, wakeChatProjection } from '../jobs/chat-projection.js';
 import { addChatPermissionDecisions, toEventDto } from './sessions.js';
 
 const PAGE_SIZE = 30;
@@ -255,6 +255,7 @@ export async function chatHistoryRoutes(app: FastifyInstance, ctx: AppContext) {
       await ctx.prisma.chatProjectionWork.create({ data: { sessionId } }).catch((err: unknown) => {
         if (!isUniqueViolation(err)) throw err;
       });
+    wakeChatProjection(ctx.prisma);
     return { status: 'preparing' };
   });
 

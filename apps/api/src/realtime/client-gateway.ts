@@ -46,6 +46,7 @@ export async function clientGateway(
     if (!parsed.success) return app.log.error('dropping off-contract browser event');
     const frame = JSON.stringify(parsed.data);
     for (const c of clients) c.socket.send(frame);
+    ctx.traffic?.add(`ws app ${parsed.data.eventType}`, Buffer.byteLength(frame) * clients.size);
   });
 
   ctx.bus.onRecovered?.(() => {

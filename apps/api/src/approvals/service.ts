@@ -91,15 +91,14 @@ export function toApprovalDto(a: ApprovalRow): ApprovalDto {
 
 /**
  * Answered (here or on the PC), expired or cancelled: its "Permission needed" / "Claude is asking
- * you" notification is done with, so it no longer counts as unread.
+ * you" notification is done with, so it no longer counts as unread. In a transaction the error must
+ * reach the caller: after a write conflict here all of it has to run again.
  */
 async function markApprovalNotificationRead(db: Db, a: Pick<Approval, 'id' | 'userId'>, now: Date) {
-  await db.notification
-    .updateMany({
-      where: { userId: a.userId, dedupeKey: `approval:${a.id}`, readAt: null },
-      data: { readAt: now },
-    })
-    .catch(() => undefined);
+  await db.notification.updateMany({
+    where: { userId: a.userId, dedupeKey: `approval:${a.id}`, readAt: null },
+    data: { readAt: now },
+  });
 }
 
 /** A new approval as the live event carries it: whole, unless it is big (a long tool input), then the app fetches. */
@@ -112,7 +111,7 @@ export function approvalForEvent(a: ApprovalRow): { approval: ApprovalDto } | Re
 async function notifyApproval(ctx: Services, a: Approval, kind: 'approval.created' | 'approval.updated') {
   const extra = { deviceId: a.deviceId, sessionId: a.sessionId };
   if (kind === 'approval.updated' && a.status !== 'Pending') {
-    await markApprovalNotificationRead(ctx.prisma, a, ctx.now());
+    await markApprovalNotificationRead(ctx.prisma, a, ctx.now()).catch(() => undefined);
   }
   await notifyUser(
     ctx.bus,

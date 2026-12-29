@@ -14,6 +14,7 @@ import {
   wsClient,
   type TestApp,
 } from './helpers.js';
+import { closeApprovalFromPc } from '../src/approvals/service.js';
 
 let t: TestApp;
 const users: string[] = [];
@@ -587,6 +588,23 @@ describe('MCP integration approvals (preview, owner decision option A)', () => {
       expect((await decide(s.cookie, late.approval.id, 'allow')).statusCode).toBeGreaterThanOrEqual(400);
     },
   );
+
+  it('is closed even when its notification is being written at the same moment', async () => {
+    const s = await setup();
+    const { requestId, approval } = await mcpRequest(s);
+    const key = { userId: s.user.id, dedupeKey: `approval:${approval.id}` };
+    await waitFor(async () => !!(await t.ctx.prisma.notification.findFirst({ where: key })));
+    let attempts = 0;
+    await t.ctx.prisma.$transaction(async (tx) => {
+      const row = await tx.approval.findUniqueOrThrow({ where: { id: approval.id } });
+      if (++attempts === 1)
+        await t.ctx.prisma.notification.updateMany({ where: key, data: { body: 'changed meanwhile' } });
+      await closeApprovalFromPc(tx, row.sessionId, requestId, 'cancelled');
+    });
+    expect(attempts).toBe(2);
+    expect((await dbApproval(approval.id)).status).toBe('Cancelled');
+    expect((await t.ctx.prisma.notification.findFirstOrThrow({ where: key })).readAt).not.toBeNull();
+  });
 
   it('clears it when the chat ends with the approval still open', async () => {
     const s = await setup();

@@ -22,6 +22,13 @@ export const PARTIAL_UNIQUE_INDEXES = [
   },
 ] as const;
 
+/** The chat page shows the newest of each, however old. */
+export const CONTEXT_EVENTS = [
+  'agent.grants.updated',
+  'agent.session.updated',
+  'agent.session.started',
+] as const;
+
 /** Only for speed: small indexes over the few rows a query wants. The API works without them. */
 export const PARTIAL_INDEXES = [
   {
@@ -30,6 +37,13 @@ export const PARTIAL_INDEXES = [
     name: 'agent_events_workers_idx',
     key: { sessionId: 1, createdAt: 1 },
     when: { 'payload.toolName': { $in: [...WORKER_TOOL_NAMES] } },
+  },
+  {
+    // GET /sessions/:id/messages: a chat's newest event of each context type, and its turns' tokens.
+    collection: 'agent_events',
+    name: 'agent_events_context_idx',
+    key: { sessionId: 1, eventType: 1, createdAt: -1, _id: -1 },
+    when: { eventType: { $in: [...CONTEXT_EVENTS, 'agent.turn.usage'] } },
   },
 ];
 

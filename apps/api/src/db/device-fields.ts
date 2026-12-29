@@ -8,7 +8,7 @@ import type { Device, Prisma } from '../generated/prisma/client.js';
 export const NO_MIRROR = { integrations: true } as const satisfies Prisma.DeviceOmit;
 export type DeviceNoMirror = Omit<Device, keyof typeof NO_MIRROR>;
 
-/** For checking who a PC is (every Guardian poll and heartbeat, every connect): none of its reports. */
+/** For checking who a PC is (every connect): none of its reports. */
 export const NO_REPORTS = {
   integrations: true,
   projects: true,
@@ -19,3 +19,15 @@ export const NO_REPORTS = {
   guardianHealth: true,
 } as const satisfies Prisma.DeviceOmit;
 export type DeviceNoReports = Omit<Device, keyof typeof NO_REPORTS>;
+
+/** What checking a Guardian's signature needs (several requests a minute from every PC). */
+export const GUARDIAN_SIGNER = {
+  id: true,
+  userId: true,
+  name: true,
+  revokedAt: true,
+  guardianPublicKey: true,
+  guardianRevokedAt: true,
+  guardianRevokedKey: true,
+} as const satisfies Prisma.DeviceSelect;
+export type GuardianSigner = Pick<Device, keyof typeof GUARDIAN_SIGNER>;

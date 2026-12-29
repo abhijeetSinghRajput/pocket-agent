@@ -48,8 +48,15 @@ export const RESTART_CLASS: readonly string[] = [
 /** The app's history. */
 const HISTORY_DAYS = 30;
 const HISTORY_MAX = 50;
-/** A held poll looks at the database this often too, in case a wake-up over Redis was missed. */
+/** A held poll looks for work this often too, in case a wake-up over Redis was missed. */
 const POLL_RECHECK_MS = 5_000;
+/**
+ * It looks in Redis: a mark set before an action is stored, kept for as long as the action can be
+ * picked up. Without a mark the database is still asked this often per PC (and always when Redis
+ * can't answer).
+ */
+const WORK_MARK_MS = GUARDIAN_ACTION_TTL_MS + 30_000;
+const DATABASE_CHECK_MS = 5 * 60_000;
 const ACTIONS_PER_POLL = 10;
 
 /**
@@ -131,6 +138,18 @@ export async function guardianActionRoutes(app: FastifyInstance, ctx: NotifyServ
     closing = true;
     for (const set of waiters.values()) for (const wake of set) wake();
   });
+
+  const workKey = (deviceId: string) => redisKey(ctx, 'guardian-work', deviceId);
+  /** Whether a poll should ask the database for this PC's actions. */
+  const mayHaveWork = async (deviceId: string): Promise<boolean> => {
+    try {
+      if (await ctx.redis.exists(workKey(deviceId))) return true;
+      const key = redisKey(ctx, 'guardian-checked', deviceId);
+      return (await ctx.redis.set(key, '1', 'PX', DATABASE_CHECK_MS, 'NX')) === 'OK';
+    } catch {
+      return true;
+    }
+  };
 
   const changed = (a: ActionRow) =>
     notifyUser(
@@ -304,6 +323,8 @@ export async function guardianActionRoutes(app: FastifyInstance, ctx: NotifyServ
             message: 'One restart or stop a minute. Try again shortly.',
           });
       }
+      // Before it is stored, so no poll can miss it.
+      await ctx.redis.set(workKey(device.id), '1', 'PX', WORK_MARK_MS);
       try {
         action = await ctx.prisma.guardianAction.create({
           data: {
@@ -616,10 +637,13 @@ export async function guardianActionRoutes(app: FastifyInstance, ctx: NotifyServ
       waiters.set(deviceId, set.add(wake));
       try {
         for (;;) {
+          const told = woken;
           woken = false;
           // Nothing is claimed for a Guardian that has gone away (it would never see it).
           if (gone) return reply.send({ actions: [] });
-          const actions = await claim(deviceId, key);
+          const look = told || (await mayHaveWork(deviceId));
+          if (gone) return reply.send({ actions: [] });
+          const actions = look ? await claim(deviceId, key) : [];
           if (actions.length || closing || gone || Date.now() >= deadline) return reply.send({ actions });
           await new Promise<void>((res) => {
             const timer = setTimeout(res, Math.min(POLL_RECHECK_MS, Math.max(0, deadline - Date.now())));

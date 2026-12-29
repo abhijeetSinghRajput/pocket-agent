@@ -2,8 +2,9 @@ import { GUARDIAN_CLOCK_SKEW_MS } from '@pocket-agent/protocol';
 import { createPublicKey, verify, type KeyObject } from 'node:crypto';
 import { z } from 'zod';
 import { redisKey, type AppContext } from '../context.js';
-import { NO_REPORTS, type DeviceNoReports } from '../db/device-fields.js';
-import type { Prisma } from '../generated/prisma/client.js';
+import { rawDate } from '../db/raw.js';
+import { GUARDIAN_SIGNER, type GuardianSigner } from '../db/device-fields.js';
+import type { Device, Prisma } from '../generated/prisma/client.js';
 import { createActionSigner, type ActionSigner } from './action-key.js';
 
 /** An Ed25519 public key (DER SPKI, base64), or null when it isn't one. */
@@ -24,14 +25,24 @@ type Stamped = { deviceId: string; ts: string; nonce: string };
 export type MonotonicField = 'guardianLastTs' | 'guardianPollLastTs';
 
 export type GuardianSigned<T> =
-  | { ok: true; device: DeviceNoReports; data: T; now: Date }
+  | { ok: true; device: GuardianSigner; data: T; now: Date }
   | { ok: false; status: number; body: Record<string, unknown> };
+
+/** The device fields a signed request may set. */
+type Accepted = Partial<Pick<Device, 'guardianSeenAt' | 'guardianVersion'>> & {
+  guardianHealth?: Prisma.InputJsonObject;
+};
+
+const rawFields = (o: Record<string, unknown>) =>
+  Object.fromEntries(
+    Object.entries(o).map(([k, v]) => [k, v instanceof Date ? rawDate(v) : v]),
+  ) as Prisma.InputJsonObject;
 
 type Opts<T> = {
   maxPayload: number;
   monotonic?: MonotonicField;
   /** Written together with the monotonic time (e.g. presence). */
-  accept?: (data: T, now: Date) => Prisma.DeviceUpdateManyMutationInput;
+  accept?: (data: T, now: Date) => Accepted;
 };
 
 const fail = (status: number, body: Record<string, unknown>) => ({ ok: false as const, status, body });
@@ -107,7 +118,7 @@ export async function verifyGuardianSigned<T extends Stamped>(
   if (!parsed.success) return invalid();
   const device = await ctx.prisma.device.findUnique({
     where: { id: parsed.data.deviceId },
-    omit: NO_REPORTS,
+    select: GUARDIAN_SIGNER,
   });
   if (!device) return unauthorized();
   const who = whoSigned(device, Buffer.from(body.data.payload, 'utf8'), body.data.signature);
@@ -130,7 +141,10 @@ export async function verifyGuardianSignedRaw<T extends Stamped>(
   const signature = z.string().regex(SIGNATURE_RE).safeParse(headers.signature);
   if (!deviceId.success || !signature.success || !Buffer.isBuffer(rawBody)) return invalid();
   if (rawBody.length > opts.maxPayload) return fail(413, { error: 'too_large' });
-  const device = await ctx.prisma.device.findUnique({ where: { id: deviceId.data }, omit: NO_REPORTS });
+  const device = await ctx.prisma.device.findUnique({
+    where: { id: deviceId.data },
+    select: GUARDIAN_SIGNER,
+  });
   if (!device) return unauthorized();
   const who = whoSigned(device, rawBody, signature.data);
   if (who === 'nobody') return unauthorized();
@@ -149,7 +163,7 @@ export async function verifyGuardianSignedRaw<T extends Stamped>(
 type Signer = 'current' | 'revoked' | 'nobody';
 
 /** Which of the device's Guardian keys signed the exact bytes. */
-function whoSigned(device: DeviceNoReports, bytes: Buffer, signatureB64: string): Signer {
+function whoSigned(device: GuardianSigner, bytes: Buffer, signatureB64: string): Signer {
   const by = (b64: string | null | undefined) => {
     const key = ed25519PublicKey(b64);
     if (!key) return false;
@@ -168,7 +182,7 @@ function whoSigned(device: DeviceNoReports, bytes: Buffer, signatureB64: string)
 
 async function accepted<T extends Stamped>(
   ctx: AppContext,
-  device: DeviceNoReports,
+  device: GuardianSigner,
   who: Signer,
   data: T,
   opts: Opts<T>,
@@ -194,15 +208,23 @@ async function accepted<T extends Stamped>(
     // instance, even after the nonce store was lost (Redis restarted or flushed).
     const field = opts.monotonic;
     const ts = new Date(data.ts);
-    const won = await ctx.prisma.device.updateMany({
-      where: {
-        id: device.id,
-        guardianPublicKey: device.guardianPublicKey,
-        OR: [{ [field]: { isSet: false } }, { [field]: null }, { [field]: { lt: ts } }],
-      },
-      data: { ...opts.accept?.(data, now), [field]: ts },
-    });
-    if (won.count === 0) return fail(409, { error: 'replayed' });
+    // Raw: Prisma would read the matching ids first and then update by id, two commands for one.
+    const won = (await ctx.prisma.$runCommandRaw({
+      update: 'devices',
+      updates: [
+        {
+          q: {
+            _id: device.id,
+            guardianPublicKey: device.guardianPublicKey,
+            // (null also matches a field that isn't there.)
+            $or: [{ [field]: null }, { [field]: { $lt: rawDate(ts) } }],
+          },
+          u: { $set: rawFields({ ...opts.accept?.(data, now), [field]: ts }) },
+        },
+      ],
+    })) as { n?: number; writeErrors?: unknown[] };
+    if (won.writeErrors?.length) throw new Error('Guardian request could not be recorded');
+    if (!won.n) return fail(409, { error: 'replayed' });
   }
   return { ok: true, device, data, now };
 }

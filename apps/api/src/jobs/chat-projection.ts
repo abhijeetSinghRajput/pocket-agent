@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import type { AppContext } from '../context.js';
-import { fromRawNumber } from '../db/raw.js';
+import { fromRawNumber, rawDate, rawLong } from '../db/raw.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { projectChat } from '../sessions/chat-projection.js';
 import { projectedTails } from '../sessions/chat-projection-cache.js';
@@ -90,22 +90,35 @@ export async function replayNextChatProjection(
     const writes = await prisma.$transaction(
       async (tx) => {
         // A new event, retention run, or competing worker invalidates this snapshot. Do not publish it.
-        const claim = await tx.chatProjectionWork.updateMany({
-          where: { ...current, appliedRevision: work.appliedRevision },
-          data: {
-            pending: false,
-            failures: 0,
-            availableAt: now(),
-            appliedRevision: revision,
-            fullReplay: false,
-            timelineReady: true,
-          },
-        });
-        if (!claim.count) return null;
+        // Raw: Prisma's updateMany finds the id first, then updates by it.
+        const claim = (await tx.$runCommandRaw({
+          update: 'chat_projection_work',
+          updates: [
+            {
+              q: {
+                _id: sessionId,
+                pending: true,
+                revision: rawLong(revision),
+                appliedRevision: rawLong(work.appliedRevision),
+              },
+              u: {
+                $set: {
+                  pending: false,
+                  failures: 0,
+                  availableAt: rawDate(now()),
+                  appliedRevision: rawLong(revision),
+                  fullReplay: false,
+                  timelineReady: true,
+                },
+              },
+            },
+          ],
+        })) as { n?: number };
+        if (claim.n !== 1) return null;
         // The changes and the checkpoint commit together. If the worker dies, the previous projection
         // and the pending work both survive. Tool payloads remain in AgentEvent.
         const before = extended ? tail.rows : await readProjection(tx, sessionId, boundary);
-        return claim.count + (await writeProjection(tx, before, rows));
+        return 1 + (await writeProjection(tx, before, rows));
       },
       { timeout: 20_000 },
     );

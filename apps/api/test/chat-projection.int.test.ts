@@ -649,6 +649,20 @@ describe('events saved at the same moment', () => {
     expect(Number(work.revision)).toBe(events.length + 1);
     const saved = await t.ctx.prisma.agentSession.findUniqueOrThrow({ where: { id } });
     expect([saved.inputTokens, saved.outputTokens]).toEqual([12_000n, 120n]);
+    await replayMetrics(id);
+    const [checkpoint] = (await t.ctx.prisma.chatProjectionWork.aggregateRaw({
+      pipeline: [
+        { $match: { _id: id } },
+        {
+          $project: {
+            a: { $type: '$appliedRevision' },
+            r: { $type: '$revision' },
+            d: { $type: '$availableAt' },
+          },
+        },
+      ],
+    })) as unknown as object[];
+    expect(checkpoint).toMatchObject({ a: 'long', r: 'long', d: 'date' });
     // Stored with the same types as before (64-bit counters).
     const [raw] = (await t.ctx.prisma.agentSession.aggregateRaw({
       pipeline: [

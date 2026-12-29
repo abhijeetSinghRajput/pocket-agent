@@ -33,9 +33,20 @@ import { Prisma, type Device } from '../generated/prisma/client.js';
 import { applyDecisionAck, resendDecisions } from '../approvals/service.js';
 import { applyCommandAck, resendPending } from '../commands/service.js';
 import { pcAnswered } from '../devices/ask-pc.js';
+import {
+  beat,
+  forgetBeat,
+  known,
+  OWNER_TTL_MS,
+  ownerKey,
+  presenceKey,
+  releaseOwner,
+  takeStale,
+} from '../devices/presence.js';
 import { integrationAnswerId, storeIcon, storeSnapshot } from '../integrations/service.js';
 import type { PushSender } from '../notifications/push.js';
-import { notifyFromEvents } from '../notifications/triggers.js';
+import { dueAt } from '../jobs/due.js';
+import { notifyFromEvents, OFFLINE_NOTIFY_AFTER_MS } from '../notifications/triggers.js';
 import { CHANNELS, notifyUser, type Bus } from '../realtime/bus.js';
 import {
   ingestSessionEvent,
@@ -50,6 +61,17 @@ import { handleWorkflowEvent, onConnect as workflowsOnConnect } from '../workflo
 const MAX_INVALID_FRAMES = 10;
 const PING_INTERVAL_MS = 15_000;
 const SWEEP_INTERVAL_MS = 15_000;
+/** Every this many sweeps the database is checked too, for PCs Redis knows nothing about. */
+const DATABASE_SWEEP_EVERY = 8;
+/** A PC Redis knows nothing about is offline after this many sweeps in a row. */
+const SUSPECT_SWEEPS = 4;
+/** A connected PC's heartbeats reach the database this often (Redis has every one). */
+const BEAT_PERSIST_MS = 2 * 60_000;
+/**
+ * A new connection's heartbeats all reach the database for this long: during a deploy the instance
+ * being replaced may still be sweeping by what the database says.
+ */
+const BEAT_SETTLE_MS = 2 * 60_000;
 /** On shutdown, how long a PC gets to answer the close frame before its socket is cut. */
 const CLOSE_WAIT_MS = 2_000;
 /** Reply drafts closer together than this (per chat) are dropped; the PC sends a few a second. */
@@ -58,6 +80,8 @@ const DRAFT_MIN_GAP_MS = 100;
 /** Tells every API instance to drop the device's live connection. */
 export async function publishRevocation(ctx: AppContext, deviceId: string): Promise<void> {
   await ctx.redis.publish(redisKey(ctx, CHANNELS.deviceRevoked), deviceId);
+  // Should the message be missed, its next heartbeat asks the database and finds it revoked.
+  await forgetBeat(ctx, deviceId);
 }
 
 /** JSON with object keys sorted (Postgres stores jsonb with its own key order), to compare a value with what is stored. */
@@ -76,6 +100,7 @@ export function canonical(v: unknown): string {
 export interface GatewayOptions {
   pingIntervalMs?: number;
   sweepIntervalMs?: number;
+  beatSettleMs?: number;
 }
 
 export type GatewayServices = AppContext & GatewayOptions & { bus: Bus; push: PushSender };
@@ -84,16 +109,6 @@ export type GatewayServices = AppContext & GatewayOptions & { bus: Bus; push: Pu
  * `/ws/agent`: the only way a Local Agent talks to the backend in real time.
  * The PC always dials out; credentials are checked before the WebSocket upgrade.
  */
-/** How long the record of a device's newest connection lives without a heartbeat refreshing it. */
-const OWNER_TTL_MS = 24 * 60 * 60 * 1000;
-/** Deletes owner + presence only if this connection is still the owner (atomic). */
-const RELEASE_OWNER = `if redis.call('get', KEYS[1]) == ARGV[1] then
-  redis.call('del', KEYS[1])
-  redis.call('del', KEYS[2])
-  return 1
-end
-return 0`;
-
 /** A heartbeat frame, recognised without a full parse (it is validated in full when handled). */
 function isHeartbeat(raw: Buffer): boolean {
   if (raw.length > 2048 || !raw.includes('"device.heartbeat"')) return false;
@@ -108,9 +123,6 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
   const instanceId = randomUUID();
   const sockets = new Map<string, WebSocket>();
   const authed = new WeakMap<FastifyRequest, DeviceNoReports>();
-  const presenceKey = (deviceId: string) => redisKey(ctx, 'presence', deviceId);
-  /** The device's newest connection (any instance): only it may mark the device offline. */
-  const ownerKey = (deviceId: string) => redisKey(ctx, 'conn', deviceId);
   // Writes started by closing sockets; shutdown waits for them before the DB and Redis go away.
   const pending = new Set<Promise<void>>();
   const track = (work: Promise<unknown>) => {
@@ -160,6 +172,7 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
   };
 
   const goOffline = async (deviceId: string) => {
+    dueAt(ctx, 'offline-notice', new Date(ctx.now().getTime() + OFFLINE_NOTIFY_AFTER_MS));
     await markDeviceSessionsDisconnected(ctx, deviceId);
     await deviceChanged(deviceId);
   };
@@ -176,24 +189,53 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
     if (socket) closeRevoked(socket);
   });
 
+  /** Offline, unless it was heard from after `lastBeat`. */
+  const sweepOne = async (id: string, lastBeat: Date) => {
+    const r = await ctx.prisma.device.updateMany({
+      where: { id, status: 'Online', lastHeartbeatAt: { lte: lastBeat } },
+      data: { status: 'Offline', lastHeartbeatAt: lastBeat },
+    });
+    if (r.count) await goOffline(id);
+  };
+
   // Marks devices Offline when their heartbeats stop (covers crashed API instances too).
+  let sweeps = 0;
+  /** Stale in the database and unknown to Redis, and in how many sweeps in a row. */
+  let suspects = new Map<string, number>();
+  const sweep = async () => {
+    const cutoff = new Date(ctx.now().getTime() - OFFLINE_AFTER_MS);
+    let redisUp = true;
+    try {
+      for (const { id, lastBeat } of await takeStale(ctx, cutoff)) await sweepOne(id, lastBeat);
+    } catch (err) {
+      redisUp = false;
+      app.log.warn({ err }, 'offline sweep failed, trying by the database');
+    }
+    if (redisUp && sweeps++ % DATABASE_SWEEP_EVERY && !suspects.size) return;
+    // By the database: a PC Redis lost, or one taken out above by an instance that then died.
+    // While Redis is down every heartbeat is written, but the last write before may be this old.
+    const before = redisUp ? cutoff : new Date(cutoff.getTime() - BEAT_PERSIST_MS);
+    const stale = await ctx.prisma.device.findMany({
+      where: { status: 'Online', lastHeartbeatAt: { lt: before } },
+      select: { id: true, lastHeartbeatAt: true },
+    });
+    const beating = redisUp
+      ? await known(
+          ctx,
+          stale.map((d) => d.id),
+        )
+      : new Set<string>();
+    const missing = stale.filter((d) => !beating.has(d.id));
+    // Redis may only just have been emptied: a live PC is back in it within a heartbeat or two.
+    suspects = new Map(redisUp ? missing.map((d) => [d.id, (suspects.get(d.id) ?? 0) + 1]) : []);
+    for (const d of missing) {
+      if (redisUp && suspects.get(d.id)! < SUSPECT_SWEEPS) continue;
+      suspects.delete(d.id);
+      await sweepOne(d.id, d.lastHeartbeatAt!);
+    }
+  };
   const sweeper = setInterval(() => {
-    void (async () => {
-      const stale = await ctx.prisma.device.findMany({
-        where: {
-          status: 'Online',
-          lastHeartbeatAt: { lt: new Date(ctx.now().getTime() - OFFLINE_AFTER_MS) },
-        },
-        select: { id: true },
-      });
-      for (const { id } of stale) {
-        const r = await ctx.prisma.device.updateMany({
-          where: { id, status: 'Online' },
-          data: { status: 'Offline' },
-        });
-        if (r.count) await goOffline(id);
-      }
-    })().catch((err: unknown) => app.log.warn({ err }, 'offline sweep failed'));
+    void sweep().catch((err: unknown) => app.log.warn({ err }, 'offline sweep failed'));
   }, ctx.sweepIntervalMs ?? SWEEP_INTERVAL_MS);
 
   app.addHook('onClose', async () => {
@@ -234,7 +276,13 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
       if (previous) previous.close(WS_CLOSE.REPLACED, 'replaced by a newer connection');
       sockets.set(device.id, socket);
       // This is now the device's connection, whichever instance held the previous one.
-      const owned = ctx.redis.set(ownerKey(device.id), connId, 'PX', OWNER_TTL_MS).catch(() => undefined);
+      const owned = ctx.redis
+        .set(ownerKey(ctx, device.id), connId, 'PX', OWNER_TTL_MS)
+        .catch(() => undefined);
+      const settledAt = ctx.now().getTime() + (ctx.beatSettleMs ?? BEAT_SETTLE_MS);
+      /** When a heartbeat last reached the database (0: the next one must). */
+      let persistedAt = 0;
+      let lastBeat: Date | undefined;
 
       /**
        * Online + presence. A device found Offline (the sweeper, or a stale connection's close, got
@@ -246,6 +294,11 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
       ) => {
         await owned;
         const now = ctx.now();
+        const isNew = await beat(ctx, device.id, instanceId, now).catch(() => true); // Redis is down
+        lastBeat = now;
+        if (isNew) persistedAt = 0;
+        const t = now.getTime();
+        if (!Object.keys(data).length && t >= settledAt && t - persistedAt < BEAT_PERSIST_MS) return true;
         const revived = await ctx.prisma.device.updateMany({
           where: { id: device.id, revokedAt: null, status: 'Offline' },
           data: { ...data, status: 'Online', lastHeartbeatAt: now },
@@ -256,11 +309,13 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
               where: { id: device.id, revokedAt: null },
               data: { ...data, status: 'Online', lastHeartbeatAt: now },
             });
-        if (r.count === 0) return false; // revoked in the meantime
-        await ctx.redis
-          .set(presenceKey(device.id), instanceId, 'PX', OFFLINE_AFTER_MS)
-          .catch(() => undefined);
-        await ctx.redis.pexpire(ownerKey(device.id), OWNER_TTL_MS).catch(() => undefined);
+        if (r.count === 0) {
+          // Revoked in the meantime.
+          await ctx.redis.del(presenceKey(ctx, device.id)).catch(() => undefined);
+          await forgetBeat(ctx, device.id).catch(() => undefined);
+          return false;
+        }
+        persistedAt = t;
         if (revived.count && announce) {
           log.info('device back online');
           void deviceChanged(device.id);
@@ -575,15 +630,13 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
           (async () => {
             // Only the device's newest connection (on any instance) marks it offline: a stale one
             // closing late (a half-open socket, a deploy's old instance) must not.
-            const mine = await ctx.redis
-              .eval(RELEASE_OWNER, 2, ownerKey(device.id), presenceKey(device.id), connId)
-              .then((r) => r === 1)
-              .catch(() => true);
+            const mine = await releaseOwner(ctx, device.id, connId).catch(() => true);
             if (!mine) return log.info('a newer connection owns this device; presence kept');
             // Not if a heartbeat arrived since (the PC reconnected meanwhile).
             const r = await ctx.prisma.device.updateMany({
               where: { id: device.id, revokedAt: null, lastHeartbeatAt: { lte: closedAt } },
-              data: { status: 'Offline' },
+              // Its last heartbeat may not have reached the database.
+              data: { status: 'Offline', ...(lastBeat ? { lastHeartbeatAt: lastBeat } : {}) },
             });
             if (r.count) await goOffline(device.id);
           })(),

@@ -48,7 +48,7 @@ export interface AppDeps {
    * Database/Redis-backed features (auth, devices, agent gateway). Omitted only in unit tests that
    * exercise the HTTP shell (health, CORS, headers) without infrastructure.
    */
-  ctx?: AppContext & GatewayOptions & { offlineCheckMs?: number };
+  ctx?: AppContext & GatewayOptions;
   /** Over-the-air updates for the phone app (signed manifests published on GitHub). */
   updates?: UpdatesDeps;
   /** Web push sender (FCM). Defaults to none: notifications are recorded but not pushed. */

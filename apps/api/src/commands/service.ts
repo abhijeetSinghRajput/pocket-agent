@@ -16,6 +16,7 @@ import {
   WITHDRAWN,
 } from '@pocket-agent/protocol';
 import { redisKey, type AppContext } from '../context.js';
+import { dueAt } from '../jobs/due.js';
 import { NO_MIRROR } from '../db/device-fields.js';
 import { Prisma, type Command } from '../generated/prisma/client.js';
 import { askPc, pcOnline } from '../devices/ask-pc.js';
@@ -259,6 +260,7 @@ export async function createCommand(
     ip: input.ip ?? null,
   });
 
+  if (online) dueAt(ctx, 'command', command.expiresAt);
   if (online) await dispatch(ctx, command, input.session?.externalSessionId ?? null);
   await notifyCommand(ctx, command);
   return { command, created: true };
@@ -298,6 +300,14 @@ export async function applyCommandAck(
   await notifyCommand(ctx, await ctx.prisma.command.findUniqueOrThrow({ where: { id: c.id } }));
 }
 
+/** Commands that expire when their time is up. */
+export const UNSETTLED_COMMAND = {
+  OR: [
+    { status: 'Pending' },
+    { status: { in: ['Delivered', 'Accepted'] }, commandType: { not: 'instruction' } },
+  ],
+} satisfies Prisma.CommandWhereInput;
+
 /**
  * Commands still waiting when their time is up never run. An instruction the PC already has
  * (Delivered / Accepted: queued behind Claude's current task) is the exception: it waits for as
@@ -305,13 +315,7 @@ export async function applyCommandAck(
  */
 export async function expireCommands(ctx: Services): Promise<number> {
   const due = await ctx.prisma.command.findMany({
-    where: {
-      expiresAt: { lt: ctx.now() },
-      OR: [
-        { status: 'Pending' },
-        { status: { in: ['Delivered', 'Accepted'] }, commandType: { not: 'instruction' } },
-      ],
-    },
+    where: { ...UNSETTLED_COMMAND, expiresAt: { lt: ctx.now() } },
     take: 500,
   });
   let n = 0;

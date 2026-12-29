@@ -10,6 +10,7 @@ import {
   type WorkflowDraftView,
 } from '@pocket-agent/protocol';
 import type { AppContext } from '../context.js';
+import { dueAt } from '../jobs/due.js';
 import { NO_MIRROR } from '../db/device-fields.js';
 import { pcOnline } from '../devices/ask-pc.js';
 import type { WorkflowDraft } from '../generated/prisma/client.js';
@@ -328,6 +329,7 @@ export async function claimDraft(ctx: Services, deviceId: string, draftId: strin
     data: { status: 'claimed', claimToken, leaseUntil },
   });
   if (!r.count) return { draftId, error: 'changed' as const };
+  dueAt(ctx, 'draft-claim', leaseUntil);
   await changed(ctx, d.userId, { ...d, status: 'claimed' });
   return {
     draftId,

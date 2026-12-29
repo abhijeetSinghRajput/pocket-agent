@@ -14,6 +14,7 @@ import {
 } from '../approvals/service.js';
 import type { AppContext } from '../context.js';
 import type { AgentSession, Prisma } from '../generated/prisma/client.js';
+import { dueAt } from '../jobs/due.js';
 import { enqueueChatProjection, wakeChatProjection } from '../jobs/chat-projection.js';
 
 export class InvalidAgentEvent extends Error {}
@@ -228,6 +229,7 @@ export async function ingestSessionEvent(
           : new Date(now.getTime() + APPROVAL_WAIT_MS.observed),
       });
       if (opened) {
+        dueAt(ctx, 'approval', opened.expiresAt);
         // The PC's name for the request card (rare: only when a request opens).
         const named = await tx.device.findUnique({ where: { id: device.id }, select: { name: true } });
         out.push(

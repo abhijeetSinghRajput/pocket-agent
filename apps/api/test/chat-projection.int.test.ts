@@ -508,7 +508,7 @@ describe('shadow chat projection', () => {
     expect(warm).toMatchObject({ mode: 'incremental', rowsWritten: 4 });
     expect(warm.rowsRead).toBeLessThanOrEqual(3);
     // The same from a process that remembers nothing (it restarted).
-    await ingest(tool(ext, at++, 'completed', 'next'));
+    await ingest(tool(ext, at, 'completed', 'next'));
     const restarted = createPrisma(shadow.env.DATABASE_URL);
     let cold: ChatReplayMetrics | undefined;
     await replayNextChatProjection(

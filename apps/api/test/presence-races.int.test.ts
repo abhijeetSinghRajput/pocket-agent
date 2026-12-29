@@ -68,6 +68,7 @@ async function watchStatus(deviceId: string) {
   return { seen, stop: () => sub.quit() };
 }
 
+const redisKeyOf = (name: string) => () => redisKey(a.ctx, name);
 const hb = () => JSON.stringify(createEvent('device.heartbeat', { activeSessions: 0 }));
 
 describe('presence races', () => {
@@ -139,5 +140,94 @@ describe('presence races', () => {
     c.ws.terminate();
     await waitFor(async () => (await status(d.deviceId)) === 'Offline');
     expect(await presence(d.deviceId)).toBe(0);
+  });
+});
+
+// Heartbeats of a PC that is already known stay in Redis (the database gets one every two minutes).
+describe('heartbeats kept out of the database', () => {
+  let c: TestApp;
+  beforeAll(async () => {
+    c = await startTestApp({ sweepIntervalMs: 200, beatSettleMs: 0, env: { REDIS_KEY_PREFIX: prefix } });
+  });
+  afterAll(async () => c.close());
+  const beats = redisKeyOf('pc-beats');
+  const row = (id: string) => a.ctx.prisma.device.findUniqueOrThrow({ where: { id } });
+  async function online() {
+    const d = await paired();
+    const conn = connect(c, { authorization: deviceAuthHeader(d.deviceId, d.deviceSecret) });
+    await conn.opened;
+    await waitFor(async () => (await status(d.deviceId)) === 'Online');
+    return { ...d, conn };
+  }
+  const beatOnce = async (d: { deviceId: string; conn: { ws: WebSocket } }) => {
+    const before = await a.ctx.redis.zscore(beats(), d.deviceId);
+    await new Promise((r) => setTimeout(r, 5));
+    d.conn.ws.send(hb());
+    await waitFor(async () => (await a.ctx.redis.zscore(beats(), d.deviceId)) !== before);
+    await new Promise((r) => setTimeout(r, 100));
+  };
+
+  it('writes nothing for an ordinary heartbeat, and stores the last one on disconnect', async () => {
+    const d = await online();
+    const first = (await row(d.deviceId)).lastHeartbeatAt!;
+    await beatOnce(d);
+    await beatOnce(d);
+    expect((await row(d.deviceId)).lastHeartbeatAt).toEqual(first);
+    expect(await presence(d.deviceId)).toBe(1);
+    const last = Number(await a.ctx.redis.zscore(beats(), d.deviceId));
+    d.conn.ws.close();
+    await waitFor(async () => (await status(d.deviceId)) === 'Offline');
+    expect((await row(d.deviceId)).lastHeartbeatAt!.getTime()).toBe(last);
+    expect(await a.ctx.redis.zscore(beats(), d.deviceId)).toBeNull();
+  });
+
+  it('goes offline when beats stop without a close (its API instance died), and comes back', async () => {
+    const d = await online();
+    const last = Date.now() - 50_000;
+    await a.ctx.prisma.device.update({
+      where: { id: d.deviceId },
+      data: { lastHeartbeatAt: new Date(last - 60_000) },
+    });
+    await a.ctx.redis.zadd(beats(), last, d.deviceId);
+    await waitFor(async () => (await status(d.deviceId)) === 'Offline');
+    expect((await row(d.deviceId)).lastHeartbeatAt!.getTime()).toBe(last);
+    d.conn.ws.send(hb());
+    await waitFor(async () => (await status(d.deviceId)) === 'Online');
+    d.conn.ws.close();
+  });
+
+  it('stays online when Redis is emptied, and keeps working after', async () => {
+    const d = await online();
+    const w = await watchStatus(d.deviceId);
+    // Long since a database write, as in a connection that has been quiet for a while.
+    await a.ctx.prisma.device.update({
+      where: { id: d.deviceId },
+      data: { lastHeartbeatAt: new Date(Date.now() - 100_000) },
+    });
+    await beatOnce(d);
+    // Heartbeats come as often as sweeps, as in production; the first after the loss is a bit late.
+    await a.ctx.redis.del(beats());
+    await new Promise((r) => setTimeout(r, 400));
+    const beating = setInterval(() => d.conn.ws.send(hb()), 200);
+    await new Promise((r) => setTimeout(r, 1800)); // at least one sweep by the database
+    clearInterval(beating);
+    expect(await status(d.deviceId)).toBe('Online');
+    await waitFor(async () => Date.now() - (await row(d.deviceId)).lastHeartbeatAt!.getTime() < 10_000);
+    expect(w.seen).not.toContain('Offline');
+    await w.stop();
+    d.conn.ws.close();
+  });
+
+  it('a PC removed while the message was missed is closed on its next heartbeat', async () => {
+    const d = await online();
+    await a.ctx.prisma.device.update({
+      where: { id: d.deviceId },
+      data: { revokedAt: new Date(), status: 'Revoked' },
+    });
+    await a.ctx.redis.zrem(beats(), d.deviceId); // what publishRevocation does besides the message
+    d.conn.ws.send(hb());
+    expect(await d.conn.closed).toBe(WS_CLOSE.REVOKED);
+    expect(await presence(d.deviceId)).toBe(0);
+    expect(await status(d.deviceId)).toBe('Revoked');
   });
 });

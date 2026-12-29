@@ -359,7 +359,9 @@ describe('shadow chat projection', () => {
     const full = await compareWithFull(id);
     expect(delta.mode).toBe('incremental');
     expect(delta.rowsRead).toBeLessThan(full.rowsRead / 10);
-    expect(delta.rowsWritten).toBeLessThan(full.rowsWritten / 10);
+    // The new turn's rows only; the full replay then finds nothing to change (its checkpoint alone).
+    expect(delta.rowsWritten).toBeLessThan(15);
+    expect(full.rowsWritten).toBe(1);
     await ingest(tool(ext, data.length - 3, 'failed', '399-23'));
     const lateDelta = await replayMetrics(id);
     const lateFull = await compareWithFull(id);
@@ -403,6 +405,166 @@ describe('shadow chat projection', () => {
     } finally {
       await prisma.$disconnect();
     }
+  });
+
+  /** The stored documents as they are (types included), without Prisma's defaults filled in. */
+  const stored = async (sessionId: string) => {
+    const prisma = t.ctx.prisma;
+    const options = { sort: { _id: 1 } };
+    const turns = (await prisma.chatTurn.findRaw({ filter: { sessionId }, options })) as unknown as Array<{
+      _id: string;
+    }>;
+    return {
+      turns,
+      messages: await prisma.chatMessage.findRaw({ filter: { sessionId }, options }),
+      timeline: await prisma.chatTimelineEntry.findRaw({ filter: { sessionId }, options }),
+      links: await prisma.chatTurnEvent.findRaw({
+        filter: { turnId: { $in: turns.map((turn) => turn._id) } },
+        options,
+      }),
+    };
+  };
+  const rebuilt = async (sessionId: string) => {
+    const prisma = t.ctx.prisma;
+    await prisma.chatTurn.deleteMany({ where: { sessionId } });
+    await prisma.chatMessage.deleteMany({ where: { sessionId } });
+    await prisma.chatTimelineEntry.deleteMany({ where: { sessionId } });
+    await prisma.$transaction((tx) => enqueueChatProjection(tx, sessionId));
+    await prisma.chatProjectionWork.update({ where: { sessionId }, data: { availableAt: new Date(0) } });
+    expect((await replayMetrics(sessionId)).mode).toBe('full');
+    return stored(sessionId);
+  };
+
+  it.each([1, 2, 3, 4, 5, 6])(
+    'stores exactly what a clean rebuild gives, whatever order events come in (random chat %i)',
+    async (seed) => {
+      let state = seed * 7919;
+      const random = (n: number) => (state = (state * 48271) % 2147483647) % n;
+      const { id, ext } = await session();
+      // A second connection stands for another API instance (it has its own memory of the chat).
+      const second = createPrisma(shadow.env.DATABASE_URL);
+      const instances = [shadow, { ...shadow, prisma: second }];
+      const open: string[] = [];
+      let at = 10;
+      let calls = 0;
+      try {
+        for (let step = 0; step < 90; step++) {
+          // Mostly in order; sometimes an event that happened earlier arrives late.
+          const when = random(10) ? (at += 1 + random(3)) : Math.max(5, at - random(60));
+          const kind = random(20);
+          if (kind < 2) await ingest(output(ext, when, 'user', `Prompt ${step}`));
+          else if (kind < 4) await ingest(output(ext, when, 'assistant', `Reply ${step} $set {"a.b": 1}`));
+          else if (kind < 5) await ingest(idle(ext, when));
+          else if (kind < 6)
+            await ingest(
+              eventAt(ext, when, 'agent.permission.requested', {
+                requestId: `r${random(4)}`,
+                toolUseId: `p${step}`,
+                toolName: 'x',
+                input: '{}',
+              }),
+            );
+          else if (kind < 7)
+            await ingest(
+              eventAt(ext, when, 'agent.permission.resolved', {
+                requestId: `r${random(4)}`,
+                toolUseId: `p${step}`,
+                outcome: 'local',
+              }),
+            );
+          else if (kind < 13) {
+            const call = random(12) ? `call-${calls++}` : `call-${random(calls + 1)}`; // sometimes reused
+            open.push(call);
+            await ingest(tool(ext, when, 'started', call, ['Bash', 'Read', 'Edit'][random(3)]));
+          } else if (open.length)
+            await ingest(
+              tool(ext, when, random(5) ? 'completed' : 'failed', open.splice(random(open.length), 1)[0]!),
+            );
+          if (random(3)) continue;
+          const instance = instances[random(4) ? 0 : 1]!;
+          await replayNextChatProjection(instance, { ...incremental, sessionId: id });
+        }
+        await replayNextChatProjection(shadow, { ...incremental, sessionId: id });
+        const incrementally = await stored(id);
+        expect(incrementally).toEqual(await rebuilt(id));
+      } finally {
+        await second.$disconnect();
+      }
+    },
+  );
+
+  it('writes only what an event changed, however long the turn is', async () => {
+    const { id, ext } = await session();
+    await ingest(output(ext, 1, 'user', 'A long task'));
+    let at = 2;
+    for (let i = 0; i < 40; i++) {
+      await ingest(tool(ext, at++, 'started', `t${i}`));
+      await ingest(tool(ext, at++, 'completed', `t${i}`));
+    }
+    await replayMetrics(id);
+    await ingest(tool(ext, at++, 'started', 'next'));
+    const warm = await replayMetrics(id);
+    // The checkpoint, the event's link, the turn's counts and the activity row.
+    expect(warm).toMatchObject({ mode: 'incremental', rowsWritten: 4 });
+    expect(warm.rowsRead).toBeLessThanOrEqual(3);
+    // The same from a process that remembers nothing (it restarted).
+    await ingest(tool(ext, at++, 'completed', 'next'));
+    const restarted = createPrisma(shadow.env.DATABASE_URL);
+    let cold: ChatReplayMetrics | undefined;
+    await replayNextChatProjection(
+      { ...shadow, prisma: restarted },
+      { ...incremental, sessionId: id, onMetrics: (m) => (cold = m) },
+    );
+    await restarted.$disconnect();
+    expect(cold!.rowsWritten).toBeLessThanOrEqual(4);
+    expect(await stored(id)).toEqual(await rebuilt(id));
+  });
+
+  it('does not build on rows another instance has changed since', async () => {
+    const { id, ext } = await session();
+    const other = createPrisma(shadow.env.DATABASE_URL);
+    try {
+      await ingest(output(ext, 1, 'user', 'Hello'));
+      await ingest(tool(ext, 2, 'started', 'a'));
+      await replayMetrics(id); // remembered here
+      await ingest(tool(ext, 3, 'completed', 'a'));
+      await ingest(output(ext, 4, 'user', 'Second'));
+      await replayNextChatProjection({ ...shadow, prisma: other }, { ...incremental, sessionId: id });
+      await ingest(tool(ext, 5, 'started', 'b'));
+      // Both try the same work at once: one applies it, the other finds it superseded or gone.
+      const runs = await Promise.all([
+        replayNextChatProjection(shadow, { ...incremental, sessionId: id }),
+        replayNextChatProjection({ ...shadow, prisma: other }, { ...incremental, sessionId: id }),
+      ]);
+      expect(runs.filter((r) => r === 'replayed')).toHaveLength(1);
+      expect(await stored(id)).toEqual(await rebuilt(id));
+    } finally {
+      await other.$disconnect();
+    }
+  });
+
+  it('keeps nothing of a write that failed half-way, and recovers from the database', async () => {
+    const { id, ext } = await session();
+    await ingest(output(ext, 1, 'user', 'Go'));
+    await ingest(tool(ext, 2, 'started', 'a'));
+    await replayMetrics(id);
+    const prior = await stored(id);
+    await ingest(tool(ext, 3, 'completed', 'a'));
+    await ingest(output(ext, 4, 'assistant', 'refused text'));
+    // Turn updates go first, then messages: this fails after the turn was already updated.
+    await t.ctx.prisma.$runCommandRaw({
+      collMod: 'chat_messages',
+      validator: { text: { $ne: 'refused text' } },
+    });
+    try {
+      await expect(replayNextChatProjection(shadow, { ...incremental, sessionId: id })).rejects.toThrow();
+      expect(await stored(id)).toEqual(prior);
+    } finally {
+      await t.ctx.prisma.$runCommandRaw({ collMod: 'chat_messages', validator: {} });
+    }
+    const later = { ...shadow, now: () => new Date(Date.now() + 60_000) };
+    expect(await replayNextChatProjection(later, { ...incremental, sessionId: id })).toBe('replayed');
+    expect(await stored(id)).toEqual(await rebuilt(id));
   });
 
   it('removes pruned messages and rebuilds affected turn counts from retained events', async () => {

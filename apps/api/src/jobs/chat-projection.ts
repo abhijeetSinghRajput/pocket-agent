@@ -1,9 +1,10 @@
 import type { FastifyInstance } from 'fastify';
 import type { AppContext } from '../context.js';
-import { deleteChatTurns } from '../db/cascade.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { projectChat } from '../sessions/chat-projection.js';
-import { atOrAfter, readChatReplayWindow } from '../sessions/chat-replay-window.js';
+import { projectedTails } from '../sessions/chat-projection-cache.js';
+import { readProjection, writeProjection } from '../sessions/chat-projection-store.js';
+import { extendReplayWindow, readChatReplayWindow } from '../sessions/chat-replay-window.js';
 
 /** Replays start at least this far apart, so a burst of events shares one. */
 const INTERVAL_MS = 2_000;
@@ -15,7 +16,6 @@ const SETTLE_MS = 1_000;
  */
 const SAFETY_POLL_MS = 60_000;
 const JOBS_PER_TICK = 4;
-const WRITE_BATCH = 1_000;
 
 const wakers = new WeakMap<object, Set<() => void>>();
 
@@ -37,14 +37,6 @@ export async function enqueueChatProjection(
     select: { revision: true },
   });
   return revision;
-}
-
-async function writeBatches<T>(rows: readonly T[], write: (batch: T[]) => Promise<{ count: number }>) {
-  let count = 0;
-  for (let offset = 0; offset < rows.length; offset += WRITE_BATCH) {
-    count += (await write(rows.slice(offset, offset + WRITE_BATCH))).count;
-  }
-  return count;
 }
 
 export type ChatReplayMetrics = {
@@ -79,17 +71,17 @@ export async function replayNextChatProjection(
   const { sessionId, revision } = work;
   const current = { sessionId, revision, pending: true };
   try {
-    const { boundary, events, rowsRead, queuedAt } = await readChatReplayWindow(
-      prisma,
-      work,
-      !!options.incremental,
-    );
-    const { messages, turns, links, timeline } = projectChat(sessionId, events);
+    const tails = projectedTails(prisma);
+    const tail = options.incremental ? tails.get(work) : undefined;
+    const extended = tail && (await extendReplayWindow(prisma, work, tail));
+    const { boundary, events, rowsRead, queuedAt } =
+      extended ?? (await readChatReplayWindow(prisma, work, !!options.incremental));
+    const rows = projectChat(sessionId, events);
     const writes = await prisma.$transaction(
       async (tx) => {
         // A new event, retention run, or competing worker invalidates this snapshot. Do not publish it.
         const claim = await tx.chatProjectionWork.updateMany({
-          where: current,
+          where: { ...current, appliedRevision: work.appliedRevision },
           data: {
             pending: false,
             failures: 0,
@@ -100,48 +92,15 @@ export async function replayNextChatProjection(
           },
         });
         if (!claim.count) return null;
-
-        // Replacement and checkpoint commit together. If the worker dies, the previous projection and
-        // the pending work both survive. Tool payloads remain in AgentEvent.
-        const turnScope: Prisma.ChatTurnWhereInput = {
-          sessionId,
-          ...(boundary
-            ? {
-                OR: [
-                  { startedAt: { gt: boundary.createdAt } },
-                  {
-                    startedAt: boundary.createdAt,
-                    id: { gte: boundary.id },
-                  },
-                ],
-              }
-            : {}),
-        };
-        const removedMessages = await tx.chatMessage.deleteMany({
-          where: { sessionId, ...(boundary ? { OR: atOrAfter(boundary) } : {}) },
-        });
-        const removedTimeline = await tx.chatTimelineEntry.deleteMany({
-          where: { sessionId, ...(boundary ? { OR: atOrAfter(boundary) } : {}) },
-        });
-        // Their links go with them.
-        const removedTurns = await deleteChatTurns(
-          tx,
-          (await tx.chatTurn.findMany({ where: turnScope, select: { id: true } })).map(({ id }) => id),
-        );
-        return (
-          claim.count +
-          removedMessages.count +
-          removedTurns +
-          removedTimeline.count +
-          (await writeBatches(turns, (data) => tx.chatTurn.createMany({ data }))) +
-          (await writeBatches(messages, (data) => tx.chatMessage.createMany({ data }))) +
-          (await writeBatches(links, (data) => tx.chatTurnEvent.createMany({ data }))) +
-          (await writeBatches(timeline, (data) => tx.chatTimelineEntry.createMany({ data })))
-        );
+        // The changes and the checkpoint commit together. If the worker dies, the previous projection
+        // and the pending work both survive. Tool payloads remain in AgentEvent.
+        const before = extended ? tail.rows : await readProjection(tx, sessionId, boundary);
+        return claim.count + (await writeProjection(tx, before, rows));
       },
       { timeout: 20_000 },
     );
     if (writes === null) return 'superseded';
+    if (options.incremental) tails.set(sessionId, { appliedRevision: revision, boundary, events, rows });
     options.onMetrics?.({
       mode: boundary ? 'incremental' : 'full',
       rowsRead: rowsRead + 1,
@@ -151,6 +110,8 @@ export async function replayNextChatProjection(
     });
     return 'replayed';
   } catch (error) {
+    // The next try reads everything from the database.
+    projectedTails(prisma).drop(sessionId);
     const delay = Math.min(60_000, INTERVAL_MS * 2 ** Math.min(work.failures, 6));
     await prisma.chatProjectionWork.updateMany({
       where: { ...current, failures: work.failures },

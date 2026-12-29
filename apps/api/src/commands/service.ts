@@ -42,6 +42,8 @@ interface CommandPayload {
 
 export function toCommandDto(c: Command): CommandDto {
   const p = (c.payload ?? {}) as CommandPayload;
+  // One that never reached the PC is over at its time, even when the clean-up that records it is late.
+  const expired = c.status === 'Pending' && c.expiresAt <= new Date();
   return {
     id: c.id,
     deviceId: c.deviceId,
@@ -54,8 +56,8 @@ export function toCommandDto(c: Command): CommandDto {
     effort: p.effort ?? null,
     attachments: AttachmentRefs.catch([]).parse(p.attachments ?? []),
     provider: p.provider ?? null,
-    status: c.status,
-    error: c.error,
+    status: expired ? 'Expired' : c.status,
+    error: c.error ?? (expired ? 'expired' : null),
     createdAt: c.createdAt.toISOString(),
     deliveredAt: c.deliveredAt?.toISOString() ?? null,
     completedAt: c.completedAt?.toISOString() ?? null,

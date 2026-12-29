@@ -65,8 +65,10 @@ export const approvalInclude = {
 
 export function toApprovalDto(a: ApprovalRow): ApprovalDto {
   const payload = (a.requestPayload ?? {}) as { input?: unknown; remember?: unknown; preview?: unknown };
+  // Over at its time, even when the clean-up that records it is late.
+  const status = a.status === 'Pending' && !a.decision && a.expiresAt <= new Date() ? 'Expired' : a.status;
   // Shown only while it can still be decided (it is also deleted when the approval closes).
-  const preview = a.status === 'Pending' ? IntegrationPreview.safeParse(payload.preview) : null;
+  const preview = status === 'Pending' ? IntegrationPreview.safeParse(payload.preview) : null;
   return {
     id: a.id,
     sessionId: a.sessionId,
@@ -80,7 +82,7 @@ export function toApprovalDto(a: ApprovalRow): ApprovalDto {
     input: typeof payload.input === 'string' ? payload.input : '{}',
     remember: typeof payload.remember === 'string' ? payload.remember : null,
     preview: preview?.success ? preview.data : null,
-    status: a.status,
+    status,
     decision: a.decision === 'allow' || a.decision === 'deny' ? a.decision : null,
     decisionMessage: a.decisionMessage,
     createdAt: a.createdAt.toISOString(),

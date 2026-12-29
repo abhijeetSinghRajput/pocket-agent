@@ -287,6 +287,25 @@ describe('command state machine on the server', () => {
     s.agent.ws.close();
   });
 
+  it('past its time is never sent, even if nothing has cleaned it up, and is shown expired', async () => {
+    const s = await setup();
+    const { command } = (await instruct(s, 'too late')).json() as { command: { id: string } };
+    await s.agent.next((m) => m['eventType'] === 'command.execute');
+    s.agent.ws.close();
+    await t.ctx.prisma.command.update({
+      where: { id: command.id },
+      data: { expiresAt: new Date(Date.now() - 1000) },
+    });
+    const again = await connectAgent(t, s);
+    await again.next((m) => m['eventType'] === 'config.update');
+    await new Promise((r) => setTimeout(r, 500));
+    expect(again.inbox.filter((m) => m['eventType'] === 'command.execute')).toEqual([]);
+    expect((await dbCommand(command.id)).status).toBe('Pending');
+    const res = await t.app.inject({ url: `/commands/${command.id}`, headers: { cookie: s.cookie } });
+    expect(CommandResponse.parse(res.json()).command.status).toBe('Expired');
+    again.ws.close();
+  });
+
   it('never expires an instruction the PC has queued behind a long task', async () => {
     const s = await setup();
     const { command } = (await instruct(s, 'after the current task')).json() as { command: { id: string } };

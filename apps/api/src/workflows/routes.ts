@@ -519,7 +519,7 @@ export async function workflowRoutes(app: FastifyInstance, ctx: NotifyServices):
       if (!(await pcOnline(ctx, ask.device)))
         return reply.code(409).send({ error: 'device_offline', message: 'Your PC is offline.' });
       const r = await ctx.prisma.workflowAsk.updateMany({
-        where: { id: ask.id, status: 'Pending', decision: null },
+        where: { id: ask.id, status: 'Pending', decision: null, expiresAt: { gt: new Date() } },
         // The preview goes with the decision (it's only for deciding).
         data: { decision: b.data.decision, decidedBy: userId, decidedAt: new Date(), preview: null },
       });

@@ -261,6 +261,35 @@ describe('remote approvals', () => {
     s.agent.ws.close();
   });
 
+  it('is over at its time even if nothing has cleaned it up: shown expired, no decision, nothing re-sent', async () => {
+    const s = await setup();
+    const { approval: open } = await request(s);
+    const { approval: decided } = await request(s);
+    expect((await decide(s.cookie, decided!.id, 'allow')).statusCode).toBe(200);
+    await s.agent.next((m) => m['eventType'] === 'approval.decision');
+    s.agent.ws.close();
+    // Their time passes while the clean-up is late (its server died): both are still Pending inside.
+    const past = { expiresAt: new Date(Date.now() - 1000) };
+    for (const a of [open, decided]) await t.ctx.prisma.approval.update({ where: { id: a!.id }, data: past });
+    const list = async (q: string) =>
+      ApprovalListResponse.parse(
+        (await t.app.inject({ method: 'GET', url: `/approvals${q}`, headers: { cookie: s.cookie } })).json(),
+      ).approvals;
+    expect(await list('')).toEqual([]);
+    expect((await list('?status=all')).find((a) => a.id === open!.id)?.status).toBe('Expired');
+    const again = await connectAgent(t, s);
+    await again.next((m) => m['eventType'] === 'config.update');
+    await new Promise((r) => setTimeout(r, 500));
+    expect(again.inbox.filter((m) => m['eventType'] === 'approval.decision')).toEqual([]);
+    const [a, b] = await Promise.all([
+      decide(s.cookie, open!.id, 'allow'),
+      decide(s.cookie, open!.id, 'deny'),
+    ]);
+    expect([a.statusCode, b.statusCode]).toEqual([409, 409]);
+    expect(await dbApproval(open!.id)).toMatchObject({ status: 'Expired', decision: null });
+    again.ws.close();
+  });
+
   it('a decision that reaches the PC too late is recorded as Cancelled, never Approved', async () => {
     const s = await setup();
     const { approval } = await request(s);

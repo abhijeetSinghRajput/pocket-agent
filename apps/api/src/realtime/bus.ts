@@ -33,6 +33,8 @@ export function createBus(ctx: AppContext, log: FastifyBaseLogger): Bus {
   // Named, so it can be found in CLIENT LIST (and a test can drop just this instance's subscriber).
   const sub = ctx.redis.duplicate({
     enableOfflineQueue: true,
+    // Subscribing waits for Redis however long it is away.
+    commandTimeout: undefined,
     lazyConnect: false,
     connectionName: redisKey(ctx, 'bus').replace(/[^\w:.-]/g, '_'),
   });

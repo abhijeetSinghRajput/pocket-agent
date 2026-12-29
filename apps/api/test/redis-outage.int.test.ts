@@ -129,6 +129,8 @@ describe('while Redis is away', () => {
 
     line.restore();
     await tab.next((m) => m['resync'] === true, 15_000);
+    // That was the subscriber's connection; the one for commands comes back by itself, too.
+    await waitFor(async () => (await t.ctx.redis.ping().catch(() => '')) === 'PONG', 10_000);
     await agent.send(createEvent('device.heartbeat', { activeSessions: 1 }));
     expect(await t.ctx.redis.exists(redisKey(t.ctx, 'presence', d.deviceId))).toBe(1);
     expect((await decide()).statusCode).toBe(200);

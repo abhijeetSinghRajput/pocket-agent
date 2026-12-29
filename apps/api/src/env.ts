@@ -44,6 +44,11 @@ export const EnvSchema = z.object({
     .enum(['true', 'false'])
     .default('false')
     .transform((v) => v === 'true'),
+  /** Compress WebSocket frames for PCs and apps that offer it (permessage-deflate). */
+  WS_COMPRESSION_ENABLED: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
   CHAT_PROJECTION_INCREMENTAL_ENABLED: z
     .enum(['true', 'false'])
     .default('false')

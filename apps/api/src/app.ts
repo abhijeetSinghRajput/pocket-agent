@@ -123,7 +123,15 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
           : null;
     const services = { ...ctx, bus: createBus(ctx, app.log), push: deps.push ?? NO_PUSH, google };
     app.addHook('onClose', async () => services.bus.close());
-    await app.register(websocket, { options: { maxPayload: MAX_FRAME_BYTES } });
+    await app.register(websocket, {
+      options: {
+        maxPayload: MAX_FRAME_BYTES,
+        // Frames repeat each other's names and ids: about a third of the size with a shared context.
+        ...(ctx.env.WS_COMPRESSION_ENABLED
+          ? { perMessageDeflate: { threshold: 100, zlibDeflateOptions: { level: 5 } } }
+          : {}),
+      },
+    });
     await app.register(authRoutes, services);
     await app.register(adminRoutes, services);
     await app.register(deviceRoutes, services);

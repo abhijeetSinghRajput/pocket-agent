@@ -34,6 +34,8 @@ type RawWorkerEvent = {
 };
 const PageQuery = z.object({
   before: z.uuid().optional(),
+  /** Only what was saved after this event, oldest first: for a client that has everything up to it. */
+  after: z.uuid().optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
 });
 const ListQuery = z.object({ scope: z.enum(['active', 'all']).default('active') });
@@ -175,6 +177,27 @@ async function eventPage(
   };
 }
 
+/**
+ * What a chat gained since an event the client has, oldest first; `nextCursor` is set when there is
+ * more. By the order in which events were saved, not their time: a PC that was offline sends events
+ * older than ones already here. Null when the event is gone (retention): the client starts afresh.
+ */
+async function eventsAfter(ctx: AppContext, sessionId: string, after: string, limit: number) {
+  const from = await ctx.prisma.agentEvent.findFirst({
+    where: { id: after, sessionId },
+    select: { chatSequence: true },
+  });
+  if (!from?.chatSequence) return null;
+  const rows = await ctx.prisma.agentEvent.findMany({
+    where: { sessionId, chatSequence: { gt: from.chatSequence } },
+    orderBy: { chatSequence: 'asc' },
+    take: limit,
+  });
+  const events = rows.map((r) => toEventDto(r as EventRow));
+  await addChatPermissionDecisions(ctx.prisma, sessionId, events);
+  return { events, nextCursor: rows.length === limit ? rows[rows.length - 1]!.id : null };
+}
+
 export async function sessionRoutes(app: FastifyInstance, ctx: AppContext): Promise<void> {
   const user = requireUser(ctx);
   const owned = (userId: string) => onDevicesOf(ctx.prisma, userId);
@@ -262,6 +285,14 @@ export async function sessionRoutes(app: FastifyInstance, ctx: AppContext): Prom
     const q = PageQuery.safeParse(req.query ?? {});
     if (!q.success) {
       return reply.code(400).send({ error: 'invalid_request', message: q.error.issues[0]?.message });
+    }
+    const { after, before, limit: max } = q.data;
+    if (after && before) {
+      return reply.code(400).send({ error: 'invalid_request', message: 'before or after, not both' });
+    }
+    if (after) {
+      const page = await eventsAfter(ctx, s.id, after, max);
+      return page ?? reply.code(410).send({ error: 'cursor_gone' });
     }
     return eventPage(ctx, { sessionId: s.id }, req.query, false);
   });

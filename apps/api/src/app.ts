@@ -13,6 +13,7 @@ import { commandExpiryJob } from './jobs/command-expiry.js';
 import { retentionJob } from './jobs/retention.js';
 import { NO_PUSH, type PushSender } from './notifications/push.js';
 import { offlineNotifierJob } from './notifications/triggers.js';
+import { jsonResponses } from './lib/json-responses.js';
 import { trafficReport } from './lib/traffic.js';
 import { createBus } from './realtime/bus.js';
 import { clientGateway } from './realtime/client-gateway.js';
@@ -41,7 +42,7 @@ import { workflowRoutes } from './workflows/routes.js';
 import { workflowJobs } from './workflows/jobs.js';
 
 export interface AppDeps {
-  env: Pick<Env, 'WEB_ORIGINS' | 'NODE_ENV'>;
+  env: Pick<Env, 'WEB_ORIGINS' | 'NODE_ENV'> & Partial<Pick<Env, 'HTTP_COMPRESSION_ENABLED'>>;
   health: HealthDeps;
   logger?: FastifyServerOptions['logger'];
   /**
@@ -79,6 +80,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
   });
   await app.register(cookie);
+  jsonResponses(app, { compress: deps.env.HTTP_COMPRESSION_ENABLED ?? false });
   app.decorateRequest('user', null);
 
   if (deps.ctx?.traffic) trafficReport(app, deps.ctx.traffic);

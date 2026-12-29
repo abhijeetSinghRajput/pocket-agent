@@ -36,6 +36,14 @@ export const EnvSchema = z.object({
     .enum(['true', 'false'])
     .default('true')
     .transform((v) => v === 'true'),
+  /**
+   * Gzip JSON answers in this process. Off: Render's edge compresses them already (see
+   * lib/json-responses.ts), and doing it here costs CPU.
+   */
+  HTTP_COMPRESSION_ENABLED: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
   CHAT_PROJECTION_INCREMENTAL_ENABLED: z
     .enum(['true', 'false'])
     .default('false')

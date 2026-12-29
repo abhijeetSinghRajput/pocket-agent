@@ -13,6 +13,8 @@ import {
   openApproval,
 } from '../approvals/service.js';
 import type { AppContext } from '../context.js';
+import { rawDate } from '../db/raw.js';
+import { uuid7 } from '../db/uuid7.js';
 import type { AgentSession, Prisma } from '../generated/prisma/client.js';
 import { dueAt } from '../jobs/due.js';
 import { enqueueChatProjection, wakeChatProjection } from '../jobs/chat-projection.js';
@@ -77,7 +79,7 @@ function impliedStatus(msg: SessionEvent, current: AgentStatus): AgentStatus | n
 }
 
 const statusChanged = (
-  session: AgentSession,
+  session: Pick<AgentSession, 'id' | 'deviceId'>,
   status: AgentStatus,
   previous: AgentStatus | null,
 ): BackendToWeb =>
@@ -86,6 +88,17 @@ const statusChanged = (
     { status, previous },
     { sessionId: session.id, deviceId: session.deviceId },
   );
+
+/** What saving an event needs of its chat. */
+const INGEST_SESSION = {
+  id: true,
+  deviceId: true,
+  status: true,
+  projectName: true,
+  mode: true,
+  provider: true,
+} as const satisfies Prisma.AgentSessionSelect;
+type IngestSession = Pick<AgentSession, keyof typeof INGEST_SESSION>;
 
 /** A shared Atlas cluster slows down under load (a backlog after an outage): wait, don't give up at 5 s. */
 const TX_OPTIONS = { maxWait: 10_000, timeout: 30_000 };
@@ -114,7 +127,7 @@ export async function ingestSessionEvent(
     const now = ctx.now();
     const key = { deviceId_externalSessionId: { deviceId: device.id, externalSessionId } };
 
-    let session: AgentSession | null;
+    let session: IngestSession | null;
     let before: AgentStatus | null;
     if (msg.eventType === 'agent.session.started') {
       const p = msg.payload;
@@ -149,25 +162,32 @@ export async function ingestSessionEvent(
         create: { deviceId: device.id, externalSessionId, ...fields },
         // A resumed session (same id) is live again.
         update: { ...fields, endedAt: null },
+        select: INGEST_SESSION,
       });
     } else {
-      session = await tx.agentSession.findUnique({ where: key });
+      session = await tx.agentSession.findUnique({ where: key, select: INGEST_SESSION });
       if (!session) return []; // unknown session: the agent always announces sessions first; drop
       before = session.status;
       const next = impliedStatus(msg, session.status);
       // An ended session stays ended until it is announced again (resume).
       const status = session.status === 'Stopped' ? session.status : (next ?? session.status);
-      const data: Prisma.AgentSessionUpdateInput = { lastActivityAt: now, status };
+      const set: Record<string, Prisma.InputJsonValue | null> = { lastActivityAt: rawDate(now), status };
       if (msg.eventType === 'agent.session.updated' && msg.payload.currentTask !== undefined) {
-        data.currentTask = msg.payload.currentTask;
+        set['currentTask'] = msg.payload.currentTask;
       }
-      if (msg.eventType === 'agent.session.ended') data.endedAt = now;
+      if (msg.eventType === 'agent.session.ended') set['endedAt'] = rawDate(now);
       // The chat's running total of tokens (the turn's own count stays in its event).
-      if (msg.eventType === 'agent.turn.usage') {
-        data.inputTokens = { increment: msg.payload.inputTokens };
-        data.outputTokens = { increment: msg.payload.outputTokens };
-      }
-      session = await tx.agentSession.update({ where: { id: session.id }, data });
+      const inc =
+        msg.eventType === 'agent.turn.usage'
+          ? { $inc: { inputTokens: msg.payload.inputTokens, outputTokens: msg.payload.outputTokens } }
+          : {};
+      // Raw: Prisma's update takes three commands (find, update, read back), and this runs per event.
+      const r = (await tx.$runCommandRaw({
+        update: 'agent_sessions',
+        updates: [{ q: { _id: session.id }, u: { $set: set, ...inc } }],
+      })) as { n?: number };
+      if (r.n !== 1) throw new Error('the session was deleted meanwhile');
+      session = { ...session, status };
     }
 
     // A message from the PC may only reference files this user uploaded and that are fully stored.
@@ -190,8 +210,11 @@ export async function ingestSessionEvent(
     const chatSequence = ctx.env.CHAT_PROJECTION_SHADOW_ENABLED
       ? await enqueueChatProjection(tx, session.id, false)
       : undefined;
-    const row = await tx.agentEvent.create({
+    const eventId = uuid7();
+    // createMany: create would read the whole row back.
+    await tx.agentEvent.createMany({
       data: {
+        id: eventId,
         eventId: msg.eventId,
         deviceId: device.id,
         sessionId: session.id,
@@ -207,7 +230,7 @@ export async function ingestSessionEvent(
     const out: BackendToWeb[] = [
       createEvent(
         'agent.event.created',
-        { agentEventId: row.id, eventType: msg.eventType },
+        { agentEventId: eventId, eventType: msg.eventType },
         { sessionId: session.id, deviceId: device.id },
       ),
     ];

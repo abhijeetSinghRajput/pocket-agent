@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import type { AppContext } from '../context.js';
+import { fromRawNumber } from '../db/raw.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { projectChat } from '../sessions/chat-projection.js';
 import { projectedTails } from '../sessions/chat-projection-cache.js';
@@ -30,6 +31,15 @@ export async function enqueueChatProjection(
   sessionId: string,
   fullReplay = true,
 ) {
+  // One command; Prisma's upsert takes three (find, update, read back), on every event of a chat.
+  const found = (await tx.$runCommandRaw({
+    findAndModify: 'chat_projection_work',
+    query: { _id: sessionId },
+    update: { $inc: { revision: 1 }, $set: { pending: true, ...(fullReplay ? { fullReplay } : {}) } },
+    fields: { revision: 1 },
+    new: true,
+  })) as { value?: { revision: unknown } | null };
+  if (found.value) return BigInt(fromRawNumber(found.value.revision));
   const { revision } = await tx.chatProjectionWork.upsert({
     where: { sessionId },
     create: { sessionId },

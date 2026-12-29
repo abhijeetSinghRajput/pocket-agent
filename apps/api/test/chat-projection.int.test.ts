@@ -629,3 +629,33 @@ describe('shadow chat projection', () => {
     }
   });
 });
+
+describe('events saved at the same moment', () => {
+  it('are each stored once, in one sequence, whatever arrives together', async () => {
+    const { id, ext } = await session();
+    const events = Array.from({ length: 12 }, (_, i) =>
+      eventAt(ext, i, 'agent.turn.usage', { inputTokens: 1000, outputTokens: 10, model: 'm' }),
+    );
+    // Every event twice (a PC that reconnected resends what wasn't acknowledged yet).
+    const results = await Promise.allSettled([...events, ...events].map((e) => ingest(e)));
+    for (const r of results)
+      if (r.status === 'rejected') expect((r.reason as { code?: string }).code).toBe('P2002');
+    const rows = await t.ctx.prisma.agentEvent.findMany({ where: { sessionId: id } });
+    expect(rows).toHaveLength(events.length + 1);
+    const work = await t.ctx.prisma.chatProjectionWork.findUniqueOrThrow({ where: { sessionId: id } });
+    expect(rows.map((r) => Number(r.chatSequence)).sort((a, b) => a - b)).toEqual(
+      Array.from({ length: events.length + 1 }, (_, i) => i + 1),
+    );
+    expect(Number(work.revision)).toBe(events.length + 1);
+    const saved = await t.ctx.prisma.agentSession.findUniqueOrThrow({ where: { id } });
+    expect([saved.inputTokens, saved.outputTokens]).toEqual([12_000n, 120n]);
+    // Stored with the same types as before (64-bit counters).
+    const [raw] = (await t.ctx.prisma.agentSession.aggregateRaw({
+      pipeline: [
+        { $match: { _id: id } },
+        { $project: { t: { $type: '$inputTokens' }, d: { $type: '$lastActivityAt' } } },
+      ],
+    })) as unknown as Array<{ t: string; d: string }>;
+    expect(raw).toMatchObject({ t: 'long', d: 'date' });
+  });
+});

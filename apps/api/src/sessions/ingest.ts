@@ -19,6 +19,7 @@ import { isUniqueViolation } from '../db/errors.js';
 import type { AgentSession, Prisma } from '../generated/prisma/client.js';
 import { dueAt } from '../jobs/due.js';
 import { enqueueChatProjection, wakeChatProjection } from '../jobs/chat-projection.js';
+import { isRepeat, rememberLabels } from './announcements.js';
 
 export class InvalidAgentEvent extends Error {}
 
@@ -157,11 +158,12 @@ export async function ingestSessionEvents(
     }
   }
 
-  /** For after the commit: a chat to build soon. */
+  /** For after the commit: a chat to build soon, and a chat's labels as just announced. */
   let toProject: string | undefined;
+  let announced: { id: string; before: unknown; next: unknown } | undefined;
   const save = () =>
     ctx.prisma.$transaction(async (tx) => {
-      toProject = undefined;
+      toProject = announced = undefined;
       const now = ctx.now();
       const key = { deviceId_externalSessionId: { deviceId: device.id, externalSessionId } };
 
@@ -203,6 +205,14 @@ export async function ingestSessionEvents(
           metadata: p.metadata ?? undefined,
           lastActivityAt: now,
         };
+        if (existing) announced = { id: existing.id, before: existing.metadata, next: p.metadata };
+        if (existing && isRepeat(ctx.prisma, existing, fields)) {
+          await tx.agentSession.updateMany({
+            where: { id: existing.id },
+            data: { metadata: fields.metadata, lastActivityAt: now },
+          });
+          return [];
+        }
         session = await tx.agentSession.upsert({
           where: key,
           create: { deviceId: device.id, externalSessionId, ...fields },
@@ -382,6 +392,7 @@ export async function ingestSessionEvents(
       return [];
     throw err;
   }
+  if (announced) rememberLabels(ctx.prisma, announced.id, announced.before, announced.next);
   // Only once the event is committed, so the job finds it.
   wakeChatProjection(ctx.prisma, toProject);
   return out;

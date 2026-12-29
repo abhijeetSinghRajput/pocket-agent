@@ -1,7 +1,8 @@
-// Events that arrive together are saved together.
+// Events that arrive together are saved together; announcements that say nothing new are not stored.
 import { createEvent, type AgentToBackend, type BackendToWeb } from '@pocket-agent/protocol';
 import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { replayNextChatProjection } from '../src/jobs/chat-projection.js';
 import {
   ingestSessionEvent,
   ingestSessionEvents,
@@ -218,5 +219,71 @@ describe('events that arrive together', () => {
       [tool(c.ext, 1), status(c.ext, 'Running')].filter(isSessionEvent),
     );
     expect((await row(c.id)).status).toBe('Stopped');
+  });
+});
+
+describe('a chat announced again and again', () => {
+  const labels = (name: string, entrypoint: string) => ({
+    metadata: { hooks: 'connected', name, entrypoint },
+  });
+  const [vscode, cli] = [labels('Fix login', 'claude-vscode'), labels('fix-login', 'cli')];
+
+  it('by two processes in turn adds nothing to it, and its row has the latest', async () => {
+    const c = await chat(vscode);
+    await agent.send(sessionStarted(c.ext, cli)); // new to the server: told
+    expect(await stored(c.id)).toHaveLength(2);
+    const tab = wsClient(t.wsUrl.replace('/ws/agent', '/ws/client'), browser(u.cookie));
+    await tab.opened;
+    for (let i = 0; i < 5; i++)
+      for (const over of [vscode, cli]) await agent.send(sessionStarted(c.ext, over));
+    expect(await stored(c.id)).toHaveLength(2);
+    expect((await row(c.id)).metadata).toEqual(cli.metadata);
+    expect(tab.inbox.filter((m) => m['sessionId'] === c.id)).toEqual([]);
+    tab.ws.close();
+  });
+
+  it('with anything new is stored and told as before: a name, a status, a mode, a comeback', async () => {
+    const c = await chat(vscode);
+    const count = async () => (await stored(c.id)).length;
+    await agent.send(sessionStarted(c.ext, labels('Fix sign-in', 'claude-vscode')));
+    expect(await count()).toBe(2);
+    await agent.send(sessionStarted(c.ext, { ...vscode, status: 'Running' }));
+    expect([await count(), (await row(c.id)).status]).toEqual([3, 'Running']);
+    await agent.send(sessionStarted(c.ext, { ...vscode, status: 'Running', mode: 'managed' }));
+    expect(await count()).toBe(4);
+    await agent.send(
+      createEvent('agent.session.ended', { externalSessionId: c.ext, reason: 'exit' } as never, {
+        sessionId: c.ext,
+      }),
+    );
+    await agent.send(sessionStarted(c.ext, { ...vscode, status: 'Running', mode: 'managed' }));
+    expect([await count(), (await row(c.id)).endedAt]).toEqual([6, null]);
+  });
+});
+
+describe('chat history of a chat nobody reads', () => {
+  it('waits, and is complete the moment it is read', async () => {
+    const c = await chat();
+    await agent.send(createEvent('agent.output', { role: 'user', text: 'First' }, { sessionId: c.ext }));
+    const work = () => t.ctx.prisma.chatProjectionWork.findUniqueOrThrow({ where: { sessionId: c.id } });
+    // A chat never built is built by itself, so opening it doesn't start with a wait.
+    await waitFor(async () => (await work()).timelineReady && !(await work()).pending, 8_000);
+    for (let i = 0; i < 6; i++)
+      await agent.send(
+        createEvent('agent.output', { role: 'assistant', text: `Reply ${i}` }, { sessionId: c.ext }),
+      );
+    await new Promise((r) => setTimeout(r, 3_500)); // the job used to run every 2 s
+    expect(await work()).toMatchObject({ pending: true });
+    const read = async () =>
+      (await t.app.inject({ url: `/sessions/${c.id}/messages`, headers: { cookie: u.cookie } })).json() as {
+        status: string;
+        messages: Array<{ text: string }>;
+      };
+    const page = await read();
+    expect(page.status).toBe('ready');
+    expect(page.messages[0]!.text).toBe('Reply 5');
+    expect(page.messages).toHaveLength(7);
+    expect(await work()).toMatchObject({ pending: false });
+    expect(await replayNextChatProjection(t.ctx, { sessionId: c.id })).toBe('idle');
   });
 });

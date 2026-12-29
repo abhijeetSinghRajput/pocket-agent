@@ -296,9 +296,9 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
        * Online + presence. A device found Offline (the sweeper, or a stale connection's close, got
        * there first) is announced again: the apps only refetch on such events while they are live.
        */
-      const touch = async (
-        data: { agentVersion?: string; platform?: Device['platform'] } = {},
-        announce = true,
+      const writeOnline = async (
+        data: { agentVersion?: string; platform?: Device['platform'] },
+        announce: boolean,
       ) => {
         await owned;
         const now = ctx.now();
@@ -329,6 +329,16 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
           void deviceChanged(device.id);
         }
         return true;
+      };
+
+      /** Set when the connection closes: from then on nothing here says that the PC is online. */
+      let gone = false;
+      const touching = new Set<Promise<boolean>>();
+      const touch = async (data: Parameters<typeof writeOnline>[0] = {}, announce = true) => {
+        if (gone) return true;
+        const writing = writeOnline(data, announce);
+        touching.add(writing);
+        return writing.finally(() => touching.delete(writing));
       };
 
       let alive = true;
@@ -673,6 +683,7 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
       });
 
       socket.on('close', (code) => {
+        gone = true;
         clearInterval(pinger);
         track(working ?? Promise.resolve()); // frames still being handled
         if (sockets.get(device.id) !== socket) return; // replaced: the new socket owns presence
@@ -681,6 +692,8 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
         log.info({ code }, 'agent disconnected');
         track(
           (async () => {
+            // An "online" still being written would otherwise land after the "offline", and stay.
+            await Promise.allSettled([...touching]);
             // Only the device's newest connection (on any instance) marks it offline: a stale one
             // closing late (a half-open socket, a deploy's old instance) must not.
             const mine = await releaseOwner(ctx, device.id, connId).catch(() => true);

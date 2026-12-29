@@ -15,6 +15,7 @@ import {
 import type { AppContext } from '../context.js';
 import { rawDate } from '../db/raw.js';
 import { uuid7 } from '../db/uuid7.js';
+import { isUniqueViolation } from '../db/errors.js';
 import type { AgentSession, Prisma } from '../generated/prisma/client.js';
 import { dueAt } from '../jobs/due.js';
 import { enqueueChatProjection, wakeChatProjection } from '../jobs/chat-projection.js';
@@ -103,6 +104,24 @@ type IngestSession = Pick<AgentSession, keyof typeof INGEST_SESSION>;
 /** A shared Atlas cluster slows down under load (a backlog after an outage): wait, don't give up at 5 s. */
 const TX_OPTIONS = { maxWait: 10_000, timeout: 30_000 };
 
+/** These do more than add to the chat (open an approval, end the chat...): each is saved on its own. */
+const SAVED_ALONE = new Set([
+  'agent.sessions.snapshot',
+  'agent.session.started',
+  'agent.session.ended',
+  'agent.permission.requested',
+  'agent.permission.resolved',
+]);
+
+/** True when `msg` can be saved together with other such events of the same chat. */
+export function savesTogether(msg: SessionEvent): boolean {
+  return (
+    !SAVED_ALONE.has(msg.eventType) &&
+    !!msg.sessionId &&
+    !(msg.eventType === 'agent.output' && msg.payload.attachments?.length)
+  );
+}
+
 /**
  * Applies one session event from a device. Idempotent: an eventId seen before is a no-op, so the
  * agent can safely replay unacknowledged events after a reconnect. Returns browser notifications.
@@ -112,191 +131,252 @@ export async function ingestSessionEvent(
   device: { id: string; userId: string },
   msg: SessionEvent,
 ): Promise<BackendToWeb[]> {
+  return ingestSessionEvents(ctx, device, [msg]);
+}
+
+/**
+ * Applies events of one chat in order, all or none of them. Several only when each `savesTogether`:
+ * the chat's row, its queue and the commit are then written once for all of them.
+ */
+export async function ingestSessionEvents(
+  ctx: AppContext,
+  device: { id: string; userId: string },
+  msgs: readonly SessionEvent[],
+): Promise<BackendToWeb[]> {
+  const msg = msgs[0];
+  if (!msg) return [];
+  if (msgs.length > 1 && !msgs.every((m) => savesTogether(m) && m.sessionId === msg.sessionId))
+    throw new Error('these events cannot be saved together');
   if (msg.eventType === 'agent.sessions.snapshot') return applySnapshot(ctx, device, msg);
 
   const externalSessionId = msg.sessionId;
   if (!externalSessionId) throw new InvalidAgentEvent(`${msg.eventType} requires sessionId`);
-  if ('externalSessionId' in msg.payload && msg.payload.externalSessionId !== externalSessionId) {
-    throw new InvalidAgentEvent('payload.externalSessionId does not match envelope sessionId');
+  for (const m of msgs) {
+    if ('externalSessionId' in m.payload && m.payload.externalSessionId !== externalSessionId) {
+      throw new InvalidAgentEvent('payload.externalSessionId does not match envelope sessionId');
+    }
   }
 
-  const out = await ctx.prisma.$transaction(async (tx) => {
-    if (await tx.agentEvent.findUnique({ where: { eventId: msg.eventId }, select: { id: true } })) {
-      return []; // replay of an event we already stored
-    }
-    const now = ctx.now();
-    const key = { deviceId_externalSessionId: { deviceId: device.id, externalSessionId } };
+  const save = () =>
+    ctx.prisma.$transaction(async (tx) => {
+      const now = ctx.now();
+      const key = { deviceId_externalSessionId: { deviceId: device.id, externalSessionId } };
 
-    let session: IngestSession | null;
-    let before: AgentStatus | null;
-    if (msg.eventType === 'agent.session.started') {
-      const p = msg.payload;
-      const existing = await tx.agentSession.findUnique({ where: key });
-      before = existing?.status ?? null;
-      // A re-announce (the PC's process scan) says "waiting" while this session's tools are still
-      // reporting: the PC's coarse status is behind. It keeps working until a real turn end.
-      let status = p.status;
-      if (existing && !existing.endedAt && existing.status === 'Running' && p.status === 'WaitingForInput') {
-        const busy = await tx.agentEvent.findFirst({
-          where: {
-            sessionId: existing.id,
-            eventType: { in: ['agent.tool.started', 'agent.tool.completed', 'agent.tool.failed'] },
-            createdAt: { gt: new Date(now.getTime() - STALE_ANNOUNCE_MS) },
-          },
-          select: { id: true },
+      let session: IngestSession;
+      let before: AgentStatus | null;
+      if (msg.eventType === 'agent.session.started') {
+        // Looked up first, unlike below: this one may be applied without being stored.
+        if (await tx.agentEvent.findUnique({ where: { eventId: msg.eventId }, select: { id: true } }))
+          return [];
+        const p = msg.payload;
+        const existing = await tx.agentSession.findUnique({ where: key });
+        before = existing?.status ?? null;
+        // A re-announce (the PC's process scan) says "waiting" while this session's tools are still
+        // reporting: the PC's coarse status is behind. It keeps working until a real turn end.
+        let status = p.status;
+        if (
+          existing &&
+          !existing.endedAt &&
+          existing.status === 'Running' &&
+          p.status === 'WaitingForInput'
+        ) {
+          const busy = await tx.agentEvent.findFirst({
+            where: {
+              sessionId: existing.id,
+              eventType: { in: ['agent.tool.started', 'agent.tool.completed', 'agent.tool.failed'] },
+              createdAt: { gt: new Date(now.getTime() - STALE_ANNOUNCE_MS) },
+            },
+            select: { id: true },
+          });
+          if (busy) status = 'Running';
+        }
+        const fields = {
+          provider: p.provider,
+          mode: p.mode,
+          projectName: p.projectName,
+          projectPath: p.projectPath,
+          status,
+          capabilities: p.capabilities,
+          metadata: p.metadata ?? undefined,
+          lastActivityAt: now,
+        };
+        session = await tx.agentSession.upsert({
+          where: key,
+          create: { deviceId: device.id, externalSessionId, ...fields },
+          // A resumed session (same id) is live again.
+          update: { ...fields, endedAt: null },
+          select: INGEST_SESSION,
         });
-        if (busy) status = 'Running';
+      } else {
+        const set: Record<string, Prisma.InputJsonValue | null> = { lastActivityAt: rawDate(now) };
+        // The chat's running total of tokens (the turn's own count stays in its event).
+        const tokens = { inputTokens: 0, outputTokens: 0 };
+        for (const m of msgs) {
+          if (m.eventType === 'agent.session.updated' && m.payload.currentTask !== undefined)
+            set['currentTask'] = m.payload.currentTask;
+          if (m.eventType === 'agent.session.ended') set['endedAt'] = rawDate(now);
+          if (m.eventType === 'agent.turn.usage') {
+            tokens.inputTokens += m.payload.inputTokens;
+            tokens.outputTokens += m.payload.outputTokens;
+          }
+        }
+        // Raw, and the chat as it was in the same command: Prisma takes a find, then an update of
+        // three commands (find, update, read back), and this runs per event.
+        const { value } = (await tx.$runCommandRaw({
+          findAndModify: 'agent_sessions',
+          query: { deviceId: device.id, externalSessionId },
+          update: { $set: set, ...(tokens.inputTokens || tokens.outputTokens ? { $inc: tokens } : {}) },
+          fields: { _id: 1, deviceId: 1, status: 1, projectName: 1, mode: 1, provider: 1 },
+        })) as { value?: (Omit<IngestSession, 'id'> & { _id: string }) | null };
+        if (!value) return []; // unknown session: the agent always announces sessions first; drop
+        const { _id: id, ...found } = value;
+        session = { id, ...found };
+        before = session.status;
       }
-      const fields = {
-        provider: p.provider,
-        mode: p.mode,
-        projectName: p.projectName,
-        projectPath: p.projectPath,
-        status,
-        capabilities: p.capabilities,
-        metadata: p.metadata ?? undefined,
-        lastActivityAt: now,
-      };
-      session = await tx.agentSession.upsert({
-        where: key,
-        create: { deviceId: device.id, externalSessionId, ...fields },
-        // A resumed session (same id) is live again.
-        update: { ...fields, endedAt: null },
-        select: INGEST_SESSION,
+
+      // The chat's status after each event. An ended session stays ended until it is announced again (resume).
+      const statuses = msgs.map((m) => {
+        if (m.eventType !== 'agent.session.started' && session.status !== 'Stopped')
+          session = { ...session, status: impliedStatus(m, session.status) ?? session.status };
+        return session.status;
       });
-    } else {
-      session = await tx.agentSession.findUnique({ where: key, select: INGEST_SESSION });
-      if (!session) return []; // unknown session: the agent always announces sessions first; drop
-      before = session.status;
-      const next = impliedStatus(msg, session.status);
-      // An ended session stays ended until it is announced again (resume).
-      const status = session.status === 'Stopped' ? session.status : (next ?? session.status);
-      const set: Record<string, Prisma.InputJsonValue | null> = { lastActivityAt: rawDate(now), status };
-      if (msg.eventType === 'agent.session.updated' && msg.payload.currentTask !== undefined) {
-        set['currentTask'] = msg.payload.currentTask;
+      if (msg.eventType !== 'agent.session.started' && session.status !== before) {
+        await tx.$runCommandRaw({
+          update: 'agent_sessions',
+          updates: [{ q: { _id: session.id }, u: { $set: { status: session.status } } }],
+        });
       }
-      if (msg.eventType === 'agent.session.ended') set['endedAt'] = rawDate(now);
-      // The chat's running total of tokens (the turn's own count stays in its event).
-      const inc =
-        msg.eventType === 'agent.turn.usage'
-          ? { $inc: { inputTokens: msg.payload.inputTokens, outputTokens: msg.payload.outputTokens } }
-          : {};
-      // Raw: Prisma's update takes three commands (find, update, read back), and this runs per event.
-      const r = (await tx.$runCommandRaw({
-        update: 'agent_sessions',
-        updates: [{ q: { _id: session.id }, u: { $set: set, ...inc } }],
-      })) as { n?: number };
-      if (r.n !== 1) throw new Error('the session was deleted meanwhile');
-      session = { ...session, status };
-    }
 
-    // A message from the PC may only reference files this user uploaded and that are fully stored.
-    if (msg.eventType === 'agent.output' && msg.payload.attachments?.length) {
-      const owned = await tx.attachment.findMany({
-        where: {
-          id: { in: msg.payload.attachments.map((x) => x.id) },
-          userId: device.userId,
-          readyAt: { not: null },
-        },
-        select: { id: true, name: true, mime: true, size: true },
-      });
-      msg.payload.attachments = owned as typeof msg.payload.attachments;
-      await tx.attachment.updateMany({
-        where: { id: { in: owned.map((o) => o.id) }, usedAt: null },
-        data: { usedAt: now },
-      });
-    }
+      // A message from the PC may only reference files this user uploaded and that are fully stored.
+      if (msg.eventType === 'agent.output' && msg.payload.attachments?.length) {
+        const owned = await tx.attachment.findMany({
+          where: {
+            id: { in: msg.payload.attachments.map((x) => x.id) },
+            userId: device.userId,
+            readyAt: { not: null },
+          },
+          select: { id: true, name: true, mime: true, size: true },
+        });
+        msg.payload.attachments = owned as typeof msg.payload.attachments;
+        await tx.attachment.updateMany({
+          where: { id: { in: owned.map((o) => o.id) }, usedAt: null },
+          data: { usedAt: now },
+        });
+      }
 
-    const chatSequence = ctx.env.CHAT_PROJECTION_SHADOW_ENABLED
-      ? await enqueueChatProjection(tx, session.id, false)
-      : undefined;
-    const eventId = uuid7();
-    // createMany: create would read the whole row back.
-    await tx.agentEvent.createMany({
-      data: {
-        id: eventId,
-        eventId: msg.eventId,
+      const queued = ctx.env.CHAT_PROJECTION_SHADOW_ENABLED
+        ? await enqueueChatProjection(tx, session.id, false, msgs.length)
+        : undefined;
+      const { id: sessionId } = session;
+      const rows = msgs.map((m, i) => ({
+        id: uuid7(),
+        eventId: m.eventId,
         deviceId: device.id,
-        sessionId: session.id,
-        eventType: msg.eventType,
+        sessionId,
+        eventType: m.eventType,
         // An integration's preview (email To / Subject / body start) is never kept in the event
         // log: it goes on the approval only, and is cleared there when the approval closes.
-        payload: withoutPreview(msg) as Prisma.InputJsonValue,
-        createdAt: new Date(msg.timestamp),
-        ...(chatSequence !== undefined ? { chatSequence, chatQueuedAt: now } : {}),
-      },
-    });
+        payload: withoutPreview(m) as Prisma.InputJsonValue,
+        createdAt: new Date(m.timestamp),
+        ...(queued ? { chatSequence: queued.revision - BigInt(msgs.length - 1 - i), chatQueuedAt: now } : {}),
+      }));
+      // createMany: create would read the whole row back. The unique eventId refuses one stored before.
+      await tx.agentEvent.createMany({ data: rows });
 
-    const out: BackendToWeb[] = [
-      createEvent(
-        'agent.event.created',
-        { agentEventId: eventId, eventType: msg.eventType },
-        { sessionId: session.id, deviceId: device.id },
-      ),
-    ];
-    if (before !== session.status) out.push(statusChanged(session, session.status, before));
-
-    // Remote approval: the PC is holding this request for a decision from Pocket Agent.
-    if (msg.eventType === 'agent.permission.requested' && msg.payload.awaitingRemote) {
-      const opened = await openApproval(tx, {
-        userId: device.userId,
-        deviceId: device.id,
-        sessionId: session.id,
-        requestId: msg.payload.requestId,
-        toolName: msg.payload.toolName,
-        inputSummary: msg.payload.input,
-        ...(msg.payload.remember ? { remember: msg.payload.remember } : {}),
-        ...(msg.payload.preview ? { preview: msg.payload.preview } : {}),
-        expiresAt: msg.payload.expiresAt
-          ? new Date(msg.payload.expiresAt)
-          : new Date(now.getTime() + APPROVAL_WAIT_MS.observed),
+      const out: BackendToWeb[] = [];
+      let previous = before;
+      rows.forEach((row, i) => {
+        out.push(
+          createEvent(
+            'agent.event.created',
+            { agentEventId: row.id, eventType: msgs[i]!.eventType },
+            { sessionId, deviceId: device.id },
+          ),
+        );
+        const status = statuses[i]!;
+        if (previous !== status)
+          out.push(statusChanged({ id: sessionId, deviceId: device.id }, status, previous));
+        previous = status;
       });
-      if (opened) {
-        dueAt(ctx, 'approval', opened.expiresAt);
-        // The PC's name for the request card (rare: only when a request opens).
-        const named = await tx.device.findUnique({ where: { id: device.id }, select: { name: true } });
-        out.push(
-          createEvent(
-            'approval.created',
-            {
-              approvalId: opened.id,
-              // The whole request, so apps show it without fetching (left out when it is large).
-              ...approvalForEvent({
-                ...opened,
-                session: { projectName: session.projectName, mode: session.mode, provider: session.provider },
-                device: { name: named?.name ?? '' },
-              }),
-            },
-            { deviceId: device.id, sessionId: session.id },
-          ),
-        );
+
+      // Remote approval: the PC is holding this request for a decision from Pocket Agent.
+      if (msg.eventType === 'agent.permission.requested' && msg.payload.awaitingRemote) {
+        const opened = await openApproval(tx, {
+          userId: device.userId,
+          deviceId: device.id,
+          sessionId: session.id,
+          requestId: msg.payload.requestId,
+          toolName: msg.payload.toolName,
+          inputSummary: msg.payload.input,
+          ...(msg.payload.remember ? { remember: msg.payload.remember } : {}),
+          ...(msg.payload.preview ? { preview: msg.payload.preview } : {}),
+          expiresAt: msg.payload.expiresAt
+            ? new Date(msg.payload.expiresAt)
+            : new Date(now.getTime() + APPROVAL_WAIT_MS.observed),
+        });
+        if (opened) {
+          dueAt(ctx, 'approval', opened.expiresAt);
+          // The PC's name for the request card (rare: only when a request opens).
+          const named = await tx.device.findUnique({ where: { id: device.id }, select: { name: true } });
+          out.push(
+            createEvent(
+              'approval.created',
+              {
+                approvalId: opened.id,
+                // The whole request, so apps show it without fetching (left out when it is large).
+                ...approvalForEvent({
+                  ...opened,
+                  session: {
+                    projectName: session.projectName,
+                    mode: session.mode,
+                    provider: session.provider,
+                  },
+                  device: { name: named?.name ?? '' },
+                }),
+              },
+              { deviceId: device.id, sessionId: session.id },
+            ),
+          );
+        }
       }
-    }
-    if (msg.eventType === 'agent.session.ended') {
-      for (const closed of await closeApprovalsOfEndedSession(tx, session.id)) {
-        out.push(
-          createEvent(
-            'approval.updated',
-            { approvalId: closed.id, status: closed.status },
-            { deviceId: device.id, sessionId: session.id },
-          ),
-        );
+      if (msg.eventType === 'agent.session.ended') {
+        for (const closed of await closeApprovalsOfEndedSession(tx, session.id)) {
+          out.push(
+            createEvent(
+              'approval.updated',
+              { approvalId: closed.id, status: closed.status },
+              { deviceId: device.id, sessionId: session.id },
+            ),
+          );
+        }
       }
-    }
-    if (msg.eventType === 'agent.permission.resolved') {
-      const closed = await closeApprovalFromPc(tx, session.id, msg.payload.requestId, msg.payload.outcome);
-      if (closed) {
-        out.push(
-          createEvent(
-            'approval.updated',
-            { approvalId: closed.id, status: closed.status },
-            { deviceId: device.id, sessionId: session.id },
-          ),
-        );
+      if (msg.eventType === 'agent.permission.resolved') {
+        const closed = await closeApprovalFromPc(tx, session.id, msg.payload.requestId, msg.payload.outcome);
+        if (closed) {
+          out.push(
+            createEvent(
+              'approval.updated',
+              { approvalId: closed.id, status: closed.status },
+              { deviceId: device.id, sessionId: session.id },
+            ),
+          );
+        }
       }
-    }
-    return out;
-  }, TX_OPTIONS);
+      return out;
+    }, TX_OPTIONS);
+  let out: BackendToWeb[];
+  try {
+    out = await save();
+  } catch (err) {
+    // The agent sent an event we already stored: nothing of this was saved, and nothing is needed.
+    if (
+      msgs.length === 1 &&
+      isUniqueViolation(err) &&
+      (await ctx.prisma.agentEvent.findUnique({ where: { eventId: msg.eventId }, select: { id: true } }))
+    )
+      return [];
+    throw err;
+  }
   // Only once the event is committed, so the job finds it.
   wakeChatProjection(ctx.prisma);
   return out;

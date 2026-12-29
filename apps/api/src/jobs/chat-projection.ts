@@ -25,28 +25,33 @@ export function wakeChatProjection(prisma: AppContext['prisma']): void {
   for (const wake of wakers.get(prisma) ?? []) wake();
 }
 
-/** Called from the same transaction that writes the source event. Multiple events coalesce into one replay. */
+/**
+ * Called from the transaction that writes the source events (`count` of them). Returns the newest
+ * one's place in the chat, and whether the chat was ever built.
+ */
 export async function enqueueChatProjection(
   tx: Prisma.TransactionClient,
   sessionId: string,
   fullReplay = true,
-) {
+  count = 1,
+): Promise<{ revision: bigint; ready: boolean }> {
   // One command; Prisma's upsert takes three (find, update, read back), on every event of a chat.
   const found = (await tx.$runCommandRaw({
     findAndModify: 'chat_projection_work',
     query: { _id: sessionId },
-    update: { $inc: { revision: 1 }, $set: { pending: true, ...(fullReplay ? { fullReplay } : {}) } },
-    fields: { revision: 1 },
+    update: { $inc: { revision: count }, $set: { pending: true, ...(fullReplay ? { fullReplay } : {}) } },
+    fields: { revision: 1, timelineReady: 1 },
     new: true,
-  })) as { value?: { revision: unknown } | null };
-  if (found.value) return BigInt(fromRawNumber(found.value.revision));
-  const { revision } = await tx.chatProjectionWork.upsert({
+  })) as { value?: { revision: unknown; timelineReady?: boolean } | null };
+  if (found.value)
+    return { revision: BigInt(fromRawNumber(found.value.revision)), ready: !!found.value.timelineReady };
+  const { revision, timelineReady } = await tx.chatProjectionWork.upsert({
     where: { sessionId },
-    create: { sessionId },
-    update: { revision: { increment: 1 }, pending: true, ...(fullReplay ? { fullReplay } : {}) },
-    select: { revision: true },
+    create: { sessionId, revision: count },
+    update: { revision: { increment: count }, pending: true, ...(fullReplay ? { fullReplay } : {}) },
+    select: { revision: true, timelineReady: true },
   });
-  return revision;
+  return { revision, ready: timelineReady };
 }
 
 export type ChatReplayMetrics = {

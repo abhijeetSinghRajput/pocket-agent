@@ -49,10 +49,11 @@ import { dueAt } from '../jobs/due.js';
 import { notifyFromEvents, OFFLINE_NOTIFY_AFTER_MS } from '../notifications/triggers.js';
 import { CHANNELS, notifyUser, type Bus } from '../realtime/bus.js';
 import {
-  ingestSessionEvent,
+  ingestSessionEvents,
   InvalidAgentEvent,
   isSessionEvent,
   markDeviceSessionsDisconnected,
+  savesTogether,
 } from '../sessions/ingest.js';
 import { scrubPreview } from '../lib/privacy.js';
 import { handleWorkflowEvent, onConnect as workflowsOnConnect } from '../workflows/gateway.js';
@@ -72,6 +73,13 @@ const BEAT_PERSIST_MS = 2 * 60_000;
  * being replaced may still be sweeping by what the database says.
  */
 const BEAT_SETTLE_MS = 2 * 60_000;
+/**
+ * Events a PC sends in one go (a reply and the status after it, tool calls made together) arrive
+ * within a few milliseconds: this wait lets them be saved as one.
+ */
+const GATHER_MS = 10;
+/** Saved as one, at most. */
+const TOGETHER_MAX = 50;
 /** On shutdown, how long a PC gets to answer the close frame before its socket is cut. */
 const CLOSE_WAIT_MS = 2_000;
 /** Reply drafts closer together than this (per chat) are dropped; the PC sends a few a second. */
@@ -342,18 +350,33 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
       const draftSessions = new Map<string, string>();
       const draftSent = new Map<string, number>();
 
-      const handle = async (raw: Buffer, isBinary: boolean) => {
-        if (isBinary) return reject('binary frame');
+      /** The frame's message, or why it isn't one. */
+      const parse = (raw: Buffer, isBinary: boolean): AgentToBackend | string => {
+        if (isBinary) return 'binary frame';
         let json: unknown;
         try {
           json = JSON.parse(raw.toString('utf8'));
         } catch {
-          return reject('not json');
+          return 'not json';
         }
         const parsed = AgentToBackend.safeParse(json);
-        if (!parsed.success) return reject('schema');
+        if (!parsed.success) return 'schema';
         const msg = parsed.data;
-        if (msg.deviceId && msg.deviceId !== device.id) return reject('deviceId mismatch');
+        return msg.deviceId && msg.deviceId !== device.id ? 'deviceId mismatch' : msg;
+      };
+
+      /** After events were stored: confirm each, in order, then tell the apps. */
+      const stored = async (events: AgentToBackend[], notifications: BackendToWeb[]) => {
+        for (const e of events) ack(e.eventId);
+        for (const n of notifications) await notifyUser(ctx.bus, device.userId, n);
+        // Notifications/push never hold up the agent link.
+        void notifyFromEvents(ctx, notifications).catch((err: unknown) =>
+          app.log.warn({ err }, 'notification trigger failed'),
+        );
+      };
+
+      const handle = async (msg: AgentToBackend | string) => {
+        if (typeof msg === 'string') return reject(msg);
 
         if (msg.eventType === 'device.connected' || msg.eventType === 'device.heartbeat') {
           const fields =
@@ -433,13 +456,7 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
 
         if (isSessionEvent(msg)) {
           try {
-            const notifications = await ingestSessionEvent(ctx, device, msg);
-            ack(msg.eventId); // only after the event is durably stored
-            for (const n of notifications) await notifyUser(ctx.bus, device.userId, n);
-            // Notifications/push never hold up the agent link.
-            void notifyFromEvents(ctx, notifications).catch((err: unknown) =>
-              app.log.warn({ err }, 'notification trigger failed'),
-            );
+            await stored([msg], await ingestSessionEvents(ctx, device, [msg]));
           } catch (err) {
             if (err instanceof InvalidAgentEvent) return reject(err.message);
             if (
@@ -601,27 +618,63 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
         }
       };
 
+      const canGather = (msg: AgentToBackend | string | undefined) =>
+        typeof msg === 'object' && isSessionEvent(msg) && savesTogether(msg) ? msg : undefined;
+
       // Process frames strictly in order, except heartbeats: a slow frame ahead of them must not
       // delay them past OFFLINE_AFTER_MS (the sweeper would mark a live device offline).
-      let chain = Promise.resolve();
+      const queue: Array<AgentToBackend | string> = [];
+      let working: Promise<void> | undefined;
+      const work = async () => {
+        if (canGather(queue[0])) await new Promise((r) => setTimeout(r, GATHER_MS));
+        for (let msg = queue.shift(); msg !== undefined; msg = queue.shift()) {
+          const first = canGather(msg);
+          const together = first ? [first] : [];
+          // Whatever else of the same chat is waiting right behind it, up to anything else.
+          while (first && together.length < TOGETHER_MAX) {
+            const next = canGather(queue[0]);
+            if (next?.sessionId !== first.sessionId) break;
+            together.push(next!);
+            queue.shift();
+          }
+          if (together.length > 1) {
+            const saved = await ingestSessionEvents(ctx, device, together).catch((err: unknown) => {
+              // One of them was stored before (a resend), or is refused: none was saved. One by one.
+              log.debug({ code: (err as { code?: unknown })?.code }, 'events not saved together');
+              return undefined;
+            });
+            if (saved) {
+              await stored(together, saved).catch((err: unknown) =>
+                log.error({ err }, 'frame handling failed'),
+              );
+              continue;
+            }
+          }
+          for (const one of together.length ? together : [msg])
+            await handle(one).catch((err: unknown) => log.error({ err }, 'frame handling failed'));
+        }
+      };
       socket.on('message', (data, isBinary) => {
         // A heartbeat never waits behind queued events: a PC uploading a long backlog would look
         // offline. (Exact check: an event can quote the word. `handle` still validates it.)
         const frame = data as Buffer;
         if (!isBinary && isHeartbeat(frame)) {
           track(
-            handle(frame, isBinary).catch((err: unknown) => log.error({ err }, 'heartbeat handling failed')),
+            handle(parse(frame, isBinary)).catch((err: unknown) =>
+              log.error({ err }, 'heartbeat handling failed'),
+            ),
           );
           return;
         }
-        chain = chain
-          .then(() => handle(data as Buffer, isBinary))
-          .catch((err: unknown) => log.error({ err }, 'frame handling failed'));
+        queue.push(parse(frame, isBinary));
+        working ??= work()
+          .catch((err: unknown) => log.error({ err }, 'frame handling failed'))
+          .finally(() => (working = undefined));
       });
 
       socket.on('close', (code) => {
         clearInterval(pinger);
-        track(chain); // frames still being handled
+        track(working ?? Promise.resolve()); // frames still being handled
         if (sockets.get(device.id) !== socket) return; // replaced: the new socket owns presence
         sockets.delete(device.id);
         const closedAt = ctx.now();

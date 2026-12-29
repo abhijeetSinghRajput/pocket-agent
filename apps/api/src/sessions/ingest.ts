@@ -157,8 +157,11 @@ export async function ingestSessionEvents(
     }
   }
 
+  /** For after the commit: a chat to build soon. */
+  let toProject: string | undefined;
   const save = () =>
     ctx.prisma.$transaction(async (tx) => {
+      toProject = undefined;
       const now = ctx.now();
       const key = { deviceId_externalSessionId: { deviceId: device.id, externalSessionId } };
 
@@ -267,6 +270,8 @@ export async function ingestSessionEvents(
       const queued = ctx.env.CHAT_PROJECTION_SHADOW_ENABLED
         ? await enqueueChatProjection(tx, session.id, false, msgs.length)
         : undefined;
+      // A chat never built yet is built soon, so that it is there when it is first opened.
+      if (queued && !queued.ready) toProject = session.id;
       const { id: sessionId } = session;
       const rows = msgs.map((m, i) => ({
         id: uuid7(),
@@ -378,7 +383,7 @@ export async function ingestSessionEvents(
     throw err;
   }
   // Only once the event is committed, so the job finds it.
-  wakeChatProjection(ctx.prisma);
+  wakeChatProjection(ctx.prisma, toProject);
   return out;
 }
 

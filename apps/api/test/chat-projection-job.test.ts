@@ -44,20 +44,32 @@ afterEach(async () => {
 });
 
 describe('chat projection job', () => {
-  it('looks once at the start (work left by a restart), then once a minute while nothing happens', async () => {
-    await vi.advanceTimersByTimeAsync(10 * 60_000);
-    expect(looks[0]).toBe(2_000);
-    expect(looks.length).toBeLessThanOrEqual(11);
+  it('looks once at the start (work left by a restart), then every ten minutes', async () => {
+    await vi.advanceTimersByTimeAsync(35 * 60_000);
+    expect(looks).toEqual([2_000, 602_000, 1_202_000, 1_802_000]);
   });
 
-  it('is woken by a new event, and a burst shares replays at least 2 s apart', async () => {
+  it('new events of chats built before share one look, however many and for however long', async () => {
     await vi.advanceTimersByTimeAsync(10_000);
     looks.length = 0;
-    wakeChatProjection(prisma);
+    for (let i = 0; i < 590; i++) {
+      wakeChatProjection(prisma);
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    // Events never stop, and yet it looks: ten minutes after its last look at the latest.
+    expect(looks).toEqual([]);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(looks).toEqual([602_000]);
+  });
+
+  it('builds a chat named to it soon, and a burst shares replays at least 2 s apart', async () => {
+    await vi.advanceTimersByTimeAsync(10_000);
+    looks.length = 0;
+    wakeChatProjection(prisma, 's');
     await vi.advanceTimersByTimeAsync(1_000);
     expect(looks).toEqual([11_000]);
     for (let i = 0; i < 100; i++) {
-      wakeChatProjection(prisma);
+      wakeChatProjection(prisma, 's');
       await vi.advanceTimersByTimeAsync(100);
     }
     await vi.advanceTimersByTimeAsync(3_000);
@@ -94,8 +106,8 @@ describe('chat projection job', () => {
 
   it('stops with the server', async () => {
     await app.close();
-    wakeChatProjection(prisma);
-    await vi.advanceTimersByTimeAsync(120_000);
+    wakeChatProjection(prisma, 's');
+    await vi.advanceTimersByTimeAsync(1_200_000);
     expect(looks).toEqual([]);
   });
 });

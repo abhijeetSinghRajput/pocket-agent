@@ -9,20 +9,25 @@ import { extendReplayWindow, readChatReplayWindow } from '../sessions/chat-repla
 
 /** Replays start at least this far apart, so a burst of events shares one. */
 const INTERVAL_MS = 2_000;
-/** How long a woken job waits for more events before it starts. */
+/** How long a job woken for one chat waits for more of its events before it starts. */
 const SETTLE_MS = 1_000;
 /**
- * How often the job looks without being woken. New events wake it, so this only finds what another
- * instance left behind (one that stopped between saving an event and replaying it).
+ * New events of a chat that was built before wait this long for the job, all of them sharing one
+ * replay. Reading the chat brings it up to date at once (routes/chat-history.ts), so this only
+ * bounds how much there is left to do then. The job also looks this often without being woken, for
+ * what another instance left behind.
  */
-const SAFETY_POLL_MS = 60_000;
+export const DEFER_MS = 10 * 60_000;
 const JOBS_PER_TICK = 4;
 
-const wakers = new WeakMap<object, Set<() => void>>();
+const wakers = new WeakMap<object, Set<(sessionId?: string) => void>>();
 
-/** Tells this instance's job there is work. Call it after the transaction that queued it committed. */
-export function wakeChatProjection(prisma: AppContext['prisma']): void {
-  for (const wake of wakers.get(prisma) ?? []) wake();
+/**
+ * Tells this instance's job there is work: soon for the chat named, else within DEFER_MS. Call it
+ * after the transaction that queued it committed.
+ */
+export function wakeChatProjection(prisma: AppContext['prisma'], sessionId?: string): void {
+  for (const wake of wakers.get(prisma) ?? []) wake(sessionId);
 }
 
 /**
@@ -155,19 +160,30 @@ export async function chatProjectionJob(app: FastifyInstance, ctx: AppContext): 
 
   /** When the next failed replay is due again. */
   let retryAt = Infinity;
+  /** Chats to build soon; the others wait for `allAt`. */
+  const soon = new Set<string>();
+  let allAt = performance.now() + INTERVAL_MS;
   /** True when work may be left: it stopped at its limit, or at a failure with other chats behind it. */
   const drain = async (): Promise<boolean> => {
     for (let i = 0; i < JOBS_PER_TICK; i++) {
+      const [sessionId] = soon;
+      if (!sessionId && performance.now() < allAt) return false;
       try {
-        if (
-          (await replayNextChatProjection(ctx, {
-            incremental: ctx.env.CHAT_PROJECTION_INCREMENTAL_ENABLED,
-            onMetrics: (metrics) => app.log.debug(metrics, 'shadow chat projection'),
-            onRetryIn: (ms) => (retryAt = Math.min(retryAt, performance.now() + ms)),
-          })) === 'idle'
-        )
+        const result = await replayNextChatProjection(ctx, {
+          ...(sessionId ? { sessionId } : {}),
+          incremental: ctx.env.CHAT_PROJECTION_INCREMENTAL_ENABLED,
+          onMetrics: (metrics) => app.log.debug(metrics, 'shadow chat projection'),
+          onRetryIn: (ms) => (retryAt = Math.min(retryAt, performance.now() + ms)),
+        });
+        // Superseded: a new event got in between, so this chat is not done.
+        if (sessionId && result !== 'superseded') soon.delete(sessionId);
+        else if (result === 'idle') {
+          allAt = Infinity;
           return false;
+        }
       } catch (err) {
+        // It is tried again when it is due, as part of all.
+        if (sessionId) soon.delete(sessionId);
         // Prisma error text can contain message bodies or tool output.
         const code = err instanceof Prisma.PrismaClientKnownRequestError ? err.code : undefined;
         app.log.warn({ code }, 'shadow chat projection failed');
@@ -196,14 +212,28 @@ export async function chatProjectionJob(app: FastifyInstance, ctx: AppContext): 
     // Still replaying: look again after it, as an event may have arrived behind it.
     if (running) return schedule(INTERVAL_MS);
     startedAt = performance.now();
-    if (retryAt <= startedAt) retryAt = Infinity;
+    if (retryAt <= startedAt) {
+      retryAt = Infinity;
+      allAt = Math.min(allAt, startedAt);
+    }
     running = drain().then((more) => {
       running = undefined;
-      schedule(more ? 0 : Math.min(retryAt - performance.now(), SAFETY_POLL_MS));
+      const now = performance.now();
+      // Nothing left: look again in a while even if not woken.
+      if (allAt === Infinity) allAt = now + DEFER_MS;
+      schedule(more ? 0 : Math.min(retryAt, allAt) - now);
     });
   };
 
-  const wake = () => schedule(SETTLE_MS);
+  const wake = (sessionId?: string) => {
+    if (sessionId) {
+      soon.add(sessionId);
+      schedule(SETTLE_MS);
+    } else {
+      allAt = Math.min(allAt, performance.now() + DEFER_MS);
+      schedule(allAt - performance.now());
+    }
+  };
   const set = wakers.get(ctx.prisma) ?? new Set();
   wakers.set(ctx.prisma, set.add(wake));
   schedule(INTERVAL_MS);

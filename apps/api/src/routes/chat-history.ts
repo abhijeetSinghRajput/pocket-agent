@@ -138,9 +138,8 @@ export async function chatHistoryRoutes(app: FastifyInstance, ctx: AppContext) {
     if (!enabled(ctx, req)) return { status: 'disabled' };
 
     const { before, from, since } = query.data;
-    // The background job folds new events into the history every 2 s, but the app asks right after
-    // a live event: Claude's last reply would arrive seconds after its "waiting" status (and the
-    // reply chips). A chat already built with new events waiting is brought up to date here first;
+    // The background job folds new events into the history only now and then (DEFER_MS), as most
+    // are never read. A chat already built with new events waiting is brought up to date here first;
     // a first-time build stays with the job. If this fails, the job still catches up.
     if (!before) {
       const behind = await ctx.prisma.chatProjectionWork.findFirst({
@@ -283,7 +282,7 @@ export async function chatHistoryRoutes(app: FastifyInstance, ctx: AppContext) {
       await ctx.prisma.chatProjectionWork.create({ data: { sessionId } }).catch((err: unknown) => {
         if (!isUniqueViolation(err)) throw err;
       });
-    wakeChatProjection(ctx.prisma);
+    wakeChatProjection(ctx.prisma, sessionId);
     return { status: 'preparing' };
   });
 

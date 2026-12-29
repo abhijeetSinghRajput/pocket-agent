@@ -20,15 +20,11 @@ import type { AgentEvent, AgentSession, Device, Prisma } from '../generated/pris
 const IdParam = z.object({ id: z.uuid() });
 /** Finished workers stay listed for a day. */
 const WORKER_WINDOW_MS = 24 * 60 * 60 * 1000;
-/** What buildWorkers (@pocket-agent/core) reads of an event. */
-const WORKER_FIELDS = {
-  sessionId: 1,
-  eventType: 1,
-  createdAt: 1,
-  ...Object.fromEntries(
-    ['toolUseId', 'toolName', 'input', 'role', 'text', 'status', 'summary'].map((f) => [`payload.${f}`, 1]),
-  ),
-} as const;
+/** What buildWorkers (@pocket-agent/core) reads of a worker's start, and of what follows it. */
+const START_FIELDS = ['toolUseId', 'toolName', 'input'];
+const UPDATE_FIELDS = ['toolUseId', 'role', 'text', 'status', 'summary'];
+/** At most this many events of each. */
+const WORKER_EVENTS_MAX = 5000;
 type RawWorkerEvent = {
   _id: string;
   sessionId: string;
@@ -286,33 +282,61 @@ export async function sessionRoutes(app: FastifyInstance, ctx: AppContext): Prom
     });
     if (!sessions.length) return { workers: [] };
     // Raw: it filters on fields inside the payload, and returns only the ones buildWorkers reads (a
-    // tool's output can be large). One query: sending thousands of ids back to load the rows was half
-    // of the API's outbound traffic (audit 2026-12-28).
-    const matched = await ctx.prisma.agentEvent.findRaw({
-      filter: {
+    // tool's output can be large). First the workers themselves, then what happened to them: nearly
+    // every `agent.worker.updated` is about an ordinary background command, not a worker.
+    const read = async (filter: Prisma.InputJsonObject, fields: string[]) => {
+      const rows = await ctx.prisma.agentEvent.findRaw({
+        filter,
+        options: {
+          // Newest first so the cap drops the oldest.
+          sort: { createdAt: -1 },
+          limit: WORKER_EVENTS_MAX,
+          projection: {
+            sessionId: 1,
+            eventType: 1,
+            createdAt: 1,
+            ...Object.fromEntries(fields.map((f) => [`payload.${f}`, 1])),
+          },
+        },
+      });
+      return (rows as unknown as RawWorkerEvent[]).map((e) => ({
+        id: e._id,
+        sessionId: e.sessionId,
+        eventType: e.eventType,
+        payload: e.payload ?? {},
+        createdAt: fromRawDate(e.createdAt),
+      }));
+    };
+    const started = await read(
+      {
         sessionId: { $in: sessions.map((s) => s.id) },
         createdAt: { $gte: rawDate(new Date(now - 7 * WORKER_WINDOW_MS)) },
+        eventType: 'agent.tool.started',
+        // Together with sessionId and createdAt: the partial index in db/indexes.ts.
+        'payload.toolName': { $in: [...WORKER_TOOL_NAMES] },
+      },
+      START_FIELDS,
+    );
+    if (!started.length) return { workers: [] };
+    const mine = { 'payload.toolUseId': { $in: started.map((e) => String(e.payload['toolUseId'])) } };
+    const followed = await read(
+      {
+        sessionId: { $in: [...new Set(started.map((e) => e.sessionId))] },
+        createdAt: { $gte: rawDate(started.at(-1)!.createdAt) },
         $or: [
           {
-            eventType: { $in: ['agent.tool.started', 'agent.tool.completed', 'agent.tool.failed'] },
-            'payload.toolName': { $in: [...WORKER_TOOL_NAMES] },
+            eventType: { $in: ['agent.tool.completed', 'agent.tool.failed', 'agent.worker.updated'] },
+            ...mine,
           },
           // A background worker reports back through a task notification in the conversation.
           { eventType: 'agent.output', 'payload.text': { $regex: '<task-notification>' } },
-          { eventType: 'agent.worker.updated' },
           { eventType: 'agent.session.ended' },
         ],
       },
-      // Newest first so the cap drops the oldest, then back to oldest first for buildWorkers.
-      options: { sort: { createdAt: -1 }, limit: 5000, projection: WORKER_FIELDS },
-    });
-    const events = (matched as unknown as RawWorkerEvent[]).map((e) => ({
-      id: e._id,
-      sessionId: e.sessionId,
-      eventType: e.eventType,
-      payload: e.payload ?? {},
-      createdAt: fromRawDate(e.createdAt),
-    }));
+      UPDATE_FIELDS,
+    );
+    // Oldest first for buildWorkers.
+    const events = [...started, ...followed];
     events.sort(byPosition);
     const bySession = new Map<string, AgentEventDto[]>();
     for (const e of events) {

@@ -29,6 +29,7 @@ import { Prisma, type GuardianAction } from '../generated/prisma/client.js';
 import { createActionSigner } from '../guardian/action-key.js';
 import { verifyGuardianSigned, verifyGuardianSignedRaw } from '../guardian/signed.js';
 import { audit, type AuditAction } from '../lib/audit.js';
+import { MACHINE_HEADERS } from '../lib/headers.js';
 import { notify, type NotifyServices } from '../notifications/service.js';
 import { CHANNELS, notifyUser } from '../realtime/bus.js';
 import { guardianView } from './guardian.js';
@@ -607,7 +608,7 @@ export async function guardianActionRoutes(app: FastifyInstance, ctx: NotifyServ
 
   app.post(
     GUARDIAN_ACTIONS_POLL_PATH,
-    { preValidation: guardianGate, config: limit(ctx, 30), bodyLimit: 4096 },
+    { ...MACHINE_HEADERS, preValidation: guardianGate, config: limit(ctx, 30), bodyLimit: 4096 },
     async (req, reply) => {
       const r = await verifyGuardianSigned(ctx, req.body, GuardianPollPayload, {
         maxPayload: 1024,

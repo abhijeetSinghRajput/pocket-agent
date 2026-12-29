@@ -18,6 +18,7 @@ import { NO_MIRROR } from '../db/device-fields.js';
 import type { Device } from '../generated/prisma/client.js';
 import { ed25519PublicKey, verifyGuardianSigned } from '../guardian/signed.js';
 import { audit } from '../lib/audit.js';
+import { MACHINE_HEADERS } from '../lib/headers.js';
 import { notify, type NotifyServices } from '../notifications/service.js';
 
 /**
@@ -90,19 +91,23 @@ export async function guardianRoutes(app: FastifyInstance, ctx: NotifyServices):
     return reply.code(204).send();
   });
 
-  app.post(GUARDIAN_HEARTBEAT_PATH, { config: limit(ctx, 20), bodyLimit: 32_768 }, async (req, reply) => {
-    const r = await verifyGuardianSigned(ctx, req.body, GuardianHeartbeatPayload, {
-      maxPayload: GuardianHeartbeatRequest.shape.payload.maxLength ?? 16_384,
-      monotonic: 'guardianLastTs',
-      accept: (hb, now) => ({
-        guardianSeenAt: now,
-        guardianVersion: hb.health.guardian.version,
-        guardianHealth: hb.health,
-      }),
-    });
-    if (!r.ok) return reply.code(r.status).send(r.body);
-    return reply.send({ ok: true, nextInMs: GUARDIAN_HEARTBEAT_MS });
-  });
+  app.post(
+    GUARDIAN_HEARTBEAT_PATH,
+    { ...MACHINE_HEADERS, config: limit(ctx, 20), bodyLimit: 32_768 },
+    async (req, reply) => {
+      const r = await verifyGuardianSigned(ctx, req.body, GuardianHeartbeatPayload, {
+        maxPayload: GuardianHeartbeatRequest.shape.payload.maxLength ?? 16_384,
+        monotonic: 'guardianLastTs',
+        accept: (hb, now) => ({
+          guardianSeenAt: now,
+          guardianVersion: hb.health.guardian.version,
+          guardianHealth: hb.health,
+        }),
+      });
+      if (!r.ok) return reply.code(r.status).send(r.body);
+      return reply.send({ ok: true, nextInMs: GUARDIAN_HEARTBEAT_MS });
+    },
+  );
 
   const owned = async (params: unknown, userId: string) => {
     const id = z.uuid().safeParse((params as { id?: unknown }).id);

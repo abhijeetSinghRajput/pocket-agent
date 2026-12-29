@@ -1,4 +1,5 @@
-import { createEvent, WorkerListResponse } from '@pocket-agent/protocol';
+import { buildWorkers } from '@pocket-agent/core';
+import { createEvent, WorkerListResponse, type AgentEventDto } from '@pocket-agent/protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   browser,
@@ -148,5 +149,86 @@ describe('GET /workers', () => {
     const r = await t.app.inject({ method: 'GET', url: '/workers', headers: browser(u.cookie) });
     expect(WorkerListResponse.parse(r.json()).workers.map((w) => w.id)).toContain('tu_new');
     agent.ws.close();
+  });
+
+  it('says the same as reading every event of the chat (random chats)', async () => {
+    const u = await createUserWithSession(t.ctx);
+    users.push(u.user.id);
+    const d = await pairDevice(t, u.cookie);
+    let seed = 11;
+    const pick = <T>(of: readonly T[]): T => {
+      seed = (seed * 1103515245 + 12345) % 2 ** 31;
+      return of[Math.floor((seed / 2 ** 31) * of.length)]!;
+    };
+    const base = Date.now() - 3600_000;
+    const expected: Array<[string, unknown]> = [];
+    for (let c = 0; c < 12; c++) {
+      const session = await t.ctx.prisma.agentSession.create({
+        data: {
+          deviceId: d.deviceId,
+          externalSessionId: crypto.randomUUID(),
+          provider: 'claude-code',
+          projectName: `p${c}`,
+          mode: 'managed',
+          projectPath: 'C:/p',
+          capabilities: {},
+          startedAt: new Date(base),
+          lastActivityAt: new Date(),
+        },
+      });
+      const rows = Array.from({ length: 60 }, (_, i) => {
+        const toolUseId = `c${c}t${pick([1, 2, 3, 4, 5, 6, 7, 8])}`;
+        const eventType = pick([
+          'agent.tool.started',
+          'agent.tool.started',
+          'agent.tool.completed',
+          'agent.tool.failed',
+          'agent.worker.updated',
+          'agent.worker.updated',
+          'agent.output',
+          ...(i > 40 ? ['agent.session.ended'] : []),
+        ]);
+        // Half of the ids are ordinary commands.
+        const toolName = Number(toolUseId.at(-1)) % 2 ? pick(['Agent', 'Task', 'Workflow']) : 'Bash';
+        const payload =
+          eventType === 'agent.output'
+            ? {
+                role: pick(['user', 'assistant']),
+                text: `<task-notification><tool-use-id>${toolUseId}</tool-use-id><status>${pick(['completed', 'failed', 'killed'])}</status><summary>s${i}</summary></task-notification>`,
+              }
+            : eventType === 'agent.worker.updated'
+              ? {
+                  toolUseId,
+                  status: pick(['running', 'running', 'done', 'failed']),
+                  summary: pick(['', 'x']),
+                }
+              : eventType === 'agent.session.ended'
+                ? { externalSessionId: session.externalSessionId, reason: 'stopped' }
+                : {
+                    toolUseId,
+                    toolName,
+                    input: JSON.stringify({ description: `d${i}`, run_in_background: pick([true, false]) }),
+                  };
+        return {
+          eventId: crypto.randomUUID(),
+          deviceId: d.deviceId,
+          sessionId: session.id,
+          eventType,
+          payload,
+          createdAt: new Date(base + c * 100_000 + i * 1000),
+        };
+      });
+      await t.ctx.prisma.agentEvent.createMany({ data: rows });
+      const all = await t.ctx.prisma.agentEvent.findMany({ where: { sessionId: session.id } });
+      for (const w of buildWorkers(
+        all.map((e) => ({ ...e, createdAt: e.createdAt.toISOString() })) as unknown as AgentEventDto[],
+      ))
+        expected.push([w.id, w]);
+    }
+    const r = await t.app.inject({ method: 'GET', url: '/workers', headers: browser(u.cookie) });
+    const got = WorkerListResponse.parse(r.json()).workers;
+    expect(expected.length).toBeGreaterThan(20);
+    expect(got).toHaveLength(expected.length);
+    for (const [id, w] of expected) expect(got.find((g) => g.id === id)).toMatchObject(w as object);
   });
 });

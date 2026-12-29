@@ -86,6 +86,12 @@ describe('HTTP hardening', () => {
   it('sets security headers', async () => {
     const res = await (await make(up, up)).inject({ method: 'GET', url: '/health/live' });
     expect(res.headers['x-content-type-options']).toBe('nosniff');
+    expect(res.headers['strict-transport-security']).toBeDefined();
+    // Asked every few seconds: without the headers only a page needs. Other routes keep them.
+    expect(res.headers['content-security-policy']).toBeUndefined();
+    expect(
+      (await (await make(up, up)).inject({ url: '/nowhere' })).headers['content-security-policy'],
+    ).toBeDefined();
   });
 
   it('returns a generic 404', async () => {

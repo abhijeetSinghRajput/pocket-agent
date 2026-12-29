@@ -1,5 +1,6 @@
 import type { DependencyHealth, HealthResponse } from '@pocket-agent/protocol';
 import type { FastifyInstance } from 'fastify';
+import { MACHINE_HEADERS } from '../lib/headers.js';
 
 /** A dependency probe resolves when the dependency is reachable and rejects otherwise. */
 export type Probe = () => Promise<unknown>;
@@ -48,10 +49,10 @@ export async function healthRoutes(app: FastifyInstance, deps: HealthDeps): Prom
   };
 
   /** Liveness: the process is up. Never touches dependencies. */
-  app.get('/health/live', async () => ({ status: 'ok' }));
+  app.get('/health/live', MACHINE_HEADERS, async () => ({ status: 'ok' }));
 
   /** Readiness: dependencies reachable. 503 when degraded so load balancers stop routing. */
-  app.get('/health', async (_req, reply) => {
+  app.get('/health', MACHINE_HEADERS, async (_req, reply) => {
     const [db, redis] = await Promise.all([database(), check(deps.probes.redis, timeoutMs)]);
     const ok = db.status === 'up' && redis.status === 'up';
     const body: HealthResponse = {

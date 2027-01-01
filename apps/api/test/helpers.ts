@@ -7,7 +7,7 @@ import { buildApp } from '../src/app.js';
 import { loadEnv } from '../src/env.js';
 import { deleteAgentEvents } from '../src/db/cascade.js';
 import { deviceIdsOf } from '../src/db/lookups.js';
-import { createPrisma, createRedis, pingDatabase } from '../src/infra.js';
+import { createPrisma, createRedis, pingDatabase, type Redis } from '../src/infra.js';
 import { hashPassword, randomToken, sha256 } from '../src/lib/crypto.js';
 import type { AppContext } from '../src/context.js';
 import type { GoogleVerifier } from '../src/auth/firebase.js';
@@ -22,6 +22,30 @@ export interface TestApp {
   baseUrl: string;
   wsUrl: string;
   close: () => Promise<void>;
+}
+
+/**
+ * Connects the way the server does (src/server.ts: `connect()` not awaited, the client keeps
+ * reconnecting) and waits until the client is ready. Not `await redis.connect()`: that rejects on the
+ * first attempt whose ready check (INFO) exceeds the 3 s commandTimeout, which a busy test process hit
+ * with files in parallel (1 Jan 2027: "Connection is closed." at connectionCloseHandler, two-instances),
+ * although the client recovers on its own moments later.
+ */
+export async function connectWhenReady(redis: Redis, withinMs = 20_000): Promise<void> {
+  if (redis.status === 'ready') return;
+  const ready = new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      redis.off('ready', onReady);
+      reject(new Error(`Redis not ready within ${withinMs} ms (status ${redis.status})`));
+    }, withinMs);
+    const onReady = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    redis.once('ready', onReady);
+  });
+  redis.connect().catch(() => undefined);
+  await ready;
 }
 
 /** Real app on a random port with an isolated Redis key prefix. */
@@ -56,7 +80,7 @@ export async function startTestApp(
   });
   const prisma = createPrisma(env.DATABASE_URL);
   const redis = createRedis(env.REDIS_URL);
-  await redis.connect();
+  await connectWhenReady(redis);
   const {
     push,
     google,

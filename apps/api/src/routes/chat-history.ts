@@ -6,10 +6,11 @@ import { z } from 'zod';
 import { requireUser } from '../auth/session.js';
 import type { AppContext } from '../context.js';
 import type { Prisma } from '../generated/prisma/client.js';
+import { CONTEXT_EVENTS } from '../db/indexes.js';
 import { byPosition, findInChunks, onDevicesOf } from '../db/lookups.js';
-import { fromRawNumber } from '../db/raw.js';
+import { fromRawDate, fromRawNumber, rawDate } from '../db/raw.js';
 import { isUniqueViolation } from '../db/errors.js';
-import { replayNextChatProjection } from '../jobs/chat-projection.js';
+import { replayNextChatProjection, wakeChatProjection } from '../jobs/chat-projection.js';
 import { addChatPermissionDecisions, toEventDto } from './sessions.js';
 
 const PAGE_SIZE = 30;
@@ -50,31 +51,66 @@ const newest = [{ createdAt: 'desc' }, { id: 'desc' }] as const;
  * Tokens per reply: each turn's last assistant message (not progress) gets the sum of the turn's
  * agent.turn.usage events. Turns without usage events are left out.
  */
-async function replyUsage(tx: Prisma.TransactionClient, turnIds: string[]) {
+async function replyUsage(tx: Prisma.TransactionClient, sessionId: string, turnIds: string[]) {
   if (!turnIds.length) return new Map<string, { input: number; output: number }>();
-  const tokens = (field: string) => ({
-    $sum: { $convert: { input: `$event.payload.${field}`, to: 'long', onError: null, onNull: null } },
-  });
-  const rows = (await tx.chatMessage.aggregateRaw({
+  const replies = (await tx.chatMessage.aggregateRaw({
     pipeline: [
       { $match: { turnId: { $in: turnIds }, role: 'assistant', isProgress: false } },
       { $sort: { turnId: 1, createdAt: -1, _id: -1 } },
       { $group: { _id: '$turnId', reply: { $first: '$_id' } } },
+      { $lookup: { from: 'chat_turns', localField: '_id', foreignField: '_id', as: 'turn' } },
+      { $project: { reply: 1, startedAt: { $first: '$turn.startedAt' } } },
+    ],
+  })) as unknown as Array<{ _id: string; reply: string; startedAt?: unknown }>;
+  const starts = replies.flatMap((r) => (r.startedAt ? [fromRawDate(r.startedAt).getTime()] : []));
+  if (!starts.length) return new Map<string, { input: number; output: number }>();
+  const tokens = (field: string) => ({
+    $sum: { $convert: { input: `$payload.${field}`, to: 'long', onError: null, onNull: null } },
+  });
+  // From the few usage events since the oldest of these turns (partial index, db/indexes.ts) to
+  // their turns: the other way round every event of every turn is read.
+  const used = (await tx.agentEvent.aggregateRaw({
+    pipeline: [
+      {
+        $match: {
+          sessionId,
+          eventType: 'agent.turn.usage',
+          createdAt: { $gte: rawDate(new Date(Math.min(...starts))) },
+        },
+      },
       // chat_turn_events._id is the linked event's id.
-      { $lookup: { from: 'chat_turn_events', localField: '_id', foreignField: 'turnId', as: 'link' } },
+      { $lookup: { from: 'chat_turn_events', localField: '_id', foreignField: '_id', as: 'link' } },
       { $unwind: '$link' },
-      { $lookup: { from: 'agent_events', localField: 'link._id', foreignField: '_id', as: 'event' } },
-      { $unwind: '$event' },
-      { $match: { 'event.eventType': 'agent.turn.usage' } },
-      { $group: { _id: '$reply', input: tokens('inputTokens'), output: tokens('outputTokens') } },
+      { $match: { 'link.turnId': { $in: turnIds } } },
+      { $group: { _id: '$link.turnId', input: tokens('inputTokens'), output: tokens('outputTokens') } },
     ],
   })) as unknown as Array<{ _id: string; input: unknown; output: unknown }>;
+  const byTurn = new Map(used.map((u) => [u._id, u]));
   return new Map(
-    rows.map(({ _id, input, output }) => [
-      _id,
-      { input: fromRawNumber(input), output: fromRawNumber(output) },
-    ]),
+    replies.flatMap(({ _id, reply }) => {
+      const u = byTurn.get(_id);
+      return u ? [[reply, { input: fromRawNumber(u.input), output: fromRawNumber(u.output) }] as const] : [];
+    }),
   );
+}
+
+/** The chat's newest event of each context type, in CONTEXT_EVENTS' order. */
+async function latestContext(tx: Prisma.TransactionClient, sessionId: string) {
+  // Raw, to use the partial index over these types (db/indexes.ts): most chats have none of one of
+  // them, and looking for it otherwise reads the whole chat.
+  const found = (await tx.agentEvent.aggregateRaw({
+    pipeline: [
+      { $match: { sessionId, eventType: { $in: [...CONTEXT_EVENTS] } } },
+      { $sort: { eventType: 1, createdAt: -1, _id: -1 } },
+      { $group: { _id: '$eventType', id: { $first: '$_id' } } },
+    ],
+  })) as unknown as Array<{ id: string }>;
+  if (!found.length) return [];
+  const events = await tx.agentEvent.findMany({ where: { id: { in: found.map((f) => f.id) } } });
+  return CONTEXT_EVENTS.flatMap((type) => {
+    const event = events.find((e) => e.eventType === type);
+    return event ? [toEventDto(event)] : [];
+  });
 }
 
 function enabled(ctx: AppContext, req: FastifyRequest) {
@@ -102,9 +138,8 @@ export async function chatHistoryRoutes(app: FastifyInstance, ctx: AppContext) {
     if (!enabled(ctx, req)) return { status: 'disabled' };
 
     const { before, from, since } = query.data;
-    // The background job folds new events into the history every 2 s, but the app asks right after
-    // a live event: Claude's last reply would arrive seconds after its "waiting" status (and the
-    // reply chips). A chat already built with new events waiting is brought up to date here first;
+    // The background job folds new events into the history only now and then (DEFER_MS), as most
+    // are never read. A chat already built with new events waiting is brought up to date here first;
     // a first-time build stays with the job. If this fails, the job still catches up.
     if (!before) {
       const behind = await ctx.prisma.chatProjectionWork.findFirst({
@@ -127,15 +162,7 @@ export async function chatHistoryRoutes(app: FastifyInstance, ctx: AppContext) {
       if (!work) return null;
       if (!work.timelineReady || !work.appliedRevision) return work.pending ? { status: 'preparing' } : null;
       const revision = String(work.appliedRevision);
-      const context = before
-        ? []
-        : (
-            await Promise.all(
-              ['agent.grants.updated', 'agent.session.updated', 'agent.session.started'].map((eventType) =>
-                tx.agentEvent.findFirst({ where: { sessionId, eventType }, orderBy: [...newest] }),
-              ),
-            )
-          ).flatMap((event) => (event ? [toEventDto(event)] : []));
+      const context = before ? [] : await latestContext(tx, sessionId);
       if (!before && revision === since) return { status: 'unchanged', context };
 
       const filters: Prisma.ChatMessageWhereInput[] = [];
@@ -187,7 +214,7 @@ export async function chatHistoryRoutes(app: FastifyInstance, ctx: AppContext) {
         summaries.has(entry.id) && summaries.get(entry.id)?.connectors === undefined ? entry.eventIds : [],
       );
       const [usage, records, oldEvents] = await Promise.all([
-        replyUsage(tx, ids),
+        replyUsage(tx, sessionId, ids),
         findInChunks(boundaryIds, (chunk) =>
           tx.agentEvent.findMany({ where: { id: { in: chunk }, sessionId } }),
         ),
@@ -255,6 +282,7 @@ export async function chatHistoryRoutes(app: FastifyInstance, ctx: AppContext) {
       await ctx.prisma.chatProjectionWork.create({ data: { sessionId } }).catch((err: unknown) => {
         if (!isUniqueViolation(err)) throw err;
       });
+    wakeChatProjection(ctx.prisma, sessionId);
     return { status: 'preparing' };
   });
 

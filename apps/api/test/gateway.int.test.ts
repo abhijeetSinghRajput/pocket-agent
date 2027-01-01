@@ -158,7 +158,7 @@ describe('agent link', () => {
     const agent = await connectAgent(t, d);
     const ext = crypto.randomUUID();
     await agent.send(sessionStarted(ext));
-    const backlog = Array.from({ length: 60 }, (_, i) =>
+    const backlog = Array.from({ length: 400 }, (_, i) =>
       createEvent('agent.output', { role: 'assistant', text: `${i}` }, { sessionId: ext }),
     );
     const hb = createEvent('device.heartbeat', { activeSessions: 0 });
@@ -168,8 +168,9 @@ describe('agent link', () => {
       if (m.eventType === 'ack') acks.push(m.payload.ackEventId!);
     });
     for (const e of [...backlog, hb]) agent.sendRaw(e);
-    await expect.poll(() => acks.length, { timeout: 15_000 }).toBe(61);
-    expect(acks.indexOf(hb.eventId)).toBeLessThan(30);
+    await expect.poll(() => acks.length, { timeout: 15_000 }).toBe(401);
+    // Up to 50 events are saved, and confirmed, at once: it may come after the first of those.
+    expect(acks.indexOf(hb.eventId)).toBeLessThan(200);
     // The events themselves still go in order.
     expect(acks.filter((id) => id !== hb.eventId)).toEqual(backlog.map((e) => e.eventId));
     agent.ws.close();

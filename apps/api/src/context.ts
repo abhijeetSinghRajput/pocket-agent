@@ -1,5 +1,6 @@
 import type { Env } from './env.js';
 import type { PrismaClient, Redis } from './infra.js';
+import type { Traffic } from './lib/traffic.js';
 
 /** Long-lived dependencies shared by routes and the gateway. */
 export interface AppContext {
@@ -8,6 +9,8 @@ export interface AppContext {
   redis: Redis;
   /** Injectable clock for tests. */
   now: () => Date;
+  /** Counts outbound bytes by operation (left out in tests). */
+  traffic?: Traffic;
 }
 
 export interface AuthenticatedUser {

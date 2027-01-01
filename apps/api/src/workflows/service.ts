@@ -10,6 +10,8 @@ import {
   type WorkflowDraftView,
 } from '@pocket-agent/protocol';
 import type { AppContext } from '../context.js';
+import { dueAt } from '../jobs/due.js';
+import { NO_MIRROR } from '../db/device-fields.js';
 import { pcOnline } from '../devices/ask-pc.js';
 import type { WorkflowDraft } from '../generated/prisma/client.js';
 import { audit } from '../lib/audit.js';
@@ -132,7 +134,10 @@ export async function createDraft(
     return { draft: draftView(existing), created: false };
   }
   const body = checkBody(input.body);
-  const device = await ctx.prisma.device.findFirst({ where: { id: input.deviceId, userId } });
+  const device = await ctx.prisma.device.findFirst({
+    where: { id: input.deviceId, userId },
+    omit: NO_MIRROR,
+  });
   if (!device) throw new DraftError(404, 'not_found', 'No such PC.');
   if (device.revokedAt) throw new DraftError(409, 'device_revoked', 'This PC was removed.');
   if (input.workflowId) {
@@ -324,6 +329,7 @@ export async function claimDraft(ctx: Services, deviceId: string, draftId: strin
     data: { status: 'claimed', claimToken, leaseUntil },
   });
   if (!r.count) return { draftId, error: 'changed' as const };
+  dueAt(ctx, 'draft-claim', leaseUntil);
   await changed(ctx, d.userId, { ...d, status: 'claimed' });
   return {
     draftId,

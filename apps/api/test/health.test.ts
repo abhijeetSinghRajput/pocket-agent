@@ -118,11 +118,47 @@ describe('HTTP hardening', () => {
   it('sets security headers', async () => {
     const res = await (await make(up, up)).inject({ method: 'GET', url: '/health/live' });
     expect(res.headers['x-content-type-options']).toBe('nosniff');
+    expect(res.headers['strict-transport-security']).toBeDefined();
+    // Asked every few seconds: without the headers only a page needs. Other routes keep them.
+    expect(res.headers['content-security-policy']).toBeUndefined();
+    expect(
+      (await (await make(up, up)).inject({ url: '/nowhere' })).headers['content-security-policy'],
+    ).toBeDefined();
   });
 
   it('returns a generic 404', async () => {
     const res = await (await make(up, up)).inject({ method: 'GET', url: '/nope' });
     expect(res.statusCode).toBe(404);
     expect(res.json()).toEqual({ error: 'not_found' });
+  });
+});
+
+describe('the database probe', () => {
+  const start = async (database: Probe, databaseFreshMs: number) => {
+    app = await buildApp({
+      env: { WEB_ORIGINS: ['http://localhost:3000'], NODE_ENV: 'test' },
+      health: { version: 'x', probes: { database, redis: up }, databaseFreshMs },
+    });
+    return async () => (await app!.inject({ method: 'GET', url: '/health' })).statusCode;
+  };
+
+  it('is not repeated while the database was just reachable, then is again', async () => {
+    let calls = 0;
+    const get = await start(async () => void calls++, 60);
+    expect([await get(), await get(), await get()]).toEqual([200, 200, 200]);
+    expect(calls).toBe(1);
+    await new Promise((r) => setTimeout(r, 80));
+    await get();
+    expect(calls).toBe(2);
+  });
+
+  it('never remembers a failure: recovery shows on the next request', async () => {
+    let broken = true;
+    const get = await start(async () => {
+      if (broken) throw new Error('down');
+    }, 60_000);
+    expect(await get()).toBe(503);
+    broken = false;
+    expect(await get()).toBe(200);
   });
 });

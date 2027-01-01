@@ -7,6 +7,7 @@ import {
   type ApprovalStatus,
 } from '@pocket-agent/protocol';
 import { redisKey } from '../context.js';
+import { NO_MIRROR } from '../db/device-fields.js';
 import type { Approval, AgentSession, Device, Prisma } from '../generated/prisma/client.js';
 import { audit } from '../lib/audit.js';
 import { CHANNELS, notifyUser } from '../realtime/bus.js';
@@ -64,8 +65,10 @@ export const approvalInclude = {
 
 export function toApprovalDto(a: ApprovalRow): ApprovalDto {
   const payload = (a.requestPayload ?? {}) as { input?: unknown; remember?: unknown; preview?: unknown };
+  // Over at its time, even when the clean-up that records it is late.
+  const status = a.status === 'Pending' && !a.decision && a.expiresAt <= new Date() ? 'Expired' : a.status;
   // Shown only while it can still be decided (it is also deleted when the approval closes).
-  const preview = a.status === 'Pending' ? IntegrationPreview.safeParse(payload.preview) : null;
+  const preview = status === 'Pending' ? IntegrationPreview.safeParse(payload.preview) : null;
   return {
     id: a.id,
     sessionId: a.sessionId,
@@ -79,7 +82,7 @@ export function toApprovalDto(a: ApprovalRow): ApprovalDto {
     input: typeof payload.input === 'string' ? payload.input : '{}',
     remember: typeof payload.remember === 'string' ? payload.remember : null,
     preview: preview?.success ? preview.data : null,
-    status: a.status,
+    status,
     decision: a.decision === 'allow' || a.decision === 'deny' ? a.decision : null,
     decisionMessage: a.decisionMessage,
     createdAt: a.createdAt.toISOString(),
@@ -90,7 +93,8 @@ export function toApprovalDto(a: ApprovalRow): ApprovalDto {
 
 /**
  * Answered (here or on the PC), expired or cancelled: its "Permission needed" / "Claude is asking
- * you" notification is done with, so it no longer counts as unread.
+ * you" notification is done with, so it no longer counts as unread. Never inside a transaction (see
+ * markApprovalNotificationsRead).
  */
 async function markApprovalNotificationRead(db: Db, a: Pick<Approval, 'id' | 'userId'>, now: Date) {
   await markApprovalNotificationsRead(db, a.userId, [a.id], now);
@@ -128,7 +132,7 @@ export function approvalForEvent(a: ApprovalRow): { approval: ApprovalDto } | Re
 async function notifyApproval(ctx: Services, a: Approval, kind: 'approval.created' | 'approval.updated') {
   const extra = { deviceId: a.deviceId, sessionId: a.sessionId };
   if (kind === 'approval.updated' && a.status !== 'Pending') {
-    await markApprovalNotificationRead(ctx.prisma, a, ctx.now());
+    await markApprovalNotificationRead(ctx.prisma, a, ctx.now()).catch(() => undefined);
   }
   await notifyUser(
     ctx.bus,
@@ -284,7 +288,7 @@ export async function decideApproval(
 ): Promise<ApprovalRow> {
   const a = await ctx.prisma.approval.findFirst({
     where: { id: input.approvalId, userId: input.userId },
-    include: { ...approvalInclude, device: true, session: true },
+    include: { ...approvalInclude, device: { omit: NO_MIRROR }, session: true },
   });
   if (!a) throw new DecisionError('not_found', 'Not found', 404);
   if (a.decision) throw new DecisionError('already_decided', 'This request was already answered.');

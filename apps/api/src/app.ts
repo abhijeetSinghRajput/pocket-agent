@@ -13,6 +13,8 @@ import { commandExpiryJob } from './jobs/command-expiry.js';
 import { retentionJob } from './jobs/retention.js';
 import { NO_PUSH, type PushSender } from './notifications/push.js';
 import { offlineNotifierJob } from './notifications/triggers.js';
+import { jsonResponses } from './lib/json-responses.js';
+import { trafficReport } from './lib/traffic.js';
 import { createBus, type Bus, type BusOptions } from './realtime/bus.js';
 import { clientGateway } from './realtime/client-gateway.js';
 import { approvalRoutes } from './routes/approvals.js';
@@ -40,7 +42,7 @@ import { workflowRoutes } from './workflows/routes.js';
 import { workflowJobs } from './workflows/jobs.js';
 
 export interface AppDeps {
-  env: Pick<Env, 'WEB_ORIGINS' | 'NODE_ENV'>;
+  env: Pick<Env, 'WEB_ORIGINS' | 'NODE_ENV'> & Partial<Pick<Env, 'HTTP_COMPRESSION_ENABLED'>>;
   health: HealthDeps;
   logger?: FastifyServerOptions['logger'];
   /**
@@ -78,8 +80,10 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
   });
   await app.register(cookie);
+  jsonResponses(app, { compress: deps.env.HTTP_COMPRESSION_ENABLED ?? false });
   app.decorateRequest('user', null);
 
+  if (deps.ctx?.traffic) trafficReport(app, deps.ctx.traffic);
   // The bus is made below (it needs Redis); /health asks it, once there, whether it really receives.
   let bus: Bus | undefined;
   await app.register(healthRoutes, { ...deps.health, bus: deps.health.bus ?? (() => bus?.health?.()) });
@@ -122,7 +126,15 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     bus = createBus(ctx, app.log, ctx.busOptions);
     const services = { ...ctx, bus, push: deps.push ?? NO_PUSH, google };
     app.addHook('onClose', async () => services.bus.close());
-    await app.register(websocket, { options: { maxPayload: MAX_FRAME_BYTES } });
+    await app.register(websocket, {
+      options: {
+        maxPayload: MAX_FRAME_BYTES,
+        // Frames repeat each other's names and ids: about a third of the size with a shared context.
+        ...(ctx.env.WS_COMPRESSION_ENABLED
+          ? { perMessageDeflate: { threshold: 100, zlibDeflateOptions: { level: 5 } } }
+          : {}),
+      },
+    });
     await app.register(authRoutes, services);
     await app.register(adminRoutes, services);
     await app.register(deviceRoutes, services);

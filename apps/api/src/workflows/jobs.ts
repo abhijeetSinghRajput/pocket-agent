@@ -1,6 +1,7 @@
 import { createEvent } from '@pocket-agent/protocol';
 import type { FastifyInstance } from 'fastify';
 import type { AppContext } from '../context.js';
+import { dueJob } from '../jobs/due.js';
 import { notifyUser, type Bus } from '../realtime/bus.js';
 import { releaseExpiredClaims } from './service.js';
 
@@ -10,7 +11,6 @@ import { releaseExpiredClaims } from './service.js';
  * own copy, and definitions, revisions and skills are never pruned here).
  */
 
-const LEASE_EVERY_MS = 15_000;
 const RETENTION_EVERY_MS = 6 * 60 * 60 * 1000;
 
 export async function expireAsks(ctx: AppContext & { bus: Bus }): Promise<number> {
@@ -32,7 +32,7 @@ export async function expireAsks(ctx: AppContext & { bus: Bus }): Promise<number
 
 /**
  * Removes the preview of any run approval that is no longer waiting (decided, expired, cancelled,
- * closed), in case a path missed it. Runs with the expiry job, every 15 seconds.
+ * closed), in case a path missed it. Runs whenever one expires, and with the job's safety passes.
  */
 export async function clearClosedAskPreviews(ctx: AppContext): Promise<number> {
   const r = await ctx.prisma.workflowAsk.updateMany({
@@ -78,12 +78,31 @@ export async function pruneWorkflowHistory(ctx: AppContext): Promise<number> {
 }
 
 export async function workflowJobs(app: FastifyInstance, ctx: AppContext & { bus: Bus }): Promise<void> {
-  const leases = setInterval(() => {
-    void releaseExpiredClaims(ctx).catch((err: unknown) =>
-      app.log.warn({ err }, 'draft lease release failed'),
-    );
-    void expireAsks(ctx).catch((err: unknown) => app.log.warn({ err }, 'workflow ask expiry failed'));
-  }, LEASE_EVERY_MS);
+  dueJob(app, ctx, {
+    kind: 'draft-claim',
+    next: async () =>
+      (
+        await ctx.prisma.workflowDraft.findFirst({
+          where: { status: 'claimed', leaseUntil: { not: null } },
+          orderBy: { leaseUntil: 'asc' },
+          select: { leaseUntil: true },
+        })
+      )?.leaseUntil,
+    run: () => releaseExpiredClaims(ctx),
+  });
+  dueJob(app, ctx, {
+    kind: 'workflow-ask',
+    next: async () =>
+      (
+        await ctx.prisma.workflowAsk.findFirst({
+          where: { status: 'Pending' },
+          orderBy: { expiresAt: 'asc' },
+          select: { expiresAt: true },
+        })
+      )?.expiresAt,
+    run: () => expireAsks(ctx),
+    tidy: () => clearClosedAskPreviews(ctx),
+  });
   const prune = () =>
     pruneWorkflowHistory(ctx)
       .then((n) => n && app.log.info({ deleted: n }, 'pruned old workflow runs'))
@@ -91,7 +110,6 @@ export async function workflowJobs(app: FastifyInstance, ctx: AppContext & { bus
   const first = setTimeout(prune, 90_000);
   const timer = setInterval(prune, RETENTION_EVERY_MS);
   app.addHook('onClose', async () => {
-    clearInterval(leases);
     clearTimeout(first);
     clearInterval(timer);
   });

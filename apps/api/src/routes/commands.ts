@@ -41,6 +41,7 @@ import {
 } from '../commands/service.js';
 import { requireTrustedOrigin, requireUser } from '../auth/session.js';
 import { limit } from '../context.js';
+import { NO_MIRROR } from '../db/device-fields.js';
 import { onDevicesOf } from '../db/lookups.js';
 import { rawIds } from '../db/raw.js';
 import { pcOnline } from '../devices/ask-pc.js';
@@ -119,7 +120,7 @@ export async function commandRoutes(app: FastifyInstance, ctx: Services): Promis
     if (!p.success) return void reply.code(404).send({ error: 'not_found' });
     const s = await ctx.prisma.agentSession.findFirst({
       where: { id: p.data.id, ...(await onDevicesOf(ctx.prisma, req.user!.id)) },
-      include: { device: true },
+      include: { device: { omit: NO_MIRROR } },
     });
     if (!s) return void reply.code(404).send({ error: 'not_found' });
     return s;
@@ -379,7 +380,10 @@ export async function commandRoutes(app: FastifyInstance, ctx: Services): Promis
   app.post('/devices/:id/sessions', opts, async (req, reply) => {
     const p = IdParam.safeParse(req.params);
     if (!p.success) return reply.code(404).send({ error: 'not_found' });
-    const device = await ctx.prisma.device.findFirst({ where: { id: p.data.id, userId: req.user!.id } });
+    const device = await ctx.prisma.device.findFirst({
+      where: { id: p.data.id, userId: req.user!.id },
+      omit: NO_MIRROR,
+    });
     if (!device) return reply.code(404).send({ error: 'not_found' });
     if (device.revokedAt) return bad(reply, 'device_revoked', 'This device was revoked.');
     const body = parseBody(req, reply, StartSessionRequest);
@@ -438,7 +442,10 @@ export async function commandRoutes(app: FastifyInstance, ctx: Services): Promis
   app.post('/devices/:id/agents/install', opts, async (req, reply) => {
     const p = IdParam.safeParse(req.params);
     if (!p.success) return reply.code(404).send({ error: 'not_found' });
-    const device = await ctx.prisma.device.findFirst({ where: { id: p.data.id, userId: req.user!.id } });
+    const device = await ctx.prisma.device.findFirst({
+      where: { id: p.data.id, userId: req.user!.id },
+      omit: NO_MIRROR,
+    });
     if (!device) return reply.code(404).send({ error: 'not_found' });
     if (device.revokedAt) return bad(reply, 'device_revoked', 'This device was revoked.');
     const body = parseBody(req, reply, InstallAgentRequest);

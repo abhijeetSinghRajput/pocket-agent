@@ -13,15 +13,29 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { requireTrustedOrigin, requireUser } from '../auth/session.js';
 import { limit, type AppContext } from '../context.js';
-import { byPosition, findInChunks, onDevicesOf } from '../db/lookups.js';
-import { rawDate, rawIds } from '../db/raw.js';
+import { byPosition, onDevicesOf } from '../db/lookups.js';
+import { fromRawDate, rawDate } from '../db/raw.js';
 import type { AgentEvent, AgentSession, Device, Prisma } from '../generated/prisma/client.js';
 
 const IdParam = z.object({ id: z.uuid() });
 /** Finished workers stay listed for a day. */
 const WORKER_WINDOW_MS = 24 * 60 * 60 * 1000;
+/** What buildWorkers (@pocket-agent/core) reads of a worker's start, and of what follows it. */
+const START_FIELDS = ['toolUseId', 'toolName', 'input'];
+const UPDATE_FIELDS = ['toolUseId', 'role', 'text', 'status', 'summary'];
+/** At most this many events of each. */
+const WORKER_EVENTS_MAX = 5000;
+type RawWorkerEvent = {
+  _id: string;
+  sessionId: string;
+  eventType: string;
+  payload?: Record<string, unknown>;
+  createdAt: unknown;
+};
 const PageQuery = z.object({
   before: z.uuid().optional(),
+  /** Only what was saved after this event, oldest first: for a client that has everything up to it. */
+  after: z.uuid().optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
 });
 const ListQuery = z.object({ scope: z.enum(['active', 'all']).default('active') });
@@ -163,6 +177,27 @@ async function eventPage(
   };
 }
 
+/**
+ * What a chat gained since an event the client has, oldest first; `nextCursor` is set when there is
+ * more. By the order in which events were saved, not their time: a PC that was offline sends events
+ * older than ones already here. Null when the event is gone (retention): the client starts afresh.
+ */
+async function eventsAfter(ctx: AppContext, sessionId: string, after: string, limit: number) {
+  const from = await ctx.prisma.agentEvent.findFirst({
+    where: { id: after, sessionId },
+    select: { chatSequence: true },
+  });
+  if (!from?.chatSequence) return null;
+  const rows = await ctx.prisma.agentEvent.findMany({
+    where: { sessionId, chatSequence: { gt: from.chatSequence } },
+    orderBy: { chatSequence: 'asc' },
+    take: limit,
+  });
+  const events = rows.map((r) => toEventDto(r as EventRow));
+  await addChatPermissionDecisions(ctx.prisma, sessionId, events);
+  return { events, nextCursor: rows.length === limit ? rows[rows.length - 1]!.id : null };
+}
+
 export async function sessionRoutes(app: FastifyInstance, ctx: AppContext): Promise<void> {
   const user = requireUser(ctx);
   const owned = (userId: string) => onDevicesOf(ctx.prisma, userId);
@@ -184,16 +219,17 @@ export async function sessionRoutes(app: FastifyInstance, ctx: AppContext): Prom
     // aren't chats. One still running stays (it can be messaged).
     const blank = sessions.filter((s) => s.endedAt && !s.currentTask).map((s) => s.id);
     const said = blank.length
-      ? new Set(
+      ? // Raw: Prisma's `distinct` reads every matching event here and drops the repeats itself.
+        new Set(
           (
-            await ctx.prisma.agentEvent.findMany({
-              where: { sessionId: { in: blank }, eventType: { in: CONVERSATION_EVENTS } },
-              select: { sessionId: true },
-              distinct: ['sessionId'],
-            })
-          ).map((e) => e.sessionId),
+            (await ctx.prisma.$runCommandRaw({
+              distinct: 'agent_events',
+              key: 'sessionId',
+              query: { sessionId: { $in: blank }, eventType: { $in: CONVERSATION_EVENTS } },
+            })) as { values: string[] }
+          ).values,
         )
-      : new Set<string | null>();
+      : new Set<string>();
     const empty = new Set(blank.filter((id) => !said.has(id)));
     return { sessions: sessions.filter((s) => !empty.has(s.id)).map(toSessionDto) };
   });
@@ -250,6 +286,14 @@ export async function sessionRoutes(app: FastifyInstance, ctx: AppContext): Prom
     if (!q.success) {
       return reply.code(400).send({ error: 'invalid_request', message: q.error.issues[0]?.message });
     }
+    const { after, before, limit: max } = q.data;
+    if (after && before) {
+      return reply.code(400).send({ error: 'invalid_request', message: 'before or after, not both' });
+    }
+    if (after) {
+      const page = await eventsAfter(ctx, s.id, after, max);
+      return page ?? reply.code(410).send({ error: 'cursor_gone' });
+    }
     return eventPage(ctx, { sessionId: s.id }, req.query, false);
   });
 
@@ -268,39 +312,75 @@ export async function sessionRoutes(app: FastifyInstance, ctx: AppContext): Prom
       include: { device: { select: { name: true } } },
     });
     if (!sessions.length) return { workers: [] };
-    // Filtering on fields inside the payload needs a raw query; it finds the ids.
-    const matched = await ctx.prisma.agentEvent.findRaw({
-      filter: {
+    // Raw: it filters on fields inside the payload, and returns only the ones buildWorkers reads (a
+    // tool's output can be large). First the workers themselves, then what happened to them: nearly
+    // every `agent.worker.updated` is about an ordinary background command, not a worker.
+    const read = async (filter: Prisma.InputJsonObject, fields: string[]) => {
+      const rows = await ctx.prisma.agentEvent.findRaw({
+        filter,
+        options: {
+          // Newest first so the cap drops the oldest.
+          sort: { createdAt: -1 },
+          limit: WORKER_EVENTS_MAX,
+          projection: {
+            sessionId: 1,
+            eventType: 1,
+            createdAt: 1,
+            ...Object.fromEntries(fields.map((f) => [`payload.${f}`, 1])),
+          },
+        },
+      });
+      return (rows as unknown as RawWorkerEvent[]).map((e) => ({
+        id: e._id,
+        sessionId: e.sessionId,
+        eventType: e.eventType,
+        payload: e.payload ?? {},
+        createdAt: fromRawDate(e.createdAt),
+      }));
+    };
+    const started = await read(
+      {
         sessionId: { $in: sessions.map((s) => s.id) },
         createdAt: { $gte: rawDate(new Date(now - 7 * WORKER_WINDOW_MS)) },
+        eventType: 'agent.tool.started',
+        // Together with sessionId and createdAt: the partial index in db/indexes.ts.
+        'payload.toolName': { $in: [...WORKER_TOOL_NAMES] },
+      },
+      START_FIELDS,
+    );
+    if (!started.length) return { workers: [] };
+    const mine = { 'payload.toolUseId': { $in: started.map((e) => String(e.payload['toolUseId'])) } };
+    const followed = await read(
+      {
+        sessionId: { $in: [...new Set(started.map((e) => e.sessionId))] },
+        createdAt: { $gte: rawDate(started.at(-1)!.createdAt) },
         $or: [
           {
-            eventType: { $in: ['agent.tool.started', 'agent.tool.completed', 'agent.tool.failed'] },
-            'payload.toolName': { $in: [...WORKER_TOOL_NAMES] },
+            eventType: { $in: ['agent.tool.completed', 'agent.tool.failed', 'agent.worker.updated'] },
+            ...mine,
           },
           // A background worker reports back through a task notification in the conversation.
           { eventType: 'agent.output', 'payload.text': { $regex: '<task-notification>' } },
-          { eventType: 'agent.worker.updated' },
           { eventType: 'agent.session.ended' },
         ],
       },
-      // Newest first so the cap drops the oldest, then back to oldest first for buildWorkers.
-      options: { sort: { createdAt: -1 }, limit: 5000, projection: { _id: 1 } },
-    });
-    const events = await findInChunks(rawIds(matched), (ids) =>
-      ctx.prisma.agentEvent.findMany({ where: { id: { in: ids } } }),
+      UPDATE_FIELDS,
     );
+    // Oldest first for buildWorkers.
+    const events = [...started, ...followed];
     events.sort(byPosition);
-    const bySession = new Map<string, AgentEvent[]>();
+    const bySession = new Map<string, AgentEventDto[]>();
     for (const e of events) {
-      if (!e.sessionId) continue;
-      bySession.set(e.sessionId, [...(bySession.get(e.sessionId) ?? []), e]);
+      const list = bySession.get(e.sessionId);
+      const dto = { ...e, createdAt: e.createdAt.toISOString() };
+      if (list) list.push(dto);
+      else bySession.set(e.sessionId, [dto]);
     }
     const workers: WorkerListResponse['workers'] = [];
     for (const s of sessions) {
       const list = bySession.get(s.id);
       if (!list) continue;
-      for (const w of buildWorkers(list.map((e) => toEventDto(e)))) {
+      for (const w of buildWorkers(list)) {
         if (w.status !== 'running' && Date.parse(w.finishedAt ?? w.startedAt) < day.getTime()) continue;
         workers.push({
           ...w,

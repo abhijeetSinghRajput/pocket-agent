@@ -1,9 +1,10 @@
 import type { AppContext } from '../context.js';
 import { fromRawDate, rawDate } from '../db/raw.js';
-import type { ChatProjectionWork, Prisma } from '../generated/prisma/client.js';
+import type { AgentEvent, ChatProjectionWork, Prisma } from '../generated/prisma/client.js';
 
 type PrismaClient = AppContext['prisma'];
-type Position = { id: string; createdAt: Date };
+export type SourceEvent = Pick<AgentEvent, 'id' | 'eventType' | 'payload' | 'createdAt'>;
+export type Position = { id: string; createdAt: Date };
 const chronological = [{ createdAt: 'asc' }, { id: 'asc' }] as const;
 const reverse = [{ createdAt: 'desc' }, { id: 'desc' }] as const;
 const MAX_CORRELATION_KEYS = 1_000;
@@ -18,7 +19,7 @@ const atOrBefore = ({ id, createdAt }: Position) => [
   { createdAt, id: { lte: id } },
 ];
 
-const compare = (a: Position, b: Position) =>
+export const compare = (a: Position, b: Position) =>
   a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
 const sourceSelect = { id: true, eventType: true, payload: true, createdAt: true } as const;
@@ -33,12 +34,8 @@ async function readSource(prisma: PrismaClient, sessionId: string, boundary?: Po
   });
 }
 
-async function earliestRelatedEvent(
-  prisma: PrismaClient,
-  sessionId: string,
-  boundary: Position,
-  events: Awaited<ReturnType<typeof readSource>>,
-) {
+/** The tool calls and permission requests these events are about. */
+export function correlationKeys(events: readonly SourceEvent[]) {
   const tools = new Set<string>();
   const requests = new Set<string>();
   for (const { payload, eventType } of events) {
@@ -52,6 +49,15 @@ async function earliestRelatedEvent(
     if (eventType.startsWith('agent.permission.') && typeof payload['requestId'] === 'string')
       requests.add(payload['requestId']);
   }
+  return { tools, requests };
+}
+
+async function earliestRelatedEvent(
+  prisma: PrismaClient,
+  sessionId: string,
+  boundary: Position,
+  { tools, requests }: ReturnType<typeof correlationKeys>,
+) {
   if (tools.size + requests.size > MAX_CORRELATION_KEYS) return { tooManyKeys: true } as const;
   const filters: Prisma.InputJsonObject[] = [];
   if (tools.size)
@@ -85,6 +91,41 @@ async function earliestRelatedEvent(
   return { prior };
 }
 
+/**
+ * The window again with the events that arrived since it was projected, reading only those. Null when
+ * one of them belongs before the window, or to something before it: then it is read from the database.
+ */
+export async function extendReplayWindow(
+  prisma: PrismaClient,
+  work: ChatProjectionWork,
+  tail: { boundary: Position | undefined; events: readonly SourceEvent[] },
+) {
+  const { sessionId } = work;
+  const { boundary } = tail;
+  const added = await prisma.agentEvent.findMany({
+    where: { sessionId, chatSequence: { gt: work.appliedRevision, lte: work.revision } },
+    select: { ...sourceSelect, chatQueuedAt: true },
+  });
+  let rowsRead = added.length;
+  if (boundary) {
+    if (added.some((event) => compare(event, boundary) < 0)) return null;
+    const known = correlationKeys(tail.events);
+    const keys = correlationKeys(added);
+    for (const key of known.tools) keys.tools.delete(key);
+    for (const key of known.requests) keys.requests.delete(key);
+    const related = await earliestRelatedEvent(prisma, sessionId, boundary, keys);
+    if (related.tooManyKeys || related.prior) return null;
+    rowsRead++;
+  }
+  const queued = added.flatMap(({ chatQueuedAt }) => (chatQueuedAt ? [chatQueuedAt.getTime()] : []));
+  return {
+    boundary,
+    events: [...tail.events, ...added.map(({ chatQueuedAt: _queued, ...event }) => event)],
+    rowsRead,
+    queuedAt: queued.length ? new Date(Math.min(...queued)) : undefined,
+  };
+}
+
 /** A previously projected text prompt resets both the active turn and attachment context. */
 export async function readChatReplayWindow(
   prisma: PrismaClient,
@@ -116,7 +157,7 @@ export async function readChatReplayWindow(
       rowsRead++;
       const events = await readSource(prisma, sessionId, boundary);
       rowsRead += events.length;
-      const related = await earliestRelatedEvent(prisma, sessionId, boundary, events);
+      const related = await earliestRelatedEvent(prisma, sessionId, boundary, correlationKeys(events));
       if (related.tooManyKeys) break;
       const prior = related.prior;
       if (!prior) return { boundary, events, rowsRead, queuedAt: oldestQueued?.chatQueuedAt };

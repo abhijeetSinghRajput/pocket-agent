@@ -1,6 +1,7 @@
 import { agentName, pushIntegrationName, scrubEmails } from '@pocket-agent/core';
 import { INTEGRATION_TOOL_PREFIX, ProviderId, type BackendToWeb } from '@pocket-agent/protocol';
 import type { FastifyInstance } from 'fastify';
+import { dueJob } from '../jobs/due.js';
 import type { PushAction } from './push.js';
 import { notify, type NotifyServices } from './service.js';
 
@@ -111,7 +112,7 @@ export async function notifyFromEvents(ctx: NotifyServices, events: BackendToWeb
     if (e.eventType === 'approval.created') {
       const a = await ctx.prisma.approval.findUnique({
         where: { id: e.payload.approvalId },
-        include: { session: true, device: true },
+        include: { session: true, device: { select: { name: true } } },
       });
       if (!a) continue;
       const asking = a.toolName === 'AskUserQuestion';
@@ -147,7 +148,7 @@ export async function notifyFromEvents(ctx: NotifyServices, events: BackendToWeb
     if (e.eventType === 'agent.status.changed' && e.sessionId) {
       const s = await ctx.prisma.agentSession.findUnique({
         where: { id: e.sessionId },
-        include: { device: true },
+        include: { device: { select: { userId: true, name: true, awayMode: true } } },
       });
       if (!s) continue;
       const agent = agentName(s.provider);
@@ -273,6 +274,7 @@ export async function notifyOfflineDevices(ctx: NotifyServices): Promise<number>
       revokedAt: null,
       lastHeartbeatAt: { lt: new Date(now - OFFLINE_NOTIFY_AFTER_MS), gt: new Date(now - 24 * 3600_000) },
     },
+    select: { id: true, userId: true, name: true, lastHeartbeatAt: true },
     take: 200,
   });
   // One notification per offline episode: skip the ones already sent, in one query.
@@ -305,12 +307,23 @@ export async function notifyOfflineDevices(ctx: NotifyServices): Promise<number>
   return n;
 }
 
-export async function offlineNotifierJob(
-  app: FastifyInstance,
-  ctx: NotifyServices & { offlineCheckMs?: number },
-) {
-  const timer = setInterval(() => {
-    void notifyOfflineDevices(ctx).catch((err: unknown) => app.log.warn({ err }, 'offline notifier failed'));
-  }, ctx.offlineCheckMs ?? 30_000);
-  app.addHook('onClose', async () => clearInterval(timer));
+export async function offlineNotifierJob(app: FastifyInstance, ctx: NotifyServices) {
+  dueJob(app, ctx, {
+    kind: 'offline-notice',
+    next: async () => {
+      const d = await ctx.prisma.device.findFirst({
+        where: {
+          status: 'Offline',
+          revokedAt: null,
+          lastHeartbeatAt: { gte: new Date(ctx.now().getTime() - OFFLINE_NOTIFY_AFTER_MS) },
+        },
+        orderBy: { lastHeartbeatAt: 'asc' },
+        select: { lastHeartbeatAt: true },
+      });
+      return d?.lastHeartbeatAt && new Date(d.lastHeartbeatAt.getTime() + OFFLINE_NOTIFY_AFTER_MS);
+    },
+    run: () => notifyOfflineDevices(ctx),
+    // Those that became due while no instance was running.
+    tidy: () => notifyOfflineDevices(ctx),
+  });
 }

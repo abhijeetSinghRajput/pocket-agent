@@ -6,6 +6,7 @@ import {
   type AgentToBackend,
 } from '@pocket-agent/protocol';
 import type { AppContext } from '../context.js';
+import { dueAt } from '../jobs/due.js';
 import { pcAnswered } from '../devices/ask-pc.js';
 import { notify, type NotifyServices } from '../notifications/service.js';
 import { notifyUser } from '../realtime/bus.js';
@@ -64,7 +65,10 @@ export async function handleWorkflowEvent(
       if (out.rejected.length)
         log.warn({ rejected: out.rejected.slice(0, 5), deviceId: device.id }, 'workflow sync items rejected');
       if (out.failed)
-        log.warn({ failed: out.failed, ackedSeq: out.ackedSeq, deviceId: device.id }, 'workflow sync batch stopped early');
+        log.warn(
+          { failed: out.failed, ackedSeq: out.ackedSeq, deviceId: device.id },
+          'workflow sync batch stopped early',
+        );
       send(
         BackendToAgent.parse(
           createEvent(
@@ -166,6 +170,7 @@ export async function handleWorkflowEvent(
         update: {},
       });
       if (late) return true;
+      dueAt(ctx, 'workflow-ask', ask.expiresAt);
       await notifyUser(ctx.bus, device.userId, createEvent('workflow.ask.changed', { askId: ask.id }));
       await notify(ctx, {
         userId: device.userId,

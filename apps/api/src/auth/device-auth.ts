@@ -1,12 +1,12 @@
 import { parseDeviceAuthHeader } from '@pocket-agent/protocol';
 import { timingSafeEqual } from 'node:crypto';
 import type { AppContext } from '../context.js';
-import type { Device } from '../generated/prisma/client.js';
+import { NO_REPORTS, type DeviceNoReports } from '../db/device-fields.js';
 import { audit } from '../lib/audit.js';
 import { sha256 } from '../lib/crypto.js';
 
 export type DeviceAuthResult =
-  { ok: true; device: Device } | { ok: false; reason: 'missing' | 'invalid' | 'revoked' };
+  { ok: true; device: DeviceNoReports } | { ok: false; reason: 'missing' | 'invalid' | 'revoked' };
 
 function hexEqual(a: string, b: string): boolean {
   const x = Buffer.from(a, 'hex');
@@ -26,7 +26,10 @@ export async function authenticateDevice(
   const creds = parseDeviceAuthHeader(header);
   if (!creds) return { ok: false, reason: header ? 'invalid' : 'missing' };
 
-  const device = await ctx.prisma.device.findUnique({ where: { id: creds.deviceId } });
+  const device = await ctx.prisma.device.findUnique({
+    where: { id: creds.deviceId },
+    omit: NO_REPORTS,
+  });
   const presented = sha256(creds.secret);
   // Compare against a dummy when the device doesn't exist so timing is uniform.
   const current = device?.secretHash ?? sha256('');
@@ -40,6 +43,7 @@ export async function authenticateDevice(
     const promoted = await ctx.prisma.device.update({
       where: { id: device.id },
       data: { secretHash: device.pendingSecretHash!, pendingSecretHash: null },
+      omit: NO_REPORTS,
     });
     await audit(ctx.prisma, {
       userId: device.userId,

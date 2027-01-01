@@ -22,11 +22,11 @@ import { z } from 'zod';
 import { authenticateDevice } from '../auth/device-auth.js';
 import { requireTrustedOrigin, requireUser } from '../auth/session.js';
 import { limit, type AppContext } from '../context.js';
+import { NO_MIRROR, type DeviceNoMirror } from '../db/device-fields.js';
 import { notifyUser, type Bus } from '../realtime/bus.js';
 import { versionBelow } from '@pocket-agent/protocol';
 import { askPc, pcOnline } from '../devices/ask-pc.js';
 import { publishRevocation } from '../gateway/agent-gateway.js';
-import type { Device } from '../generated/prisma/client.js';
 import { audit } from '../lib/audit.js';
 import { generatePairingCode, normalizePairingCode, randomToken, sha256 } from '../lib/crypto.js';
 
@@ -46,7 +46,7 @@ const FOLDER_ERRORS: Record<string, string> = {
   folder_not_created: 'Your PC could not make that folder.',
 };
 
-export function toDeviceDto(d: Device): DeviceDto {
+export function toDeviceDto(d: DeviceNoMirror): DeviceDto {
   return {
     id: d.id,
     name: d.name,
@@ -132,6 +132,7 @@ export async function deviceRoutes(app: FastifyInstance, ctx: AppContext & { bus
     const devices = await ctx.prisma.device.findMany({
       where: { userId: req.user!.id },
       orderBy: { createdAt: 'desc' },
+      omit: NO_MIRROR,
     });
     return { devices: devices.map(toDeviceDto) };
   });
@@ -146,13 +147,17 @@ export async function deviceRoutes(app: FastifyInstance, ctx: AppContext & { bus
         .code(400)
         .send({ error: 'invalid_request', message: 'Enter a name (up to 100 characters).' });
     const userId = req.user!.id;
-    const device = await ctx.prisma.device.findFirst({ where: { id: params.data.id, userId } });
+    const device = await ctx.prisma.device.findFirst({
+      where: { id: params.data.id, userId },
+      omit: NO_MIRROR,
+    });
     if (!device) return reply.code(404).send({ error: 'not_found' });
     if (device.revokedAt) return reply.code(409).send({ error: 'device_revoked' });
     if (device.name === body.data.name) return { device: toDeviceDto(device) };
     const renamed = await ctx.prisma.device.update({
       where: { id: device.id },
       data: { name: body.data.name },
+      omit: NO_MIRROR,
     });
     await audit(ctx.prisma, {
       userId,
@@ -182,13 +187,17 @@ export async function deviceRoutes(app: FastifyInstance, ctx: AppContext & { bus
     // Unknown, malformed and other users' devices all look the same: 404.
     if (!params.success) return reply.code(404).send({ error: 'not_found' });
     const userId = req.user!.id;
-    const device = await ctx.prisma.device.findFirst({ where: { id: params.data.id, userId } });
+    const device = await ctx.prisma.device.findFirst({
+      where: { id: params.data.id, userId },
+      omit: NO_MIRROR,
+    });
     if (!device) return reply.code(404).send({ error: 'not_found' });
     if (device.revokedAt) return { device: toDeviceDto(device) };
 
     const revoked = await ctx.prisma.device.update({
       where: { id: device.id },
       data: { revokedAt: ctx.now(), status: 'Revoked', pendingSecretHash: null },
+      omit: NO_MIRROR,
     });
     await audit(ctx.prisma, {
       userId,
@@ -228,6 +237,7 @@ export async function deviceRoutes(app: FastifyInstance, ctx: AppContext & { bus
     if (!query.success) return reply.code(400).send({ error: 'invalid_request', message: 'Which folder?' });
     const device = await ctx.prisma.device.findFirst({
       where: { id: params.data.id, userId: req.user!.id },
+      omit: NO_MIRROR,
     });
     if (!device) return reply.code(404).send({ error: 'not_found' });
     const fail = (code: number, error: string, message: string) => reply.code(code).send({ error, message });
@@ -281,6 +291,7 @@ export async function deviceRoutes(app: FastifyInstance, ctx: AppContext & { bus
       if (problem) return fail(400, 'invalid_name', problem);
       const device = await ctx.prisma.device.findFirst({
         where: { id: params.data.id, userId: req.user!.id },
+        omit: NO_MIRROR,
       });
       if (!device) return reply.code(404).send({ error: 'not_found' });
       if (device.revokedAt) return fail(409, 'device_revoked', 'This device was revoked.');
@@ -396,6 +407,7 @@ export async function agentRoutes(app: FastifyInstance, ctx: AppContext & { bus:
     await ctx.prisma.device.update({
       where: { id: auth.device.id },
       data: { pendingSecretHash: sha256(secret) },
+      select: { id: true },
     });
     await audit(ctx.prisma, {
       userId: auth.device.userId,

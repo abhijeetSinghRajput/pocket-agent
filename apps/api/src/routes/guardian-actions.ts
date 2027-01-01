@@ -24,10 +24,12 @@ import { z } from 'zod';
 import { requireTrustedOrigin, requireUser } from '../auth/session.js';
 import { verifyStepUp } from '../auth/step-up.js';
 import { limit, redisKey, type AppContext } from '../context.js';
-import { Prisma, type Device, type GuardianAction } from '../generated/prisma/client.js';
+import { NO_MIRROR, type DeviceNoMirror } from '../db/device-fields.js';
+import { Prisma, type GuardianAction } from '../generated/prisma/client.js';
 import { createActionSigner } from '../guardian/action-key.js';
 import { verifyGuardianSigned, verifyGuardianSignedRaw } from '../guardian/signed.js';
 import { audit, type AuditAction } from '../lib/audit.js';
+import { MACHINE_HEADERS } from '../lib/headers.js';
 import { notify, type NotifyServices } from '../notifications/service.js';
 import { CHANNELS, notifyUser } from '../realtime/bus.js';
 import { guardianView } from './guardian.js';
@@ -47,8 +49,15 @@ export const RESTART_CLASS: readonly string[] = [
 /** The app's history. */
 const HISTORY_DAYS = 30;
 const HISTORY_MAX = 50;
-/** A held poll looks at the database this often too, in case a wake-up over Redis was missed. */
+/** A held poll looks for work this often too, in case a wake-up over Redis was missed. */
 const POLL_RECHECK_MS = 5_000;
+/**
+ * It looks in Redis: a mark set before an action is stored, kept for as long as the action can be
+ * picked up. Without a mark the database is still asked this often per PC (and always when Redis
+ * can't answer).
+ */
+const WORK_MARK_MS = GUARDIAN_ACTION_TTL_MS + 30_000;
+const DATABASE_CHECK_MS = 5 * 60_000;
 const ACTIONS_PER_POLL = 10;
 
 /**
@@ -131,6 +140,18 @@ export async function guardianActionRoutes(app: FastifyInstance, ctx: NotifyServ
     for (const set of waiters.values()) for (const wake of set) wake();
   });
 
+  const workKey = (deviceId: string) => redisKey(ctx, 'guardian-work', deviceId);
+  /** Whether a poll should ask the database for this PC's actions. */
+  const mayHaveWork = async (deviceId: string): Promise<boolean> => {
+    try {
+      if (await ctx.redis.exists(workKey(deviceId))) return true;
+      const key = redisKey(ctx, 'guardian-checked', deviceId);
+      return (await ctx.redis.set(key, '1', 'PX', DATABASE_CHECK_MS, 'NX')) === 'OK';
+    } catch {
+      return true;
+    }
+  };
+
   const changed = (a: ActionRow) =>
     notifyUser(
       ctx.bus,
@@ -168,7 +189,7 @@ export async function guardianActionRoutes(app: FastifyInstance, ctx: NotifyServ
   const owned = async (params: unknown, userId: string) => {
     const id = z.uuid().safeParse((params as { id?: unknown }).id);
     if (!id.success) return null;
-    return ctx.prisma.device.findFirst({ where: { id: id.data, userId } });
+    return ctx.prisma.device.findFirst({ where: { id: id.data, userId }, omit: NO_MIRROR });
   };
 
   /**
@@ -229,7 +250,7 @@ export async function guardianActionRoutes(app: FastifyInstance, ctx: NotifyServ
    * at most GUARDIAN_ACTIONS_PER_HOUR an hour per PC and one restart-class action a minute, held
    * under a per-PC lock so two requests at once can't both pass the limits.
    */
-  const enqueue = async (req: FastifyRequest, reply: FastifyReply, device: Device, q: Queued) => {
+  const enqueue = async (req: FastifyRequest, reply: FastifyReply, device: DeviceNoMirror, q: Queued) => {
     const userId = req.user!.id;
     const { type, idempotencyKey } = q;
 
@@ -303,6 +324,8 @@ export async function guardianActionRoutes(app: FastifyInstance, ctx: NotifyServ
             message: 'One restart or stop a minute. Try again shortly.',
           });
       }
+      // Before it is stored, so no poll can miss it.
+      await ctx.redis.set(workKey(device.id), '1', 'PX', WORK_MARK_MS);
       try {
         action = await ctx.prisma.guardianAction.create({
           data: {
@@ -585,7 +608,7 @@ export async function guardianActionRoutes(app: FastifyInstance, ctx: NotifyServ
 
   app.post(
     GUARDIAN_ACTIONS_POLL_PATH,
-    { preValidation: guardianGate, config: limit(ctx, 30), bodyLimit: 4096 },
+    { ...MACHINE_HEADERS, preValidation: guardianGate, config: limit(ctx, 30), bodyLimit: 4096 },
     async (req, reply) => {
       const r = await verifyGuardianSigned(ctx, req.body, GuardianPollPayload, {
         maxPayload: 1024,
@@ -615,10 +638,13 @@ export async function guardianActionRoutes(app: FastifyInstance, ctx: NotifyServ
       waiters.set(deviceId, set.add(wake));
       try {
         for (;;) {
+          const told = woken;
           woken = false;
           // Nothing is claimed for a Guardian that has gone away (it would never see it).
           if (gone) return reply.send({ actions: [] });
-          const actions = await claim(deviceId, key);
+          const look = told || (await mayHaveWork(deviceId));
+          if (gone) return reply.send({ actions: [] });
+          const actions = look ? await claim(deviceId, key) : [];
           if (actions.length || closing || gone || Date.now() >= deadline) return reply.send({ actions });
           await new Promise<void>((res) => {
             const timer = setTimeout(res, Math.min(POLL_RECHECK_MS, Math.max(0, deadline - Date.now())));

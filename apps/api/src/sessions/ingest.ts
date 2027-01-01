@@ -10,6 +10,7 @@ import {
   approvalForEvent,
   closeApprovalFromPc,
   closeApprovalsOfEndedSession,
+  markApprovalNotificationsRead,
   openApproval,
 } from '../approvals/service.js';
 import type { AppContext } from '../context.js';
@@ -98,7 +99,22 @@ export async function ingestSessionEvent(
   device: { id: string; userId: string },
   msg: SessionEvent,
 ): Promise<BackendToWeb[]> {
-  if (msg.eventType === 'agent.sessions.snapshot') return applySnapshot(ctx, device, msg);
+  const out =
+    msg.eventType === 'agent.sessions.snapshot' ? await applySnapshot(ctx, device, msg) : await applyEvent(ctx, device, msg);
+  // Approvals this event closed: their notifications are done with. After the commit, never inside it (see
+  // markApprovalNotificationsRead).
+  const closed = out.flatMap((e) =>
+    e.eventType === 'approval.updated' && e.payload.status !== 'Pending' ? [e.payload.approvalId] : [],
+  );
+  await markApprovalNotificationsRead(ctx.prisma, device.userId, closed, ctx.now());
+  return out;
+}
+
+async function applyEvent(
+  ctx: AppContext,
+  device: { id: string; userId: string },
+  msg: Exclude<SessionEvent, { eventType: 'agent.sessions.snapshot' }>,
+): Promise<BackendToWeb[]> {
 
   const externalSessionId = msg.sessionId;
   if (!externalSessionId) throw new InvalidAgentEvent(`${msg.eventType} requires sessionId`);

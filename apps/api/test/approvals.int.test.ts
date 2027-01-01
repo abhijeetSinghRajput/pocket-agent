@@ -2,6 +2,7 @@ import { buildChat } from '@pocket-agent/core';
 import { ApprovalListResponse, ApprovalResponse, EventPage, createEvent } from '@pocket-agent/protocol';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { ingestSessionEvent, isSessionEvent } from '../src/sessions/ingest.js';
 import {
   browser,
   connectAgent,
@@ -587,6 +588,53 @@ describe('MCP integration approvals (preview, owner decision option A)', () => {
       expect((await decide(s.cookie, late.approval.id, 'allow')).statusCode).toBeGreaterThanOrEqual(400);
     },
   );
+
+  // 1 Jan 2027 (the "clears it when denied…" flake): the approval's notification is created, then updated after
+  // the push, outside any transaction, right as the approval opens. A PC that resolves the request at once had
+  // the ingest transaction write that same notification: MongoDB aborted it (write conflict, then "Transaction
+  // … has been aborted" at commit), the event was never acknowledged, and the approval stayed Pending.
+  // Here the notification's update lands exactly inside the transaction, every time.
+  it.each([
+    ['the PC cancels it', (s: Awaited<ReturnType<typeof setup>>, requestId: string) =>
+      createEvent('agent.permission.resolved', { requestId, outcome: 'cancelled' as const }, { sessionId: s.ext })],
+    ['the chat ends', (s: Awaited<ReturnType<typeof setup>>) =>
+      createEvent('agent.session.ended', { externalSessionId: s.ext, reason: 'stopped' as const }, { sessionId: s.ext })],
+  ])('closes it when %s while its notification is being written', async (_what, event) => {
+    const s = await setup();
+    const { requestId, approval } = await mcpRequest(s);
+    const key = `approval:${approval.id}`;
+    await waitFor(async () => (await t.ctx.prisma.notification.count({ where: { dedupeKey: key } })) === 1);
+    let raced = 0;
+    const racing = t.ctx.prisma.$extends({
+      query: {
+        approval: {
+          async updateMany({ args, query }) {
+            const r = await query(args);
+            if (r.count && (args.where as { id?: string } | undefined)?.id === approval.id) {
+              // What notify() does after sending the push, outside the transaction (a real change: MongoDB skips no-ops).
+              await t.ctx.prisma.notification.updateMany({ where: { dedupeKey: key }, data: { pushSent: 1 } });
+              raced++;
+            }
+            return r;
+          },
+        },
+      },
+    });
+    const msg = event(s, requestId);
+    if (!isSessionEvent(msg)) throw new Error('not a session event');
+    const out = await ingestSessionEvent({ ...t.ctx, prisma: racing as never }, { id: s.deviceId, userId: s.user.id }, msg);
+    expect(raced).toBe(1);
+    expect(out).toContainEqual(
+      expect.objectContaining({ eventType: 'approval.updated', payload: { approvalId: approval.id, status: 'Cancelled' } }),
+    );
+    expect((await dbApproval(approval.id)).status).toBe('Cancelled');
+    noContent(await stored(approval.id));
+    // Still marked read, after the commit.
+    const n = await t.ctx.prisma.notification.findFirstOrThrow({ where: { dedupeKey: key } });
+    expect(n.readAt).not.toBeNull();
+    expect(n.pushSent).toBe(1); // the racing write landed
+    s.agent.ws.close();
+  });
 
   it('clears it when the chat ends with the approval still open', async () => {
     const s = await setup();

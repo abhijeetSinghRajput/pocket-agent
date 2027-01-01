@@ -93,9 +93,26 @@ export function toApprovalDto(a: ApprovalRow): ApprovalDto {
  * you" notification is done with, so it no longer counts as unread.
  */
 async function markApprovalNotificationRead(db: Db, a: Pick<Approval, 'id' | 'userId'>, now: Date) {
+  await markApprovalNotificationsRead(db, a.userId, [a.id], now);
+}
+
+/**
+ * Best effort, so never inside a transaction: on MongoDB a write conflict aborts the whole transaction, and
+ * swallowing the error here would only turn it into "Transaction … has been aborted" at commit. The
+ * notification is written (created, then updated after the push) outside any transaction, right when an
+ * approval opens, so a PC that resolves the request at once races it (1 Jan 2027: the PC's
+ * "agent.permission.resolved" was rejected and never acknowledged; the approval stayed Pending on the phone).
+ */
+export async function markApprovalNotificationsRead(
+  db: Db,
+  userId: string,
+  approvalIds: string[],
+  now: Date,
+): Promise<void> {
+  if (!approvalIds.length) return;
   await db.notification
     .updateMany({
-      where: { userId: a.userId, dedupeKey: `approval:${a.id}`, readAt: null },
+      where: { userId, dedupeKey: { in: approvalIds.map((id) => `approval:${id}`) }, readAt: null },
       data: { readAt: now },
     })
     .catch(() => undefined);
@@ -172,7 +189,10 @@ export async function openApproval(
   });
 }
 
-/** The PC resolved the request itself (answered on the PC, timed out, cancelled). */
+/**
+ * The PC resolved the request itself (answered on the PC, timed out, cancelled). Runs in the ingest transaction:
+ * the caller marks the approval's notification read after the commit (markApprovalNotificationsRead).
+ */
 export async function closeApprovalFromPc(
   tx: Db,
   sessionId: string,
@@ -186,13 +206,13 @@ export async function closeApprovalFromPc(
   const r = await tx.approval.updateMany({ where: { id: a.id, status: 'Pending' }, data: { status } });
   if (!r.count) return null;
   await clearPreviews(tx, [a.id]);
-  await markApprovalNotificationRead(tx, a, new Date());
   return { ...a, status };
 }
 
 /**
  * The session ended (its PC stopped it, or it crashed) with requests still open: nothing can
- * answer them any more, so they are cancelled now instead of waiting to expire.
+ * answer them any more, so they are cancelled now instead of waiting to expire. Runs in the ingest transaction:
+ * the caller marks their notifications read after the commit (markApprovalNotificationsRead).
  */
 export async function closeApprovalsOfEndedSession(tx: Db, sessionId: string): Promise<Approval[]> {
   const open = await tx.approval.findMany({ where: { sessionId, status: 'Pending' } });
@@ -203,7 +223,6 @@ export async function closeApprovalsOfEndedSession(tx: Db, sessionId: string): P
       data: { status: 'Cancelled' },
     });
     if (!r.count) continue;
-    await markApprovalNotificationRead(tx, a, new Date());
     closed.push({ ...a, status: 'Cancelled' });
   }
   await clearPreviews(

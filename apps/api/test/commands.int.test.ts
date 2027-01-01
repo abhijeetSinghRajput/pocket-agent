@@ -1,7 +1,7 @@
 import { CommandResponse, CommandListResponse, createEvent } from '@pocket-agent/protocol';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { expireCommands } from '../src/commands/service.js';
+import { createCommand, DELIVERY_UNAVAILABLE, expireCommands, resendPending } from '../src/commands/service.js';
 import { createBus } from '../src/realtime/bus.js';
 import {
   browser,
@@ -302,6 +302,67 @@ describe('command state machine on the server', () => {
     await s.agent.send(ackCmd(command.id, 'Executing'));
     expect((await dbCommand(command.id)).status).toBe('Executing');
     s.agent.ws.close();
+  });
+
+  it('fails a command no API instance received, and never sends it later (1 Jan 2027)', async () => {
+    const s = await setup();
+    // A bus subscribed to nothing: PUBLISH reaches 0 receivers.
+    const deaf = { publish: async () => 0, on: () => undefined, close: async () => undefined };
+    const { command } = await createCommand(
+      { ...t.ctx, bus: deaf },
+      {
+        userId: s.user.id,
+        deviceId: s.deviceId,
+        session: { id: s.session.id, externalSessionId: s.ext },
+        kind: 'instruction',
+        idempotencyKey: randomUUID(),
+        text: 'never delivered',
+      },
+    );
+    expect(command).toMatchObject({ status: 'Failed', error: DELIVERY_UNAVAILABLE });
+    expect((await dbCommand(command.id)).status).toBe('Failed');
+    // Neither a resend nor a reconnect sends it (only Pending commands are re-sent) …
+    const bus = createBus(t.ctx, t.app.log);
+    await resendPending({ ...t.ctx, bus }, s.deviceId);
+    await bus.close();
+    s.agent.ws.close();
+    const again = await connectAgent(t, s);
+    await expect(
+      again.next(
+        (m) =>
+          m['eventType'] === 'command.execute' &&
+          (m['payload'] as { commandId: string }).commandId === command.id,
+        1500,
+      ),
+    ).rejects.toThrow();
+    // … and a late report from the PC can't revive it.
+    await again.send(ackCmd(command.id, 'Executing'));
+    expect((await dbCommand(command.id)).status).toBe('Failed');
+    again.ws.close();
+  });
+
+  it('does not run a command twice when it is re-sent', async () => {
+    const s = await setup();
+    const key = randomUUID();
+    const first = (await instruct(s, 'once', key)).json() as { command: { id: string } };
+    // The app retries with the same key: the same command, not a second one.
+    const retry = (await instruct(s, 'once', key)).json() as { command: { id: string } };
+    expect(retry.command.id).toBe(first.command.id);
+    expect(await t.ctx.prisma.command.count({ where: { idempotencyKey: key } })).toBe(1);
+    await s.agent.next((m) => m['eventType'] === 'command.execute');
+    await s.agent.send(ackCmd(first.command.id, 'Executing'));
+    // Once the PC reported it, a resend (reconnect or bus recovery) no longer sends it.
+    s.agent.ws.close();
+    const again = await connectAgent(t, s);
+    await expect(
+      again.next(
+        (m) =>
+          m['eventType'] === 'command.execute' &&
+          (m['payload'] as { commandId: string }).commandId === first.command.id,
+        1500,
+      ),
+    ).rejects.toThrow();
+    again.ws.close();
   });
 
   it('re-sends commands that were still pending when the PC reconnects', async () => {

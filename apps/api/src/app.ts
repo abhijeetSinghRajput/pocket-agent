@@ -13,7 +13,7 @@ import { commandExpiryJob } from './jobs/command-expiry.js';
 import { retentionJob } from './jobs/retention.js';
 import { NO_PUSH, type PushSender } from './notifications/push.js';
 import { offlineNotifierJob } from './notifications/triggers.js';
-import { createBus } from './realtime/bus.js';
+import { createBus, type Bus, type BusOptions } from './realtime/bus.js';
 import { clientGateway } from './realtime/client-gateway.js';
 import { approvalRoutes } from './routes/approvals.js';
 import { attachmentRoutes } from './routes/attachments.js';
@@ -47,7 +47,7 @@ export interface AppDeps {
    * Database/Redis-backed features (auth, devices, agent gateway). Omitted only in unit tests that
    * exercise the HTTP shell (health, CORS, headers) without infrastructure.
    */
-  ctx?: AppContext & GatewayOptions & { offlineCheckMs?: number };
+  ctx?: AppContext & GatewayOptions & { offlineCheckMs?: number; busOptions?: BusOptions };
   /** Over-the-air updates for the phone app (signed manifests published on GitHub). */
   updates?: UpdatesDeps;
   /** Web push sender (FCM). Defaults to none: notifications are recorded but not pushed. */
@@ -80,7 +80,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(cookie);
   app.decorateRequest('user', null);
 
-  await app.register(healthRoutes, deps.health);
+  // The bus is made below (it needs Redis); /health asks it, once there, whether it really receives.
+  let bus: Bus | undefined;
+  await app.register(healthRoutes, { ...deps.health, bus: deps.health.bus ?? (() => bus?.health?.()) });
   // Without the database (unit tests of the HTTP shell) it runs unthrottled; otherwise below.
   if (deps.updates && !deps.ctx) await app.register(updatesRoutes, deps.updates);
 
@@ -117,7 +119,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         : ctx.env.CLOUDINARY_URL
           ? cloudinaryStorage(ctx.env.CLOUDINARY_URL)
           : null;
-    const services = { ...ctx, bus: createBus(ctx, app.log), push: deps.push ?? NO_PUSH, google };
+    bus = createBus(ctx, app.log, ctx.busOptions);
+    const services = { ...ctx, bus, push: deps.push ?? NO_PUSH, google };
     app.addHook('onClose', async () => services.bus.close());
     await app.register(websocket, { options: { maxPayload: MAX_FRAME_BYTES } });
     await app.register(authRoutes, services);

@@ -152,13 +152,20 @@ export function commandFrame(c: Command, externalSessionId: string | null) {
   );
 }
 
-/** Hands the command to whichever API instance holds the device's connection. */
-export async function dispatch(ctx: Services, c: Command, externalSessionId: string | null): Promise<void> {
-  await ctx.bus.publish(
+/**
+ * Hands the command to whichever API instance holds the device's connection. Resolves with how many
+ * API instances received it: 0 means none is listening, so it certainly did not reach the PC.
+ * (1 or more only means an instance is listening, not that it holds the PC's connection.)
+ */
+export async function dispatch(ctx: Services, c: Command, externalSessionId: string | null): Promise<number> {
+  return ctx.bus.publish(
     CHANNELS.agentCommands,
     JSON.stringify({ deviceId: c.deviceId, frame: commandFrame(c, externalSessionId) }),
   );
 }
+
+/** The error of a command no API instance received (the bus was broken): it never ran. */
+export const DELIVERY_UNAVAILABLE = 'delivery_unavailable';
 
 export interface CreateCommandInput {
   userId: string;
@@ -258,7 +265,16 @@ export async function createCommand(
     ip: input.ip ?? null,
   });
 
-  if (online) await dispatch(ctx, command, input.session?.externalSessionId ?? null);
+  if (online && (await dispatch(ctx, command, input.session?.externalSessionId ?? null)) === 0) {
+    // No API instance received it (1 Jan 2027: a bus subscribed to nothing), so it can't have
+    // reached the PC: it fails now, clearly, instead of waiting Pending until it expires. Nothing
+    // can run it later: resends only take Pending commands, and a late report can't revive it.
+    const r = await ctx.prisma.command.updateMany({
+      where: { id: command.id, status: 'Pending' },
+      data: { status: 'Failed', error: DELIVERY_UNAVAILABLE, completedAt: ctx.now() },
+    });
+    if (r.count) command = await ctx.prisma.command.findUniqueOrThrow({ where: { id: command.id } });
+  }
   await notifyCommand(ctx, command);
   return { command, created: true };
 }
@@ -334,7 +350,11 @@ export async function resendPending(ctx: Services, deviceId: string): Promise<vo
     include: { session: { select: { externalSessionId: true } } },
     orderBy: { createdAt: 'asc' },
   });
-  for (const c of pending) await dispatch(ctx, c, c.session?.externalSessionId ?? null);
+  for (const c of pending) {
+    // Nobody received it: the bus is broken (logged there). It stays Pending for the next resend,
+    // within its time (never executed late), and the PC ignores one it already took.
+    if ((await dispatch(ctx, c, c.session?.externalSessionId ?? null)) === 0) return;
+  }
 }
 
 export type WithdrawResult =

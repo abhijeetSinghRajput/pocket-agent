@@ -36,7 +36,7 @@ async function user() {
 
 const services = () => ({
   ...t.ctx,
-  bus: { publish: async () => undefined, on: () => undefined, close: async () => undefined },
+  bus: { publish: async () => 1, on: () => undefined, close: async () => undefined },
   push: push.sender,
 });
 

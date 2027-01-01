@@ -637,7 +637,7 @@ describe('S2: drafts (D4)', () => {
     const { releaseExpiredClaims } = await import('../src/workflows/service.js');
     await releaseExpiredClaims({
       ...app.ctx,
-      bus: { publish: async () => undefined, close: async () => undefined },
+      bus: { publish: async () => 1, close: async () => undefined },
     } as never);
     expect((await app.ctx.prisma.workflowDraft.findUnique({ where: { id: n } }))!).toMatchObject({
       status: 'pending',
@@ -919,7 +919,7 @@ describe('S2: requests and run approvals', () => {
     const a3 = await ask(400);
     await new Promise((r) => setTimeout(r, 600));
     expect((await list('all')).find((x) => x.askId === a3.id)?.preview).toBeNull();
-    const quietBus = { publish: async () => undefined, on: () => undefined, close: async () => undefined };
+    const quietBus = { publish: async () => 1, on: () => undefined, close: async () => undefined };
     await expireAsks({ ...app.ctx, bus: quietBus });
     expect(await stored(a3.id)).toBeNull();
 

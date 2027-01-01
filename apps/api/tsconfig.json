@@ -6,5 +6,5 @@
     // As in tsconfig.build.json: the generated Prisma 6 client can't have declarations emitted.
     "declaration": false
   },
-  "include": ["src", "test", "vitest.config.ts", "vitest.integration.config.ts"]
+  "include": ["src", "test", "vitest.config.ts", "vitest.integration.config.ts", "vitest.redis.config.ts"]
 }

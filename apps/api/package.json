@@ -15,6 +15,7 @@
     "db:deploy": "prisma db push --skip-generate",
     "db:generate": "prisma generate",
     "test:integration": "prisma generate && vitest run -c vitest.integration.config.ts",
+    "test:redis": "vitest run -c vitest.redis.config.ts",
     "start:dev": "tsx --env-file-if-exists=.env src/server.ts",
     "db:new": "node scripts/new-migration.mjs"
   },

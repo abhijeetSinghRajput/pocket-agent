@@ -47,6 +47,38 @@ describe('GET /health', () => {
     expect(res.json().checks.database.error).toMatch(/timeout/);
   });
 
+  it('returns 503 degraded when the bus is not receiving, though Redis answers (1 Jan 2027)', async () => {
+    const bus = {
+      status: 'down' as const,
+      subscriber: 'ready',
+      channels: 6,
+      subscribed: 0,
+      probeAgeMs: null,
+      error: 'not subscribed to every channel',
+    };
+    app = await buildApp({
+      env: { WEB_ORIGINS: ['http://localhost:3000'], NODE_ENV: 'test' },
+      health: { version: '0.0.0-test', probes: { database: up, redis: up }, timeoutMs: 100, bus: () => bus },
+    });
+    const res = await app.inject({ method: 'GET', url: '/health' });
+    expect(res.statusCode).toBe(503);
+    const body = HealthResponse.parse(res.json());
+    expect(body.status).toBe('degraded');
+    expect(body.checks.redis.status).toBe('up');
+    expect(body.checks.bus).toMatchObject({ status: 'down', channels: 6, subscribed: 0 });
+  });
+
+  it('reports a healthy bus and stays 200', async () => {
+    const bus = { status: 'up' as const, subscriber: 'ready', channels: 6, subscribed: 6, probeAgeMs: 1200 };
+    app = await buildApp({
+      env: { WEB_ORIGINS: ['http://localhost:3000'], NODE_ENV: 'test' },
+      health: { version: '0.0.0-test', probes: { database: up, redis: up }, timeoutMs: 100, bus: () => bus },
+    });
+    const res = await app.inject({ method: 'GET', url: '/health' });
+    expect(res.statusCode).toBe(200);
+    expect(HealthResponse.parse(res.json()).checks.bus).toMatchObject({ status: 'up', subscribed: 6 });
+  });
+
   it('liveness never touches dependencies', async () => {
     const res = await (await make(hang, hang)).inject({ method: 'GET', url: '/health/live' });
     expect(res.statusCode).toBe(200);

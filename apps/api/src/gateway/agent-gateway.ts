@@ -169,6 +169,16 @@ export async function agentGateway(app: FastifyInstance, ctx: GatewayServices): 
     if (socket) closeRevoked(socket);
   });
 
+  // The bus was lost and is back: frames published meanwhile never reached this instance's PCs.
+  // Send them what a reconnect would: their unexpired Pending commands and unconfirmed decisions.
+  // A PC ignores a command id it already took, so nothing runs twice.
+  ctx.bus.onRecovered?.(() => {
+    for (const deviceId of sockets.keys()) {
+      void resendPending(ctx, deviceId).catch((err: unknown) => app.log.warn({ err }, 'resend failed'));
+      void resendDecisions(ctx, deviceId).catch((err: unknown) => app.log.warn({ err }, 'decision resend failed'));
+    }
+  });
+
   // Marks devices Offline when their heartbeats stop (covers crashed API instances too).
   const sweeper = setInterval(() => {
     void (async () => {

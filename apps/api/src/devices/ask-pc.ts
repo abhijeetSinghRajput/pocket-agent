@@ -35,7 +35,8 @@ export async function askPc<T>(
   frame: BackendToAgent,
   waitMs = PC_ANSWER_WAIT_MS,
 ): Promise<T | null> {
-  await ctx.bus.publish(CHANNELS.agentCommands, JSON.stringify({ deviceId, frame }));
+  // No API instance received it: no answer can come, so don't keep the app waiting.
+  if ((await ctx.bus.publish(CHANNELS.agentCommands, JSON.stringify({ deviceId, frame }))) === 0) return null;
   const key = replyKey(ctx, requestId);
   const deadline = Date.now() + waitMs;
   while (Date.now() < deadline) {

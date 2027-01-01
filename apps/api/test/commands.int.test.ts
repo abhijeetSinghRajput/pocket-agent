@@ -19,7 +19,10 @@ import {
 let t: TestApp;
 const users: string[] = [];
 beforeAll(async () => {
-  t = await startTestApp();
+  // Expiry only when a test calls it: several tests move a command's time into the past directly in
+  // the database and check what happens before anything expires it; the automatic job (passes 5 s and
+  // 60 s after start and whenever a time is due) could otherwise get there first (1 Jan 2027, CI).
+  t = await startTestApp({ automaticExpiry: false });
 });
 afterAll(async () => {
   for (const id of users) await deleteUser(t.ctx, id);

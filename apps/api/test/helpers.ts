@@ -52,6 +52,8 @@ export async function connectWhenReady(redis: Redis, withinMs = 20_000): Promise
 export async function startTestApp(
   opts: {
     sweepIntervalMs?: number;
+    /** false: commands and approvals expire only when a test calls expireCommands / expireApprovals. */
+    automaticExpiry?: boolean;
     pingIntervalMs?: number;
     rateLimits?: boolean;
     /** How long a new connection's heartbeats all reach the database. */

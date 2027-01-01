@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { AppContext } from '../src/context.js';
 import { askPc } from '../src/devices/ask-pc.js';
 import { createRedis } from '../src/infra.js';
-import { CHANNELS, createBus, type Bus, type BusHealth } from '../src/realtime/bus.js';
+import { CHANNELS, createBus, type Bus, type BusHealth, type BusOptions } from '../src/realtime/bus.js';
 import { freePort, RedisServer, sleep, until } from './redis-server.js';
 
 interface Logged {
@@ -30,14 +30,14 @@ afterEach(async () => {
   while (cleanup.length) await cleanup.pop()!();
 });
 
-async function setup(server: RedisServer) {
+async function setup(server: RedisServer, busOptions: BusOptions = FAST) {
   const prefix = `bus-test:${randomUUID()}:`;
   const redis = createRedis(server.url);
   redis.on('error', () => undefined);
   redis.connect().catch(() => undefined);
   const ctx = { env: { REDIS_KEY_PREFIX: prefix }, redis, now: () => new Date() } as unknown as AppContext;
   const lines: Logged[] = [];
-  const bus: Bus = createBus(ctx, testLog(lines), FAST);
+  const bus: Bus = createBus(ctx, testLog(lines), busOptions);
   const got: string[] = [];
   bus.on(CHANNELS.agentCommands, (p) => got.push(p));
   bus.on(CHANNELS.userEvents, () => undefined);
@@ -149,5 +149,96 @@ describe('publishing when no API instance listens', () => {
     );
     expect(answer).toBeNull();
     expect(Date.now() - started).toBeLessThan(1_000);
+  });
+});
+
+/** Every channel the bus listens on has exactly one subscriber (this bus), none twice. */
+async function oneSubscriptionEach(s: { prefix: string }, admin: Redis): Promise<void> {
+  const channels = ['agent-commands', 'user-events', 'bus-probe'].map((c) => `${s.prefix}${c}`);
+  const reply = (await admin.pubsub('NUMSUB', ...channels)) as Array<string | number>;
+  for (let i = 0; i < channels.length; i++) expect(Number(reply[i * 2 + 1]), channels[i]).toBe(1);
+  // Nothing else is subscribed under this prefix.
+  const all = (await admin.pubsub('CHANNELS', `${s.prefix}*`)) as string[];
+  expect(all.sort()).toEqual([...channels].sort());
+}
+
+/** One publish reaches the handler exactly once. */
+async function deliveredOnce(s: { prefix: string; got: string[] }, admin: Redis, what: string): Promise<void> {
+  const payload = `${what}:${randomUUID()}`;
+  expect(await admin.publish(`${s.prefix}agent-commands`, payload)).toBe(1);
+  await until(() => s.got.includes(payload), `${what}: the message to arrive`);
+  await sleep(300);
+  expect(s.got.filter((p) => p === payload)).toHaveLength(1);
+}
+
+describe('the bus through an extended Redis outage', () => {
+  it('keeps retrying at its capped backoff, reports down throughout, and recovers once Redis is back', async () => {
+    const server = new RedisServer(await freePort());
+    cleanup.push(() => server.stop());
+    await server.start();
+    // Caps of 300 ms: the outage below spans many capped retries (the production caps are 10 s and 30 s).
+    const s = await setup(server, { ...FAST, reconnectBaseMs: 50, reconnectMaxMs: 300 });
+    const { bus, lines } = s;
+    const admin = new Redis(server.url, { maxRetriesPerRequest: 1, retryStrategy: (n) => Math.min(n * 50, 300) });
+    admin.on('error', () => undefined);
+    cleanup.push(() => admin.disconnect());
+    await until(() => bus.health?.().status === 'up', 'bus health up');
+
+    await server.stop();
+    const errorsAtStart = lines.filter((l) => l.msg === 'bus subscriber error').length;
+    // 8 s down: at a 300 ms cap that is well over ten reconnect attempts, all failing.
+    for (let i = 0; i < 16; i++) {
+      await sleep(500);
+      expect(bus.health?.().status, `health during the outage (${i * 0.5} s)`).toBe('down');
+    }
+    const attempts = lines.filter((l) => l.msg === 'bus subscriber error').length - errorsAtStart;
+    expect(attempts).toBeGreaterThanOrEqual(10);
+    expect(s.recovered()).toBe(0);
+
+    await server.start();
+    await until(() => bus.health?.().status === 'up', 'bus health up after the outage', 15_000);
+    await until(async () => (await admin.ping().catch(() => '')) === 'PONG', 'admin reconnected');
+    await oneSubscriptionEach(s, admin);
+    await deliveredOnce(s, admin, 'after the outage');
+    expect(s.recovered()).toBe(1);
+  });
+});
+
+describe('the bus through repeated reconnections', () => {
+  it('after each of 10 drops (5 connection kills, 5 Redis restarts): one subscription per channel, one delivery per publish, one recovery', async () => {
+    const server = new RedisServer(await freePort());
+    cleanup.push(() => server.stop());
+    await server.start();
+    const s = await setup(server);
+    const admin = new Redis(server.url, { maxRetriesPerRequest: 1, retryStrategy: (n) => Math.min(n * 50, 300) });
+    admin.on('error', () => undefined);
+    cleanup.push(() => admin.disconnect());
+    await until(() => s.bus.health?.().status === 'up', 'bus health up');
+    await oneSubscriptionEach(s, admin);
+    await deliveredOnce(s, admin, 'before');
+    const name = `${s.prefix}bus`.replace(/[^\w:.-]/g, '_');
+
+    for (let cycle = 1; cycle <= 5; cycle++) {
+      for (const drop of ['kill', 'restart'] as const) {
+        const before = s.recovered();
+        if (drop === 'kill') {
+          const list = String(await admin.client('LIST'));
+          const id = /id=(\d+) /.exec(list.split('\n').find((l) => l.includes(`name=${name}`)) ?? '')?.[1];
+          expect(id, `cycle ${cycle}: the bus connection is listed`).toBeTruthy();
+          await admin.client('KILL', 'ID', id!);
+        } else {
+          await server.stop();
+          await sleep(300);
+          await server.start();
+        }
+        await until(() => s.recovered() > before, `cycle ${cycle} ${drop}: recovered`);
+        await until(() => s.bus.health?.().status === 'up', `cycle ${cycle} ${drop}: health up`);
+        await until(async () => (await admin.ping().catch(() => '')) === 'PONG', 'admin reconnected');
+        await oneSubscriptionEach(s, admin);
+        await deliveredOnce(s, admin, `cycle ${cycle} ${drop}`);
+        expect(s.recovered(), `cycle ${cycle} ${drop}: exactly one recovery`).toBe(before + 1);
+      }
+    }
+    expect(s.recovered()).toBe(10);
   });
 });

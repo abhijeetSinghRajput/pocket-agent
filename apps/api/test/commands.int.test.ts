@@ -365,6 +365,49 @@ describe('command state machine on the server', () => {
     again.ws.close();
   });
 
+  it('after the bus recovers, re-sends only Pending commands: never one the PC already reported', async () => {
+    const s = await setup();
+    const { command: taken } = (await instruct(s, 'already running')).json() as { command: { id: string } };
+    await s.agent.next(
+      (m) => m['eventType'] === 'command.execute' && (m['payload'] as { commandId: string }).commandId === taken.id,
+    );
+    await s.agent.send(ackCmd(taken.id, 'Executing'));
+    await waitFor(async () => (await dbCommand(taken.id)).status === 'Executing');
+    // A command that is still Pending (as if published while the bus was away).
+    const waiting = await t.ctx.prisma.command.create({
+      data: {
+        userId: s.user.id,
+        deviceId: s.deviceId,
+        sessionId: s.session.id,
+        commandType: 'instruction',
+        payload: { text: 'sent while the bus was away' },
+        idempotencyKey: randomUUID(),
+        status: 'Pending',
+        expiresAt: new Date(Date.now() + 10 * 60_000),
+      },
+    });
+    // Drop only this app's bus connection: it reconnects and recovers.
+    const name = `${t.ctx.env.REDIS_KEY_PREFIX}bus`.replace(/[^\w:.-]/g, '_');
+    const list = String(await t.ctx.redis.client('LIST'));
+    const id = /id=(\d+) /.exec(list.split('\n').find((l) => l.includes(`name=${name}`)) ?? '')?.[1];
+    expect(id).toBeTruthy();
+    await t.ctx.redis.client('KILL', 'ID', id!);
+    const frame = await s.agent.next(
+      (m) => m['eventType'] === 'command.execute' && (m['payload'] as { commandId: string }).commandId === waiting.id,
+      15_000,
+    );
+    expect(frame).toBeTruthy();
+    // Anything else sent to the PC since: neither command again.
+    await new Promise((r) => setTimeout(r, 1500));
+    const more = s.agent.inbox
+      .filter((m) => m['eventType'] === 'command.execute')
+      .map((m) => (m['payload'] as { commandId: string }).commandId);
+    expect(more).not.toContain(taken.id);
+    expect(more).not.toContain(waiting.id);
+    expect((await dbCommand(taken.id)).status).toBe('Executing');
+    s.agent.ws.close();
+  });
+
   it('re-sends commands that were still pending when the PC reconnects', async () => {
     const s = await setup();
     const { command } = (await instruct(s, 'deliver me')).json() as { command: { id: string } };

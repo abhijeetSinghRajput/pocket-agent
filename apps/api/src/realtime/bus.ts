@@ -56,6 +56,9 @@ export interface BusOptions {
   /** Backoff for retrying a failed SUBSCRIBE: first delay and cap. */
   retryBaseMs?: number;
   retryMaxMs?: number;
+  /** Backoff for reconnecting the subscriber to Redis: first delay and cap. */
+  reconnectBaseMs?: number;
+  reconnectMaxMs?: number;
 }
 
 const PROBE_CHANNEL = 'bus-probe';
@@ -86,6 +89,8 @@ export function createBus(ctx: AppContext, log: FastifyBaseLogger, opts: BusOpti
   const probeTimeoutMs = opts.probeTimeoutMs ?? 5_000;
   const retryBaseMs = opts.retryBaseMs ?? 500;
   const retryMaxMs = opts.retryMaxMs ?? 30_000;
+  const reconnectBaseMs = opts.reconnectBaseMs ?? 200;
+  const reconnectMaxMs = opts.reconnectMaxMs ?? 10_000;
 
   // A dedicated connection is required for SUBSCRIBE. Named, so it can be found in CLIENT LIST
   // (and a test can drop just this instance's subscriber).
@@ -96,7 +101,8 @@ export function createBus(ctx: AppContext, log: FastifyBaseLogger, opts: BusOpti
     // Subscribing is done here on every `ready`, for all channels (ioredis would only redo the
     // ones Redis had confirmed).
     autoResubscribe: false,
-    retryStrategy: (times: number) => backoffMs(times, 200, 10_000),
+    // Never gives up (ioredis stops reconnecting if this returns nothing).
+    retryStrategy: (times: number) => backoffMs(times, reconnectBaseMs, reconnectMaxMs),
     connectionName: redisKey(ctx, 'bus').replace(/[^\w:.-]/g, '_'),
   });
   const handlers = new Map<string, Array<(payload: string) => void>>();

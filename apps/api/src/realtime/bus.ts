@@ -96,7 +96,10 @@ export function createBus(ctx: AppContext, log: FastifyBaseLogger, opts: BusOpti
   // (and a test can drop just this instance's subscriber).
   const sub = ctx.redis.duplicate({
     enableOfflineQueue: true,
+    // Queued SUBSCRIBEs are never flushed while Redis is away (1 Jan 2027), and never time out:
+    // the main client's commandTimeout (3 s) must not apply to the subscriber.
     maxRetriesPerRequest: null,
+    commandTimeout: undefined,
     lazyConnect: false,
     // Subscribing is done here on every `ready`, for all channels (ioredis would only redo the
     // ones Redis had confirmed).

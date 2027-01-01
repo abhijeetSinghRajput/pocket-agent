@@ -30,7 +30,8 @@ export async function startTestApp(
     sweepIntervalMs?: number;
     pingIntervalMs?: number;
     rateLimits?: boolean;
-    offlineCheckMs?: number;
+    /** How long a new connection's heartbeats all reach the database. */
+    beatSettleMs?: number;
     push?: PushSender;
     google?: GoogleVerifier | null;
     storage?: AttachmentStorage | null;

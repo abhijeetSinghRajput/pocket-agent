@@ -7,6 +7,9 @@
 /** A Date as Extended JSON, for a raw filter or update. */
 export const rawDate = (d: Date) => ({ $date: d.toISOString() });
 
+/** A BigInt as Extended JSON, stored as a 64-bit integer like Prisma stores it. */
+export const rawLong = (n: bigint) => ({ $numberLong: String(n) });
+
 /** A Date from a raw result. */
 export function fromRawDate(v: unknown): Date {
   if (v instanceof Date) return v;

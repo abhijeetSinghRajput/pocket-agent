@@ -11,6 +11,13 @@ export const EnvSchema = z.object({
   DATABASE_URL: z
     .string()
     .refine((v) => /^mongodb(\+srv)?:\/\//.test(v), 'must be a mongodb:// or mongodb+srv:// URL'),
+  /**
+   * Compresses what is sent to and from the database (outbound bytes are what the host bills). For
+   * these small commands zlib gives the least bytes, and costs less CPU than zstd.
+   * Agreed when connecting: a server without it is simply used uncompressed. A `compressors` in
+   * DATABASE_URL wins.
+   */
+  DATABASE_COMPRESSION: z.enum(['zstd', 'snappy', 'zlib', 'off']).default('zlib'),
   REDIS_URL: z.string().refine((v) => /^rediss?:\/\//.test(v), 'must be a redis:// or rediss:// URL'),
   WEB_ORIGINS: z
     .string()
@@ -28,6 +35,24 @@ export const EnvSchema = z.object({
   EVENT_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(7),
   /** Build chat history projections for comparison while clients continue reading the event log. */
   CHAT_PROJECTION_SHADOW_ENABLED: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
+  /** Log outbound bytes by operation every 15 minutes (names and sizes only). */
+  TRAFFIC_REPORT_ENABLED: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((v) => v === 'true'),
+  /**
+   * Gzip JSON answers in this process. Off: Render's edge compresses them already (see
+   * lib/json-responses.ts), and doing it here costs CPU.
+   */
+  HTTP_COMPRESSION_ENABLED: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
+  /** Compress WebSocket frames for PCs and apps that offer it (permessage-deflate). */
+  WS_COMPRESSION_ENABLED: z
     .enum(['true', 'false'])
     .default('false')
     .transform((v) => v === 'true'),
@@ -220,6 +245,11 @@ export class EnvError extends Error {
   }
 }
 
+function compressed(url: string, compressor: string): string {
+  if (compressor === 'off' || /[?&]compressors=/i.test(url)) return url;
+  return `${url}${url.includes('?') ? '&' : '?'}compressors=${compressor}`;
+}
+
 /** Parses and validates configuration. Error messages name the variable, never its value. */
 export function loadEnv(source: Record<string, string | undefined> = process.env): Env {
   // The hosted release opts in by default. Each flag can still be disabled independently.
@@ -236,6 +266,7 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
   }
   const env: Env = {
     ...result.data,
+    DATABASE_URL: compressed(result.data.DATABASE_URL, result.data.DATABASE_COMPRESSION),
     COOKIE_SECURE: result.data.COOKIE_SECURE ?? result.data.NODE_ENV === 'production',
     GUARDIAN_ACTION_KEYS: [],
   };

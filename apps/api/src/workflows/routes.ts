@@ -10,6 +10,7 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { requireTrustedOrigin, requireUser } from '../auth/session.js';
 import { limit } from '../context.js';
+import { NO_MIRROR } from '../db/device-fields.js';
 import { askPc, pcOnline } from '../devices/ask-pc.js';
 import { audit } from '../lib/audit.js';
 import type { NotifyServices } from '../notifications/service.js';
@@ -414,7 +415,7 @@ export async function workflowRoutes(app: FastifyInstance, ctx: NotifyServices):
       const userId = req.user!.id;
       const w = await ctx.prisma.workflow.findFirst({
         where: { id: id.data, userId },
-        include: { device: true },
+        include: { device: { omit: NO_MIRROR } },
       });
       if (!w) return reply.code(404).send({ error: 'not_found' });
       if (w.device.revokedAt)
@@ -509,7 +510,7 @@ export async function workflowRoutes(app: FastifyInstance, ctx: NotifyServices):
       const userId = req.user!.id;
       const ask = await ctx.prisma.workflowAsk.findFirst({
         where: { id: id.data, userId },
-        include: { device: true },
+        include: { device: { omit: NO_MIRROR } },
       });
       if (!ask) return reply.code(404).send({ error: 'not_found' });
       if (ask.status !== 'Pending' || ask.decision) return reply.code(409).send({ error: 'already_decided' });
@@ -518,7 +519,7 @@ export async function workflowRoutes(app: FastifyInstance, ctx: NotifyServices):
       if (!(await pcOnline(ctx, ask.device)))
         return reply.code(409).send({ error: 'device_offline', message: 'Your PC is offline.' });
       const r = await ctx.prisma.workflowAsk.updateMany({
-        where: { id: ask.id, status: 'Pending', decision: null },
+        where: { id: ask.id, status: 'Pending', decision: null, expiresAt: { gt: new Date() } },
         // The preview goes with the decision (it's only for deciding).
         data: { decision: b.data.decision, decidedBy: userId, decidedAt: new Date(), preview: null },
       });

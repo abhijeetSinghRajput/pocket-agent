@@ -155,7 +155,12 @@ export async function integrationRoutes(app: FastifyInstance, ctx: NotifyService
       if (!auth.ok) return reply.code(401).send({ error: 'unauthenticated' });
       const body = ManagedOAuthRequest.safeParse(req.body);
       if (!body.success) return invalid(reply);
-      const connection = storedMirror(auth.device).integrations.find((i) => i.id === body.data.integrationId);
+      const mirror = await ctx.prisma.device.findUnique({
+        where: { id: auth.device.id },
+        select: { integrations: true },
+      });
+      if (!mirror) return reply.code(401).send({ error: 'unauthenticated' });
+      const connection = storedMirror(mirror).integrations.find((i) => i.id === body.data.integrationId);
       if (!connection || connection.auth !== 'google') return reply.code(404).send({ error: 'not_found' });
       // The scopes are the connector's the server knows this connection as; a PC naming another is refused.
       const connector = providerOf(connection);

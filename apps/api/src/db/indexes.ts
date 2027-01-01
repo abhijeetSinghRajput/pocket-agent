@@ -1,3 +1,4 @@
+import { WORKER_TOOL_NAMES } from '@pocket-agent/core';
 import type { PrismaClient } from '../generated/prisma/client.js';
 
 /**
@@ -21,14 +22,47 @@ export const PARTIAL_UNIQUE_INDEXES = [
   },
 ] as const;
 
+/** The chat page shows the newest of each, however old. */
+export const CONTEXT_EVENTS = [
+  'agent.grants.updated',
+  'agent.session.updated',
+  'agent.session.started',
+] as const;
+
+/** Only for speed: small indexes over the few rows a query wants. The API works without them. */
+export const PARTIAL_INDEXES = [
+  {
+    // GET /workers: a chat's sub-agent and workflow calls, without reading every event of the week.
+    collection: 'agent_events',
+    name: 'agent_events_workers_idx',
+    key: { sessionId: 1, createdAt: 1 },
+    when: { 'payload.toolName': { $in: [...WORKER_TOOL_NAMES] } },
+  },
+  {
+    // GET /sessions/:id/messages: a chat's newest event of each context type, and its turns' tokens.
+    collection: 'agent_events',
+    name: 'agent_events_context_idx',
+    key: { sessionId: 1, eventType: 1, createdAt: -1, _id: -1 },
+    when: { eventType: { $in: [...CONTEXT_EVENTS, 'agent.turn.usage'] } },
+  },
+];
+
 type Db = Pick<PrismaClient, '$runCommandRaw'>;
 
-/** Creates the partial unique indexes. Idempotent (an identical index is left as it is); run at start-up. */
+/** Creates the partial indexes. Idempotent (an identical index is left as it is); run at start-up. */
 export async function ensureIndexes(prisma: Db): Promise<void> {
   for (const { collection, name, key, when } of PARTIAL_UNIQUE_INDEXES) {
     await prisma.$runCommandRaw({
       createIndexes: collection,
       indexes: [{ key, name, unique: true, partialFilterExpression: { [when]: { $type: 'string' } } }],
     });
+  }
+  for (const { collection, name, key, when } of PARTIAL_INDEXES) {
+    await prisma
+      .$runCommandRaw({
+        createIndexes: collection,
+        indexes: [{ key, name, partialFilterExpression: when }],
+      })
+      .catch((err: unknown) => console.warn(`index ${name} not created:`, (err as Error).message));
   }
 }

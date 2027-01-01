@@ -16,6 +16,15 @@ describe('loadEnv', () => {
     expect(env.WEB_ORIGINS).toEqual(['http://localhost:3000', 'https://app.example.com']);
   });
 
+  it('asks for a compressed database connection, unless told not to', () => {
+    const url = (over: Record<string, string>) => loadEnv({ ...valid, ...over }).DATABASE_URL;
+    expect(url({})).toBe(`${valid.DATABASE_URL}&compressors=zlib`);
+    expect(url({ DATABASE_URL: 'mongodb://localhost/db' })).toBe('mongodb://localhost/db?compressors=zlib');
+    expect(url({ DATABASE_COMPRESSION: 'off' })).toBe(valid.DATABASE_URL);
+    const own = `${valid.DATABASE_URL}&compressors=snappy`;
+    expect(url({ DATABASE_URL: own })).toBe(own);
+  });
+
   it('runs chat projection only when shadow mode is explicitly enabled', () => {
     expect(loadEnv(valid).CHAT_PROJECTION_SHADOW_ENABLED).toBe(false);
     expect(loadEnv({ ...valid, CHAT_PROJECTION_SHADOW_ENABLED: 'true' }).CHAT_PROJECTION_SHADOW_ENABLED).toBe(

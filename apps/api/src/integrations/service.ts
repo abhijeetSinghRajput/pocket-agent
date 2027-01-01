@@ -115,7 +115,10 @@ export async function storeSnapshot(
   snap: IntegrationsSnapshotPayload,
 ): Promise<void> {
   // The connection's device object is from connect time: compare with what is stored now.
-  const device = await ctx.prisma.device.findUnique({ where: { id: from.id } });
+  const device = await ctx.prisma.device.findUnique({
+    where: { id: from.id },
+    select: { id: true, userId: true, name: true, revokedAt: true, integrationKey: true },
+  });
   if (!device || device.revokedAt) return;
   const stored = StoredKey.safeParse(device.integrationKey);
   const keyChanged = Boolean(snap.key && (!stored.success || stored.data.keyId !== snap.key.keyId));
@@ -1170,7 +1173,7 @@ const ICONS_PER_DEVICE = 200;
  */
 export async function storeIcon(
   ctx: Pick<AppContext, 'prisma'>,
-  device: Device,
+  device: Pick<Device, 'id' | 'agentVersion'>,
   p: { sha256: string; mimeType: string; data: string },
 ): Promise<boolean> {
   if (versionBelow(device.agentVersion, INTEGRATIONS_V2_AGENT_VERSION)) return false;

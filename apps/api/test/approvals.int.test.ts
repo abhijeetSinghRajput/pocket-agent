@@ -261,6 +261,35 @@ describe('remote approvals', () => {
     s.agent.ws.close();
   });
 
+  it('is over at its time even if nothing has cleaned it up: shown expired, no decision, nothing re-sent', async () => {
+    const s = await setup();
+    const { approval: open } = await request(s);
+    const { approval: decided } = await request(s);
+    expect((await decide(s.cookie, decided!.id, 'allow')).statusCode).toBe(200);
+    await s.agent.next((m) => m['eventType'] === 'approval.decision');
+    s.agent.ws.close();
+    // Their time passes while the clean-up is late (its server died): both are still Pending inside.
+    const past = { expiresAt: new Date(Date.now() - 1000) };
+    for (const a of [open, decided]) await t.ctx.prisma.approval.update({ where: { id: a!.id }, data: past });
+    const list = async (q: string) =>
+      ApprovalListResponse.parse(
+        (await t.app.inject({ method: 'GET', url: `/approvals${q}`, headers: { cookie: s.cookie } })).json(),
+      ).approvals;
+    expect(await list('')).toEqual([]);
+    expect((await list('?status=all')).find((a) => a.id === open!.id)?.status).toBe('Expired');
+    const again = await connectAgent(t, s);
+    await again.next((m) => m['eventType'] === 'config.update');
+    await new Promise((r) => setTimeout(r, 500));
+    expect(again.inbox.filter((m) => m['eventType'] === 'approval.decision')).toEqual([]);
+    const [a, b] = await Promise.all([
+      decide(s.cookie, open!.id, 'allow'),
+      decide(s.cookie, open!.id, 'deny'),
+    ]);
+    expect([a.statusCode, b.statusCode]).toEqual([409, 409]);
+    expect(await dbApproval(open!.id)).toMatchObject({ status: 'Expired', decision: null });
+    again.ws.close();
+  });
+
   it('a decision that reaches the PC too late is recorded as Cancelled, never Approved', async () => {
     const s = await setup();
     const { approval } = await request(s);
@@ -633,6 +662,86 @@ describe('MCP integration approvals (preview, owner decision option A)', () => {
     const n = await t.ctx.prisma.notification.findFirstOrThrow({ where: { dedupeKey: key } });
     expect(n.readAt).not.toBeNull();
     expect(n.pushSent).toBe(1); // the racing write landed
+    s.agent.ws.close();
+  });
+
+  // PR #24 fixed the same race by letting the transaction fail and run again (two saves); here the transaction
+  // never writes the notification, so one save is enough and the racing write is kept as it was.
+  it('is closed in one save while its notification is written at the same moment', async () => {
+    const s = await setup();
+    const { requestId, approval } = await mcpRequest(s);
+    const key = { userId: s.user.id, dedupeKey: `approval:${approval.id}` };
+    await waitFor(async () => !!(await t.ctx.prisma.notification.findFirst({ where: key })));
+    let raced = 0;
+    let attempts = 0;
+    const racing = t.ctx.prisma.$extends({
+      query: {
+        approval: {
+          async updateMany({ args, query }) {
+            const r = await query(args);
+            if (r.count && (args.where as { id?: string } | undefined)?.id === approval.id) {
+              await t.ctx.prisma.notification.updateMany({ where: key, data: { body: 'changed meanwhile' } });
+              raced++;
+            }
+            return r;
+          },
+        },
+      },
+    });
+    // Counts the runs of each transaction callback: a retried save would count two.
+    const counted = new Proxy(racing, {
+      get(target, prop, receiver) {
+        if (prop !== '$transaction') return Reflect.get(target, prop, receiver) as unknown;
+        return (fn: (tx: unknown) => Promise<unknown>, opts?: unknown) =>
+          (target.$transaction as (f: (tx: unknown) => Promise<unknown>, o?: unknown) => Promise<unknown>)(
+            async (tx) => {
+              attempts++;
+              return fn(tx);
+            },
+            opts,
+          );
+      },
+    });
+    const msg = createEvent('agent.permission.resolved', { requestId, outcome: 'cancelled' as const }, { sessionId: s.ext });
+    if (!isSessionEvent(msg)) throw new Error('not a session event');
+    const out = await ingestSessionEvent({ ...t.ctx, prisma: counted as never }, { id: s.deviceId, userId: s.user.id }, msg);
+    expect(raced).toBe(1);
+    expect(attempts).toBe(1);
+    expect(out).toContainEqual(
+      expect.objectContaining({ eventType: 'approval.updated', payload: { approvalId: approval.id, status: 'Cancelled' } }),
+    );
+    expect((await dbApproval(approval.id)).status).toBe('Cancelled');
+    const n = await t.ctx.prisma.notification.findFirstOrThrow({ where: key });
+    expect(n.readAt).not.toBeNull();
+    expect(n.body).toBe('changed meanwhile');
+    s.agent.ws.close();
+  });
+
+  it("acknowledges the PC's event while the approval's notification keeps being written", async () => {
+    const s = await setup();
+    const { requestId, approval } = await mcpRequest(s);
+    const key = { userId: s.user.id, dedupeKey: `approval:${approval.id}` };
+    await waitFor(async () => !!(await t.ctx.prisma.notification.findFirst({ where: key })));
+    let stop = false;
+    let writes = 0;
+    const hammer = (async () => {
+      while (!stop) {
+        await t.ctx.prisma.notification.updateMany({ where: key, data: { pushSent: { increment: 1 } } });
+        writes++;
+      }
+    })();
+    await waitFor(async () => writes > 0);
+    // Resolves only once the server acknowledged the event.
+    await s.agent.send(
+      createEvent('agent.permission.resolved', { requestId, outcome: 'cancelled' }, { sessionId: s.ext }),
+    );
+    stop = true;
+    await hammer;
+    expect((await dbApproval(approval.id)).status).toBe('Cancelled');
+    noContent(await stored(approval.id));
+    const n = await t.ctx.prisma.notification.findFirstOrThrow({ where: key });
+    expect(n.readAt).not.toBeNull();
+    expect(n.pushSent).toBe(writes);
     s.agent.ws.close();
   });
 

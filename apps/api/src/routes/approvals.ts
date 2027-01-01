@@ -10,6 +10,7 @@ import { approvalInclude, decideApproval, DecisionError, toApprovalDto } from '.
 import { requireTrustedOrigin, requireUser } from '../auth/session.js';
 import type { Services } from '../commands/service.js';
 import { limit } from '../context.js';
+import { NO_MIRROR } from '../db/device-fields.js';
 import { audit } from '../lib/audit.js';
 import { CHANNELS, notifyUser } from '../realtime/bus.js';
 import { toDeviceDto } from './devices.js';
@@ -86,12 +87,16 @@ export async function approvalRoutes(app: FastifyInstance, ctx: Services): Promi
       if (!p.success) return reply.code(404).send({ error: 'not_found' });
       const body = SetAwayModeRequest.safeParse(req.body);
       if (!body.success) return reply.code(400).send({ error: 'invalid_request' });
-      const device = await ctx.prisma.device.findFirst({ where: { id: p.data.id, userId: req.user!.id } });
+      const device = await ctx.prisma.device.findFirst({
+        where: { id: p.data.id, userId: req.user!.id },
+        omit: NO_MIRROR,
+      });
       if (!device) return reply.code(404).send({ error: 'not_found' });
       if (device.revokedAt) return reply.code(409).send({ error: 'device_revoked' });
       const updated = await ctx.prisma.device.update({
         where: { id: device.id },
         data: { awayMode: body.data.awayMode },
+        omit: NO_MIRROR,
       });
       await audit(ctx.prisma, {
         userId: req.user!.id,

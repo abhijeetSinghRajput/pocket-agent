@@ -14,9 +14,11 @@ import { z } from 'zod';
 import { authenticateDevice } from '../auth/device-auth.js';
 import { requireTrustedOrigin, requireUser } from '../auth/session.js';
 import { limit } from '../context.js';
+import { NO_MIRROR } from '../db/device-fields.js';
 import type { Device } from '../generated/prisma/client.js';
 import { ed25519PublicKey, verifyGuardianSigned } from '../guardian/signed.js';
 import { audit } from '../lib/audit.js';
+import { MACHINE_HEADERS } from '../lib/headers.js';
 import { notify, type NotifyServices } from '../notifications/service.js';
 
 /**
@@ -57,6 +59,7 @@ export async function guardianRoutes(app: FastifyInstance, ctx: NotifyServices):
         guardianLastTs: null,
         guardianPollLastTs: null,
       },
+      select: { id: true },
     });
     await audit(ctx.prisma, {
       userId: auth.device.userId,
@@ -75,6 +78,7 @@ export async function guardianRoutes(app: FastifyInstance, ctx: NotifyServices):
     await ctx.prisma.device.update({
       where: { id: auth.device.id },
       data: { guardianPublicKey: null, guardianKeyAt: null, guardianSeenAt: null, guardianHealth: null },
+      select: { id: true },
     });
     await audit(ctx.prisma, {
       userId: auth.device.userId,
@@ -87,24 +91,28 @@ export async function guardianRoutes(app: FastifyInstance, ctx: NotifyServices):
     return reply.code(204).send();
   });
 
-  app.post(GUARDIAN_HEARTBEAT_PATH, { config: limit(ctx, 20), bodyLimit: 32_768 }, async (req, reply) => {
-    const r = await verifyGuardianSigned(ctx, req.body, GuardianHeartbeatPayload, {
-      maxPayload: GuardianHeartbeatRequest.shape.payload.maxLength ?? 16_384,
-      monotonic: 'guardianLastTs',
-      accept: (hb, now) => ({
-        guardianSeenAt: now,
-        guardianVersion: hb.health.guardian.version,
-        guardianHealth: hb.health,
-      }),
-    });
-    if (!r.ok) return reply.code(r.status).send(r.body);
-    return reply.send({ ok: true, nextInMs: GUARDIAN_HEARTBEAT_MS });
-  });
+  app.post(
+    GUARDIAN_HEARTBEAT_PATH,
+    { ...MACHINE_HEADERS, config: limit(ctx, 20), bodyLimit: 32_768 },
+    async (req, reply) => {
+      const r = await verifyGuardianSigned(ctx, req.body, GuardianHeartbeatPayload, {
+        maxPayload: GuardianHeartbeatRequest.shape.payload.maxLength ?? 16_384,
+        monotonic: 'guardianLastTs',
+        accept: (hb, now) => ({
+          guardianSeenAt: now,
+          guardianVersion: hb.health.guardian.version,
+          guardianHealth: hb.health,
+        }),
+      });
+      if (!r.ok) return reply.code(r.status).send(r.body);
+      return reply.send({ ok: true, nextInMs: GUARDIAN_HEARTBEAT_MS });
+    },
+  );
 
   const owned = async (params: unknown, userId: string) => {
     const id = z.uuid().safeParse((params as { id?: unknown }).id);
     if (!id.success) return null;
-    return ctx.prisma.device.findFirst({ where: { id: id.data, userId } });
+    return ctx.prisma.device.findFirst({ where: { id: id.data, userId }, omit: NO_MIRROR });
   };
 
   // The owner turns the PC's Guardian off from the app (a lost PC, or not wanted): its key stops
@@ -125,6 +133,7 @@ export async function guardianRoutes(app: FastifyInstance, ctx: NotifyServices):
           guardianKeyAt: null,
           guardianHealth: null,
         },
+        select: { id: true },
       });
       await audit(ctx.prisma, {
         userId: device.userId,
@@ -158,6 +167,7 @@ export async function guardianRoutes(app: FastifyInstance, ctx: NotifyServices):
       await ctx.prisma.device.update({
         where: { id: device.id },
         data: { guardianRevokedAt: null, guardianRevokedKey: null },
+        select: { id: true },
       });
       await audit(ctx.prisma, {
         userId: device.userId,

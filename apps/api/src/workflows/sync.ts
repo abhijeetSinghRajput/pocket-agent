@@ -366,12 +366,22 @@ export async function applySync(
   payload: { fromSeq: number; items: SyncItem[] },
 ): Promise<SyncOutcome> {
   const items = [...payload.items].sort((a, b) => a.seq - b.seq);
-  const out: SyncOutcome = { ackedSeq: 0, rejected: [], workflowIds: [], gap: false, draftsChanged: [], toReview: [] };
+  const out: SyncOutcome = {
+    ackedSeq: 0,
+    rejected: [],
+    workflowIds: [],
+    gap: false,
+    draftsChanged: [],
+    toReview: [],
+  };
   const ids = new Set<string>();
   for (let i = 0; i < items.length; i += SYNC_CHUNK) {
     let part: SyncOutcome;
     try {
-      part = await applyChunk(ctx, device, { fromSeq: payload.fromSeq, items: items.slice(i, i + SYNC_CHUNK) });
+      part = await applyChunk(ctx, device, {
+        fromSeq: payload.fromSeq,
+        items: items.slice(i, i + SYNC_CHUNK),
+      });
     } catch (err) {
       // What was committed so far is acknowledged; the PC sends the rest again.
       out.failed = err instanceof Error ? err.message.slice(0, 300) : 'error';
@@ -388,7 +398,10 @@ export async function applySync(
     }
   }
   if (!items.length) {
-    const row = await ctx.prisma.device.findUniqueOrThrow({ where: { id: device.id }, select: { workflowSyncSeq: true } });
+    const row = await ctx.prisma.device.findUniqueOrThrow({
+      where: { id: device.id },
+      select: { workflowSyncSeq: true },
+    });
     out.ackedSeq = row.workflowSyncSeq;
   }
   out.workflowIds = [...ids];

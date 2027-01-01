@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { AppContext } from '../context.js';
 import { deleteAgentEvents } from '../db/cascade.js';
+import { wakeChatProjection } from './chat-projection.js';
 import { pruneGuardianActions } from '../routes/guardian-actions.js';
 
 const EVERY_MS = 6 * 60 * 60 * 1000;
@@ -48,6 +49,7 @@ export async function pruneEvents(ctx: AppContext): Promise<number> {
           { timeout: 30_000 },
         )
       : await deleteAgentEvents(ctx.prisma, eventIds);
+    wakeChatProjection(ctx.prisma);
     total += count;
   }
 }

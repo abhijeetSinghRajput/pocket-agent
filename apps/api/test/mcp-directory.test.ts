@@ -119,12 +119,20 @@ describe('the hand-picked list', () => {
       }
   });
 
-  it.each(['firebase', 'firestore'])('finds Firebase Firestore by %s', (term) => {
-    expect(curatedEntries(term)[0]).toMatchObject({
-      id: 'mcp:firebase',
-      icon: 'firebase',
-      remote: { url: 'https://firestore.googleapis.com/mcp' },
+  // Firebase Firestore has been a verified connector since 68890487 (PC agent 3.15.9, written hours after this
+  // test): Browse lists it from Pocket Agent's registry, first, and folds its community copy into it, as GitHub's.
+  it.each(['firebase', 'firestore'])('finds Firebase Firestore by %s', async (term) => {
+    const r = (await connectorDirectory(ctxWith() as never, { ...PC, agentVersion: '3.15.9' }, q({ search: term })))!;
+    expect(r.items[0]).toMatchObject({
+      id: 'pa:firebase',
+      source: 'verified',
+      title: 'Firebase Firestore',
+      connector: 'firebase',
+      template: 'firebase_firestore',
     });
+    expect(FOLD_HOSTS.has('firestore.googleapis.com')).toBe(true);
+    expect(ids(r.items)).not.toContain('mcp:firebase');
+    expect(ids(curatedEntries(term))).not.toContain('mcp:firebase');
   });
 
   it('without a search: "Most used first", the list’s own order', () => {

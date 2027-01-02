@@ -34,6 +34,11 @@ export class SessionRefs {
     if (r) r.sessionId = sessionId;
   }
 
+  /** A reference made by an earlier runtime, for a chat that is still running. */
+  restore(ref: string, provider: ProviderId, sessionId: string): void {
+    this.refs.set(ref, { provider, sessionId });
+  }
+
   release(ref: string): void {
     this.refs.delete(ref);
   }
@@ -75,15 +80,20 @@ export class PhoneApprover implements Approver {
     const sessionId = this.deps.refs.resolve(req.sessionRef, req.agent);
     if (!sessionId) {
       this.deps.log?.('warn', `mcp ${req.integrationId}/${req.tool ?? '?'}: no chat for this call, refused`);
+      req.onRefusal?.('unavailable');
       return null;
     }
-    if (req.signal?.aborted) return null;
+    if (req.signal?.aborted) {
+      req.onRefusal?.('cancelled');
+      return null;
+    }
     const what = `${req.integrationName}: ${buildPreview({ ...req, template: req.template ?? 'custom' }).action}`;
     if (!this.deps.remoteEnabled()) {
       this.deps.event(sessionId, 'agent.output', {
         role: 'system',
         text: `${what} needs your approval, but remote approval is turned off on this PC, so it was refused.`,
       });
+      req.onRefusal?.('unavailable');
       return null;
     }
     const now = (this.deps.now ?? Date.now)();
@@ -117,6 +127,10 @@ export class PhoneApprover implements Approver {
         text: `${what} — nobody decided in time, so it was refused.`,
       });
     }
+    // Why it is not allowed (the gateway logs it and tells the agent): a "deny" from the phone is
+    // the default; nobody answering is not the user saying no.
+    if (aborted) req.onRefusal?.('cancelled');
+    else if (!decision) req.onRefusal?.('no-answer');
     if (aborted || decision?.behavior !== 'allow') return null;
     // Only when it was offered for this request (the API refuses `remember` otherwise, too).
     if (decision.remember === true && req.grant) req.grant.accept();

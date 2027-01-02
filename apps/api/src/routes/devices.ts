@@ -193,36 +193,7 @@ export async function deviceRoutes(app: FastifyInstance, ctx: AppContext & { bus
     });
     if (!device) return reply.code(404).send({ error: 'not_found' });
     if (device.revokedAt) return { device: toDeviceDto(device) };
-
-    const revoked = await ctx.prisma.device.update({
-      where: { id: device.id },
-      data: { revokedAt: ctx.now(), status: 'Revoked', pendingSecretHash: null },
-      omit: NO_MIRROR,
-    });
-    await audit(ctx.prisma, {
-      userId,
-      actorType: 'user',
-      actorId: userId,
-      action: 'device.revoked',
-      targetType: 'device',
-      targetId: device.id,
-      ip: req.ip,
-    });
-    // A revoked device can't report on its sessions any more: end them.
-    await ctx.prisma.agentSession.updateMany({
-      where: { deviceId: device.id, endedAt: null },
-      data: { status: 'Stopped', endedAt: ctx.now() },
-    });
-    await publishRevocation(ctx, device.id);
-    await notifyUser(
-      ctx.bus,
-      userId,
-      createEvent(
-        'device.status.changed',
-        { status: 'Revoked', lastHeartbeatAt: null },
-        { deviceId: device.id },
-      ),
-    );
+    const revoked = await revokeDevice(ctx, device, { type: 'user', id: userId }, req.ip);
     return { device: toDeviceDto(revoked) };
   });
 
@@ -421,6 +392,20 @@ export async function agentRoutes(app: FastifyInstance, ctx: AppContext & { bus:
     return { deviceSecret: secret };
   });
 
+  /**
+   * The PC removes itself from its owner's account (`pocket-agent uninstall --revoke`, asked and
+   * confirmed on the PC). Authenticated with the device's own credentials; does exactly what
+   * revoking it in the app does. Idempotent: a device already revoked gets 401 device_revoked.
+   */
+  app.post('/agent/revoke', { config: limit(ctx, 5) }, async (req, reply) => {
+    const auth = await authenticateDevice(ctx, req.headers.authorization);
+    if (!auth.ok)
+      return reply.code(401).send({ error: auth.reason === 'revoked' ? 'device_revoked' : 'unauthorized' });
+    const device = await ctx.prisma.device.findUniqueOrThrow({ where: { id: auth.device.id }, omit: NO_MIRROR });
+    await revokeDevice(ctx, device, { type: 'device', id: device.id }, req.ip);
+    return reply.code(204).send();
+  });
+
   /** Authenticating with the pending secret completes a rotation; this endpoint does only that. */
   app.post('/agent/credentials/confirm', { config: limit(ctx, 10) }, async (req, reply) => {
     const auth = await authenticateDevice(ctx, req.headers.authorization);
@@ -428,4 +413,43 @@ export async function agentRoutes(app: FastifyInstance, ctx: AppContext & { bus:
       return reply.code(401).send({ error: auth.reason === 'revoked' ? 'device_revoked' : 'unauthorized' });
     return reply.code(204).send();
   });
+}
+
+/**
+ * Revokes a device: it can't connect or use its credentials any more, its open sessions end, the
+ * live connection is dropped on every instance and the owner's apps are told. Used by the app
+ * (the owner) and by the PC itself (uninstall --revoke); the audit entry says which.
+ */
+async function revokeDevice(
+  ctx: AppContext & { bus: Bus },
+  device: { id: string; userId: string },
+  actor: { type: 'user' | 'device'; id: string },
+  ip: string,
+) {
+  const revoked = await ctx.prisma.device.update({
+    where: { id: device.id },
+    data: { revokedAt: ctx.now(), status: 'Revoked', pendingSecretHash: null },
+    omit: NO_MIRROR,
+  });
+  await audit(ctx.prisma, {
+    userId: device.userId,
+    actorType: actor.type,
+    actorId: actor.id,
+    action: 'device.revoked',
+    targetType: 'device',
+    targetId: device.id,
+    ip,
+  });
+  // A revoked device can't report on its sessions any more: end them.
+  await ctx.prisma.agentSession.updateMany({
+    where: { deviceId: device.id, endedAt: null },
+    data: { status: 'Stopped', endedAt: ctx.now() },
+  });
+  await publishRevocation(ctx, device.id);
+  await notifyUser(
+    ctx.bus,
+    device.userId,
+    createEvent('device.status.changed', { status: 'Revoked', lastHeartbeatAt: null }, { deviceId: device.id }),
+  );
+  return revoked;
 }

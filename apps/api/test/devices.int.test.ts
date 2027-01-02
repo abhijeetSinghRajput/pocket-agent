@@ -279,3 +279,67 @@ describe('credential rotation', () => {
     expect(res.json().error).toBe('device_revoked');
   });
 });
+
+describe('a PC removes itself (uninstall --revoke)', () => {
+  const selfRevoke = (deviceId: string, secret: string) =>
+    t.app.inject({
+      method: 'POST',
+      url: '/agent/revoke',
+      headers: { authorization: deviceAuthHeader(deviceId, secret) },
+    });
+
+  it('revokes exactly as the app does, audited as the device, and then refuses its credentials', async () => {
+    const { user, cookie } = await newUser();
+    const { deviceId, deviceSecret } = await pairDevice(t, cookie);
+    const session = await t.ctx.prisma.agentSession.create({
+      data: {
+        deviceId,
+        provider: 'claude-code',
+        mode: 'observed',
+        externalSessionId: `self-revoke-${deviceId}`,
+        projectPath: 'C:/work/demo',
+        projectName: 'demo',
+        status: 'WaitingForInput',
+        capabilities: {},
+      },
+    });
+
+    const res = await selfRevoke(deviceId, deviceSecret);
+    expect(res.statusCode).toBe(204);
+
+    const device = await t.ctx.prisma.device.findUniqueOrThrow({ where: { id: deviceId } });
+    expect(device.revokedAt).not.toBeNull();
+    expect(device.status).toBe('Revoked');
+    expect(device.pendingSecretHash).toBeNull();
+    const s = await t.ctx.prisma.agentSession.findUniqueOrThrow({ where: { id: session.id } });
+    expect(s.status).toBe('Stopped');
+    expect(s.endedAt).not.toBeNull();
+    const entries = await t.ctx.prisma.auditLog.findMany({ where: { userId: user.id, action: 'device.revoked' } });
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ actorType: 'device', actorId: deviceId, targetId: deviceId });
+
+    // The owner's device list shows it revoked.
+    const list = DeviceListResponse.parse(
+      (await t.app.inject({ method: 'GET', url: '/devices', headers: browser(cookie) })).json(),
+    );
+    expect(list.devices.find((d) => d.id === deviceId)?.status).toBe('Revoked');
+
+    // Its credentials are dead: a second call (or anything else) is refused, and nothing is audited twice.
+    const again = await selfRevoke(deviceId, deviceSecret);
+    expect(again.statusCode).toBe(401);
+    expect(again.json().error).toBe('device_revoked');
+    expect(await t.ctx.prisma.auditLog.count({ where: { userId: user.id, action: 'device.revoked' } })).toBe(1);
+  });
+
+  it('needs the device credentials: a wrong secret or another device id changes nothing', async () => {
+    const { cookie } = await newUser();
+    const a = await pairDevice(t, cookie);
+    const b = await pairDevice(t, cookie);
+    expect((await selfRevoke(a.deviceId, 'x'.repeat(43))).statusCode).toBe(401);
+    expect((await selfRevoke(b.deviceId, a.deviceSecret)).statusCode).toBe(401);
+    for (const id of [a.deviceId, b.deviceId]) {
+      const d = await t.ctx.prisma.device.findUniqueOrThrow({ where: { id } });
+      expect(d.revokedAt).toBeNull();
+    }
+  });
+});

@@ -112,7 +112,29 @@ export interface ApprovalRequest {
   grant?: { remember: string; accept: () => void };
   /** Shown instead of the fields built from the arguments (the gateway's own request_access card). */
   fields?: Array<{ label: string; value: string }>;
+  /** Set by the gateway: an approver that refuses says why (the call is not run in every case). */
+  onRefusal?: (why: Refusal) => void;
 }
+
+/**
+ * Why an approval did not allow a call. Each one means "not run"; they differ only in what the log
+ * and the calling agent are told. Before 3.18.4 every one was logged "denied by the user" and the
+ * agent told "The user did not allow this action", also when nobody answered in time (2 Jan 2027).
+ */
+export type Refusal = 'denied' | 'no-answer' | 'cancelled' | 'unavailable';
+const REFUSAL_AUDIT: Record<Refusal, string> = {
+  denied: 'denied by the user',
+  'no-answer': 'not run: no answer from the phone in time',
+  cancelled: 'not run: cancelled before anyone answered',
+  unavailable: 'not run: no way to ask for approval (remote approval off, or no chat for this call)',
+};
+const REFUSAL_MESSAGE: Record<Refusal, string> = {
+  denied: 'The user did not allow this action.',
+  'no-answer': 'No answer from the phone in time; the action was not run. Ask the user before calling it again.',
+  cancelled: 'Cancelled before anyone answered; the action was not run.',
+  unavailable:
+    "This action needs the user's approval on the phone, which isn't possible right now (remote approval is off, or this call has no chat); it was not run.",
+};
 
 export interface Approver {
   /** Resolves with the chosen value, or null when nobody decided (which means deny). */
@@ -120,7 +142,12 @@ export interface Approver {
 }
 
 /** Until approvals reach the phone (Milestone 3), nothing can be approved remotely: deny. */
-export const DENY_ALL: Approver = { decide: async () => null };
+export const DENY_ALL: Approver = {
+  decide: async (req) => {
+    req.onRefusal?.('unavailable');
+    return null;
+  },
+};
 
 export const ALLOW_ONCE = 'allow_once';
 export const DENY = 'deny';
@@ -851,7 +878,7 @@ export class McpGateway {
           );
         }
         this.waiting.set(waitKey, waiting + 1);
-        const choice = await this.ask({
+        const { choice, refusal } = await this.ask({
           kind: 'tool',
           integrationId: id,
           integrationName: displayName,
@@ -871,8 +898,8 @@ export class McpGateway {
           else this.waiting.delete(waitKey);
         });
         if (choice !== ALLOW_ONCE) {
-          this.audit(id, name, agent, 'denied by the user');
-          return toolError('The user did not allow this action.');
+          this.audit(id, name, agent, REFUSAL_AUDIT[refusal]);
+          return toolError(REFUSAL_MESSAGE[refusal]);
         }
       }
       approvedByUser = true;
@@ -1333,7 +1360,7 @@ export class McpGateway {
     const a = this.accountView(id);
     const name = a ? composeName(a.providerName, a.label) : config.name;
     const lines = parsed.groups.map((g) => grantText(g.group, name, g.count));
-    const choice = await this.ask({
+    const { choice, refusal } = await this.ask({
       kind: 'tool',
       integrationId: id,
       integrationName: name,
@@ -1363,8 +1390,12 @@ export class McpGateway {
       ],
     });
     if (choice !== ALLOW_ONCE) {
-      this.audit(id, REQUEST_ACCESS, agent, 'denied by the user');
-      return toolError('The user did not approve this access. Each action will ask on its own.');
+      this.audit(id, REQUEST_ACCESS, agent, REFUSAL_AUDIT[refusal]);
+      return toolError(
+        refusal === 'denied'
+          ? 'The user did not approve this access. Each action will ask on its own.'
+          : `${REFUSAL_MESSAGE[refusal]} Each action will ask on its own.`,
+      );
     }
     if (signal?.aborted) return toolError('Cancelled: the agent stopped waiting for this call.');
     const connection = config.connectionId ?? config.id;
@@ -1390,14 +1421,21 @@ export class McpGateway {
     };
   }
 
-  private async ask(req: ApprovalRequest): Promise<string | null> {
+  private async ask(req: ApprovalRequest): Promise<{ choice: string | null; refusal: Refusal }> {
+    // A refusal the approver doesn't explain is the user's "no" (e.g. the terminal approver).
+    let refusal: Refusal = 'denied';
     try {
-      const choice = await this.approver.decide(req);
+      const choice = await this.approver.decide({
+        ...req,
+        onRefusal: (why) => {
+          refusal = why;
+        },
+      });
       // Only a choice that was offered counts.
-      return choice && req.choices.some((c) => c.value === choice) ? choice : null;
+      return { choice: choice && req.choices.some((c) => c.value === choice) ? choice : null, refusal };
     } catch (err) {
       this.opts.log?.('warn', `approval for ${req.integrationId} failed: ${(err as Error).message}`);
-      return null;
+      return { choice: null, refusal: 'unavailable' };
     }
   }
 
@@ -1440,7 +1478,7 @@ export class McpGateway {
       this.audit(id, call?.tool ?? '?', '-', `server prompt: ${once.value} (chat approval "${key.group}")`);
       return { action: 'accept', content: { [form.field]: once.value } };
     }
-    const choice = await this.ask({
+    const { choice } = await this.ask({
       kind: 'server',
       integrationId: id,
       integrationName: name,

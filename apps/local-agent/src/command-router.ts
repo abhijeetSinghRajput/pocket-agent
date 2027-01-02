@@ -27,6 +27,9 @@ export type FullAck = (
 
 const MAX_REMEMBERED = 5_000;
 
+/** Files of a message could not be fetched (the command was already failed). */
+class FilesFailed extends Error {}
+
 /**
  * Executes commands from the backend, after the PC's own checks. The PC is the last line of
  * defence: even a compromised backend can only do what the local policy allows.
@@ -56,6 +59,14 @@ export class CommandRouter {
       ack: FullAck;
       log?: (level: 'info' | 'warn' | 'error', msg: string) => void;
       now?: () => number;
+      /**
+       * Commands earlier runs of this PC agent took (persisted). 'leftover': it is being handled
+       * again on purpose (an undelivered message, or an interrupted turn); 'seen': it was taken
+       * and its outcome is unknown, so it must never run a second time.
+       */
+      takenBefore?: (commandId: string) => 'leftover' | 'seen' | null;
+      /** Remembers a command id across restarts. */
+      remember?: (commandId: string) => void;
       /** Chats the last run of this PC agent left behind, waiting for their next message. */
       handover?: Pick<Handover, 'dormantChat' | 'take'>;
       /** Ends a chat's MCP chat approvals (one, or all); how many ended. */
@@ -119,6 +130,29 @@ export class CommandRouter {
   }
 
   /**
+   * The files sent with a message, downloaded ({} when none). On failure the command is failed and
+   * this throws FilesFailed (caught by execute()).
+   */
+  private async filesOf(
+    p: { commandId: string; attachments?: Parameters<AttachmentClient['download']>[1] },
+    fail: (error: string) => void,
+  ): Promise<{ files?: LocalFile[] }> {
+    if (!p.attachments?.length) return {};
+    if (!this.deps.attachments) {
+      fail('attachments_not_supported');
+      throw new FilesFailed();
+    }
+    try {
+      const files = await this.deps.attachments.download(p.commandId, p.attachments);
+      return files.length ? { files } : {};
+    } catch (err) {
+      this.deps.log?.('warn', `attachments of ${p.commandId}: ${(err as Error).message}`);
+      fail('attachment_download_failed');
+      throw new FilesFailed();
+    }
+  }
+
+  /**
    * The runtime of a provider other than Claude Code, or null when this PC hasn't got it (a
    * command for it fails instead of ever reaching Claude). undefined: Claude Code itself.
    */
@@ -127,12 +161,24 @@ export class CommandRouter {
     return this.deps.others?.[provider] ?? null;
   }
 
-  async handle(msg: CommandExecute): Promise<void> {
+  /** `replay`: a message an earlier run received but never handed to an agent (safe to run now). */
+  async handle(msg: CommandExecute, opts: { replay?: boolean } = {}): Promise<void> {
     const p = msg.payload;
     const { ack } = this.deps;
     // Re-sent after a reconnect, or duplicated: execute at most once.
     if (this.seen.has(p.commandId)) return;
+    if (!opts.replay) {
+      const before = this.deps.takenBefore?.(p.commandId) ?? null;
+      if (before === 'leftover') return; // handled by the restart replay / interruption report
+      if (before === 'seen') {
+        // An earlier run took it and its acknowledgement was lost with that process: whether it
+        // ran is unknown, so it is not run again.
+        this.seen.add(p.commandId);
+        return ack(p.commandId, 'Failed', { error: 'outcome_unknown_after_restart' });
+      }
+    }
     this.seen.add(p.commandId);
+    this.deps.remember?.(p.commandId);
     if (this.seen.size > MAX_REMEMBERED) this.seen.delete(this.seen.values().next().value!);
 
     ack(p.commandId, 'Delivered');
@@ -175,9 +221,16 @@ export class CommandRouter {
           : (running?.provider ?? 'claude-code');
       const other = this.other(provider);
       if (other === null) return fail('provider_not_available');
-      // A chat the last run left behind wakes up with its next message.
+      // A chat the last run left behind wakes up with its next message. One that is running here
+      // again (its agent kept going in a session host) is not dormant: its messages go to it.
+      const live =
+        !!msg.sessionId &&
+        (provider === 'claude-code'
+          ? this.deps.managed.isManaged(msg.sessionId)
+          : !!other?.isManaged(msg.sessionId));
+      if (live) this.deps.handover?.take(msg.sessionId!);
       const dormant =
-        p.commandType !== 'session.start' && msg.sessionId
+        !live && p.commandType !== 'session.start' && msg.sessionId
           ? this.deps.handover?.dormantChat(msg.sessionId)
           : undefined;
       if (dormant) return await this.wakeDormant(msg, dormant, model, turn, fail);
@@ -192,6 +245,20 @@ export class CommandRouter {
           // ran it there), so the project list, which is for starting new chats, doesn't apply.
           const resume = p.resume ? msg.sessionId : undefined;
           if (p.resume && !resume) return fail('session_not_found');
+          // Still running here (the server thought it ended: its "busy" is stale, incident 27 Dec
+          // 2026): the message goes to the running chat, queued and run once, and the chat is
+          // announced again. Nothing is started a second time.
+          if (resume && this.deps.managed.isOwned(resume)) {
+            const delivered = await this.deps.managed.deliverToLive(resume, p.text, {
+              commandId: p.commandId,
+              expiresAt: QUEUED_UNTIL_RUN,
+              ...(model ? { model } : {}),
+              ...turn,
+              ...(await this.filesOf(p, fail)),
+            });
+            if (delivered) return;
+            return fail('session_running');
+          }
           if (resume && this.deps.registry.get(resume)) return fail('session_running');
           let projectPath: string;
           if (resume) {
@@ -228,6 +295,18 @@ export class CommandRouter {
 
         case 'instruction': {
           const sid = msg.sessionId;
+          if (sid && !this.deps.registry.get(sid) && this.deps.managed.isOwned(sid)) {
+            // Running here but missing from the live sessions (it must not be): delivered, and
+            // the chat announced again, instead of "not found".
+            const delivered = await this.deps.managed.deliverToLive(sid, p.text, {
+              commandId: p.commandId,
+              expiresAt: QUEUED_UNTIL_RUN,
+              ...(model ? { model } : {}),
+              ...turn,
+              ...(await this.filesOf(p, fail)),
+            });
+            return delivered ? undefined : fail('session_not_found');
+          }
           const s = sid ? this.deps.registry.get(sid) : undefined;
           if (!sid || !s) return fail('session_not_found');
           const allowed = s.mode === 'managed' || this.deps.policy().observedInstructions;
@@ -340,6 +419,7 @@ export class CommandRouter {
         }
       }
     } catch (err) {
+      if (err instanceof FilesFailed) return; // already reported failed
       this.deps.log?.('error', `command ${p.commandType} failed: ${(err as Error).message}`);
       fail((err as Error).message.slice(0, 300));
     }
@@ -362,8 +442,20 @@ export class CommandRouter {
         // keeps it with the conversation); the project list is for new chats.
         const resume = p.resume ? sid : undefined;
         if (p.resume && !resume) return fail('session_not_found');
-        if (resume && (runtime.isManaged(resume) || this.deps.registry.get(resume)))
-          return fail('session_running');
+        if (resume && runtime.isManaged(resume)) {
+          // Still running here: a stale "busy" on the server. Delivered to the running chat.
+          const files = await this.filesOf(p, fail);
+          this.deps.registry.reannounce(resume);
+          const sent = runtime.send(resume, p.text, {
+            commandId: p.commandId,
+            expiresAt: QUEUED_UNTIL_RUN,
+            ...(model ? { model } : {}),
+            ...turn,
+            ...files,
+          });
+          return sent ? undefined : fail('session_running');
+        }
+        if (resume && this.deps.registry.get(resume)) return fail('session_running');
         const allowed = resume
           ? { path: p.projectPath }
           : await allowedFolder(this.deps.policy(), p.projectPath);

@@ -1,6 +1,7 @@
 import { copyFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { defaultAgentHome } from '../../paths.js';
 
 /** Hook events Pocket Agent listens to. All are observe-only in M3. */
 export const HOOK_EVENTS = [
@@ -120,7 +121,40 @@ export async function installedCommand(settingsPath: string): Promise<string | n
   return null;
 }
 
+/** installHooks refused to point the user's shared Claude Code settings at an isolated home. */
+export class SharedSettingsRefused extends Error {}
+
+/**
+ * Why `command` (whose `--home` is a Pocket Agent home) must not go into `settingsPath`, or null.
+ * The shared `~/.claude/settings.json` (no CLAUDE_CONFIG_DIR) belongs to this user's default home;
+ * an isolated home (a test install, an extra profile) needs its own Claude config through
+ * CLAUDE_CONFIG_DIR. Found on 30 Dec 2026: a live test's `pocket-agent connect` with only
+ * POCKET_AGENT_HOME set rewrote the production hooks to a test install that was deleted afterwards.
+ */
+export function sharedSettingsRefusal(
+  settingsPath: string,
+  command: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string | null {
+  if (env['CLAUDE_CONFIG_DIR']) return null;
+  const home = /--home\s+"([^"]+)"/.exec(command)?.[1];
+  if (!home) return null;
+  const norm = (p: string) => {
+    const r = path.resolve(p);
+    return process.platform === 'win32' ? r.replaceAll('/', '\\').toLowerCase() : r;
+  };
+  if (norm(settingsPath) !== norm(path.join(os.homedir(), '.claude', 'settings.json'))) return null;
+  if (norm(home) === norm(defaultAgentHome(env))) return null;
+  return (
+    `Not installing the Claude Code hooks in ${settingsPath}: that file belongs to this user's ` +
+    `Pocket Agent (${defaultAgentHome(env)}), and this one runs from another home (${home}). ` +
+    'Give this home its own Claude config with CLAUDE_CONFIG_DIR.'
+  );
+}
+
 export async function installHooks(settingsPath: string, command: string): Promise<InstallResult> {
+  const refused = sharedSettingsRefusal(settingsPath, command);
+  if (refused) throw new SharedSettingsRefused(refused);
   const { settings, existed } = await readSettings(settingsPath);
   let backupPath: string | null = null;
   if (existed) {

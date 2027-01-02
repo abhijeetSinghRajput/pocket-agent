@@ -20,3 +20,5 @@ apps/mobile/expo-env.d.ts
 apps/web/src/components/home/kit/
 # Live-tools spike evidence: kept exactly as recorded
 apps/local-agent/spike/live-tools/results/
+# Guardian contract fixtures: written byte for byte by apps/local-agent/test/guardian-contract.test.ts
+packages/guardian-contract/fixtures/

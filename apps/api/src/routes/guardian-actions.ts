@@ -45,7 +45,10 @@ export const RESTART_CLASS: readonly string[] = [
   'rollback',
   'reinstall',
   'update',
+  'provision-runtime',
 ];
+/** The manifest's runtime platform for a device's platform. */
+const RUNTIME_PLATFORM_OF = { windows: 'win32', linux: 'linux', macos: 'darwin' } as const;
 /** The app's history. */
 const HISTORY_DAYS = 30;
 const HISTORY_MAX = 50;
@@ -422,10 +425,11 @@ export async function guardianActionRoutes(app: FastifyInstance, ctx: NotifyServ
   );
 
   /**
-   * G3: a repair (rollback, reinstall, update, reset a state file, fix the API URL). Only with a
-   * step-up token this user earned in this login session within the last five minutes
-   * (POST /auth/step-up), else 401 fresh_sign_in_required; a reinstall or update only to a version
-   * in the signed release manifest. Then queued exactly like a G2 action, with the step-up time in
+   * G3: a repair (rollback, reinstall, update, reset a state file, fix the API URL, provision a
+   * pinned Node runtime). Only with a step-up token this user earned in this login session within
+   * the last five minutes (POST /auth/step-up), else 401 fresh_sign_in_required; a reinstall or
+   * update only to a version in the signed release manifest, a runtime only to a Node version it
+   * lists for the PC's platform. Then queued exactly like a G2 action, with the step-up time in
    * the row and so in the signed envelope.
    */
   app.post(
@@ -474,6 +478,28 @@ export async function guardianActionRoutes(app: FastifyInstance, ctx: NotifyServ
               .code(400)
               .send({ error: 'file_required', message: 'Say which state file to reset.' });
           params = { file };
+          break;
+        }
+        case 'provision-runtime': {
+          // A pinned Node runtime for this PC's platform (its Guardian picks the arch it runs on).
+          const node = body.data.params.node;
+          if (!node)
+            return reply
+              .code(400)
+              .send({ error: 'node_required', message: 'Say which Node version to provision.' });
+          const platform = RUNTIME_PLATFORM_OF[device.platform];
+          const runtimes = await ctx.prisma.runtimeManifestEntry.findMany({ where: { node, platform } });
+          if (!runtimes.length)
+            return reply.code(409).send({
+              error: 'unknown_runtime',
+              message: `Node ${node} for this PC's system is not in the release manifest.`,
+            });
+          if (runtimes.every((r) => r.withdrawn))
+            return reply.code(409).send({
+              error: 'withdrawn_runtime',
+              message: `Node ${node} was withdrawn; choose another one.`,
+            });
+          params = { node };
           break;
         }
         case 'rollback':
@@ -770,6 +796,7 @@ function actionLabel(type: string): string {
     update: 'An update',
     'reset-state-file': 'A state file reset',
     'fix-api-url': 'An API address fix',
+    'provision-runtime': 'A Node runtime repair',
   };
   return labels[type] ?? 'An action';
 }

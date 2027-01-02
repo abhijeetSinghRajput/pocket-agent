@@ -23,6 +23,7 @@ const CONDITION_TEXT: Record<string, string> = {
   'needs-repair': 'Pocket Agent needs a repair on the PC.',
   recovering: 'The Guardian is recovering Pocket Agent.',
   'runtime-too-old': 'Pocket Agent on this PC is too old for the Guardian: update it on the PC.',
+  'node-missing': 'Node.js is missing or broken on this PC; the Guardian is bringing back a private copy.',
 };
 
 export function guardianConditionText(condition: string): string {

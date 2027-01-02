@@ -1,0 +1,14 @@
+{
+  "fixture": "signing-time",
+  "format": 1,
+  "describe": "signingTime(now) for a fresh process, called once per nowMs in order: max(now, previous + 1 ms), as toISOString() (always 3 fraction digits and Z).",
+  "windowsOnly": false,
+  "notes": [],
+  "context": null,
+  "cases": [
+    {"name":"increasing","input":{"nowMs":[1798365600000,1798365600005,1798365601000]},"expect":["2026-12-27T10:00:00.000Z","2026-12-27T10:00:00.005Z","2026-12-27T10:00:01.000Z"]},
+    {"name":"same millisecond twice","input":{"nowMs":[1798365600000,1798365600000,1798365600000,1798365600001]},"expect":["2026-12-27T10:00:00.000Z","2026-12-27T10:00:00.001Z","2026-12-27T10:00:00.002Z","2026-12-27T10:00:00.003Z"]},
+    {"name":"clock goes back","input":{"nowMs":[1798365600000,1798365540000,1798365600001]},"expect":["2026-12-27T10:00:00.000Z","2026-12-27T10:00:00.001Z","2026-12-27T10:00:00.002Z"]},
+    {"name":"whole seconds keep .000","input":{"nowMs":[1893456000000]},"expect":["2030-01-01T00:00:00.000Z"]}
+  ]
+}

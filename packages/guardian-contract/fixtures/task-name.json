@@ -1,0 +1,25 @@
+{
+  "fixture": "task-name",
+  "format": 1,
+  "describe": "guardianTaskName(home, defaultHome): \"Pocket Agent Guardian\" for the default home, else \"Pocket Agent Guardian <first 8 hex of sha256(lower(resolve(home)))>\". Same resolve/lower as lock-name.",
+  "windowsOnly": true,
+  "notes": [],
+  "context": null,
+  "cases": [
+    {"name":"C:\\Users\\tester\\AppData\\Roaming\\PocketAgent","input":{"home":"C:\\Users\\tester\\AppData\\Roaming\\PocketAgent","defaultHome":"C:\\Users\\tester\\AppData\\Roaming\\PocketAgent"},"expect":"Pocket Agent Guardian"},
+    {"name":"c:\\users\\TESTER\\appdata\\roaming\\pocketagent","input":{"home":"c:\\users\\TESTER\\appdata\\roaming\\pocketagent","defaultHome":"C:\\Users\\tester\\AppData\\Roaming\\PocketAgent"},"expect":"Pocket Agent Guardian"},
+    {"name":"C:\\Users\\tester\\AppData\\Roaming\\PocketAgent\\","input":{"home":"C:\\Users\\tester\\AppData\\Roaming\\PocketAgent\\","defaultHome":"C:\\Users\\tester\\AppData\\Roaming\\PocketAgent"},"expect":"Pocket Agent Guardian"},
+    {"name":"C:/Users/tester/AppData/Roaming/PocketAgent","input":{"home":"C:/Users/tester/AppData/Roaming/PocketAgent","defaultHome":"C:\\Users\\tester\\AppData\\Roaming\\PocketAgent"},"expect":"Pocket Agent Guardian"},
+    {"name":"C:\\Users\\tester\\AppData\\Roaming\\PocketAgent\\.\\","input":{"home":"C:\\Users\\tester\\AppData\\Roaming\\PocketAgent\\.\\","defaultHome":"C:\\Users\\tester\\AppData\\Roaming\\PocketAgent"},"expect":"Pocket Agent Guardian"},
+    {"name":"C:\\Users\\tester\\AppData\\Roaming\\x\\..\\PocketAgent","input":{"home":"C:\\Users\\tester\\AppData\\Roaming\\x\\..\\PocketAgent","defaultHome":"C:\\Users\\tester\\AppData\\Roaming\\PocketAgent"},"expect":"Pocket Agent Guardian"},
+    {"name":"C:\\\\Users\\\\tester\\AppData\\Roaming\\PocketAgent","input":{"home":"C:\\\\Users\\\\tester\\AppData\\Roaming\\PocketAgent","defaultHome":"C:\\Users\\tester\\AppData\\Roaming\\PocketAgent"},"expect":"Pocket Agent Guardian"},
+    {"name":"D:\\pa-home","input":{"home":"D:\\pa-home","defaultHome":"C:\\Users\\tester\\AppData\\Roaming\\PocketAgent"},"expect":"Pocket Agent Guardian a56ef5d7"},
+    {"name":"C:\\Users\\Ünïcödé Ñame\\PocketAgent","input":{"home":"C:\\Users\\Ünïcödé Ñame\\PocketAgent","defaultHome":"C:\\Users\\tester\\AppData\\Roaming\\PocketAgent"},"expect":"Pocket Agent Guardian 0d844aed"},
+    {"name":"C:\\Users\\İstanbul\\PocketAgent","input":{"home":"C:\\Users\\İstanbul\\PocketAgent","defaultHome":"C:\\Users\\tester\\AppData\\Roaming\\PocketAgent"},"expect":"Pocket Agent Guardian bfb4e7d8"},
+    {"name":"C:\\Users\\ΟΔΥΣΣΕΥΣ\\PocketAgent","input":{"home":"C:\\Users\\ΟΔΥΣΣΕΥΣ\\PocketAgent","defaultHome":"C:\\Users\\tester\\AppData\\Roaming\\PocketAgent"},"expect":"Pocket Agent Guardian d3c3ad83"},
+    {"name":"C:\\Users\\STRASSE ẞ\\PocketAgent","input":{"home":"C:\\Users\\STRASSE ẞ\\PocketAgent","defaultHome":"C:\\Users\\tester\\AppData\\Roaming\\PocketAgent"},"expect":"Pocket Agent Guardian eeca857d"},
+    {"name":"C:\\Users\\😀 emoji\\PocketAgent","input":{"home":"C:\\Users\\😀 emoji\\PocketAgent","defaultHome":"C:\\Users\\tester\\AppData\\Roaming\\PocketAgent"},"expect":"Pocket Agent Guardian 12f6ce82"},
+    {"name":"\\\\server\\share\\PocketAgent","input":{"home":"\\\\server\\share\\PocketAgent","defaultHome":"C:\\Users\\tester\\AppData\\Roaming\\PocketAgent"},"expect":"Pocket Agent Guardian de143998"},
+    {"name":"C:\\","input":{"home":"C:\\","defaultHome":"C:\\Users\\tester\\AppData\\Roaming\\PocketAgent"},"expect":"Pocket Agent Guardian 3dc8472e"}
+  ]
+}

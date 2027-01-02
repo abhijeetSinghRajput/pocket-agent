@@ -50,6 +50,12 @@ export interface ShellsDeps {
   /** Looks up processes (tests replace it). */
   processes?: () => Promise<ProcessRow[]>;
   now?: () => number;
+  /**
+   * Is this Claude chat still open on this PC? While it is, a background command that Claude
+   * tracks by its tool-use id is kept running however quiet it is (its end comes as a task
+   * notification). Without it, the quiet rule (QUIET_END_MS) applies to every Claude shell.
+   */
+  sessionLive?: (sessionId: string) => boolean;
 }
 
 export interface ProcessRow {
@@ -70,8 +76,16 @@ export const WATCH_MS = 60_000;
 const FLUSH_MS = 400;
 const FOLLOW_MS = 600;
 const FIND_MS = 3_000;
-/** A Claude shell whose process was never found ends when its file has been quiet this long. */
-const QUIET_END_MS = 15 * 60 * 1000;
+/**
+ * A Claude shell without a tool-use id whose process was never found ends when its file has been
+ * quiet this long. (One with a tool-use id ends on Claude's task notification, or with its chat.)
+ */
+export const QUIET_END_MS = 15 * 60 * 1000;
+/** How long the process is looked for on every find tick; after that, only every LATE_FIND_MS. */
+export const FIND_WINDOW_MS = 60_000;
+export const LATE_FIND_MS = 30_000;
+/** Task notifications remembered for shells not followed yet (the file is found a little later). */
+const MAX_ENDED_TASKS = 200;
 
 interface Shell {
   info: ShellInfo;
@@ -92,12 +106,39 @@ interface Shell {
   decoder?: StringDecoder;
   lastGrowth?: number;
   findUntil?: number;
+  /** The Bash tool call that started it: Claude's task notification for it says it ended. */
+  toolUseId?: string;
+  /** Not before this time is its process looked for again (after the find window). */
+  nextFind?: number;
+  /** Its output file no longer exists. */
+  fileGone?: boolean;
+}
+
+/** How a Claude background task ended, from its `<task-notification>`. */
+export interface TaskEnd {
+  status: ShellStatus;
+  exitCode: number | null;
+}
+
+/**
+ * A task notification's status (and summary, for the exit code) as a shell's end; undefined while
+ * it still runs. completed / failed → exited, killed / stopped / cancelled → stopped.
+ */
+export function taskEnd(status: string, summary?: string | null): TaskEnd | undefined {
+  const st = status.trim().toLowerCase();
+  if (!st || st === 'running' || st === 'started' || st === 'pending') return undefined;
+  if (st === 'killed' || st === 'stopped' || st === 'cancelled' || st === 'canceled')
+    return { status: 'stopped', exitCode: null };
+  const code = /exit(?:ed with)?[ _-]?code[:\s]*(-?\d{1,10})/i.exec(summary ?? '')?.[1];
+  return { status: 'exited', exitCode: code === undefined ? null : Number(code) };
 }
 
 const newId = () => `sh_${randomBytes(9).toString('base64url')}`;
 
 export class Shells {
   private readonly shells = new Map<string, Shell>();
+  /** toolUseId → how it ended, for notifications seen before their shell is followed. */
+  private readonly endedTasks = new Map<string, TaskEnd>();
   private followTimer: NodeJS.Timeout | null = null;
   private findTimer: NodeJS.Timeout | null = null;
   private readonly platform: NodeJS.Platform;
@@ -192,7 +233,14 @@ export class Shells {
    * Called with the Bash tool's result ("…running in background with ID: X. Output is being
    * written to: <file>").
    */
-  followClaude(opts: { sessionId: string; command: string; cwd?: string; file: string }): ShellInfo {
+  followClaude(opts: {
+    sessionId: string;
+    command: string;
+    cwd?: string;
+    file: string;
+    /** The Bash tool call's id: its task notification ends the shell (see `taskEnded`). */
+    toolUseId?: string;
+  }): ShellInfo {
     const owner: ShellOwner = { providerId: 'claude-code', sessionId: opts.sessionId };
     const existing = [...this.shells.values()].find(
       (s) => s.file === opts.file && sameShellOwner(s.info.owner, owner),
@@ -209,13 +257,56 @@ export class Shells {
     s.filePos = 0;
     s.decoder = new StringDecoder('utf8');
     s.lastGrowth = this.now();
-    s.findUntil = this.now() + 60_000;
+    s.findUntil = this.now() + FIND_WINDOW_MS;
+    if (opts.toolUseId) s.toolUseId = opts.toolUseId;
+    const ended = opts.toolUseId ? this.endedTasks.get(opts.toolUseId) : undefined;
+    if (ended) {
+      // It finished before its file was found: read what it wrote, and end it.
+      this.endedTasks.delete(opts.toolUseId!);
+      void this.followFile(s)
+        .catch(() => undefined)
+        .then(() => this.end(s, ended.status, ended.exitCode));
+      return s.info;
+    }
     this.followTimer ??= setInterval(() => void this.followTick(), FOLLOW_MS);
     this.followTimer.unref?.();
     this.findTimer ??= setInterval(() => void this.findTick(), FIND_MS);
     this.findTimer.unref?.();
     void this.findTick();
     return s.info;
+  }
+
+  /**
+   * Claude's `<task-notification>` for a tool call: when it is a followed background command, it
+   * ended (`status` / `summary` as in the notification). Returns whether a shell was ended.
+   */
+  taskEnded(sessionId: string, toolUseId: string, status: string, summary?: string | null): boolean {
+    const end = taskEnd(status, summary);
+    if (!end || !toolUseId) return false;
+    const owner: ShellOwner = { providerId: 'claude-code', sessionId };
+    const s = [...this.shells.values()].find(
+      (x) => x.toolUseId === toolUseId && sameShellOwner(x.info.owner, owner),
+    );
+    if (!s) {
+      // Maybe not followed yet (its file is still being looked for): remembered for a while.
+      this.endedTasks.set(toolUseId, end);
+      while (this.endedTasks.size > MAX_ENDED_TASKS)
+        this.endedTasks.delete(this.endedTasks.keys().next().value!);
+      return false;
+    }
+    if (s.info.endedAt) return false;
+    void this.followFile(s)
+      .catch(() => undefined)
+      .then(() => this.end(s, s.stopping && end.status === 'exited' ? 'stopped' : end.status, end.exitCode));
+    return true;
+  }
+
+  /** A Claude chat ended: its background commands whose process isn't tracked are lost. */
+  sessionEnded(sessionId: string): void {
+    const owner: ShellOwner = { providerId: 'claude-code', sessionId };
+    for (const s of this.shells.values())
+      if (s.file && !s.pid && s.info.status === 'running' && sameShellOwner(s.info.owner, owner))
+        this.end(s, 'lost', null);
   }
 
   /** Stops a running shell (and everything it started). */
@@ -341,15 +432,24 @@ export class Shells {
       return;
     }
     for (const s of claude) {
-      await this.followFile(s).catch(() => undefined);
+      await this.followFile(s).catch((e: NodeJS.ErrnoException) => {
+        if (e?.code === 'ENOENT') s.fileGone = true;
+      });
+      if (s.pid || s.info.endedAt) continue;
+      if (s.toolUseId && this.deps.sessionLive) {
+        // Claude tells when it ends (task notification): only its chat ending, or its file
+        // going away, makes it lost. However quiet it is while the chat is open, it runs.
+        if (!this.deps.sessionLive(s.info.sessionId ?? '') || s.fileGone) this.end(s, 'lost', null);
+        continue;
+      }
       // Never found its process: it ends when the file has been quiet for long.
-      if (!s.pid && s.findUntil! < this.now() && this.now() - s.lastGrowth! > QUIET_END_MS)
-        this.end(s, 'lost', null);
+      if (s.findUntil! < this.now() && this.now() - s.lastGrowth! > QUIET_END_MS) this.end(s, 'lost', null);
     }
   }
 
   private async followFile(s: Shell): Promise<void> {
     const st = await stat(s.file!);
+    s.fileGone = false;
     if (st.size < s.filePos!) s.filePos = 0; // replaced
     if (st.size === s.filePos) return;
     const fh = await open(s.file!, 'r');
@@ -372,7 +472,13 @@ export class Shells {
       this.findTimer = null;
       return;
     }
-    const looking = claude.filter((s) => !s.pid && s.findUntil! > this.now());
+    const now = this.now();
+    // In its first minute, looked for on every tick; one Claude tracks by tool-use id is still
+    // looked for after that (less often), so a process found late is adopted.
+    const looking = claude.filter(
+      (s) => !s.pid && (s.findUntil! > now || (!!s.toolUseId && (s.nextFind ?? 0) <= now)),
+    );
+    for (const s of looking) if (s.findUntil! <= now) s.nextFind = now + LATE_FIND_MS;
     const tracked = claude.filter((s) => s.pid);
     // Ended? (cheap: no process listing needed)
     for (const s of tracked) {

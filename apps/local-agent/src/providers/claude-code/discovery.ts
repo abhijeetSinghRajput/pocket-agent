@@ -18,6 +18,8 @@ export interface DiscoveredSession {
   kind?: string;
   entrypoint?: string;
   name?: string;
+  /** When the process started (ms), as Claude Code wrote it. */
+  startedAt?: number;
   /** A pre-started Claude Code process waiting to be used: not a conversation (yet). */
   spare?: boolean;
 }
@@ -56,6 +58,9 @@ export async function readSessionsDir(dir: string): Promise<DiscoveredSession[]>
         ...(str('kind') ? { kind: str('kind') } : {}),
         ...(str('entrypoint') ? { entrypoint: str('entrypoint') } : {}),
         ...(str('name') ? { name: str('name') } : {}),
+        ...(typeof j['startedAt'] === 'number' && Number.isFinite(j['startedAt'])
+          ? { startedAt: j['startedAt'] }
+          : {}),
         ...(j['spare'] === true ? { spare: true } : {}),
       });
     } catch {
@@ -90,6 +95,11 @@ export class ClaudeDiscovery {
     private readonly opts: {
       isManaged: (sessionId: string) => boolean;
       hooksInstalled: () => boolean;
+      /**
+       * A session found again after a restart whose process proves it runs our hooks: announced as
+       * hook-connected by the hook handler (true), not as status-only.
+       */
+      restoreHooked?: (d: DiscoveredSession, status: AgentStatus) => Promise<boolean>;
       alive?: (pid: number) => boolean;
       intervalMs?: number;
     },
@@ -132,6 +142,10 @@ export class ClaudeDiscovery {
         ...(d.name ? { name: d.name } : {}),
       };
       if (!tracked) {
+        // Idle since before the agent's restart, it sends no hook that would reconnect it (1 Jan).
+        if (this.opts.hooksInstalled() && (await this.opts.restoreHooked?.(d, status ?? 'Running').catch(() => false))) {
+          continue;
+        }
         this.registry.announce(
           {
             externalSessionId: d.sessionId,
@@ -162,7 +176,7 @@ export class ClaudeDiscovery {
     for (const [sessionId] of this.seen) {
       if (live.has(sessionId)) continue;
       this.seen.delete(sessionId);
-      if (this.registry.get(sessionId)?.pid !== undefined) this.registry.end(sessionId, 'process_exited');
+      if (this.registry.get(sessionId)?.pid !== undefined) this.registry.end(sessionId, 'process_exited', { by: 'observer' });
     }
   }
 }

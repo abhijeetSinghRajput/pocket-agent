@@ -29,6 +29,9 @@ export type AuditAction =
   // A PC agent release added to the signed manifest (version and integrity).
   | 'release.added'
   | 'release.withdrawn'
+  // A pinned Node runtime added to the signed manifest (node, platform, arch, url, sha256, size).
+  | 'runtime.added'
+  | 'runtime.withdrawn'
   | 'command.created'
   | 'approval.decided'
   | 'approval.applied'
@@ -69,7 +72,15 @@ export interface AuditEntry {
   actorId?: string | null;
   action: AuditAction;
   targetType:
-    'user' | 'device' | 'pairing_code' | 'command' | 'approval' | 'workflow' | 'workflow_draft' | 'release';
+    | 'user'
+    | 'device'
+    | 'pairing_code'
+    | 'command'
+    | 'approval'
+    | 'workflow'
+    | 'workflow_draft'
+    | 'release'
+    | 'runtime';
   targetId?: string | null;
   metadata?: Prisma.InputJsonValue;
   ip?: string | null;

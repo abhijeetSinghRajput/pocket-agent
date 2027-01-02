@@ -466,7 +466,11 @@ export class AcpSessions implements ManagedRuntime {
       c.text = '';
       // session.start was already reported Executing; plain instructions are reported now.
       if (item.commandId && item.expiresAt !== undefined) this.ack(item.commandId, 'Executing');
-      this.registry.event(c.id, 'agent.output', { role: 'user', text: truncateMessage(item.text) });
+      this.registry.event(c.id, 'agent.output', {
+        role: 'user',
+        text: truncateMessage(item.text),
+        ...(item.commandId ? { commandId: item.commandId } : {}),
+      });
       this.registry.setStatus(c.id, 'Running', truncate(item.text.trim().split(/\r?\n/)[0] ?? '', 200));
       let stopReason = '';
       let error: string | undefined;
@@ -546,7 +550,9 @@ export class AcpSessions implements ManagedRuntime {
     if (c.closed) return;
     c.closed = true;
     if (c.mcp) this.integrations?.release(c.mcp.ref);
-    if (c.current?.commandId) this.ack(c.current.commandId, 'Failed', { error: `session_${reason}` });
+    // The one running when the chat ended may have done part of its work: never "not run".
+    if (c.current?.commandId)
+      this.ack(c.current.commandId, 'Failed', { error: `session_${reason}_during_turn` });
     for (const item of c.inbox)
       if (item.commandId) this.ack(item.commandId, 'Failed', { error: `session_${reason}` });
     c.inbox = [];

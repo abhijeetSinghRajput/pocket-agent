@@ -1,8 +1,14 @@
 import {
   GUARDIAN_KEYS_PATH,
   GuardianKeysResponse,
+  MANIFEST_MAX_RUNTIMES,
+  NODE_RUNTIME_VERSION_RE,
   RELEASE_MANIFEST_PATH,
   ReleaseEntry,
+  RUNTIME_ARCHS,
+  RUNTIME_PLATFORMS,
+  RuntimeEntryFields,
+  nodeRuntimeUrl,
   STEP_UP_PATH,
   STEP_UP_TTL_MS,
   StepUpRequest,
@@ -15,7 +21,7 @@ import { GoogleTokenError, type GoogleVerifier } from '../auth/firebase.js';
 import { requireTrustedOrigin, requireUser } from '../auth/session.js';
 import { issueStepUp } from '../auth/step-up.js';
 import { limit, redisKey, type AppContext } from '../context.js';
-import { Prisma, type ReleaseManifestEntry } from '../generated/prisma/client.js';
+import { Prisma, type ReleaseManifestEntry, type RuntimeManifestEntry } from '../generated/prisma/client.js';
 import { createActionSigner } from '../guardian/action-key.js';
 import { createReleaseSigner } from '../guardian/release-key.js';
 import { audit } from '../lib/audit.js';
@@ -35,6 +41,15 @@ const MANIFEST_CACHE_MS = 60_000;
 const MANIFEST_MAX_RELEASES = 200;
 
 const VersionParam = z.object({ version: z.string().regex(/^\d+\.\d+\.\d+(-[A-Za-z0-9.]+)?$/) });
+const RuntimeParam = z.object({
+  node: z.string().regex(NODE_RUNTIME_VERSION_RE),
+  platform: z.enum(RUNTIME_PLATFORMS),
+  arch: z.enum(RUNTIME_ARCHS),
+});
+/** An admin adds a runtime with or without its url; when given, it must be the canonical one. */
+const AddRuntimeRequest = RuntimeEntryFields.omit({ withdrawn: true })
+  .extend({ url: RuntimeEntryFields.shape.url.optional() })
+  .strict();
 
 /**
  * Guardian G3, around the repairs themselves (routes/guardian-actions.ts):
@@ -44,6 +59,8 @@ const VersionParam = z.object({ version: z.string().regex(/^\d+\.\d+\.\d+(-[A-Za
  *  - the release manifest: which PC agent versions exist and each tarball's sha512, as exact JSON
  *    text (`"kind":"release-manifest"`) signed by the release key (never an action key);
  *  - the admin routes that append a release to it, or withdraw one (the API never asks npm);
+ *  - the same for pinned Node runtimes (`runtimes`, provision-runtime): an official nodejs.org
+ *    archive and its sha256 (docs/guardian-node-runtime.md); the API never downloads it;
  *  - the API's public keys, for a later pin update (G4).
  * Behind GUARDIAN_ACTIONS_ENABLED like the rest: off, none of these routes exist (404).
  */
@@ -170,12 +187,18 @@ export async function guardianRepairRoutes(
       orderBy: [{ publishedAt: 'desc' }, { version: 'desc' }],
       take: MANIFEST_MAX_RELEASES,
     });
+    const runtimes = await ctx.prisma.runtimeManifestEntry.findMany({
+      orderBy: [{ publishedAt: 'desc' }, { node: 'desc' }, { platform: 'asc' }, { arch: 'asc' }],
+      take: MANIFEST_MAX_RUNTIMES,
+    });
     const body: ReleaseManifest = {
       kind: 'release-manifest',
       v: 1,
       package: '@mrcodium/pocket-agent',
       issuedAt: now.toISOString(),
       releases: rows.map(toReleaseEntry),
+      // Left out while there are none: the signed text stays exactly what it was before runtimes.
+      ...(runtimes.length ? { runtimes: runtimes.map(toRuntimeEntry) } : {}),
     };
     const signed = release.sign(body);
     cached = { at: now.getTime(), signed };
@@ -284,6 +307,108 @@ export async function guardianRepairRoutes(
       return reply.send({ release: toReleaseEntry(row) });
     },
   );
+  // ───────────── Admin: add (append only) or withdraw a pinned Node runtime ─────────────
+
+  const runtimeAudit = (
+    req: FastifyRequest,
+    action: 'runtime.added' | 'runtime.withdrawn',
+    row: RuntimeManifestEntry,
+  ) =>
+    audit(ctx.prisma, {
+      userId: req.user!.id,
+      actorType: 'user',
+      actorId: req.user!.id,
+      action,
+      targetType: 'runtime',
+      targetId: row.id,
+      metadata: {
+        node: row.node,
+        platform: row.platform,
+        arch: row.arch,
+        url: row.url,
+        sha256: row.sha256,
+        size: row.size,
+        publishedAt: row.publishedAt.toISOString(),
+      },
+      ip: req.ip,
+    });
+
+  app.post(
+    '/admin/runtimes',
+    { preHandler: [trusted, requireAdmin(ctx)], config: limit(ctx, 10) },
+    async (req, reply) => {
+      const body = AddRuntimeRequest.safeParse(req.body);
+      if (!body.success) return reply.code(400).send({ error: 'invalid_request' });
+      const { node, platform, arch, sha256, size, publishedAt } = body.data;
+      const url = nodeRuntimeUrl(node, platform, arch);
+      // Only nodejs.org's own file for exactly this build: never another host or file name.
+      if (body.data.url !== undefined && body.data.url !== url)
+        return reply.code(400).send({
+          error: 'invalid_url',
+          message: `The url must be ${url}.`,
+        });
+      const key = { node_platform_arch: { node, platform, arch } };
+      const existing = await ctx.prisma.runtimeManifestEntry.findUnique({ where: key });
+      if (existing) {
+        // Append only: the same runtime again is fine (a retry), never a changed one.
+        const same =
+          existing.sha256 === sha256 &&
+          existing.size === size &&
+          existing.publishedAt.getTime() === Date.parse(publishedAt);
+        if (same) return reply.code(200).send({ runtime: toRuntimeEntry(existing) });
+        return reply.code(409).send({
+          error: 'runtime_exists',
+          message: `Node ${node} for ${platform}-${arch} is already in the manifest with other details; a listed runtime never changes.`,
+        });
+      }
+      let row;
+      try {
+        row = await ctx.prisma.runtimeManifestEntry.create({
+          data: {
+            node,
+            platform,
+            arch,
+            url,
+            sha256,
+            size,
+            publishedAt: new Date(publishedAt),
+            addedBy: req.user!.id,
+          },
+        });
+      } catch (err) {
+        if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002')
+          return reply.code(409).send({
+            error: 'runtime_exists',
+            message: `Node ${node} for ${platform}-${arch} was just added.`,
+          });
+        throw err;
+      }
+      cached = null;
+      await runtimeAudit(req, 'runtime.added', row);
+      return reply.code(201).send({ runtime: toRuntimeEntry(row) });
+    },
+  );
+
+  // A bad runtime is pulled, never deleted or edited: the manifest keeps it, marked withdrawn.
+  app.post(
+    '/admin/runtimes/:node/:platform/:arch/withdraw',
+    { preHandler: [trusted, requireAdmin(ctx)], config: limit(ctx, 10) },
+    async (req, reply) => {
+      const p = RuntimeParam.safeParse(req.params);
+      if (!p.success) return reply.code(404).send({ error: 'not_found' });
+      const r = await ctx.prisma.runtimeManifestEntry.updateMany({
+        where: { ...p.data, withdrawn: false },
+        data: { withdrawn: true, withdrawnAt: ctx.now() },
+      });
+      const row = await ctx.prisma.runtimeManifestEntry.findUnique({ where: { node_platform_arch: p.data } });
+      if (!row) return reply.code(404).send({ error: 'not_found' });
+      if (r.count) {
+        cached = null;
+        await runtimeAudit(req, 'runtime.withdrawn', row);
+      }
+      return reply.send({ runtime: toRuntimeEntry(row) });
+    },
+  );
 }
 
 function toReleaseEntry(r: ReleaseManifestEntry): ReleaseManifest['releases'][number] {
@@ -292,6 +417,19 @@ function toReleaseEntry(r: ReleaseManifestEntry): ReleaseManifest['releases'][nu
     integrity: r.integrity,
     publishedAt: r.publishedAt.toISOString(),
     ...(r.minFrom ? { minFrom: r.minFrom } : {}),
+    withdrawn: r.withdrawn,
+  };
+}
+
+function toRuntimeEntry(r: RuntimeManifestEntry): NonNullable<ReleaseManifest['runtimes']>[number] {
+  return {
+    node: r.node,
+    platform: r.platform as (typeof RUNTIME_PLATFORMS)[number],
+    arch: r.arch as (typeof RUNTIME_ARCHS)[number],
+    url: r.url,
+    sha256: r.sha256,
+    size: r.size,
+    publishedAt: r.publishedAt.toISOString(),
     withdrawn: r.withdrawn,
   };
 }

@@ -1,0 +1,17 @@
+{
+  "fixture": "intent",
+  "format": 1,
+  "describe": "readIntent for an intent.json text (null: no file). Only \"on\"/\"off\" values are kept; updatedAt only if a string.",
+  "windowsOnly": false,
+  "notes": [],
+  "context": null,
+  "cases": [
+    {"name":"no file","input":{"file":null},"expect":{}},
+    {"name":"not JSON","input":{"file":"{"},"expect":{}},
+    {"name":"all on","input":{"file":"{\"supervision\":\"on\",\"guardian\":\"on\",\"guardianActions\":\"on\",\"updatedAt\":\"2026-12-27T09:00:00.000Z\"}"},"expect":{"supervision":"on","guardian":"on","guardianActions":"on","updatedAt":"2026-12-27T09:00:00.000Z"}},
+    {"name":"mixed","input":{"file":"{\"supervision\":\"off\",\"guardian\":\"on\"}"},"expect":{"supervision":"off","guardian":"on"}},
+    {"name":"bad values dropped","input":{"file":"{\"supervision\":\"ON\",\"guardian\":true,\"guardianActions\":\"yes\",\"updatedAt\":5}"},"expect":{}},
+    {"name":"null JSON","input":{"file":"null"},"expect":{}},
+    {"name":"unknown fields dropped","input":{"file":"{\"guardian\":\"on\",\"other\":\"x\"}"},"expect":{"guardian":"on"}}
+  ]
+}

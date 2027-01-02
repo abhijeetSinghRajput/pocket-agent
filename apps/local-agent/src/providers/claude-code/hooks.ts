@@ -17,6 +17,7 @@ import { workerStatus } from './managed.js';
 import { TranscriptTail } from './transcript.js';
 import { describeRules, sessionRules } from './session-rules.js';
 import { reportTurnUsage } from '../../sessions/turn-usage.js';
+import type { HookedSessions } from './hooked-sessions.js';
 
 /** JSON a hook may print to answer Claude Code: Stop (deliver an instruction) or PermissionRequest (remote decision). */
 export type HookOutput =
@@ -128,6 +129,8 @@ export class ClaudeHookHandler {
       holdForRemote?: () => boolean;
       approvalWaitMs?: number;
       now?: () => number;
+      /** Sessions whose hooks reached us, kept across restarts (hooked-sessions.json). */
+      hooked?: HookedSessions;
     } = {},
   ) {}
 
@@ -166,7 +169,8 @@ export class ClaudeHookHandler {
       this.transcripts.forget(sessionId);
       this.opts.instructions?.onSessionEnd(sessionId);
       this.opts.wake?.onSessionEnd(sessionId);
-      this.registry.end(sessionId, s(p['reason']) ?? 'ended');
+      this.opts.hooked?.forget(sessionId);
+      this.registry.end(sessionId, s(p['reason']) ?? 'ended', { by: 'observer' });
       return;
     }
     this.ensureAnnounced(
@@ -179,6 +183,10 @@ export class ClaudeHookHandler {
       event === 'SessionStart' ? 'WaitingForInput' : undefined,
     );
     this.transcripts.attach(sessionId, s(p['transcript_path']));
+    // Written when a session is new here and at each prompt (rare), not at every tool call.
+    if (event === 'SessionStart' || event === 'UserPromptSubmit' || !this.opts.hooked?.get(sessionId)) {
+      this.opts.hooked?.seen(sessionId, cwd, this.registry.get(sessionId)?.pid);
+    }
     // Claude's words since the last hook come first, in the order the editor shows them.
     this.flushText(sessionId);
 
@@ -395,6 +403,30 @@ export class ClaudeHookHandler {
         'hooks',
       );
     }
+  }
+
+  /**
+   * A session found again after the agent restarted, whose current process is known to run our
+   * hooks (hooked-sessions.json, or its own transcript): connected as if its next hook had come,
+   * so messages and approvals work again without anyone touching it on the PC.
+   */
+  restore(sessionId: string, cwd: string, status: AgentStatus, pid: number, transcriptPath?: string): void {
+    if (this.isManaged(sessionId) || this.registry.get(sessionId)?.sources.has('hooks')) return;
+    this.registry.announce(
+      {
+        externalSessionId: sessionId,
+        provider: 'claude-code',
+        mode: 'observed',
+        projectPath: cwd,
+        status,
+        capabilities: this.capabilities(),
+        metadata: { hooks: 'connected', hooksRestored: 'after-restart' },
+      },
+      'hooks',
+      { pid },
+    );
+    // Its words from now on (what came before the restart was already reported).
+    this.transcripts.attach(sessionId, transcriptPath);
   }
 
   /** Any outstanding permission request was answered on the PC (allowed or denied there). */

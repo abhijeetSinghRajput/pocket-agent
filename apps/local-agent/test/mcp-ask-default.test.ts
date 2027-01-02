@@ -63,7 +63,9 @@ describe('new connections: every tool starts at Ask (M9.1)', () => {
     const p = await pc();
     const r = await p.gateway.callTool('fx', 'codex', 'echo', { text: 'hi' });
     expect(r.isError).toBe(true);
-    expect(JSON.stringify(r.content)).toContain('did not allow');
+    // No approver here, so nobody could be asked (3.18.4: no longer reported as "the user did not allow").
+    expect(JSON.stringify(r.content)).toContain("needs the user's approval on the phone, which isn't possible right now");
+    expect(JSON.stringify(r.content)).toContain('it was not run');
   });
 
   it('the owner can still allow a tool; a later discovery never overwrites that choice', async () => {

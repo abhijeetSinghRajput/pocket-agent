@@ -121,7 +121,7 @@ describe('commands by coding agent', () => {
     expect(h.claudeStarted()).toBe(0);
   });
 
-  it('continues an ended chat in the folder it ran in (the list is for new chats); never a running one', async () => {
+  it('continues an ended chat in the folder it ran in (the list is for new chats); a running one gets the message', async () => {
     const h = harness(true);
     const c = cmd(
       {
@@ -142,10 +142,10 @@ describe('commands by coding agent', () => {
       'thread-1',
     );
     await h.router.handle(again);
-    expect(h.last(again.payload.commandId)).toMatchObject({
-      status: 'Failed',
-      extra: { error: 'session_running' },
-    });
+    // Still running here (the server's "ended" was stale, incident 27 Dec 2026): delivered to it as
+    // a message, never started a second time and never refused as "busy".
+    expect(h.codex.calls.slice(1)).toEqual(['send:thread-1:x']);
+    expect(h.last(again.payload.commandId)).not.toMatchObject({ status: 'Failed' });
   });
 
   it('keeps the folder rule for every agent', async () => {

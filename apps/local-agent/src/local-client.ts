@@ -8,6 +8,7 @@ export async function callLocalAgent(
   method: 'GET' | 'POST',
   pathname: string,
   body?: unknown,
+  timeoutMs = 30_000,
 ): Promise<{ status: number; body: unknown }> {
   let endpoint: { port: number; token: string };
   try {
@@ -23,7 +24,7 @@ export async function callLocalAgent(
         ...(body ? { 'content-type': 'application/json' } : {}),
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
-      timeoutMs: 30_000,
+      timeoutMs,
     });
   } catch {
     throw new Error('The Pocket Agent agent is not responding. Is `pocket-agent start` still running?');

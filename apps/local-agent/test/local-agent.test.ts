@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -32,7 +32,10 @@ describe('cli', () => {
     });
 
   it('prints its version', () => {
-    expect(run('--version').trim()).toMatch(/^\d+\.\d+\.\d+$/);
+    // Exactly package.json's: a prerelease too (3.18.4-beta.go.2 failed the old X.Y.Z-only check).
+    const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
+    expect(pkg.version).toMatch(/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/);
+    expect(run('--version').trim()).toBe(pkg.version);
   });
 
   it('reports unpaired status as JSON', () => {

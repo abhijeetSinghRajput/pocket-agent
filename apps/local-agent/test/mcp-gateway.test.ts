@@ -179,8 +179,10 @@ describe('MCP gateway: policy and approvals', () => {
     const { gateway, logs } = await setup([stdio()]);
     const r = await gateway.callTool('fx', 'codex', 'send_note', { to: 'a@b.c' });
     expect(r.isError).toBe(true);
-    expect(text(r)).toMatch(/did not allow/);
-    expect(logs.some((l) => l.includes('fx/send_note (codex): denied'))).toBe(true);
+    // No approver here, so nobody could be asked (3.18.4: not reported as the user's denial).
+    expect(text(r)).toMatch(/it was not run/);
+    expect(logs.some((l) => l.includes('fx/send_note (codex): not run: no way to ask for approval'))).toBe(true);
+    expect(logs.some((l) => l.includes('denied by the user'))).toBe(false);
   });
 
   it('runs an "ask" tool after the user allows it once, showing the arguments', async () => {

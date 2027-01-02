@@ -5,6 +5,7 @@ import {
   GuardianKeysResponse,
   GuardianPollResponse,
   GuardianRepairEnvelope,
+  nodeRuntimeUrl,
   ReleaseManifest,
   SignedReleaseManifest,
   STEP_UP_TTL_MS,
@@ -169,6 +170,28 @@ async function admin(app: TestApp = t) {
 const integrity = () => `sha512-${randomBytes(64).toString('base64')}`;
 const addRelease = (cookie: string, body: Record<string, unknown>, app: TestApp = t) =>
   post(app, '/admin/releases', body, browser(cookie));
+const addRuntime = (cookie: string, body: Record<string, unknown>, app: TestApp = t) =>
+  post(app, '/admin/runtimes', body, browser(cookie));
+/** A Node version no other test uses (three parts, each at most three digits). */
+const nodeVersion = () =>
+  `${100 + Math.floor(Math.random() * 900)}.${Math.floor(Math.random() * 1000)}.${Math.floor(Math.random() * 1000)}`;
+const runtime = (node: string, platform = 'win32', arch = 'x64') => ({
+  node,
+  platform,
+  arch,
+  sha256: randomBytes(32).toString('hex'),
+  size: 31_000_000,
+  publishedAt: new Date().toISOString(),
+});
+const withdrawRuntime = (cookie: string, node: string, platform = 'win32', arch = 'x64', app: TestApp = t) =>
+  post(app, `/admin/runtimes/${node}/${platform}/${arch}/withdraw`, {}, browser(cookie));
+const readManifest = async (app: TestApp = t) => {
+  const s = SignedReleaseManifest.parse((await get(app, '/releases/manifest')).json());
+  expect(
+    verify(null, Buffer.from(s.manifest), releaseKey.publicKey, Buffer.from(s.signature, 'base64')),
+  ).toBe(true);
+  return { text: s.manifest, manifest: ReleaseManifest.parse(JSON.parse(s.manifest)) };
+};
 
 describe('the switch', () => {
   it('off by default: every G3 route answers 404', async () => {
@@ -192,6 +215,19 @@ describe('the switch', () => {
           u.cookie,
           { version: '3.17.1', integrity: integrity(), publishedAt: new Date().toISOString() },
           off,
+        ),
+        addRuntime(u.cookie, runtime('24.12.0'), off),
+        withdrawRuntime(u.cookie, '24.12.0', 'win32', 'x64', off),
+        post(
+          off,
+          `/devices/${d.deviceId}/guardian/repairs`,
+          {
+            type: 'provision-runtime',
+            params: { node: '24.12.0' },
+            idempotencyKey: randomUUID(),
+            stepUpToken: randomToken(),
+          },
+          browser(u.cookie),
         ),
       ];
       for (const r of await Promise.all(calls)) expect(r.statusCode).toBe(404);
@@ -658,6 +694,18 @@ describe('the release manifest', () => {
     expect(manifest).toMatchObject({ kind: 'release-manifest', v: 1, package: '@mrcodium/pocket-agent' });
     expect(signedManifest.manifest.startsWith('{"kind":"release-manifest",')).toBe(true);
     expect(manifest.releases).toContainEqual({ ...entry, withdrawn: false });
+    // No runtime added yet (the runtime tests come later in this file): the signed text has no
+    // `runtimes` key at all, exactly the shape every Guardian released so far was built against.
+    if ((await t.ctx.prisma.runtimeManifestEntry.count()) === 0) {
+      expect(signedManifest.manifest).not.toContain('"runtimes"');
+      expect(Object.keys(JSON.parse(signedManifest.manifest) as object)).toEqual([
+        'kind',
+        'v',
+        'package',
+        'issuedAt',
+        'releases',
+      ]);
+    }
     expect(Math.abs(Date.parse(manifest.issuedAt) - Date.now())).toBeLessThan(70_000);
     // The signature covers the exact text.
     expect(verify(null, Buffer.from(signedManifest.manifest + ' '), releaseKey.publicKey, sig)).toBe(false);
@@ -756,6 +804,193 @@ describe('the release manifest', () => {
     expect(verify(null, Buffer.from(m.manifest), releaseKey.publicKey, forgedManifest)).toBe(false);
     const forgedAction = sign(null, Buffer.from(action!.action), releaseKey.privateKey);
     expect(verify(null, Buffer.from(action!.action), actionKey.publicKey, forgedAction)).toBe(false);
+  });
+});
+
+describe('pinned Node runtimes (provision-runtime)', () => {
+  it('an admin adds a runtime (append only, audited); the signed manifest lists it after the releases', async () => {
+    const a = await admin();
+    const u = await createUserWithSession(t.ctx);
+    const node = nodeVersion();
+    const entry = runtime(node);
+    const url = nodeRuntimeUrl(node, 'win32', 'x64');
+    expect(url).toBe(`https://nodejs.org/dist/v${node}/node-v${node}-win-x64.zip`);
+    // Admins only, on a trusted origin.
+    expect((await addRuntime(u.cookie, entry)).statusCode).toBe(403);
+    expect((await post(t, '/admin/runtimes', entry, { origin: 'http://localhost:3000' })).statusCode).toBe(
+      401,
+    );
+    expect((await post(t, '/admin/runtimes', entry, { cookie: a.cookie })).statusCode).toBe(403);
+    // Shape: withdrawn can't be set, unknown fields, bad hashes, versions and platforms are refused.
+    for (const bad of [
+      { ...entry, withdrawn: true },
+      { ...entry, extra: 1 },
+      { ...entry, sha256: entry.sha256.toUpperCase() },
+      { ...entry, sha256: `sha256-${entry.sha256}` },
+      { ...entry, node: `v${node}` },
+      { ...entry, node: '24.0.0-rc.1' },
+      { ...entry, platform: 'windows' },
+      { ...entry, arch: 'ia32' },
+      { ...entry, size: 0 },
+      { ...entry, size: 201 * 1024 * 1024 },
+    ])
+      expect((await addRuntime(a.cookie, bad)).statusCode).toBe(400);
+    // Only nodejs.org's own file for exactly this build.
+    for (const other of [
+      `https://example.com/dist/v${node}/node-v${node}-win-x64.zip`,
+      `http://nodejs.org/dist/v${node}/node-v${node}-win-x64.zip`,
+      `https://nodejs.org/dist/v${node}/node-v${node}-win-arm64.zip`,
+      `https://nodejs.org/dist/v${node}/node-v${node}-win-x64.7z`,
+    ]) {
+      const r = await addRuntime(a.cookie, { ...entry, url: other });
+      expect(r.statusCode).toBe(400);
+      expect(r.json()).toMatchObject({ error: 'invalid_url' });
+    }
+    const added = await addRuntime(a.cookie, { ...entry, url });
+    expect(added.statusCode).toBe(201);
+    expect(added.json()).toEqual({ runtime: { ...entry, url, withdrawn: false } });
+    // The same again (with or without the url): fine. Changed: refused.
+    expect((await addRuntime(a.cookie, entry)).statusCode).toBe(200);
+    const changed = await addRuntime(a.cookie, { ...entry, sha256: randomBytes(32).toString('hex') });
+    expect(changed.statusCode).toBe(409);
+    expect(changed.json()).toMatchObject({ error: 'runtime_exists' });
+    expect((await addRuntime(a.cookie, { ...entry, size: entry.size + 1 })).statusCode).toBe(409);
+    // Another platform or arch of the same version is another entry.
+    const linux = runtime(node, 'linux', 'arm64');
+    const l = await addRuntime(a.cookie, linux);
+    expect(l.statusCode).toBe(201);
+    expect(l.json()).toMatchObject({
+      runtime: { url: `https://nodejs.org/dist/v${node}/node-v${node}-linux-arm64.tar.gz` },
+    });
+    const audits = await t.ctx.prisma.auditLog.findMany({
+      where: { userId: a.user.id, action: 'runtime.added' },
+      orderBy: { createdAt: 'asc' },
+    });
+    expect(audits).toHaveLength(2);
+    expect(audits[0]).toMatchObject({
+      targetType: 'runtime',
+      metadata: { node, platform: 'win32', arch: 'x64', url, sha256: entry.sha256, size: entry.size },
+    });
+
+    const { text, manifest } = await readManifest();
+    expect(text.startsWith('{"kind":"release-manifest",')).toBe(true);
+    expect(Object.keys(JSON.parse(text) as object)).toEqual([
+      'kind',
+      'v',
+      'package',
+      'issuedAt',
+      'releases',
+      'runtimes',
+    ]);
+    expect(manifest.runtimes).toContainEqual({ ...entry, url, withdrawn: false });
+    expect(manifest.runtimes).toContainEqual({
+      ...linux,
+      url: nodeRuntimeUrl(node, 'linux', 'arm64'),
+      withdrawn: false,
+    });
+  });
+
+  it('a withdrawn runtime stays in the manifest, marked; withdrawing is audited once', async () => {
+    const a = await admin();
+    const node = nodeVersion();
+    const entry = runtime(node);
+    expect((await addRuntime(a.cookie, entry)).statusCode).toBe(201);
+    const w = await withdrawRuntime(a.cookie, node);
+    expect(w.statusCode).toBe(200);
+    expect(w.json()).toMatchObject({ runtime: { node, platform: 'win32', arch: 'x64', withdrawn: true } });
+    expect((await withdrawRuntime(a.cookie, node)).statusCode).toBe(200);
+    expect(
+      await t.ctx.prisma.auditLog.count({ where: { userId: a.user.id, action: 'runtime.withdrawn' } }),
+    ).toBe(1);
+    // Re-adding it doesn't bring it back.
+    expect((await addRuntime(a.cookie, entry)).json()).toMatchObject({ runtime: { withdrawn: true } });
+    const { manifest } = await readManifest();
+    expect(manifest.runtimes?.find((r) => r.node === node)).toMatchObject({ withdrawn: true });
+    // Unknown, or not a runtime path at all.
+    expect((await withdrawRuntime(a.cookie, node, 'linux', 'x64')).statusCode).toBe(404);
+    expect((await withdrawRuntime(a.cookie, 'latest')).statusCode).toBe(404);
+    expect((await withdrawRuntime(a.cookie, node, 'windows')).statusCode).toBe(404);
+    const u = await createUserWithSession(t.ctx);
+    expect((await withdrawRuntime(u.cookie, node)).statusCode).toBe(403);
+  });
+
+  it('the repair: a fresh sign-in, a Node version the manifest lists for this PC, signed as {node} only', async () => {
+    const p = await pcWithGuardian();
+    const a = await admin();
+    // Without a step-up: 401, as every repair.
+    const noStepUp = await p.repair({
+      type: 'provision-runtime',
+      params: { node: '24.12.0' },
+      stepUpToken: randomToken(),
+    });
+    expect(noStepUp.statusCode).toBe(401);
+    expect(noStepUp.json()).toMatchObject({ error: 'fresh_sign_in_required' });
+    const token = await freshToken(p.u);
+    const none = await p.repair({ type: 'provision-runtime', stepUpToken: token });
+    expect(none.statusCode).toBe(400);
+    expect(none.json()).toMatchObject({ error: 'node_required' });
+    for (const bad of ['latest', 'v24.12.0', '24.12', '24.12.0-rc.1'])
+      expect(
+        (await p.repair({ type: 'provision-runtime', params: { node: bad }, stepUpToken: token })).statusCode,
+      ).toBe(400);
+    const node = nodeVersion();
+    const unknown = await p.repair({ type: 'provision-runtime', params: { node }, stepUpToken: token });
+    expect(unknown.statusCode).toBe(409);
+    expect(unknown.json()).toMatchObject({ error: 'unknown_runtime' });
+    // Listed for another system only (this PC is Windows): still unknown here.
+    expect((await addRuntime(a.cookie, runtime(node, 'linux', 'x64'))).statusCode).toBe(201);
+    const otherOs = await p.repair({ type: 'provision-runtime', params: { node }, stepUpToken: token });
+    expect(otherOs.statusCode).toBe(409);
+    expect(otherOs.json()).toMatchObject({ error: 'unknown_runtime' });
+    expect((await addRuntime(a.cookie, runtime(node, 'win32', 'arm64'))).statusCode).toBe(201);
+
+    // Listed: queued, and delivered as a repair envelope with only {node} (other params dropped).
+    const ok = await p.repair({
+      type: 'provision-runtime',
+      params: { node, version: '3.18.2' },
+      stepUpToken: token,
+    });
+    expect(ok.statusCode).toBe(201);
+    const audit = await t.ctx.prisma.auditLog.findFirst({
+      where: { userId: p.u.user.id, action: 'guardian.repair_requested' },
+      orderBy: { createdAt: 'desc' },
+    });
+    expect(audit?.metadata).toMatchObject({ type: 'provision-runtime', params: { node } });
+    const [env] = repairEnvelopes(await p.poll());
+    expect(env).toMatchObject({ type: 'provision-runtime', params: { node } });
+    expect(env!.params).toEqual({ node });
+    expect(typeof env!.stepUpAt).toBe('string');
+    // Restart-class: it re-points the supervisor and restarts the agent.
+    const restart = await p.action('restart');
+    expect(restart.statusCode).toBe(429);
+    expect(restart.json()).toMatchObject({ error: 'guardian_restart_rate_limited' });
+
+    // Withdrawn for every arch of this system: refused outright.
+    expect((await withdrawRuntime(a.cookie, node, 'win32', 'arm64')).statusCode).toBe(200);
+    const q = await pcWithGuardian(t, p.u);
+    const pulled = await q.repair({ type: 'provision-runtime', params: { node }, stepUpToken: token });
+    expect(pulled.statusCode).toBe(409);
+    expect(pulled.json()).toMatchObject({ error: 'withdrawn_runtime' });
+  });
+
+  it('GUARDIAN_ACTIONS_DEVICES: provision-runtime only on a listed PC; admin runtimes stay global', async () => {
+    const beta = await startTestApp({ env: { ...enabled, GUARDIAN_ACTIONS_DEVICES: randomUUID() } });
+    try {
+      const owner = await createUserWithSession(beta.ctx);
+      const allowed = await pcWithGuardian(beta, owner);
+      const other = await pcWithGuardian(beta, owner);
+      beta.ctx.env.GUARDIAN_ACTIONS_DEVICES!.add(allowed.deviceId);
+      const a = await admin(beta);
+      const node = nodeVersion();
+      expect((await addRuntime(a.cookie, runtime(node), beta)).statusCode).toBe(201);
+      const token = await freshToken(owner, beta);
+      const body = { type: 'provision-runtime', params: { node }, stepUpToken: token };
+      expect((await other.repair(body)).statusCode).toBe(404);
+      expect((await allowed.repair(body)).statusCode).toBe(201);
+      expect(repairEnvelopes(await allowed.poll()).map((e) => e.type)).toEqual(['provision-runtime']);
+    } finally {
+      await beta.close();
+    }
   });
 });
 

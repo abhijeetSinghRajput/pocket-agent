@@ -1,0 +1,24 @@
+{
+  "fixture": "fingerprint",
+  "format": 1,
+  "describe": "packageFingerprint(dir) and packageVersion(dir) for small package trees. sha256 over, for each file in order: utf8(rel) 0x00 bytes 0x00. Order: package.json; then every regular file directly in dist/ (sorted); then node_modules/.package-lock.json if present. null when dist/cli.js is missing or anything can not be read.",
+  "windowsOnly": true,
+  "notes": [
+    "rel uses the OS separator: on Windows \"dist\\cli.js\" and \"node_modules\\.package-lock.json\" (path.join). That is why this fixture is Windows-only.",
+    "Sorting is JavaScript Array.prototype.sort on strings: UTF-16 code unit order, not UTF-8 byte order (they differ for characters above U+FFFF vs U+E000–U+FFFF).",
+    "Directories inside dist/ are skipped; files in subfolders of dist/ are not hashed."
+  ],
+  "context": null,
+  "cases": [
+    {"name":"minimal","input":{"files":{"package.json":"{\"name\":\"@mrcodium/pocket-agent\",\"version\":\"3.18.2\"}","dist/cli.js":"console.log(1)"}},"expect":{"fingerprint":"16e83d96d2c08bee19621da1db948ef384bcc9c4ce1d36586aa336087b513f29","version":"3.18.2"}},
+    {"name":"several dist files and a lock","input":{"files":{"package.json":"{\"name\":\"@mrcodium/pocket-agent\",\"version\":\"3.18.2\"}","dist/cli.js":"cli","dist/supervisor.js":"sup","dist/guardian.js":"g","dist/Zeta.js":"upper sorts first","node_modules/.package-lock.json":"{\"lockfileVersion\":3}"}},"expect":{"fingerprint":"b62d2736b49d2020fb1231e6d46f70c027e4f681f40fd85482933b72aef8ce85","version":"3.18.2"}},
+    {"name":"subfolder of dist is skipped","input":{"files":{"package.json":"{\"name\":\"@mrcodium/pocket-agent\",\"version\":\"3.18.2\"}","dist/cli.js":"cli","dist/chunks":null,"dist/chunks/a.js":"not hashed"}},"expect":{"fingerprint":"7d8cc08aa217e3b1c9389e947a3f3ce0966f1eb310b400c1fd2eb000ba17a793","version":"3.18.2"}},
+    {"name":"UTF-16 sort order","input":{"files":{"package.json":"{\"name\":\"@mrcodium/pocket-agent\",\"version\":\"1.0.0\"}","dist/cli.js":"c","dist/～.js":"fullwidth tilde","dist/😀.js":"emoji"}},"expect":{"fingerprint":"969bd2e117c9422a4629dfd30fe7175646cb5bd5f9055d774fdd7972ea052155","version":"1.0.0"}},
+    {"name":"no cli.js","input":{"files":{"package.json":"{\"name\":\"@mrcodium/pocket-agent\",\"version\":\"3.18.2\"}","dist/other.js":"x"}},"expect":{"fingerprint":null,"version":"3.18.2"}},
+    {"name":"no dist","input":{"files":{"package.json":"{\"name\":\"@mrcodium/pocket-agent\",\"version\":\"3.18.2\"}"}},"expect":{"fingerprint":null,"version":"3.18.2"}},
+    {"name":"no package.json","input":{"files":{"dist/cli.js":"x"}},"expect":{"fingerprint":null,"version":null}},
+    {"name":"version not a string","input":{"files":{"package.json":"{\"version\":3}","dist/cli.js":"x"}},"expect":{"fingerprint":"9c9f0ada27ef23b9bf0e48e3b6dc89843b5434b42d6343f3e87a374e65680dc3","version":null}},
+    {"name":"package.json not JSON","input":{"files":{"package.json":"{","dist/cli.js":"x"}},"expect":{"fingerprint":"1f4b09334f7d278068a99487502814469f2836039e413d235facde9175ed5e71","version":null}},
+    {"name":"CRLF and BOM bytes are hashed as they are","input":{"files":{"package.json":"﻿{\"name\":\"@mrcodium/pocket-agent\",\"version\":\"3.18.2\"}\r\n","dist/cli.js":"a\r\nb"}},"expect":{"fingerprint":"463cc8e91c3a7202f35881bd6f81df9bc3f54fbd4704e06fcefb179b05fa036c","version":null}}
+  ]
+}

@@ -21,6 +21,17 @@ export const DEFER_MS = 10 * 60_000;
 const JOBS_PER_TICK = 4;
 
 const wakers = new WeakMap<object, Set<(sessionId?: string) => void>>();
+/** Per instance: settled once its first catch-up pass (every chat left waiting at start) is done. */
+const caughtUp = new WeakMap<object, Promise<void>>();
+
+/**
+ * Settles once this instance's job has finished its catch-up pass: after a start it first builds
+ * every chat left waiting (another instance's work), and only then do unread chats wait
+ * (DEFER_MS). Settled at once when the job is off. For tests that check the waiting.
+ */
+export function chatProjectionCaughtUp(prisma: AppContext['prisma']): Promise<void> {
+  return caughtUp.get(prisma) ?? Promise.resolve();
+}
 
 /**
  * Tells this instance's job there is work: soon for the chat named, else within DEFER_MS. Call it
@@ -162,6 +173,8 @@ export async function chatProjectionJob(app: FastifyInstance, ctx: AppContext): 
   let retryAt = Infinity;
   /** Chats to build soon; the others wait for `allAt`. */
   const soon = new Set<string>();
+  let markCaughtUp: () => void = () => undefined;
+  caughtUp.set(ctx.prisma, new Promise<void>((r) => (markCaughtUp = r)));
   let allAt = performance.now() + INTERVAL_MS;
   /** True when work may be left: it stopped at its limit, or at a failure with other chats behind it. */
   const drain = async (): Promise<boolean> => {
@@ -179,6 +192,7 @@ export async function chatProjectionJob(app: FastifyInstance, ctx: AppContext): 
         if (sessionId && result !== 'superseded') soon.delete(sessionId);
         else if (result === 'idle') {
           allAt = Infinity;
+          markCaughtUp();
           return false;
         }
       } catch (err) {
@@ -238,6 +252,7 @@ export async function chatProjectionJob(app: FastifyInstance, ctx: AppContext): 
   wakers.set(ctx.prisma, set.add(wake));
   schedule(INTERVAL_MS);
   app.addHook('onClose', async () => {
+    markCaughtUp();
     closed = true;
     set.delete(wake);
     clearTimeout(timer);

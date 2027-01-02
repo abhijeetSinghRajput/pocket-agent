@@ -2,7 +2,7 @@
 import { createEvent, type AgentToBackend, type BackendToWeb } from '@pocket-agent/protocol';
 import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { replayNextChatProjection } from '../src/jobs/chat-projection.js';
+import { chatProjectionCaughtUp, replayNextChatProjection } from '../src/jobs/chat-projection.js';
 import {
   ingestSessionEvent,
   ingestSessionEvents,
@@ -262,12 +262,36 @@ describe('a chat announced again and again', () => {
 });
 
 describe('chat history of a chat nobody reads', () => {
+  // Chats never built are built soon, in the order they came (4 per tick, ticks 2 s apart). The
+  // chats this file's earlier tests started are still queued ahead when this test starts, so its
+  // first wait measured their backlog, not this chat's build: 7 queued ahead, about 4 s, and over
+  // 8 s on a slower runner (2 Jan 2027, traced). The test starts when none of them is waiting.
+  beforeEach(async () => {
+    const ours = await t.ctx.prisma.agentSession.findMany({ where: { deviceId: d.deviceId }, select: { id: true } });
+    const queuedAhead = () =>
+      t.ctx.prisma.chatProjectionWork.count({
+        where: { sessionId: { in: ours.map((s) => s.id) }, pending: true, timelineReady: false },
+      });
+    try {
+      await waitFor(async () => (await queuedAhead()) === 0, 25_000);
+    } catch (e) {
+      throw new Error(`the chats started before this test were not built: ${await queuedAhead()} still waiting`, {
+        cause: e,
+      });
+    }
+  });
+
   it('waits, and is complete the moment it is read', async () => {
     const c = await chat();
     await agent.send(createEvent('agent.output', { role: 'user', text: 'First' }, { sessionId: c.ext }));
     const work = () => t.ctx.prisma.chatProjectionWork.findUniqueOrThrow({ where: { sessionId: c.id } });
     // A chat never built is built by itself, so opening it doesn't start with a wait.
     await waitFor(async () => (await work()).timelineReady && !(await work()).pending, 8_000);
+    // Waiting applies once the app's catch-up pass is done: right after a start it builds every chat
+    // left waiting, and that pass comes after the chats to build soon. This file starts many of
+    // those, so the pass could still be due when the replies below arrived, and build this chat
+    // (1 in 4 runs on 2 Jan 2027, traced). Unread chats wait from then on.
+    await chatProjectionCaughtUp(t.ctx.prisma);
     for (let i = 0; i < 6; i++)
       await agent.send(
         createEvent('agent.output', { role: 'assistant', text: `Reply ${i}` }, { sessionId: c.ext }),

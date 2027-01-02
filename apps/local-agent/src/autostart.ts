@@ -1,4 +1,6 @@
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import path from 'node:path';
 
 /**
  * Starts the agent when the user signs in to Windows, via the per-user "Run" registry key
@@ -7,6 +9,13 @@ import { execFile } from 'node:child_process';
  */
 const RUN_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
 export const AUTOSTART_VALUE = 'PocketAgent';
+
+/** The Run value for a state directory: the default one keeps the historic name. */
+export function autostartValueName(home: string, defaultHome: string): string {
+  const norm = (p: string) => path.resolve(p).toLowerCase();
+  if (norm(home) === norm(defaultHome)) return AUTOSTART_VALUE;
+  return `PocketAgent-${createHash('sha256').update(norm(home)).digest('hex').slice(0, 8)}`;
+}
 
 export type Runner = (cmd: string, args: string[]) => Promise<{ code: number; stdout: string }>;
 

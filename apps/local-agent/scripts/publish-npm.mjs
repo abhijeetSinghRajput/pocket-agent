@@ -25,6 +25,13 @@ const pkgDir = path.resolve(here, '..', 'npm');
 const args = process.argv.slice(2);
 const linkAt = args.indexOf('--link-file');
 const linkFile = linkAt >= 0 ? args[linkAt + 1] : null;
+// --tgz <file>: publish exactly this tested tarball (byte for byte) instead of packing again.
+const tgzAt = args.indexOf('--tgz');
+const givenTgz = tgzAt >= 0 ? path.resolve(args[tgzAt + 1]) : null;
+// --tag <name>: the dist-tag (e.g. beta, so `latest` and ordinary updates are untouched).
+const tagAt = args.indexOf('--tag');
+const distTag = tagAt >= 0 ? args[tagAt + 1] : 'latest';
+if (!/^[a-z][a-z0-9-]{0,30}$/.test(distTag)) throw new Error(`bad --tag ${distTag}`);
 
 // npm's own copy of its libraries (the versions its `publish` uses).
 const npmRoot = path.join(execSync('npm root -g', { encoding: 'utf8' }).trim(), 'npm');
@@ -36,18 +43,37 @@ const fetch = req('npm-registry-fetch');
 
 const APPROVE_FOR_MS = 10 * 60_000;
 
-const manifest = JSON.parse(readFileSync(path.join(pkgDir, 'package.json'), 'utf8'));
 const out = mkdtempSync(path.join(os.tmpdir(), 'pa-npm-'));
+let manifest = JSON.parse(readFileSync(path.join(pkgDir, 'package.json'), 'utf8'));
 try {
-  execSync(`npm pack --pack-destination "${out}"`, { cwd: pkgDir, stdio: 'ignore' });
-  const tgz = readdirSync(out).find((f) => f.endsWith('.tgz'));
-  if (!tgz) throw new Error('npm pack made no tarball');
-  const data = readFileSync(path.join(out, tgz));
+  let data;
+  if (givenTgz) {
+    data = readFileSync(givenTgz);
+    // The manifest comes from inside that very tarball.
+    execSync(`tar --force-local -xzf "${givenTgz}" -C "${out}" package/package.json`, { stdio: 'ignore' });
+    manifest = JSON.parse(readFileSync(path.join(out, 'package', 'package.json'), 'utf8'));
+    const { createHash } = await import('node:crypto');
+    console.log(
+      `tarball ${path.basename(givenTgz)}: sha256 ${createHash('sha256').update(data).digest('hex')}, sha512-${createHash('sha512').update(data).digest('base64')}`,
+    );
+  } else {
+    execSync(`npm pack --pack-destination "${out}"`, { cwd: pkgDir, stdio: 'ignore' });
+    const tgz = readdirSync(out).find((f) => f.endsWith('.tgz'));
+    if (!tgz) throw new Error('npm pack made no tarball');
+    data = readFileSync(path.join(out, tgz));
+  }
+  console.log(`publishing ${manifest.name}@${manifest.version} with tag "${distTag}"`);
 
   const conf = new Config({ npmPath: npmRoot, definitions, flatten, shorthands, nerfDarts });
   await conf.load();
   // Both are needed for the registry to answer EOTP with an approval link instead of a bare error.
-  const opts = { ...conf.flat, access: 'public', authType: 'web', npmCommand: 'publish' };
+  const opts = {
+    ...conf.flat,
+    access: 'public',
+    authType: 'web',
+    npmCommand: 'publish',
+    defaultTag: distTag,
+  };
 
   try {
     await publish(manifest, data, opts);
@@ -58,7 +84,9 @@ try {
     const otp = await approved(err.body.doneUrl, opts);
     await publish(manifest, data, { ...opts, otp });
   }
-  console.log(`Published ${manifest.name}@${manifest.version} (npm can take a few minutes to list it).`);
+  console.log(
+    `Published ${manifest.name}@${manifest.version} as "${distTag}" (npm can take a few minutes to list it).`,
+  );
 } catch (err) {
   console.error(`Not published: ${err.code ? `${err.code} ` : ''}${err.message}`);
   process.exitCode = 1;

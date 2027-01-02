@@ -96,6 +96,8 @@ export class CodexWatcher {
   private timer: NodeJS.Timeout | null = null;
   private readonly files = new Map<string, Followed>();
   private scanning = false;
+  /** The first scan of this run (the agent may just have restarted). */
+  private firstScan = true;
 
   constructor(
     private readonly registry: SessionRegistry,
@@ -131,7 +133,11 @@ export class CodexWatcher {
     if (this.scanning) return;
     this.scanning = true;
     try {
-      const recent = this.opts.recentMs ?? 10 * 60_000;
+      const idle = this.opts.idleEndMs ?? 30 * 60_000;
+      // Right after a restart, every chat the last run still followed comes back: one quiet for
+      // less than the "ended" time was live a moment ago, not old news.
+      const recent = this.firstScan ? Math.max(this.opts.recentMs ?? 10 * 60_000, idle) : (this.opts.recentMs ?? 10 * 60_000);
+      this.firstScan = false;
       for (const file of await this.candidates()) {
         const st = await stat(file).catch(() => null);
         if (!st) continue;
@@ -398,7 +404,7 @@ export class CodexWatcher {
       if (this.now() - f.activeAt < idle) continue;
       this.files.delete(file);
       if (f.announced && !f.ignored && this.registry.get(f.id)?.mode === 'observed') {
-        this.registry.end(f.id, 'idle');
+        this.registry.end(f.id, 'idle', { by: 'observer' });
       }
     }
   }

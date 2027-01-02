@@ -198,7 +198,7 @@ export class AntigravityWatcher {
       for (const [id, f] of this.followed) {
         if (now - f.changedAt < idle) continue;
         this.followed.delete(id);
-        if (f.announced && this.registry.get(id)?.mode === 'observed') this.registry.end(id, 'idle');
+        if (f.announced && this.registry.get(id)?.mode === 'observed') this.registry.end(id, 'idle', { by: 'observer' });
       }
     } finally {
       this.scanning = false;

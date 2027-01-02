@@ -85,6 +85,11 @@ export const GuardianRepairType = z.enum([
   'reset-state-file',
   /** Reset config.json's apiUrl to the API the Guardian itself reaches. */
   'fix-api-url',
+  /**
+   * Install a pinned Node runtime from the signed manifest's `runtimes` under <home>/runtime/ and
+   * point the supervisor at it (docs/guardian-node-runtime.md). Only a native Guardian runs it.
+   */
+  'provision-runtime',
 ]);
 export type GuardianRepairType = z.infer<typeof GuardianRepairType>;
 

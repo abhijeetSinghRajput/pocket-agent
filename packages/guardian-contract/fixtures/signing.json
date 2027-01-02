@@ -1,0 +1,22 @@
+{
+  "fixture": "signing",
+  "format": 1,
+  "describe": "signPayload(key, payload): text = JSON.stringify(payload) (no spaces, key order as given, JS escaping), signature = base64(Ed25519(utf8(text))). The key is context.key (seed = 32-byte Ed25519 seed, hex).",
+  "windowsOnly": false,
+  "notes": [
+    "JS JSON.stringify does not escape < > & or U+2028/U+2029; Go must use an Encoder with SetEscapeHTML(false). Non-ASCII stays raw UTF-8.",
+    "Object key order is insertion order: build payloads with ordered fields (a struct in this order), never a map."
+  ],
+  "context": {
+    "key": {
+      "seed": "a0c3296af1375abca1661d2eceffc6c63cdd1ad1d8e89257f65706b575a3bff4",
+      "spki": "MCowBQYDK2VwAyEAOWPDiW+iJcf1ylkzZrV8abQhWMgXSs/yeCunkTtOGpw="
+    }
+  },
+  "cases": [
+    {"name":"heartbeat","input":{"payload":{"deviceId":"0190c1a0-0000-7000-8000-00000000abcd","ts":"2026-12-27T10:00:00.000Z","nonce":"AAAAAAAAAAAAAAAAAAAAAAAA","health":{"v":1,"guardianVersion":"1.2.1","condition":"ok","note":"the installed 3.16.2 predates the Guardian (3.17.0) & <more>","agent":{"state":"held","pid":1234,"version":"3.18.2"},"checkedAt":"2026-12-27T10:00:00.000Z"}}},"expect":{"payload":"{\"deviceId\":\"0190c1a0-0000-7000-8000-00000000abcd\",\"ts\":\"2026-12-27T10:00:00.000Z\",\"nonce\":\"AAAAAAAAAAAAAAAAAAAAAAAA\",\"health\":{\"v\":1,\"guardianVersion\":\"1.2.1\",\"condition\":\"ok\",\"note\":\"the installed 3.16.2 predates the Guardian (3.17.0) & <more>\",\"agent\":{\"state\":\"held\",\"pid\":1234,\"version\":\"3.18.2\"},\"checkedAt\":\"2026-12-27T10:00:00.000Z\"}}","signature":"j0YT3QRubhR62e0Zbj9VyIQE+Gs5BFc2zKURQLh/VItS3WkbwFI5Zd7W9wHzPUIwQ1DzP/3ygrZcnl0PvCbTAg=="}},
+    {"name":"poll","input":{"payload":{"deviceId":"0190c1a0-0000-7000-8000-00000000abcd","ts":"2026-12-27T10:00:00.001Z","nonce":"abcDEF0123456789-_abcdef","kind":"poll"}},"expect":{"payload":"{\"deviceId\":\"0190c1a0-0000-7000-8000-00000000abcd\",\"ts\":\"2026-12-27T10:00:00.001Z\",\"nonce\":\"abcDEF0123456789-_abcdef\",\"kind\":\"poll\"}","signature":"VYF8hLq8G6DewPqztuoQx7rxI7CLedmIRki2pKtkMG8JmNKzD4XJtZPrX5AWTRo4PuPrEMa6IRHA2C8epwocCQ=="}},
+    {"name":"result with unicode and line separators","input":{"payload":{"deviceId":"0190c1a0-0000-7000-8000-00000000abcd","ts":"2026-12-27T10:00:00.002Z","nonce":"zzzzzzzzzzzzzzzzzzzzzzzz","kind":"result","actionId":"0190c1a0-0000-7000-8000-0000000000aa","outcome":"failed","detail":"naïve “quotes”     tab\t nl\n quote\" backslash\\ emoji 😀 ctrl\u0001 del"}},"expect":{"payload":"{\"deviceId\":\"0190c1a0-0000-7000-8000-00000000abcd\",\"ts\":\"2026-12-27T10:00:00.002Z\",\"nonce\":\"zzzzzzzzzzzzzzzzzzzzzzzz\",\"kind\":\"result\",\"actionId\":\"0190c1a0-0000-7000-8000-0000000000aa\",\"outcome\":\"failed\",\"detail\":\"naïve “quotes”     tab\\t nl\\n quote\\\" backslash\\\\ emoji 😀 ctrl\\u0001 del\"}","signature":"558SLVS+cezvB7Cx4Lj3WZs0vDe18+ua1nX0EaJDFyJaeATWHIXISPOuozCkjOhm2q69ipo1pgOwR62RITDuCQ=="}},
+    {"name":"numbers","input":{"payload":{"a":0,"b":-1,"c":1.5,"d":1e+21,"e":123456789012345,"f":true,"g":null,"h":[]}},"expect":{"payload":"{\"a\":0,\"b\":-1,\"c\":1.5,\"d\":1e+21,\"e\":123456789012345,\"f\":true,\"g\":null,\"h\":[]}","signature":"jsWm0TztokauLoDpnw7hj02CVMhsei2UucNWr6sYla5k6zm20sgm27KlsvkI42OL/jBSr1freX+7QXNfmPL8BQ=="}}
+  ]
+}

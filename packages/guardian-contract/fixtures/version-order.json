@@ -1,0 +1,24 @@
+{
+  "fixture": "version-order",
+  "format": 1,
+  "describe": "olderThan(a, b): a < b, comparing major.minor.patch numerically; a pre-release tag counts as its release.",
+  "windowsOnly": false,
+  "notes": [],
+  "context": null,
+  "cases": [
+    {"name":"3.17.1-p0test < 3.17.0","input":{"a":"3.17.1-p0test","b":"3.17.0"},"expect":false},
+    {"name":"3.17.0 < 3.17.0","input":{"a":"3.17.0","b":"3.17.0"},"expect":false},
+    {"name":"3.16.9 < 3.17.0","input":{"a":"3.16.9","b":"3.17.0"},"expect":true},
+    {"name":"3.9.0 < 3.10.0","input":{"a":"3.9.0","b":"3.10.0"},"expect":true},
+    {"name":"3.18.0-beta.1 < 3.18.0","input":{"a":"3.18.0-beta.1","b":"3.18.0"},"expect":false},
+    {"name":"3.18.0 < 3.18.0-beta.1","input":{"a":"3.18.0","b":"3.18.0-beta.1"},"expect":false},
+    {"name":"4.0.0 < 3.99.99","input":{"a":"4.0.0","b":"3.99.99"},"expect":false},
+    {"name":"3.17 < 3.17.0","input":{"a":"3.17","b":"3.17.0"},"expect":false},
+    {"name":"3 < 3.0.1","input":{"a":"3","b":"3.0.1"},"expect":true},
+    {"name":"x.y.z < 0.0.1","input":{"a":"x.y.z","b":"0.0.1"},"expect":true},
+    {"name":" < 0.0.0","input":{"a":"","b":"0.0.0"},"expect":false},
+    {"name":"3.17.0.9 < 3.17.0","input":{"a":"3.17.0.9","b":"3.17.0"},"expect":false},
+    {"name":"03.017.000 < 3.17.0","input":{"a":"03.017.000","b":"3.17.0"},"expect":false},
+    {"name":"3.17.1 < 3.17.10","input":{"a":"3.17.1","b":"3.17.10"},"expect":true}
+  ]
+}

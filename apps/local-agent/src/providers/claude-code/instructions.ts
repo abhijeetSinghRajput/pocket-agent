@@ -124,7 +124,11 @@ export class ObservedInstructions {
     for (const item of q) {
       flying.push(item.commandId);
       this.ack(item.commandId, 'Executing');
-      this.registry.event(sessionId, 'agent.output', { role: 'user', text: truncateMessage(item.text) });
+      this.registry.event(sessionId, 'agent.output', {
+        role: 'user',
+        text: truncateMessage(item.text),
+        commandId: item.commandId,
+      });
     }
     this.inFlight.set(sessionId, flying);
     return midTurnContext(q.map((i) => i.deliver ?? i.text));
@@ -143,14 +147,19 @@ export class ObservedInstructions {
     if (!next) return undefined;
     this.inFlight.set(sessionId, [next.commandId]);
     this.ack(next.commandId, 'Executing');
-    this.registry.event(sessionId, 'agent.output', { role: 'user', text: truncateMessage(next.text) });
+    this.registry.event(sessionId, 'agent.output', {
+      role: 'user',
+      text: truncateMessage(next.text),
+      commandId: next.commandId,
+    });
     this.registry.setStatus(sessionId, 'Running', truncate(next.text.trim().split(/\r?\n/)[0] ?? '', 200));
     return { decision: 'block', reason: stopHookReason(next.deliver ?? next.text) };
   }
 
   onSessionEnd(sessionId: string): void {
     this.clearStop(sessionId);
-    for (const id of this.inFlight.get(sessionId) ?? []) this.ack(id, 'Failed', { error: 'session_ended' });
+    for (const id of this.inFlight.get(sessionId) ?? [])
+      this.ack(id, 'Failed', { error: 'session_ended_during_turn' }); // it may have run in part
     for (const item of this.queues.get(sessionId) ?? [])
       this.ack(item.commandId, 'Failed', { error: 'session_ended' });
     this.inFlight.delete(sessionId);

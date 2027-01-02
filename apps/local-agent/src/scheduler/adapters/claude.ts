@@ -86,7 +86,13 @@ export function isolatedOptions(req: AgentRunRequest, abort: AbortController, se
         ? { behavior: 'allow' as const, updatedInput: input }
         : { behavior: 'deny' as const, message: 'Not available in a scheduled workflow.' };
     },
-    env: { ...process.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', POCKET_AGENT_MANAGED_SESSION: '1' },
+    env: {
+      ...process.env,
+      CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
+      POCKET_AGENT_MANAGED_SESSION: '1',
+      // "idle" when a run is really over: a turn ends then, not at its first result (see run()).
+      CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1',
+    },
   };
 }
 
@@ -103,6 +109,24 @@ export function isolationProblems(
   }
   for (const s of init.mcp_servers ?? []) if (!allowed.has(s.name)) out.push(`server:${s.name}`);
   return out;
+}
+
+type Usage = NonNullable<AgentTurnEvidence['usage']>;
+
+/**
+ * Usage over a run's results: tokens add up; the cost is the last one (Claude Code reports the
+ * process's running total in total_cost_usd).
+ */
+function addUsage(a: Usage | undefined, b: Usage): Usage {
+  const sum = (x?: number, y?: number) => (x === undefined ? y : y === undefined ? x : x + y);
+  const inputTokens = sum(a?.inputTokens, b.inputTokens);
+  const outputTokens = sum(a?.outputTokens, b.outputTokens);
+  const costUsd = b.costUsd ?? a?.costUsd;
+  return {
+    ...(inputTokens !== undefined ? { inputTokens } : {}),
+    ...(outputTokens !== undefined ? { outputTokens } : {}),
+    ...(costUsd !== undefined ? { costUsd } : {}),
+  };
 }
 
 class Inbox implements AsyncIterable<SDKUserMessage> {
@@ -273,6 +297,14 @@ export function claudeWorkflowAdapter(opts: {
       let sessionId = helper.id;
       let turn: { resolve: (e: AgentTurnEvidence) => void } | null = null;
       let failure: AgentTurnEvidence['failure'] | undefined;
+      /**
+       * Claude Code reports when it is idle (session_state_changed). A background task that finishes
+       * makes Claude Code run a turn of its own, and a message sent at that moment is answered in the
+       * same run, after a second result (26 Dec 2026): with state events on, the turn ends at idle,
+       * with the run's usage and its last result's outcome. Without them, each result ends it.
+       */
+      let stateEvents = false;
+      let pending: Pick<AgentTurnEvidence, 'turnEnd' | 'usage'> | null = null;
       const finish = (e: Partial<AgentTurnEvidence>) => {
         const t = turn;
         turn = null;
@@ -284,6 +316,7 @@ export function claudeWorkflowAdapter(opts: {
           ...(failure ? { failure } : {}),
         };
         text = '';
+        pending = null;
         t?.resolve(evidence);
       };
       const q = opts.query({ prompt: inbox, options: isolatedOptions(req, abort, helper.id) as never });
@@ -313,6 +346,10 @@ export function claudeWorkflowAdapter(opts: {
                 finish({});
                 return;
               }
+            } else if (m.type === 'system' && (m.subtype as string) === 'session_state_changed') {
+              stateEvents = true;
+              // Idle: the run (the turn, and any turn of Claude Code's own) is over.
+              if ((m as { state?: string }).state === 'idle' && pending) finish(pending);
             } else if (m.type === 'assistant') {
               for (const b of m.message.content)
                 if (b.type === 'text') text = text ? `${text}\n${b.text}` : b.text;
@@ -325,14 +362,19 @@ export function claudeWorkflowAdapter(opts: {
                 ...(typeof m.total_cost_usd === 'number' ? { costUsd: m.total_cost_usd } : {}),
               };
               const ok = m.subtype === 'success' && !m.is_error;
-              finish({
+              const end: Pick<AgentTurnEvidence, 'turnEnd' | 'usage'> = {
                 turnEnd: ok
                   ? { ok: true }
                   : { ok: false, detail: m.subtype === 'success' ? 'error' : m.subtype },
-                usage,
-              });
+                usage: pending ? addUsage(pending.usage, usage) : usage,
+              };
+              // The turn ends when Claude Code says it is idle (more may follow in this run).
+              if (stateEvents) pending = end;
+              else finish(end);
             }
           }
+          // The process exited after the turn's result but before saying it was idle.
+          if (pending) finish(pending);
           // The stream ended without a result for the waiting turn: the process went away.
           if (turn) finish({ processDiedBeforeTurnEnd: true });
         } catch (err) {

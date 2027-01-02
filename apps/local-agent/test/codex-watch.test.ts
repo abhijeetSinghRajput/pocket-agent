@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -183,6 +183,33 @@ describe('Codex chats started on the PC (followed from Codex’s session files)'
     h.later(60 * 60_000);
     await h.watcher.scan();
     expect(h.registry.get('old')).toBeUndefined();
+  });
+
+  it('after a restart, a chat quiet for less than the "ended" time comes back (not old news)', async () => {
+    const h = harness();
+    h.write('r1', [meta('r1'), ev({ type: 'task_complete' })]);
+    const quiet = (Date.now() - 20 * 60_000) / 1000; // 20 min ago: past "recent", before "ended"
+    utimesSync(h.file('r1'), quiet, quiet);
+    const registry = new SessionRegistry(() => undefined);
+    const restarted = new CodexWatcher(registry, {
+      dir: path.dirname(path.dirname(path.dirname(path.dirname(h.file('r1'))))),
+      isManaged: () => false,
+      recentMs: 10 * 60_000,
+      idleEndMs: 30 * 60_000,
+    });
+    await restarted.scan();
+    expect(registry.get('r1')).toMatchObject({ mode: 'observed', provider: 'codex' });
+    // A chat quiet for longer than that had ended before the restart: not brought back.
+    const registry2 = new SessionRegistry(() => undefined);
+    const old = (Date.now() - 40 * 60_000) / 1000;
+    utimesSync(h.file('r1'), old, old);
+    await new CodexWatcher(registry2, {
+      dir: path.dirname(path.dirname(path.dirname(path.dirname(h.file('r1'))))),
+      isManaged: () => false,
+      recentMs: 10 * 60_000,
+      idleEndMs: 30 * 60_000,
+    }).scan();
+    expect(registry2.get('r1')).toBeUndefined();
   });
 
   it('finds commands in shell calls and code, and files in patches', () => {

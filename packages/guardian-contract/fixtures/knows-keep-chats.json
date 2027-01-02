@@ -1,0 +1,13 @@
+{
+  "fixture": "knows-keep-chats",
+  "format": 1,
+  "describe": "packageKnowsKeepChatsState(dir): true only if dist/cli.js, dist/supervisor.js and dist/guardian.js all contain \"stopped-keep-chats\".",
+  "windowsOnly": false,
+  "notes": [],
+  "context": null,
+  "cases": [
+    {"name":"all three","input":{"files":{"cli.js":"x stopped-keep-chats","supervisor.js":"\"stopped-keep-chats\"","guardian.js":"stopped-keep-chats"}},"expect":true},
+    {"name":"guardian missing","input":{"files":{"cli.js":"stopped-keep-chats","supervisor.js":"stopped-keep-chats"}},"expect":false},
+    {"name":"one without","input":{"files":{"cli.js":"stopped-keep-chats","supervisor.js":"stopped","guardian.js":"stopped-keep-chats"}},"expect":false}
+  ]
+}

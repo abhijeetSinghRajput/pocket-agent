@@ -17,6 +17,8 @@ export interface Transport {
   /** Called once when the other side is gone (exited, crashed). */
   onClose(listener: (reason: string) => void): void;
   close(): void;
+  /** The agent process, when this transport started one. */
+  readonly pid?: number;
 }
 
 type Json = Record<string, unknown>;
@@ -185,11 +187,26 @@ export const codexCommand = () => findCodex() ?? 'codex';
  * a shell can run; the arguments are fixed, so nothing from outside reaches that shell (the path is
  * quoted, for folders with spaces).
  */
+/** How the app-server is started (by a session host, or here). */
+export function appServerSpec(): { kind: 'codex'; command: string; args: string[]; shell: boolean } {
+  const win = process.platform === 'win32';
+  const command = codexCommand();
+  return {
+    kind: 'codex',
+    command: win && /\s/.test(command) ? `"${command}"` : command,
+    args: ['app-server'],
+    shell: win,
+  };
+}
+
 export function spawnAppServer(): Transport {
   const win = process.platform === 'win32';
   const command = codexCommand();
   return spawnLines(win && /\s/.test(command) ? `"${command}"` : command, ['app-server'], win);
 }
+
+/** How long an agent behind a Windows .cmd shim has to end after its input closes, before its tree is ended. */
+export const TREE_KILL_GRACE_MS = 1_500;
 
 /**
  * A child process spoken to in lines on stdin/stdout (fixed arguments only). `shell` only for
@@ -201,6 +218,8 @@ export function spawnLines(
   shell: boolean,
   /** Variables the agent must not inherit. */
   dropEnv: string[] = [],
+  /** Working folder (session hosts start Claude Code in its project). */
+  cwd?: string,
 ): Transport {
   const env: NodeJS.ProcessEnv = { ...shellOwnerEnv(), POCKET_AGENT_MANAGED_SESSION: '1' };
   for (const name of dropEnv) delete env[name];
@@ -208,6 +227,7 @@ export function spawnLines(
     stdio: ['pipe', 'pipe', 'pipe'],
     shell,
     windowsHide: true,
+    ...(cwd ? { cwd } : {}),
     // POCKET_AGENT_MANAGED_SESSION lets Pocket Agent's own Claude hook relay ignore anything the
     // agent starts.
     env,
@@ -248,6 +268,24 @@ export function spawnLines(
     onClose: (l) => void closeListeners.push(l),
     close: () => {
       child.stdin.end();
+      // Through a shell (npm's .cmd shims on Windows) the child is cmd.exe: killing only it leaves
+      // the agent behind it running, orphaned. The agent gets a moment to end on its own (its
+      // input closed; cmd.exe ends with it), then the whole tree is ended.
+      if (shell && process.platform === 'win32' && child.pid && child.exitCode === null) {
+        const pid = child.pid;
+        const timer = setTimeout(() => {
+          // cmd.exe still runs (so its pid is still its own): end it and everything under it.
+          if (child.exitCode !== null || child.signalCode !== null) return;
+          const tk = spawn('taskkill.exe', ['/PID', String(pid), '/T', '/F'], {
+            stdio: 'ignore',
+            windowsHide: true,
+          });
+          tk.on('error', () => child.kill());
+          tk.on('exit', () => child.kill());
+        }, TREE_KILL_GRACE_MS);
+        child.once('exit', () => clearTimeout(timer));
+        return;
+      }
       child.kill();
     },
   };

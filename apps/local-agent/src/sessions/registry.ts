@@ -10,6 +10,7 @@ import {
   type ShellOwner,
 } from '@pocket-agent/protocol';
 import path from 'node:path';
+import { durableId } from '../session-host/acks.js';
 
 export interface SessionInfo {
   externalSessionId: string;
@@ -69,9 +70,75 @@ export class SessionRegistry {
    * for reply drafts, which are only worth anything while they are new.
    */
   constructor(
-    private readonly emit: (event: SessionEventOut) => void,
+    private readonly sink: (event: SessionEventOut) => void,
     private readonly sendLive?: (event: SessionEventOut) => void,
   ) {}
+
+  /** The host line being handled (session hosts): events made meanwhile get durable ids. */
+  private eventKey: string | null = null;
+  private eventN = 0;
+  /** Told of every event made under a key (to acknowledge host lines once the server has them). */
+  onKeyedEvent?: (key: string, eventId: string) => void;
+  /**
+   * Told when an event made under a key (a host line) could not be sent: that line must never be
+   * acknowledged to its host, so it is handled again by the next runtime (incident 27 Dec 2026:
+   * a chat's output was dropped and its lines acknowledged, so it was lost from the app).
+   */
+  onDroppedKeyed?: (key: string, eventType: string) => void;
+  /** Told when the line (or other thing) a key stands for is being handled. */
+  onKeyHandled?: (key: string) => void;
+  /** Warnings (an observer refused, an event dropped, a chat announced again). */
+  onWarn?: (msg: string) => void;
+  /**
+   * Whether a runtime of this PC (Claude Code chats, Codex chats, ...) still runs the session. An
+   * owned session is never ended by an observer (process scan, file watcher), and is announced
+   * again if anything removed it while it still runs.
+   */
+  isOwned: (id: string) => boolean = () => false;
+  /** What the owner last announced, per owned session (to announce it again). */
+  private readonly owned = new Map<string, SessionInfo>();
+  /** Events dropped because their session was unknown (diagnostics). */
+  dropped = 0;
+  /**
+   * Sessions this runtime ended (most recent 1000): a late event of one is dropped as before, never
+   * held back (it would hold every later line of a shared host, e.g. Codex's).
+   */
+  private readonly ended = new Set<string>();
+
+  /**
+   * Runs `fn` with events getting ids derived from `key` (a host line, an approval), so handling
+   * the same thing again after a restart makes the same ids and the server keeps one copy.
+   */
+  withEventKey<T>(key: string | null | undefined, fn: () => T): T {
+    if (!key) return fn();
+    this.onKeyHandled?.(key);
+    const prev = this.eventKey;
+    const prevN = this.eventN;
+    this.eventKey = key;
+    this.eventN = 0;
+    try {
+      return fn();
+    } finally {
+      this.eventKey = prev;
+      this.eventN = prevN;
+    }
+  }
+
+  /** The key being handled (null outside withEventKey). */
+  get currentKey(): string | null {
+    return this.eventKey;
+  }
+
+  private emit(event: SessionEventOut): void {
+    if (this.eventKey) {
+      const key = this.eventKey;
+      const eventId = durableId(`${key}/${this.eventN++}`);
+      this.sink({ ...event, eventId });
+      this.onKeyedEvent?.(key, eventId);
+      return;
+    }
+    this.sink(event);
+  }
 
   has(id: string): boolean {
     return this.sessions.has(id);
@@ -106,6 +173,8 @@ export class SessionRegistry {
       pid: extra.pid ?? existing?.pid,
     };
     this.sessions.set(info.externalSessionId, next);
+    this.ended.delete(info.externalSessionId);
+    if (source === 'managed') this.owned.set(info.externalSessionId, { ...info, metadata });
     const changed =
       !existing ||
       existing.status !== next.status ||
@@ -132,8 +201,53 @@ export class SessionRegistry {
     );
   }
 
-  setStatus(id: string, status: AgentStatus, currentTask?: string): void {
+  /**
+   * The session, if it is tracked; an owned one that something removed while it still runs is
+   * announced again first (never silently dropped). Otherwise the event is dropped, and a host
+   * line it came from is held back (see onDroppedKeyed).
+   */
+  private tracked(id: string, eventType: string): TrackedSession | undefined {
     const s = this.sessions.get(id);
+    if (s) return s;
+    const info = this.owned.get(id);
+    if (info && this.isOwned(id)) {
+      this.onWarn?.(`session ${id} was missing while its chat still runs: announced again`);
+      const prev = this.eventKey;
+      // The re-announce gets its own (non-durable) id: it is a fresh status report, not the line's.
+      this.eventKey = null;
+      try {
+        this.announce(info, 'managed');
+      } finally {
+        this.eventKey = prev;
+      }
+      return this.sessions.get(id);
+    }
+    this.dropped++;
+    if (this.eventKey && !this.ended.has(id)) {
+      this.onDroppedKeyed?.(this.eventKey, eventType);
+      this.onWarn?.(`${eventType} for unknown session ${id} not sent; its host line is kept`);
+    }
+    return undefined;
+  }
+
+  /**
+   * Announces an owned session again (the server thinks it ended: a stale "busy"). Its last
+   * announced description, with `status` when given. False when no runtime of this PC owns it.
+   */
+  reannounce(id: string, status?: AgentStatus): boolean {
+    const info = this.owned.get(id);
+    if (!info || !this.isOwned(id)) return false;
+    const cur = this.sessions.get(id);
+    const next = { ...info, status: status ?? cur?.status ?? info.status };
+    // Forced: the server must hear it even when nothing changed here.
+    this.sessions.delete(id);
+    this.announce(next, 'managed', cur?.pid ? { pid: cur.pid } : {});
+    for (const src of cur?.sources ?? []) this.sessions.get(id)?.sources.add(src);
+    return true;
+  }
+
+  setStatus(id: string, status: AgentStatus, currentTask?: string): void {
+    const s = this.tracked(id, 'agent.session.updated');
     if (!s) return;
     // The turn stopped (or waits) with a reply never finished: the app drops what it showed of it.
     if (status !== 'Running' && status !== 'Starting') this.dropDraft(id);
@@ -163,7 +277,7 @@ export class SessionRegistry {
 
   /** Emits a session-scoped event (tool, permission, output, error). */
   event(id: string, eventType: string, payload: Record<string, unknown>): void {
-    if (!this.sessions.has(id)) return;
+    if (!this.tracked(id, eventType)) return;
     // The reply is final: it takes the draft's place in the app (no clear, so nothing blinks).
     if (eventType === 'agent.output' && payload['role'] === 'assistant') this.settleDraft(id);
     this.emit(createEvent(eventType, payload, { sessionId: id }));
@@ -221,9 +335,21 @@ export class SessionRegistry {
     if (d.sent) this.sendLive?.(createEvent('agent.output.draft', { text: '' }, { sessionId: id }));
   }
 
-  end(id: string, reason: string): void {
+  /**
+   * Ends a session. `by: 'observer'` (a process scan or file watcher that only watches sessions):
+   * refused while a runtime of this PC still runs it, so a hosted chat is never ended by a scan
+   * that raced its pick-up after a restart (incident 27 Dec 2026). Returns whether it ended.
+   */
+  end(id: string, reason: string, opts: { by?: 'owner' | 'observer' } = {}): boolean {
+    if (opts.by === 'observer' && this.isOwned(id)) {
+      this.onWarn?.(`not ending ${id} (${reason}): a chat of this PC still runs it`);
+      return false;
+    }
+    this.owned.delete(id);
     this.dropDraft(id);
-    if (!this.sessions.delete(id)) return;
+    if (!this.sessions.delete(id)) return false;
+    this.ended.add(id);
+    if (this.ended.size > 1000) this.ended.delete(this.ended.values().next().value!);
     this.emit(
       createEvent(
         'agent.session.ended',
@@ -231,6 +357,7 @@ export class SessionRegistry {
         { sessionId: id },
       ),
     );
+    return true;
   }
 
   /** State for the post-connect snapshot. */

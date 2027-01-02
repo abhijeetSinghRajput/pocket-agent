@@ -141,6 +141,31 @@ describe('integration approvals on the phone (PhoneApprover)', () => {
     expect(p.of('agent.permission.requested')).toEqual([]);
   });
 
+  it('says why it refused: nobody answered, cancelled, no chat, remote approval off (a Deny says nothing)', async () => {
+    const why: string[] = [];
+    const onRefusal = (w: string) => why.push(w);
+    const p = phone({ waitMs: 50 });
+    const ref = p.refs.create('cursor', 'chat-1');
+    expect(await p.approver.decide(sendReq({ sessionRef: ref, onRefusal }))).toBeNull();
+    expect(why).toEqual(['no-answer']);
+    const denied = p.approver.decide(sendReq({ sessionRef: ref, onRefusal }));
+    await p.answer('deny');
+    expect(await denied).toBeNull();
+    expect(why).toEqual(['no-answer']); // a Deny from the phone: the default ("denied")
+    const abort = new AbortController();
+    const cancelled = p.approver.decide(sendReq({ sessionRef: ref, onRefusal, signal: abort.signal }));
+    await tick();
+    abort.abort();
+    expect(await cancelled).toBeNull();
+    expect(why).toEqual(['no-answer', 'cancelled']);
+    expect(await p.approver.decide(sendReq({ onRefusal }))).toBeNull();
+    expect(why.at(-1)).toBe('unavailable');
+    const off = phone({ remote: false });
+    const offRef = off.refs.create('cursor', 'chat-1');
+    expect(await off.approver.decide(sendReq({ sessionRef: offRef, onRefusal }))).toBeNull();
+    expect(why.at(-1)).toBe('unavailable');
+  });
+
   it('refuses when remote approval is off on the PC', async () => {
     const p = phone({ remote: false });
     const ref = p.refs.create('cursor', 'chat-1');
@@ -599,7 +624,7 @@ describe('end to end on the PC: gateway + phone approvals + a Gmail-like server'
     }
   });
 
-  async function stack() {
+  async function stack(phoneOpts: { waitMs?: number } = {}) {
     const home = await mkdtemp(path.join(os.tmpdir(), 'pa-e2e-'));
     const store = IntegrationStore.inHome(home);
     await store.add({
@@ -611,7 +636,7 @@ describe('end to end on the PC: gateway + phone approvals + a Gmail-like server'
       sensitive: GMAIL_SENSITIVE,
     });
     const fx = httpFixture();
-    const p = phone();
+    const p = phone(phoneOpts);
     const gateway = new McpGateway({
       store,
       vault: Vault.inHome(home, testProtector),
@@ -661,7 +686,24 @@ describe('end to end on the PC: gateway + phone approvals + a Gmail-like server'
     const s = await stack();
     const done = s.send();
     await s.p.answer('deny');
-    expect((await done).result.isError).toBe(true);
+    const r = await done;
+    expect(r.result.isError).toBe(true);
+    expect(r.result.content[0]!.text).toBe('The user did not allow this action.');
+    expect(s.p.logs.some((l) => l.includes('send_message') && l.includes('denied by the user'))).toBe(true);
+    expect(s.fx.executed).toEqual([]);
+  });
+
+  // 2 Jan 2027: an approval nobody answered expired on the phone, and the PC logged "denied by the
+  // user" and told the agent "The user did not allow this action". Not run either way, but said so.
+  it('nobody answers in time: not sent, and logged and told as no answer (not as a denial)', async () => {
+    const s = await stack({ waitMs: 50 });
+    const r = await s.send();
+    expect(r.result.isError).toBe(true);
+    expect(r.result.content[0]!.text).toBe(
+      'No answer from the phone in time; the action was not run. Ask the user before calling it again.',
+    );
+    expect(s.p.logs.some((l) => l.includes('send_message') && l.includes('not run: no answer from the phone in time'))).toBe(true);
+    expect(s.p.logs.some((l) => l.includes('denied by the user'))).toBe(false);
     expect(s.fx.executed).toEqual([]);
   });
 

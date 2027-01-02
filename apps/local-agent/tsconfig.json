@@ -1,5 +1,7 @@
 {
   "extends": "@pocket-agent/config/tsconfig.node.json",
   "compilerOptions": { "rootDir": ".", "outDir": "dist" },
-  "include": ["src", "test", "vitest.config.ts"]
+  "include": ["src", "test", "vitest.config.ts"],
+  // Runs the API from its own sources (tsx), checked by the API's own build.
+  "exclude": ["test/e2e/delivery-e2e.ts", "test/e2e/guardian-api-e2e.ts", "test/e2e/guardian-actions-e2e.ts", "test/e2e/guardian-repairs-e2e.ts", "test/e2e/guardian-node-missing-e2e.ts", "test/e2e/upgrade-prehost-e2e.ts", "test/e2e/hooked-sessions-e2e.ts", "test/e2e/fresh-install-e2e.ts"]
 }

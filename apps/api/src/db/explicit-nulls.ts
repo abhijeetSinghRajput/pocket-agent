@@ -65,6 +65,7 @@ export const OPTIONAL_FIELDS: Record<string, Record<string, string | null>> = {
     diagnosticsAt: null,
   },
   ReleaseManifestEntry: { minFrom: null, withdrawnAt: null },
+  RuntimeManifestEntry: { withdrawnAt: null },
   AuditLog: { actorId: null, targetId: null, metadata: null, ip: null },
   Workflow: {
     activeRev: null,

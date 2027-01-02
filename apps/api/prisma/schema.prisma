@@ -648,6 +648,35 @@ model ReleaseManifestEntry {
   @@map("release_manifest_entries")
 }
 
+/// One pinned Node runtime (provision-runtime, docs/guardian-node-runtime.md): an official nodejs.org
+/// archive and its sha256, listed in the signed manifest's `runtimes`. Added through
+/// POST /admin/runtimes (audited); never changed, only withdrawn.
+model RuntimeManifestEntry {
+  id          String    @id @default(uuid(7)) @map("_id")
+  /// "24.12.0".
+  node        String
+  /// win32 | linux | darwin
+  platform    String
+  /// x64 | arm64
+  arch        String
+  /// Always the nodejs.org dist URL for node/platform/arch (checked when added).
+  url         String
+  /// Lowercase hex sha256 of the archive.
+  sha256      String
+  size        Int
+  publishedAt DateTime
+  /// Which admin added it (audited too).
+  addedBy     String
+  /// Pulled: the API refuses a repair naming it; the manifest says so.
+  withdrawn   Boolean   @default(false)
+  withdrawnAt DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@unique([node, platform, arch])
+  @@index([publishedAt])
+  @@map("runtime_manifest_entries")
+}
+
 model AuditLog {
   id         String    @id @default(uuid(7)) @map("_id")
   userId     String

@@ -53,7 +53,7 @@ function withCalendar(): Record<string, unknown> {
     ids: string[];
     meta: { id: string; title: string; description: string; needs: string }[];
   };
-  e.ids = ['gmail', 'google_calendar', 'google_search_console', 'github', 'filesystem'];
+  e.ids = ['gmail', 'google_calendar', 'google_search_console', 'firebase_firestore', 'github', 'filesystem'];
   e.meta.splice(1, 0, {
     id: 'google_calendar',
     title: 'Google Calendar',
@@ -65,6 +65,13 @@ function withCalendar(): Record<string, unknown> {
     id: 'google_search_console',
     title: 'Google Search Console',
     description: 'Google Search Console, built into Pocket Agent. Connect with your Google account.',
+    needs: 'google-sign-in',
+  });
+  // Firebase Firestore (signs in with Google like Calendar, PC agent 3.15.9): after Search Console.
+  e.meta.splice(3, 0, {
+    id: 'firebase_firestore',
+    title: 'Firebase Firestore',
+    description: "Google's Firestore MCP server. Connect with your Google account.",
     needs: 'google-sign-in',
   });
   return e;

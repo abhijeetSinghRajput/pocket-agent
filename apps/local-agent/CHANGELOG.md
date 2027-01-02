@@ -1,5 +1,14 @@
 # Pocket Agent PC agent: release notes
 
+## 3.18.5 (Windows)
+
+Fixes for chats you started on the PC and continue from the phone. Upgrading: `pocket-agent update`.
+
+- A chat no longer stays on "working" after Claude has finished. When a background task (a build, a
+  deploy check) ended and Claude followed up on its own, the app kept showing "working" for good.
+- A message sent from the phone just as the chat was going idle is no longer lost: it runs.
+- A message sent to a chat whose last turn failed now runs at once instead of waiting.
+
 ## 3.18.4 (Windows)
 
 Pocket Agent now keeps itself running and recoverable on Windows, and chats survive restarts and

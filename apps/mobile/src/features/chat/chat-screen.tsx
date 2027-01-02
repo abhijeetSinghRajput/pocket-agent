@@ -41,6 +41,7 @@ import { Composer, EndSessionButton } from '@/features/chat/composer';
 import { useOutbox, type OutgoingMessage } from '@/features/chat/outbox';
 import {
   dropWaiting,
+  hideCommand,
   holdMessage,
   retryWaiting,
   useChatWaiting,
@@ -430,6 +431,8 @@ export function ChatScreen({ id, focus }: { id: string; focus?: string }) {
         text: item.text,
         files,
       });
+      // Sent instead of the refused one: only the new message shows, not the same words twice.
+      if (item.command) hideCommand(item.command.id);
     },
     [id, submit],
   );

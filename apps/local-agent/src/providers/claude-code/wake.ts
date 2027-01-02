@@ -53,6 +53,10 @@ interface Woken {
   next?: () => void;
   /** Closes the process after a while without messages. */
   idleTimer?: ReturnType<typeof setTimeout>;
+  /** Closed but not gone after `CLOSE_GRACE_MS`: stopped, so what waits for it isn't stuck. */
+  reapTimer?: ReturnType<typeof setTimeout>;
+  /** Stopped by that timer (an exit on purpose, not the session ending). */
+  reaped?: boolean;
   /** The current turn's reply and tool names (what the transcript and the catch-up need). */
   reply: string;
   toolNames: Map<string, string>;
@@ -77,6 +81,12 @@ interface Missed {
 const MAX_MISSED = 5;
 /** A woken process waits this long for the next message from the phone before it exits. */
 export const WAKE_KEEP_MS = 5 * 60_000;
+/**
+ * A closed process normally exits within a second or two. One still there after this is stopped: a
+ * message that came while it was closing waits for its exit (2 Jan: a message sent a minute after
+ * the process closed was never run, and the chat never answered).
+ */
+export const CLOSE_GRACE_MS = 20_000;
 
 /**
  * Wakes an idle session the user started themselves (VS Code, terminal) when an instruction
@@ -113,6 +123,7 @@ export class IdleWake {
     private readonly now: () => number = Date.now,
     private readonly approvals?: ManagedApprovalOptions,
     private readonly keepMs: number = WAKE_KEEP_MS,
+    private readonly closeGraceMs: number = CLOSE_GRACE_MS,
   ) {}
 
   /** Called after each woken turn (the transcript reader skips what this turn already reported). */
@@ -379,15 +390,23 @@ export class IdleWake {
         reportSdkMessage(this.registry, sessionId, w.toolNames, msg);
         if (msg.type === 'assistant') {
           for (const b of msg.message.content) if (b.type === 'text' && b.text.trim()) w.reply = b.text;
+          // A turn of Claude Code's own (a background task finished) between messages: working.
+          if (!w.current) this.registry.setStatus(sessionId, 'Running');
         }
         if (msg.type === 'system' && (msg.subtype as string) === 'session_state_changed') {
           w.stateEvents = true;
+          const state = (msg as { state?: string }).state;
+          // Claude Code starts a turn of its own: the chat shows it working.
+          if (state === 'running' && !w.current) this.registry.setStatus(sessionId, 'Running');
           // Idle: the run (the message's turn, and any turn of Claude Code's own) is over.
-          if ((msg as { state?: string }).state === 'idle') {
+          if (state === 'idle') {
             const end = w.outcome;
             w.outcome = undefined;
             // Ended only once a result came for it (a stray idle before that is not its end).
             if (end && w.current) this.turnDone(sessionId, w, end.outcome, end.error);
+            // Its own turn is over (2 Jan: the server took that turn's tools as "working" and the chat
+            // showed "working" for good, as nothing said the turn had ended).
+            else if (!w.current) this.registry.setStatus(sessionId, 'WaitingForInput');
           }
         }
         if (msg.type === 'result') {
@@ -400,14 +419,23 @@ export class IdleWake {
           };
           // The turn ends when Claude Code says it is idle (more may follow in this run).
           if (w.stateEvents) w.outcome = end;
-          else this.turnDone(sessionId, w, end.outcome, end.error);
+          else if (w.current) this.turnDone(sessionId, w, end.outcome, end.error);
+          // A turn of Claude Code's own ended (no idle reports from this Claude Code).
+          else this.registry.setStatus(sessionId, end.outcome === 'Completed' ? 'WaitingForInput' : 'Failed');
         }
       }
       // The process exited after the message's result but before saying it was idle.
       if (w.outcome && w.current) this.turnDone(sessionId, w, w.outcome.outcome, w.outcome.error);
       w.outcome = undefined;
     } catch (err) {
-      reason = w.interrupted ? 'interrupted' : w.abort.signal.aborted ? 'session_ended' : 'session_error';
+      // Stopped after closing (see close): it ended on purpose, and what waits for it runs next.
+      reason = w.reaped
+        ? 'completed'
+        : w.interrupted
+          ? 'interrupted'
+          : w.abort.signal.aborted
+            ? 'session_ended'
+            : 'session_error';
       if (!w.abort.signal.aborted) {
         this.log('error', `waking session ${sessionId} failed: ${(err as Error).message}`);
         this.registry.event(sessionId, 'agent.error', { message: truncate((err as Error).message) });
@@ -430,7 +458,9 @@ export class IdleWake {
     this.remember(sessionId, item, w.reply);
     this.registry.setStatus(sessionId, outcome === 'Completed' ? 'WaitingForInput' : 'Failed');
     this.ack(item.commandId, outcome, outcome === 'Failed' ? { error } : {});
-    if (w.inbox.length) w.next?.();
+    // Closed meanwhile: it exits now that the turn is over (its inbox goes to a new process).
+    if (w.closed) this.close(w);
+    else if (w.inbox.length) w.next?.();
     else this.closeWhenIdle(sessionId, w);
   }
 
@@ -452,6 +482,19 @@ export class IdleWake {
     if (w.idleTimer) clearTimeout(w.idleTimer);
     w.closed = true;
     w.next?.();
+    if (w.reapTimer || w.finished) return;
+    w.reapTimer = setTimeout(() => {
+      // Still working on a turn (closed to switch effort, say): it finishes first.
+      if (w.finished) return;
+      if (w.current) {
+        w.reapTimer = undefined; // armed again when it closes after that turn
+        return;
+      }
+      this.log('warn', `woken session still open ${this.closeGraceMs}ms after closing: stopping it`);
+      w.reaped = true;
+      w.abort.abort();
+    }, this.closeGraceMs);
+    w.reapTimer.unref?.();
   }
 
   /** The process is gone: what it was doing fails (or, closed with work left, a new one takes it). */
@@ -460,11 +503,12 @@ export class IdleWake {
     w.finished = true;
     if (w.mcp) this.integrations?.release(w.mcp.ref);
     if (w.idleTimer) clearTimeout(w.idleTimer);
+    if (w.reapTimer) clearTimeout(w.reapTimer);
     if (this.woken.get(sessionId) === w) {
       this.woken.delete(sessionId);
       this.registry.setMetadata(sessionId, { [LIVE_SETTINGS_METADATA]: 'off' });
     }
-    const stopped = w.interrupted || w.abort.signal.aborted;
+    const stopped = w.interrupted || (w.abort.signal.aborted && !w.reaped);
     if (w.current) {
       const item = w.current;
       w.current = null;

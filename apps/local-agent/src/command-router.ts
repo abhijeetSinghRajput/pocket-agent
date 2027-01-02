@@ -336,9 +336,13 @@ export class CommandRouter {
           if (!this.deps.policy().observedInstructions) return fail('instructions_disabled_on_pc');
           if (!s.sources.has('hooks')) return fail('hooks_not_connected');
           const item = { commandId: p.commandId, text: p.text, expiresAt: QUEUED_UNTIL_RUN };
-          // Idle (or already woken): run it now instead of waiting for the next turn on the PC.
+          // Idle (or already woken): run it now instead of waiting for the next turn on the PC. A turn
+          // that ended badly (Failed, Completed, Stopped) is idle too: queued for the next Stop, the
+          // message would wait for a turn that never comes.
           const wake = this.deps.wake;
-          if (wake && (wake.isRunning(sid) || s.status === 'WaitingForInput')) {
+          const busy =
+            s.status === 'Running' || s.status === 'WaitingForPermission' || s.status === 'Starting';
+          if (wake && (wake.isRunning(sid) || !busy)) {
             return wake.run(sid, s.projectPath, {
               ...item,
               ...(model ? { model } : {}),

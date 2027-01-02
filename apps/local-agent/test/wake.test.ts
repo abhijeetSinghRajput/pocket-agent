@@ -240,6 +240,27 @@ describe('waking an idle session from Pocket Agent', () => {
     expect(h.observed.pending('obs')).toBe(0);
   });
 
+  it('a session whose last turn failed is idle too: woken, not queued for a Stop that never comes', async () => {
+    const h = setup();
+    h.hooks.handle({
+      session_id: 'obs',
+      hook_event_name: 'UserPromptSubmit',
+      cwd: 'C:\\work\\app',
+      prompt: 'work',
+    });
+    h.hooks.handle({
+      session_id: 'obs',
+      hook_event_name: 'StopFailure',
+      cwd: 'C:\\work\\app',
+      error: 'overloaded',
+    });
+    expect(h.registry.get('obs')!.status).toBe('Failed');
+    await h.router.handle(instruction('try again'));
+    await h.tick();
+    expect(h.sdk.calls).toHaveLength(1);
+    expect(h.observed.pending('obs')).toBe(0);
+  });
+
   it('a busy session is never woken: the instruction waits for the end of its turn', async () => {
     const h = setup();
     h.hooks.handle({
